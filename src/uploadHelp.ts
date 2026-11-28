@@ -17,6 +17,9 @@ export function parsePorts(stdout: string): Port[] {
 }
 
 const RULES: [RegExp, string][] = [
+  // first: on a PC, COM1 is the computer's own serial port, not the Arduino (then « not in sync » follows)
+  [/port\s+"?COM1"?\b|\bCOM1\s+for programmer/i,
+    'Le port choisi est COM1 : c’est en général le port série de l’ordinateur, pas l’Arduino. Débranche la carte, regarde Outils > Port, rebranche-la et choisis le port qui vient d’apparaître.'],
   [/\{build\.mcu\}|\{build\.[\w.]+\}|esp32_family/i,
     'Le modèle de carte choisi est générique (par exemple « ESP32 Family Device ») : il ne dit pas quelle puce utiliser. Dans Outils > Carte, choisis le vrai modèle, par exemple « ESP32 Dev Module » pour une carte ESP32 classique (DevKit, WROOM).'],
   [/not in sync|stk500_recv|stk500_getsync|programmer is not responding/i,
