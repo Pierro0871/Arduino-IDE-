@@ -654,6 +654,11 @@ ed.onSelect = (sel) => {
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
   if (p.type === 'oled') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
+  if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled') {
+    // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
+    const addrs: [string, string][] = p.type === 'lcd' ? [['39', '0x27'], ['63', '0x3F']] : [['60', '0x3C'], ['61', '0x3D']];
+    html += `<label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
+  }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
     html += `<label>LEDs ${select([['8', '8'], ['16', '16'], ['30', '30']], String(p.count ?? 8), 'insp-count')}</label>`;
@@ -706,6 +711,11 @@ ed.onSelect = (sel) => {
     ed.applyAttrs(p);
     ed.rewire(p);
     ed.select({ part: p.id });
+  });
+  document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
+    p.i2cAddr = Number((e.target as HTMLSelectElement).value);
+    ed.onChange();
+    refreshCode();
   });
   document.getElementById('insp-oled-rows')?.addEventListener('change', (e) => {
     p.oledRows = Number((e.target as HTMLSelectElement).value) === 32 ? 32 : 64;
@@ -1850,10 +1860,11 @@ function startSim(hex: string) {
       const bits: [number, number][] = [[lp.RS, 0], [lp.E, 2], [lp.D4, 4], [lp.D5, 5], [lp.D6, 6], [lp.D7, 7]];
       let v = 0x08;
       for (const [pin, bit] of bits) r.onPin(pin, (high) => lcd.write((v = high ? v | (1 << bit) : v & ~(1 << bit))));
-    } else r.i2c.set(0x27, lcd);
+    } else r.i2c.set(part.i2cAddr ?? 0x27, lcd);
     updaters.push(() => {
       if (lcd.dirty) {
         el.characters = lcd.characters();
+        el.backlight = lcd.light;
         el.font = lcdFontWithGlyphs(fontA00, lcd.cgram);
         lcd.dirty = false;
       }
@@ -1862,9 +1873,12 @@ function startSim(hex: string) {
   if (sim.oleds.length) {
     const el = ed.elementFor(sim.oleds[0].id);
     const oled = new Oled();
-    r.i2c.set(0x3c, oled);
+    r.i2c.set(ed.circuit.parts.find((p) => p.id === sim.oleds[0].id)?.i2cAddr ?? 0x3c, oled);
     updaters.push(() => {
-      if (oled.dirty) el.show(oled.vram, oled.rows), (oled.dirty = false);
+      if (!oled.dirty) return;
+      el.show(oled.vram, oled.rows);
+      if (el.canvas) el.canvas.style.opacity = String(0.35 + (0.65 * oled.contrast) / 255); // luminosité réglée par le programme
+      oled.dirty = false;
     });
   }
 

@@ -6,6 +6,7 @@ import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { launcherHtml } from './launcher';
+import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
@@ -25,6 +26,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
     vscode.commands.registerCommand('blocsArduino.launcher', () => openLauncher(context)),
     vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
+    vscode.commands.registerCommand('blocsArduino.report', () => reportProblem(context)),
   );
   if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
@@ -174,6 +176,28 @@ async function upload(code: string, fqbn: string) {
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/** « Signaler un problème » : opens a new GitHub issue already filled with the useful facts (also copied). */
+async function reportProblem(context: vscode.ExtensionContext) {
+  const cli = findCli();
+  const ports = cli ? (await listPorts(cli)).map((p) => `${p.address} ${p.name}`.trim()) : [];
+  let log = '';
+  try {
+    log = fs.readFileSync(path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-maj.log'), 'utf8').split('\n').slice(-10).join('\n');
+  } catch {
+    /* no update log yet */
+  }
+  const body = reportBody({
+    version: String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version),
+    ide: `${vscode.env.appName} ${vscode.version}`,
+    system: `${os.type()} ${os.release()} ${process.arch}`,
+    cli: !!cli, ports, log, home: os.homedir(),
+  });
+  await vscode.env.clipboard.writeText(body);
+  const url = `https://github.com/${REPO}/issues/new?title=${encodeURIComponent('Problème : ')}&body=${encodeURIComponent(body)}`;
+  await vscode.env.openExternal(vscode.Uri.parse(url, true));
+  vscode.window.showInformationMessage('La page GitHub s’ouvre avec les informations : décris le problème, puis envoie. (Le texte est aussi copié, au cas où.)');
 }
 
 /** The « Bibliothèques Arduino » page, as a full tab of the IDE. */
@@ -503,6 +527,7 @@ function openLauncher(context: vscode.ExtensionContext) {
     view.dispose();
     if (msg.to === 'settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'blocsArduino');
     else if (msg.to === 'libs') openLibsPage(context);
+    else if (msg.to === 'report') void reportProblem(context);
     else if (msg.to !== 'code') openPanel(context, ['board', 'update', 'prefs'].includes(msg.to) ? msg.to : undefined);
   });
 }

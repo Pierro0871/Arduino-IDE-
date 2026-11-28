@@ -46,5 +46,10 @@ const r = x.toMicroPython('void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop(
 assert.strictEqual(r.unsupported.length, 0);
 assert(r.py.includes('pins[13] = Pin(13, Pin.OUT)') && r.py.includes('time.sleep_ms(500)'));
 
+// Problem report: the facts, without the user's folder
+const rp = await load('src/report.ts');
+const body = rp.reportBody({ version: '1.26.0', ide: 'Arduino IDE 1.80', system: 'Windows_NT 10.0 x64', cli: true, ports: ['COM3 Arduino Uno'], log: 'programme C:\\Users\\pierre\\x.exe', home: 'C:\\Users\\pierre' });
+assert(body.includes('- Blocs Arduino : 1.26.0') && body.includes('COM3 Arduino Uno') && body.includes('programme ~\\x.exe') && !body.includes('pierre'));
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('selfcheck OK');

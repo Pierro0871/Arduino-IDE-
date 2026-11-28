@@ -26,7 +26,8 @@ label { display: block; margin-top: 16px; font-size: 13px; }
   <div class="group"><h2>Gestion</h2>
     ${card('board', '🔌', 'Ma carte', 'Trouver la carte branchée et régler les problèmes de connexion.')}
     ${card('libs', '📚', 'Bibliothèques', 'Installer, mettre à jour, voir la place prise.')}
-    ${card('update', '⟳', 'Mise à jour', 'Installer la dernière version de Blocs Arduino.')}</div>
+    ${card('update', '⟳', 'Mise à jour', 'Installer la dernière version de Blocs Arduino.')}
+    ${card('report', '🐞', 'Signaler un problème', 'Ouvrir un rapport déjà rempli avec les informations utiles.')}</div>
   <div class="group"><h2>Paramètres</h2>
     ${card('prefs', '⚙', 'Affichage', 'Taille du texte et contraste.')}
     ${card('settings', '🛠', 'Réglages de l’extension', 'Chemin d’arduino-cli et autres options.')}</div>

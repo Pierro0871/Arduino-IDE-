@@ -477,7 +477,11 @@ export class LcdI2C implements I2CDevice {
   dirty = true;
   constructor(readonly cols: number, readonly rows: number) {}
   begin() {}
+  /** Backlight of the I2C module (bit 3 of each byte). */
+  light = true;
   write(v: number) {
+    const light = !!(v & 0x08);
+    if (light !== this.light) (this.light = light), (this.dirty = true);
     const en = v & 0x04;
     if (this.last & 0x04 && !en) this.nibble(this.last >> 4, this.last & 0x01);
     this.last = v;
@@ -554,6 +558,8 @@ export class Oled implements I2CDevice {
   private p0 = 0;
   private p1 = 7;
   dirty = true;
+  /** Contrast set by the program (command 0x81), 0 to 255. */
+  contrast = 0xcf;
   /** Rows of the screen: the program sets it with the multiplex command (0xA8): 64, or 32 for a 128×32 screen. */
   rows = 64;
   begin() {
@@ -587,6 +593,7 @@ export class Oled implements I2CDevice {
       if (op === 0x20) this.addrMode = a & 3;
       if (op === 0x21) [this.c0, this.c1, this.col] = [a & 127, b & 127, a & 127];
       if (op === 0x22) [this.p0, this.p1, this.page] = [a & 7, b & 7, a & 7];
+      if (op === 0x81) (this.contrast = a), (this.dirty = true);
       if (op === 0xa8) {
         const rows = (a & 63) + 1;
         if (rows !== this.rows) this.dirty = true;

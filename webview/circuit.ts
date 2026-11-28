@@ -16,6 +16,7 @@ export interface CPart {
   value?: number; // resistor, in ohms
   want?: number; // pin chosen when the part was added (for « Câbler pour moi »)
   name?: string; // name chosen by the user
+  i2cAddr?: number; // LCD ou OLED en I2C : adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED)
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
   anim?: string; // LCD: id of the animation (state.lcdAnims) played on this screen, written into loop()

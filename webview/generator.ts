@@ -664,6 +664,7 @@ function useLcd(g: Gen, rows: number) {
   useTexte(g);
   // shortcut: le premier écran LCD branché en parallèle décide du mode pour tout le programme (un seul LCD géré)
   const par = state.sim?.lcds.find((l) => l.pins)?.pins;
+  const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'lcd')?.i2cAddr ?? 0x27).toString(16).toUpperCase();
   const taille = rows === 4 ? '20×4' : '16×2';
   const bus = par
     ? `// Écran LCD ${taille} branché en parallèle (16 broches, mode 4 bits)
@@ -680,16 +681,24 @@ void lcdNibble(uint8_t v) {
   digitalWrite(LCD_E, LOW);
   delayMicroseconds(50);
 }`
-    : `// Écran LCD ${taille} I2C (module PCF8574, adresse 0x27)
+    : `// Écran LCD ${taille} I2C (module PCF8574, adresse ${adresse} ; l'autre adresse courante est 0x27 ou 0x3F)
 #include <Wire.h>
-const uint8_t LCD_ADRESSE = 0x27;
+const uint8_t LCD_ADRESSE = ${adresse};
+uint8_t lcdLumiere = 0x08;  // 0x08 : rétroéclairage allumé, 0 : éteint
 const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
 const uint8_t LCD_LIGNES = ${rows};
 
 void lcdNibble(uint8_t v) {
   Wire.beginTransmission(LCD_ADRESSE);
-  Wire.write(v | 0x0C);  // rétroéclairage + E
-  Wire.write(v | 0x08);  // E retombe : l'écran lit la donnée
+  Wire.write(v | 0x04 | lcdLumiere);  // E monte
+  Wire.write(v | lcdLumiere);         // E retombe : l'écran lit la donnée
+  Wire.endTransmission();
+}
+
+void lcdRetroeclairage(bool allume) {
+  lcdLumiere = allume ? 0x08 : 0;
+  Wire.beginTransmission(LCD_ADRESSE);
+  Wire.write(lcdLumiere);
   Wire.endTransmission();
 }`;
   const start = par ? 'pinMode(LCD_RS, OUTPUT);\n  pinMode(LCD_E, OUTPUT);\n  for (uint8_t i = 0; i < 4; i++) pinMode(LCD_D[i], OUTPUT);' : 'Wire.begin();';
@@ -797,11 +806,12 @@ function oledRowsOf(b: Blockly.Block): number {
 function useOled(g: Gen, rows = 64) {
   useSansAccent(g);
   useTexte(g);
-  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (SSD1306, adresse 0x3C)
+  const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'oled')?.i2cAddr ?? 0x3c).toString(16).toUpperCase();
+  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (SSD1306, adresse ${adresse} ; l'autre adresse courante est 0x3C ou 0x3D)
 #define OLED_HAUTEUR ${rows}
 #define OLED_PAGES ${rows / 8}
 #include <Wire.h>
-const uint8_t OLED_ADRESSE = 0x3C;
+const uint8_t OLED_ADRESSE = ${adresse};
 const uint8_t POLICE[96][5] PROGMEM = {
   ${fontTable()}
 };
@@ -850,6 +860,11 @@ void oledEffacer() {
     Wire.endTransmission();
   }
 #endif
+}
+
+void oledLuminosite(int pourcent) {
+  oledCmd(0x81);
+  oledCmd(constrain(pourcent, 0, 100) * 255L / 100);
 }
 
 void oledInit() {
@@ -1040,6 +1055,19 @@ f['comp_oled_gauge'] = (b, g) =>
   oledDraw(b, g, `oledJauge(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'R', '20')})`);
 f['comp_oled_graph'] = (b, g) =>
   oledDraw(b, g, `oledCourbe(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'W', '128')}, ${n(b, g, 'H', '64')})`);
+f['comp_lcd_backlight'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  useLcd(g, part?.rows === 4 ? 4 : 2);
+  if (c.pins) return '// ⚠ écran branché en direct : son rétroéclairage (A) est relié au 5V, il reste allumé\n';
+  return `lcdRetroeclairage(${b.getFieldValue('ON')});\n`;
+};
+f['comp_oled_brightness'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  return `oledLuminosite(${g.value(b, 'VALUE', Order.NONE, '100')});\n`;
+};
 f['comp_oled_print'] = (b, g) => {
   if (!comp(b, 'oleds')) return notWired(b);
   useOled(g, oledRowsOf(b));

@@ -182,6 +182,14 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 Au démarrage de l'Arduino IDE, une fenêtre propose : **Code** (l'éditeur C++ de l'IDE), **Code puzzle** (blocs, montage, simulation), **Gestion** (ma carte, bibliothèques, mise à jour) et **Paramètres** (affichage, réglages de l'extension). Décoche « Afficher cette fenêtre au démarrage » pour ne plus la voir ; elle reste accessible par la commande « Blocs Arduino : fenêtre d’accueil » (Ctrl+Maj+P).
 
+## Adresse I2C, rétroéclairage, luminosité
+
+Dans l'inspecteur d'un LCD I2C ou d'un OLED, « Adresse I2C » choisit l'adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED) : si l'écran reste vide sur la vraie carte, essaie l'autre. Blocs : « rétroéclairage de l'écran : allumé / éteint » (LCD I2C) et « luminosité de l'écran : … % » (OLED). Le simulateur suit les deux.
+
+## Signaler un problème
+
+Fenêtre d'accueil → « Signaler un problème », ou commande « Blocs Arduino : signaler un problème » : la page GitHub d'un nouveau rapport s'ouvre, déjà remplie avec la version, l'IDE, le système, les cartes branchées et le journal des mises à jour (ton dossier personnel est remplacé par ~). Il reste à décrire le problème. Il faut être connecté à GitHub.
+
 ## Développement
 
 ```
