@@ -229,3 +229,4 @@ Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur
 - 3 nouveaux exemples (matrice, alarme gaz, volume à la molette). Le texte aligné s’écrit d’un coup (plus de scintillement).
 - **Écran couleur TFT 2,8" (ILI9341, SPI)** : fond, texte (tailles, couleurs), rectangles, cercles, lignes, points, barre ; couleurs toutes prêtes ou mélangées ; simulé (Uno/Nano/Mega) ; exemple « tableau de bord couleur ».
 - Pages, menu, texte aligné, valeur, icônes, veille : aussi sur l’écran TFT.
+- Quand on ajoute un écran, la boîte d’idées propose d’ajouter d’un clic les modules qui vont bien (thermomètre, bouton, encodeur…).

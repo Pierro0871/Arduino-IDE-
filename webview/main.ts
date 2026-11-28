@@ -251,6 +251,7 @@ const theme = Blockly.Theme.defineTheme('blocsArduino', {
 });
 
 /** A box with ideas of code for the component just added: what to do, which blocks, an example. */
+const label0 = (ty: PartType) => partLabel({ version: 2, parts: [{ id: '_', type: ty, x: 0, y: 0 } as CPart], wires: [] }, { id: '_', type: ty, x: 0, y: 0 } as CPart);
 function showIdeas(part: CPart) {
   const ideas = ideasFor(part.type);
   if (!ideas.length) return; // e.g. the resistor added with a LED: the box for the LED stays
@@ -261,6 +262,28 @@ function showIdeas(part: CPart) {
     ${ideas.map((x) => `<details class="idea"><summary><b>${esc(x.titre)}</b> — ${esc(x.quoi)}</summary><p><b>${esc(t('Blocs'))} :</b> ${esc(x.blocs)}</p><pre>${esc(x.code)}</pre></details>`).join('')}</div>`;
   document.body.appendChild(box);
   box.querySelector('#ideas-close')!.addEventListener('click', () => box.remove());
+  // modules that go well with this one: one click adds (and wires) them
+  const WITH: Partial<Record<PartType, [PartType, string][]>> = {
+    lcd: [['temp', '🌡 thermomètre'], ['light', '☀ capteur de lumière'], ['button', 'bouton'], ['encoder', 'encodeur rotatif'], ['dht', 'DHT22']],
+    oled: [['temp', '🌡 thermomètre'], ['light', '☀ capteur de lumière'], ['button', 'bouton'], ['encoder', 'encodeur rotatif'], ['dht', 'DHT22']],
+    tft: [['temp', '🌡 thermomètre'], ['light', '☀ capteur de lumière'], ['button', 'bouton'], ['encoder', 'encodeur rotatif']],
+    tm1637: [['button', 'bouton'], ['rtc', 'horloge DS1307'], ['temp', '🌡 thermomètre']],
+    strip: [['button', 'bouton'], ['sound', 'capteur de son'], ['pot', 'potentiomètre']],
+  };
+  const extra = WITH[part.type];
+  if (extra) {
+    const row = document.createElement('div');
+    row.className = 'insp-row ideas-with';
+    row.innerHTML = `<b>${esc(t('Ajouter aussi'))} :</b>` + extra.map(([ty, label]) => `<button data-add-with="${ty}">+ ${esc(t(label))}</button>`).join('');
+    row.onclick = (e) => {
+      const ty = (e.target as HTMLElement).closest<HTMLElement>('[data-add-with]')?.dataset.addWith as PartType | undefined;
+      if (!ty) return;
+      ed.addFunction(ty);
+      state.circuit = ed.circuit;
+      setStatus(`${label0(ty)} ajouté au montage`, 'ok');
+    };
+    box.querySelector('.ideas-panel')!.appendChild(row);
+  }
 }
 installTooltips(); // before the blocks are shown: each one gets its tooltip
 const ws = Blockly.inject('blockly', {

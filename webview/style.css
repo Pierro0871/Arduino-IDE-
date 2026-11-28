@@ -306,3 +306,4 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 #more-menu button, #more-menu select { text-align: left; width: 100%; }
 .strip.matrix { display: grid; grid-template-columns: repeat(var(--cols), 14px); gap: 5px; height: auto; align-items: center; padding: 8px 8px 8px 30px; }
 .strip.matrix .strip-pins { grid-column: auto; }
+.ideas-with { flex-wrap: wrap; gap: 4px; margin-top: 6px; }
