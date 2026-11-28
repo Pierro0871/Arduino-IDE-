@@ -221,3 +221,4 @@ Publier une version : change `version` dans `package.json` et pousse sur `main`.
 Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur avec unité, texte qui clignote si alerte, icônes prêtes, gros nombres (LCD), veille de l’écran, **pages** (changement au bouton ou toutes les N s, avec glissement sur LCD 2 lignes), **menu** (choix + actions dans les blocs) et **réglage de valeur**.
 - **Assistant d’écran** (🧩, dans l’inspecteur de l’écran) : 7 mises en page prêtes avec aperçu (accueil, menu, pages, mesure, alerte, gros nombre, veille). Exemples « station météo à pages » et « menu sur écran LCD ». Le réglage de valeur peut être gardé en mémoire (EEPROM).
 - **Encodeur rotatif KY-040** : blocs « tourné vers la droite/gauche », position, bouton ; fonctionne avec les menus.
+- Moniteur série : heure devant chaque ligne, bouton copier. Barre d’outils : boutons rares rangés dans « ⋯ Plus ».

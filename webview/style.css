@@ -300,3 +300,7 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .scr-panel { width: min(760px, 96vw); } .scr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .scr-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 12px; }
 .scr-card .lcd-screen { font-size: 12px; min-height: 34px; width: auto; }
+#more-wrap { position: relative; }
+#more-menu { position: absolute; top: 100%; left: 0; z-index: 40; margin-top: 4px; min-width: 210px; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
+#more-menu[hidden] { display: none; }
+#more-menu button, #more-menu select { text-align: left; width: 100%; }

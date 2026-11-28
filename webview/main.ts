@@ -140,7 +140,7 @@ app.innerHTML = `
       <div class="section-head">🔋 Consommation
         <select id="supply" title="Alimentation"><option value="usb">USB de l’ordinateur</option><option value="9v">pile 9 V (500 mAh)</option><option value="aa">4 piles AA (2000 mAh)</option><option value="bank">batterie USB 10 000 mAh</option></select> <label class="weak-label"><input type="checkbox" id="weak"> pile usée</label></div>
       <div id="power"></div>
-      <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><label><input type="checkbox" id="mute"> muet</label></div>
+      <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><button id="serial-copy" title="Copier tout le texte">⧉</button><label><input type="checkbox" id="ts"> heure</label><label><input type="checkbox" id="mute"> muet</label></div>
       <pre id="serial"></pre>
       <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button></div>
       <div id="plot" hidden><canvas id="plot-canvas" height="170"></canvas><div id="plot-legend"></div></div>
@@ -1898,6 +1898,8 @@ function startSim(hex: string) {
   stopSim();
   runChecks();
   const r = new AVRRunner(hex);
+  simStart = performance.now();
+  serialAtStart = true;
   runner = r;
   ed.locked = true;
   $('#lock-note').hidden = false;
@@ -1917,6 +1919,11 @@ function startSim(hex: string) {
   updaters.push(pumpSerial);
   r.usart.onByteTransmit = (b) => {
     const ch = utf8.decode(new Uint8Array([b]), { stream: true });
+    if (serialAtStart && ch && ch !== '\n' && ch !== '\r' && ($('#ts') as HTMLInputElement).checked) {
+      const ms = Math.round(performance.now() - simStart);
+      serialEl.textContent += `[${String(Math.floor(ms / 60000)).padStart(2, '0')}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}.${String(ms % 1000).padStart(3, '0')}] `;
+    }
+    if (ch) serialAtStart = ch === '\n';
     serialEl.textContent += ch;
     plot.line += ch;
     if (ch === '\n') {
@@ -2548,7 +2555,20 @@ $('#copy').onclick = async () => {
     setStatus('Copie impossible', 'err');
   }
 };
-$('#serial-clear').onclick = () => (serialEl.textContent = '');
+let serialAtStart = true; // the next letter starts a line
+let simStart = performance.now();
+$('#serial-clear').onclick = () => {
+  serialEl.textContent = '';
+  serialAtStart = true;
+};
+$('#serial-copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(serialEl.textContent ?? '');
+    setStatus('Moniteur série copié', 'ok');
+  } catch {
+    setStatus('Copie impossible : sélectionne le texte et fais Ctrl+C', 'err');
+  }
+};
 // Typing in the serial monitor: bytes go to the Arduino one by one (like the real USB link)
 let rxQueue: number[] = [];
 function pumpSerial() {
@@ -2988,3 +3008,30 @@ window.addEventListener('message', (event) => {
 
 new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
 vscode.postMessage({ type: 'ready' });
+
+/* ---------------- Toolbar: the less used buttons go in a « Plus » menu ---------------- */
+{
+  const bar = $('#toolbar');
+  const wrap = document.createElement('div');
+  wrap.id = 'more-wrap';
+  wrap.innerHTML = '<button id="more-btn" title="Plus d’outils : exporter, présenter, historique, partager…">⋯ Plus</button><div id="more-menu" hidden></div>';
+  bar.insertBefore(wrap, $('#prefs'));
+  const menu = wrap.querySelector<HTMLElement>('#more-menu')!;
+  for (const id of ['wokwi', 'tinkercad', 'export', 'present', 'history', 'share', 'new-fn', 'kbd-help', 'widen']) {
+    const el = document.getElementById(id);
+    if (el) menu.appendChild(el);
+  }
+  const close = () => (menu.hidden = true);
+  wrap.querySelector<HTMLElement>('#more-btn')!.onclick = (e) => {
+    e.stopPropagation();
+    menu.hidden = !menu.hidden;
+  };
+  menu.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).tagName !== 'SELECT') close(); // a list stays open while it is used
+  });
+  menu.addEventListener('change', close);
+  document.addEventListener('click', (e) => {
+    if (!wrap.contains(e.target as Node)) close();
+  });
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+}
