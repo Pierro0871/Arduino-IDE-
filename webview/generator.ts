@@ -733,11 +733,12 @@ void lcdEffacer() {
   lcdCmd(0x01);
 }
 
+int lcdDecal = 0;  // décalage hors écran, pour les changements de page qui glissent
 void lcdEcrire(String s, int colonne, int ligne) {
   const uint8_t debut[4] = {0x00, 0x40, 0x14, 0x54};
   ligne = constrain(ligne, 1, LCD_LIGNES);
   colonne = constrain(colonne, 1, LCD_COLONNES);
-  lcdCmd(0x80 | (debut[ligne - 1] + colonne - 1));
+  lcdCmd(0x80 | (debut[ligne - 1] + colonne - 1 + lcdDecal));
   for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) {
     uint8_t c = s[i];
     if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
@@ -1885,6 +1886,262 @@ f['comp_lcd_scroll'] = (b, g) => {
     return `{\n  String vide = ${vide};\n  String t = vide + ${textOf(b, g, 'TEXT')} + vide;\n  for (int ${i} = (int)t.length() - 16; ${i} >= 0; ${i}--) {\n    lcdEffacer();\n    lcdEcrire(t.substring(${i}, ${i} + 16), 1, ${ligne});\n    delay(${ms});\n  }\n}\n`;
   }
   return `{\n  String vide = ${vide};\n  String t = vide + ${textOf(b, g, 'TEXT')} + vide;\n  for (unsigned int ${i} = 0; ${i} + 16 <= t.length(); ${i}++) {\n    lcdEffacer();\n    lcdEcrire(t.substring(${i}, ${i} + 16), 1, ${ligne});\n    delay(${ms});\n  }\n}\n`;
+};
+
+/* ---- Pages, menus et aides communes aux écrans (LCD et OLED) ---- */
+const ECR_ICONES: [string, string][] = [
+  ['thermomètre', '0x04,0x0A,0x0A,0x0A,0x0E,0x1F,0x1F,0x0E'], ['pile', '0x0E,0x1F,0x11,0x11,0x11,0x1F,0x1F,0x1F'], ['wifi', '0x00,0x0E,0x11,0x04,0x0A,0x00,0x04,0x00'],
+  ['cloche', '0x04,0x0E,0x0E,0x0E,0x1F,0x00,0x04,0x00'], ['cadenas', '0x0E,0x11,0x11,0x1F,0x1B,0x1B,0x1F,0x00'], ['cœur', '0x00,0x0A,0x1F,0x1F,0x0E,0x04,0x00,0x00'],
+  ['note', '0x01,0x03,0x05,0x09,0x0B,0x1B,0x18,0x00'], ['sablier', '0x1F,0x11,0x0A,0x04,0x0A,0x11,0x1F,0x00'], ['coche', '0x00,0x01,0x03,0x16,0x1C,0x08,0x00,0x00'], ['sourire', '0x00,0x0A,0x0A,0x00,0x11,0x0E,0x00,0x00'],
+];
+const iconsUsed = new WeakMap<Gen, number[]>();
+function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled'; rows: number } | null {
+  const l = comp(b, 'lcds');
+  const kind = l ? 'lcd' : comp(b, 'oleds') ? 'oled' : null;
+  if (!kind) return null;
+  let rows: number;
+  if (l) {
+    rows = state.circuit.parts.find((p) => p.id === l.id)?.rows === 4 ? 4 : 2;
+    useLcd(g, rows);
+  } else {
+    rows = oledRowsOf(b) / 8;
+    useOled(g, oledRowsOf(b));
+  }
+  const used = iconsUsed.get(g) ?? [];
+  if (kind === 'oled' && used.length) useOledTampon(g); // icons are drawn pixel by pixel
+  g.definitions.delete('ecr'); // last, after what it uses
+  const lcdPose = `uint8_t pos[4] = {0x00, 0x40, 0x14, 0x54}; lcdCmd(0x80 | (pos[constrain(l, 1, LCD_LIGNES) - 1] + constrain(c, 1, LCD_COLONNES) - 1 + lcdDecal));`;
+  g.definitions.set('ecr', `// Aides communes aux écrans : texte aligné, valeur, clignotement, pages
+const uint8_t ECR_COL = ${kind === 'lcd' ? 'LCD_COLONNES' : 21};
+const uint8_t ECR_LIG = ${rows};
+void ecrEcrire(String s, int c, int l) { ${kind === 'lcd' ? 'lcdEcrire(s, c, l);' : 'oledEcrire(s, c, l, 1);'} }
+void ecrEffacer() { ${kind === 'lcd' ? 'lcdEffacer();' : 'oledEffacer();'} }
+int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
+  int n = 0;
+  for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
+  return n;
+}
+void ecrLigneVide(int l) {
+  String v = "";
+  for (uint8_t i = 0; i < ECR_COL; i++) v += ' ';
+  ecrEcrire(v, 1, l);
+}
+// mode : 0 à gauche, 1 au centre, 2 à droite
+void ecrAligne(String s, int l, int mode) {
+  ecrLigneVide(l);
+  int n = min(ecrLong(s), (int)ECR_COL);
+  ecrEcrire(s, mode == 0 ? 1 : mode == 1 ? (ECR_COL - n) / 2 + 1 : ECR_COL - n + 1, l);
+}
+void ecrValeur(String nom, double v, String unite, int l) {
+  ecrAligne(nom + " : " + texte(v) + (unite.length() ? " " + unite : String("")), l, 0);
+}
+void ecrClignote(String s, int l, bool actif, int mode) {
+  if (actif && (millis() / 400) % 2) ecrLigneVide(l);
+  else ecrAligne(s, l, mode);
+}
+void ecrAccueil(String titre, String sous, int ms, int effet) {
+  int l = max(1, ECR_LIG / 2);
+  ecrEffacer();
+  if (effet == 1) {  // lettre à lettre
+    int c0 = (ECR_COL - ecrLong(titre)) / 2 + 1;
+    for (unsigned int i = 1; i <= titre.length(); i++) {
+      if (i < titre.length() && ((uint8_t)titre[i] & 0xC0) == 0x80) continue;
+      ecrEcrire(titre.substring(0, i), c0, l);
+      delay(90);
+    }
+  } else ecrAligne(titre, l, 1);
+  if (ECR_LIG > 1) ecrAligne(sous, l + 1, 1);
+  if (effet == 2) for (uint8_t k = 0; k < 3; k++) { delay(250); ecrEffacer(); delay(200); ecrAligne(titre, l, 1); if (ECR_LIG > 1) ecrAligne(sous, l + 1, 1); }
+  delay(ms);
+}
+void ecrVeille(unsigned long secondes, bool activite) {
+  static unsigned long dernier = 0;
+  static bool dort = false;
+  if (activite) {
+    dernier = millis();
+    if (dort) { dort = false; ${kind === 'lcd' ? 'lcdCmd(0x0C);' : 'oledCmd(0xAF);'} }
+  } else if (!dort && millis() - dernier > secondes * 1000UL) { dort = true; ${kind === 'lcd' ? 'lcdCmd(0x08);' : 'oledCmd(0xAE);'} }
+}
+const uint8_t ECR_ICONES[${ECR_ICONES.length}][8] PROGMEM = {
+${ECR_ICONES.map(([n, v]) => `  {${v}},  // ${n}`).join('\n')}
+};
+${kind === 'lcd' ? `const uint8_t ECR_UTILISES[] = {${used.join(', ') || '0'}};  // les icônes prennent les caractères 7, 6, 5…
+void ecrIcones() {
+  for (uint8_t p = 0; p < ${used.length}; p++) {
+    lcdCmd(0x40 | ((7 - p) << 3));
+    for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(&ECR_ICONES[ECR_UTILISES[p]][r]), 1);
+  }
+  lcdCmd(0x80);
+}
+void ecrIcone(int i, int c, int l) {
+  ${lcdPose}
+  for (uint8_t p = 0; p < ${used.length}; p++) if (ECR_UTILISES[p] == i) lcdSend(7 - p, 1);
+}` : used.length ? `void ecrIcone(int i, int c, int l) {
+  for (uint8_t y = 0; y < 8; y++)
+    for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
+  oledMontrer();
+}` : ''}`);
+  if (kind === 'lcd' && used.length) g.setups.set('icones', 'ecrIcones();');
+  return { kind, rows };
+}
+/** The icon the program uses: on the LCD it takes one of the 8 custom characters. */
+function ecrUseIcon(b: Blockly.Block, g: Gen, i: number) {
+  const used = iconsUsed.get(g) ?? [];
+  if (!used.includes(i) && used.length < 8) used.push(i);
+  iconsUsed.set(g, used);
+  ecrOf(b, g); // rebuilds the helpers with the list
+}
+const ecrAlign = (b: Blockly.Block) => Number(b.getFieldValue('ALIGN')) || 0;
+f['comp_scr_splash'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  return `ecrAccueil(${textOf(b, g, 'TITLE')}, ${textOf(b, g, 'SUB')}, ${g.value(b, 'MS', Order.NONE, '2000')}, ${Number(b.getFieldValue('EFFECT')) || 0});\n`;
+};
+f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${ecrAlign(b)});\n` : notWired(b));
+f['comp_scr_value'] = (b, g) => (ecrOf(b, g) ? `ecrValeur(${textOf(b, g, 'LABEL')}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${textOf(b, g, 'UNIT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
+f['comp_scr_blink'] = (b, g) => (ecrOf(b, g) ? `ecrClignote(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'COND', Order.NONE, 'false')}, ${ecrAlign(b)});\n` : notWired(b));
+f['comp_scr_icon'] = (b, g) => {
+  if (!comp(b, 'lcds') && !comp(b, 'oleds')) return notWired(b);
+  const i = Number(b.getFieldValue('ICON')) || 0;
+  ecrUseIcon(b, g, i);
+  return `ecrIcone(${i}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+f['comp_scr_sleep'] = (b, g) => (ecrOf(b, g) ? `ecrVeille(${g.value(b, 'SECS', Order.NONE, '30')}, ${g.value(b, 'ACTIVE', Order.NONE, 'true')});\n` : notWired(b));
+f['comp_scr_big'] = (b, g) => {
+  if (!comp(b, 'lcds')) return notWired(b);
+  ecrOf(b, g);
+  g.definitions.set('gros', `// Gros chiffres de 3 colonnes sur 2 lignes (utilisent les caractères personnalisés 0 à 7)
+const uint8_t GROS_FORMES[8][8] PROGMEM = {
+  {0x07,0x0F,0x1F,0x1F,0x1F,0x1F,0x1F,0x1F}, {0x1F,0x1F,0x1F,0,0,0,0,0}, {0x1C,0x1E,0x1F,0x1F,0x1F,0x1F,0x1F,0x1F}, {0x1F,0x1F,0x1F,0x1F,0x1F,0x1F,0x0F,0x07},
+  {0,0,0,0,0x1F,0x1F,0x1F,0x1F}, {0x1F,0x1F,0x1F,0x1F,0x1F,0x1F,0x1E,0x1C}, {0x1F,0x1F,0x1F,0,0,0,0x1F,0x1F}, {0x1F,0,0,0,0,0x1F,0x1F,0x1F}
+};
+const uint8_t GROS_HAUT[10][3] PROGMEM = {{0,1,2},{1,2,32},{6,6,2},{6,6,2},{3,4,2},{255,6,6},{0,6,6},{1,1,5},{0,6,2},{0,6,2}};
+const uint8_t GROS_BAS[10][3] PROGMEM = {{3,4,5},{32,255,32},{3,7,7},{7,7,5},{32,32,255},{7,7,5},{3,7,5},{32,32,255},{3,7,5},{7,7,5}};
+void grosCharge() {
+  for (uint8_t n = 0; n < 8; n++) {
+    lcdCmd(0x40 | (n << 3));
+    for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(&GROS_FORMES[n][r]), 1);
+  }
+  lcdCmd(0x80);
+}
+void grosChiffre(int d, int c) {
+  for (uint8_t l = 1; l <= 2; l++) {
+    lcdEcrire("   ", c, l);  // efface la place (positionne aussi le curseur)
+    lcdEcrire("", c, l);
+    for (uint8_t k = 0; k < 3; k++) lcdSend(pgm_read_byte(l == 1 ? &GROS_HAUT[d][k] : &GROS_BAS[d][k]), 1);
+  }
+}
+void grosNombre(long n, int c) {
+  String s = String(abs(n));
+  if (n < 0) { lcdEcrire(" ", c, 1); lcdEcrire("-", c, 2); c += 1; }
+  for (unsigned int i = 0; i < s.length(); i++) grosChiffre(s[i] - '0', c + 4 * i);
+}`);
+  g.setups.set('gros', 'grosCharge();');
+  return `grosNombre(${g.value(b, 'NUM', Order.NONE, '0')}, ${g.value(b, 'COL', Order.NONE, '1')});\n`;
+};
+/** The page blocks inside a container's PAGES input. */
+function chain(b: Blockly.Block, input: string): Blockly.Block[] {
+  const out: Blockly.Block[] = [];
+  for (let x = b.getInputTargetBlock(input); x; x = x.getNextBlock()) out.push(x);
+  return out;
+}
+f['comp_scr_page'] = () => '';
+f['comp_scr_item'] = () => '';
+f['comp_scr_pages'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  const pages = chain(b, 'PAGES').filter((x) => x.type === 'comp_scr_page');
+  if (!pages.length) return '// ⚠ ajoute des « page » dans le bloc pages\n';
+  const trans = Number(b.getFieldValue('TRANS')) || 0;
+  const slide = e.kind === 'lcd' && e.rows === 2 && (trans === 1 || trans === 2);
+  const eff = slide ? trans : trans === 4 ? 4 : trans === 0 ? 0 : 3;
+  const draw = pages.map((p, i) => `      case ${i}: {\n${g.prefixLines(g.statementToCode(p, 'DO'), '    ')}      } break;`).join('\n');
+  const move = {
+    0: 'ecrEffacer();',
+    3: 'for (uint8_t c = 1; c <= ECR_COL; c++) { for (uint8_t l = 1; l <= ECR_LIG; l++) ecrEcrire(" ", c, l); delay(25); }\n      ecrEffacer();',
+    4: 'ecrEffacer(); delay(150);',
+    1: 'lcdDecal = ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x18); delay(35); }\n      ecrEffacer();',
+    2: 'lcdDecal = 40 - ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x1C); delay(35); }\n      ecrEffacer();',
+  }[eff as 0 | 1 | 2 | 3 | 4];
+  const secs = g.value(b, 'SECS', Order.NONE, '0');
+  return `{
+  static int page = -1;
+  static bool avant = false;
+  static unsigned long dernier = 0;
+  auto dessiner = [&](int p) {
+    switch (p) {
+${draw}
+    }
+  };
+  bool suiv = ${g.value(b, 'NEXT', Order.NONE, 'false')};
+  bool avance = page < 0 || (suiv && !avant) || (${secs} > 0 && millis() - dernier > (unsigned long)(${secs}) * 1000UL);
+  avant = suiv;
+  if (avance) {
+    int nouv = (page + 1) % ${pages.length};
+    ${move}
+    page = nouv;
+    dernier = millis();
+  }
+  dessiner(page);
+}
+`;
+};
+f['comp_scr_menu'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const items = chain(b, 'ITEMS').filter((x) => x.type === 'comp_scr_item');
+  if (!items.length) return '// ⚠ ajoute des « choix » dans le bloc menu\n';
+  const titres = items.map((x) => g.quote_(String(x.getFieldValue('TITLE') ?? ''))).join(', ');
+  const cases = items.map((x, i) => `        case ${i}: {\n${g.prefixLines(g.statementToCode(x, 'DO'), '      ')}        } break;`).join('\n');
+  const back = g.value(b, 'BACK', Order.NONE, 'false');
+  const again = b.getFieldValue('AFTER') === 'menu';
+  return `{
+  const String titres[${items.length}] = {${titres}};
+  int choix = 0;
+  bool fini = false;
+  while (!fini) {
+    ecrEffacer();
+    int haut = choix >= ECR_LIG ? choix - ECR_LIG + 1 : 0;
+    for (int l = 0; l < ECR_LIG && haut + l < ${items.length}; l++) ecrEcrire((haut + l == choix ? String(">") : String(" ")) + titres[haut + l], 1, l + 1);
+    while (!(${g.value(b, 'NEXT', Order.NONE, 'false')}) && !(${g.value(b, 'OK', Order.NONE, 'false')}) && !(${back})) delay(10);
+    bool valide = ${g.value(b, 'OK', Order.NONE, 'false')};
+    bool retour = ${back};
+    delay(30);
+    while ((${g.value(b, 'NEXT', Order.NONE, 'false')}) || (${g.value(b, 'OK', Order.NONE, 'false')}) || (${back})) delay(10);
+    if (retour) fini = true;
+    else if (valide) {
+      ecrEffacer();
+      switch (choix) {
+${cases}
+      }
+      fini = ${again ? 'false' : 'true'};
+    } else choix = (choix + 1) % ${items.length};
+  }
+  ecrEffacer();
+}
+`;
+};
+f['comp_scr_setting'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const v = g.varName(b);
+  const ok = g.value(b, 'OK', Order.NONE, 'false');
+  const up = g.value(b, 'UP', Order.NONE, 'false');
+  return `{
+  double v = ${v};
+  const double mini = ${g.value(b, 'MIN', Order.NONE, '0')}, maxi = ${g.value(b, 'MAX', Order.NONE, '100')}, pas = ${g.value(b, 'STEP', Order.NONE, '1')};
+  ecrEffacer();
+  bool fini = false;
+  while (!fini) {
+    ecrAligne(${textOf(b, g, 'LABEL')}, 1, 1);
+    ecrAligne(texte(v), ECR_LIG > 1 ? 2 : 1, 1);
+    while (!(${up}) && !(${ok})) delay(10);
+    if (${ok}) fini = true;
+    else { v += pas; if (v > maxi) v = mini; }
+    delay(30);
+    while ((${up}) || (${ok})) delay(10);
+  }
+  ${v} = v;
+  ecrEffacer();
+}
+`;
 };
 
 /* ---- Unit tests ---- */

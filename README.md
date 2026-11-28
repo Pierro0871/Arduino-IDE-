@@ -216,3 +216,6 @@ Publier une version : change `version` dans `package.json` et pousse sur `main`.
 - **Dessins OLED** : outils trait, rectangle, cercle, remplir ; annuler/refaire (Ctrl+Z / Ctrl+Y) ; décaler avec les flèches ; image d’avant en transparence ; animations toutes prêtes (balle, chargement, cœur, texte qui défile, compte à rebours, clin d’œil) ; bouton « ? Aide ».
 - **LCD 16×2** : écrire au centre, effacer une ligne, barre de progression, symboles (flèches, degré, pavé, caractères perso), curseur, **menu** à deux boutons.
 - **Luminosité** : réglette ☀ dans l’inspecteur de l’OLED et du TM1637 (valeur au démarrage).
+
+## Écrans : pages, menus, aides (LCD 16×2, 20×4, OLED)
+Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur avec unité, texte qui clignote si alerte, icônes prêtes, gros nombres (LCD), veille de l’écran, **pages** (changement au bouton ou toutes les N s, avec glissement sur LCD 2 lignes), **menu** (choix + actions dans les blocs) et **réglage de valeur**.

@@ -467,6 +467,8 @@ export function dht22(runner: AVRRunner, pin: number, read: () => { t: number; h
 export class LcdI2C implements I2CDevice {
   readonly ddram = new Uint8Array(128).fill(32);
   private ac = 0;
+  private shift = 0; // display shift (commands 0x18 / 0x1C)
+  private on = true; // display on / off (command 0x08 / 0x0C)
   private fourBit = false;
   /** Custom characters: 8 glyphs × 8 rows, 5 bits each (bit 4 = leftmost column, as on a real HD44780). */
   readonly cgram = new Uint8Array(64);
@@ -520,13 +522,18 @@ export class LcdI2C implements I2CDevice {
     else if (b === 0x01) {
       this.ddram.fill(32);
       this.ac = 0;
-    } else if ((b & 0xfe) === 0x02) this.ac = 0;
+      this.shift = 0;
+    } else if ((b & 0xfe) === 0x02) {
+      this.ac = 0;
+      this.shift = 0;
+    } else if ((b & 0xf8) === 0x18) this.shift = (this.shift + (b & 4 ? 39 : 1)) % 40;
+    else if ((b & 0xf8) === 0x08) this.on = !!(b & 4);
   }
   /** Characters in display order (row by row). */
   characters(): Uint8Array {
     const start = [0x00, 0x40, 0x14, 0x54];
     const out = new Uint8Array(this.cols * this.rows);
-    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) out[r * this.cols + c] = this.ddram[start[r] + c];
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) out[r * this.cols + c] = this.on ? this.ddram[start[r] + ((c + this.shift) % 40)] : 32;
     return out;
   }
 }

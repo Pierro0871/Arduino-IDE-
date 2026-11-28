@@ -446,6 +446,12 @@ const RGB_COLORS: [string, string][] = [
 ];
 
 interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
+const ALIGNS: [string, string][] = [['à gauche', '0'], ['au centre', '1'], ['à droite', '2']];
+const ICONS: [string, string][] = [['thermomètre', '0'], ['pile', '1'], ['wifi', '2'], ['cloche', '3'], ['cadenas', '4'], ['cœur', '5'], ['note', '6'], ['sablier', '7'], ['coche', '8'], ['sourire', '9']];
+defineBlocks([
+  { type: 'comp_scr_page', message0: 'page %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Une page : les blocs qui l’écrivent.' },
+  { type: 'comp_scr_item', message0: 'choix %1 %2 %3', args0: [{ type: 'field_input', name: 'TITLE', text: 'Jouer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Un choix du menu : les blocs à faire quand on le valide.' },
+]);
 const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_led', msg: '%2 %1', part: ['led'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
   { type: 'comp_led_pwm', msg: 'intensité de %1 à %2 %', part: ['led'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }], tooltip: 'De 0 (éteinte) à 100 % (à fond). Marche sur les broches ~ (3, 5, 6, 9, 10, 11).' },
@@ -489,6 +495,16 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_lcd_icon', msg: 'symbole %2 sur %1 ligne %3 colonne %4', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'ICON', options: [['█ pavé plein', '255'], ['→ flèche droite', '126'], ['← flèche gauche', '127'], ['° degré', '223'], ['· point', '165'], ['caractère perso 1', '0'], ['caractère perso 2', '1'], ['caractère perso 3', '2'], ['caractère perso 4', '3']] }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Affiche un symbole à un endroit précis. Les caractères perso se dessinent dans « 🔤 Animations LCD ».' },
   { type: 'comp_lcd_cursor', msg: 'curseur de %1 : %2', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['caché', '12'], ['trait', '14'], ['clignotant', '15']] }], tooltip: 'Montre où le prochain texte va s’écrire.' },
   { type: 'comp_lcd_menu', msg: 'menu sur %1 : choix %2 bouton suivant %3 bouton valider %4', part: ['lcd'], output: 'Number', args: [{ type: 'input_value', name: 'ITEMS' }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }], tooltip: 'Affiche un menu (choix séparés par « ; »). « suivant » passe au choix d’après, « valider » choisit. Donne le numéro du choix (1, 2, 3…). Le programme attend le choix.' },
+  { type: 'comp_scr_splash', msg: 'page d’accueil sur %1 titre %2 sous-titre %3 pendant %4 ms effet %5', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'TITLE' }, { type: 'input_value', name: 'SUB' }, { type: 'input_value', name: 'MS', check: 'Number' }, { type: 'field_dropdown', name: 'EFFECT', options: [['simple', '0'], ['lettre à lettre', '1'], ['clignote', '2']] }], tooltip: 'Écran de démarrage : un titre au milieu, un sous-titre dessous. Mets-le dans « au démarrage ».' },
+  { type: 'comp_scr_align', msg: 'écrire %2 sur %1 ligne %3 %4', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'field_dropdown', name: 'ALIGN', options: ALIGNS }], tooltip: 'Efface la ligne puis écrit le texte à gauche, au centre ou à droite.' },
+  { type: 'comp_scr_value', msg: 'valeur %2 = %3 %4 sur %1 ligne %5', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'LABEL' }, { type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'UNIT' }, { type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Affiche une mesure avec son nom et son unité, par exemple « Temp : 23,5 °C ».' },
+  { type: 'comp_scr_blink', msg: 'écrire %2 sur %1 ligne %3 %4 clignote si %5', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'field_dropdown', name: 'ALIGN', options: ALIGNS }, { type: 'input_value', name: 'COND', check: 'Boolean' }], tooltip: 'Le texte clignote tant que la condition est vraie (alerte). Mets-le dans la boucle.' },
+  { type: 'comp_scr_icon', msg: 'icône %2 sur %1 ligne %3 colonne %4', part: ['lcd', 'oled'], args: [{ type: 'field_dropdown', name: 'ICON', options: ICONS }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Une petite image prête à placer (une case). Sur le LCD, jusqu’à 8 icônes différentes.' },
+  { type: 'comp_scr_big', msg: 'gros nombre %2 sur %1 colonne %3', part: ['lcd'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Des chiffres de 3 colonnes sur 2 lignes, lisibles de loin (écran 2 lignes). Ils utilisent les caractères perso.' },
+  { type: 'comp_scr_sleep', msg: 'veille de %1 après %2 s sans activité, activité : %3', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'input_value', name: 'ACTIVE', check: 'Boolean' }], tooltip: 'Éteint l’écran quand il ne se passe rien (mets par exemple « bouton appuyé » en activité), et le rallume ensuite. Mets-le dans la boucle.' },
+  { type: 'comp_scr_pages', msg: 'pages sur %1 passage %2 suivante avec %3 ou toutes les %4 s %5 %6', part: ['lcd', 'oled'], args: [{ type: 'field_dropdown', name: 'TRANS', options: [['sans effet', '0'], ['glisse vers la gauche', '1'], ['glisse vers la droite', '2'], ['rideau', '3'], ['flash', '4']] }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'PAGES' }], tooltip: 'Plusieurs pages qui se suivent. Dans chaque « page », mets les blocs qui l’écrivent (les valeurs se mettent à jour). Mets le bloc dans la boucle. Le glissement marche sur l’écran LCD 2 lignes ; ailleurs c’est un rideau.' },
+  { type: 'comp_scr_menu', msg: 'menu sur %1 suivant %2 valider %3 retour %4 après un choix %5 %6 %7', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'input_value', name: 'BACK', check: 'Boolean' }, { type: 'field_dropdown', name: 'AFTER', options: [['sortir du menu', 'sortir'], ['revenir au menu', 'menu']] }, { type: 'input_dummy' }, { type: 'input_statement', name: 'ITEMS' }], tooltip: 'Un menu : « suivant » change le choix (>), « valider » lance les blocs du choix. Avec « revenir au menu », mets un bouton « retour » pour en sortir.' },
+  { type: 'comp_scr_setting', msg: 'régler la variable %3 de %1 titre %2 entre %4 et %5 pas %6 bouton + %7 valider %8', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'LABEL' }, { type: 'field_variable', name: 'VAR', variable: 'réglage' }, { type: 'input_value', name: 'MIN', check: 'Number' }, { type: 'input_value', name: 'MAX', check: 'Number' }, { type: 'input_value', name: 'STEP', check: 'Number' }, { type: 'input_value', name: 'UP', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }], tooltip: 'Montre une valeur ; « + » l’augmente (elle revient au minimum après le maximum), « valider » la garde dans la variable.' },
   { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier de -999 à 9999 sur l’afficheur 4 chiffres.' },
   { type: 'comp_tm_clock', msg: 'afficher l’heure %2 : %3 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'A', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], tooltip: 'Affiche deux nombres de 0 à 99 séparés par les deux-points, comme une horloge (12:05).' },
   { type: 'comp_tm_bright', msg: 'luminosité de %1 : %2 (0 à 7)', part: ['tm1637'], args: [{ type: 'input_value', name: 'LEVEL', check: 'Number' }], tooltip: 'Règle la luminosité de l’afficheur, de 0 (faible) à 7 (fort).' },
@@ -528,7 +544,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_brightness: { VALUE: 100 }, comp_tm_number: { NUM: 1234 }, comp_tm_clock: { A: 12, B: 5 }, comp_tm_bright: { LEVEL: 7 }, comp_oled_text_xy: { X: 0, Y: 0 }, comp_oled_pixel: { X: 64, Y: 32 }, comp_oled_line: { X1: 0, Y1: 0, X2: 127, Y2: 63 },
   comp_oled_rect: { X: 10, Y: 10, W: 50, H: 30 }, comp_oled_circle: { X: 64, Y: 32, R: 20 }, comp_oled_bar: { VALUE: 50, X: 4, Y: 50, W: 120, H: 10 },
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
-  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
   comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
@@ -551,6 +567,23 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         const btns = state.circuit.parts.filter((p) => p.type === 'button');
         if (btns[0]) inputs.NEXT = { block: { type: 'comp_button', fields: { PART: btns[0].id } } };
         if (btns[1]) inputs.OK = { block: { type: 'comp_button', fields: { PART: btns[1].id } } };
+      }
+      const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
+      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
+      for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
+      if (d.type === 'comp_scr_pages' || d.type === 'comp_scr_menu') {
+        const say = (s: string) => ({ block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt(s), ROW: num(1) } } });
+        const wrap = (kind: string, field: any, s: string, next?: any) => ({ block: { type: kind, ...field, inputs: { DO: say(s) }, ...(next ? { next } : {}) } });
+        const btns = state.circuit.parts.filter((p) => p.type === 'button');
+        const bt = (i: number) => (btns[i] ? { block: { type: 'comp_button', fields: { PART: btns[i].id } } } : undefined);
+        if (d.type === 'comp_scr_pages') {
+          inputs.PAGES = wrap('comp_scr_page', {}, 'Page 1', wrap('comp_scr_page', {}, 'Page 2'));
+          if (bt(0)) inputs.NEXT = bt(0);
+        } else {
+          inputs.ITEMS = wrap('comp_scr_item', { fields: { TITLE: 'Jouer' } }, 'Jouer !', wrap('comp_scr_item', { fields: { TITLE: 'Réglages' } }, 'Réglages'));
+          if (bt(0)) inputs.NEXT = bt(0);
+          if (bt(1)) inputs.OK = bt(1);
+        }
       }
       if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
 
