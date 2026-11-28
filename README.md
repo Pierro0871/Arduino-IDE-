@@ -226,3 +226,4 @@ Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur
 - Bouton en mode **interrupteur** (reste appuyé) dans l’inspecteur.
 - Capteurs de **son, gaz, flamme**. Correction : le capteur de lumière/température donne la bonne valeur dès la première lecture dans setup().
 - Import C++ → blocs : `switch`, constantes de broches (`const int LED = 9;`, `#define`). 3 nouvelles leçons guidées (menu LCD, dessin, matrice).
+- 3 nouveaux exemples (matrice, alarme gaz, volume à la molette). Le texte aligné s’écrit d’un coup (plus de scintillement).

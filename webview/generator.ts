@@ -2068,10 +2068,14 @@ void ecrLigneVide(int l) {
   ecrEcrire(v, 1, l);
 }
 // mode : 0 à gauche, 1 au centre, 2 à droite
-void ecrAligne(String s, int l, int mode) {
-  ecrLigneVide(l);
+void ecrAligne(String s, int l, int mode) {  // la ligne entière est écrite d'un coup : pas de scintillement
   int n = min(ecrLong(s), (int)ECR_COL);
-  ecrEcrire(s, mode == 0 ? 1 : mode == 1 ? (ECR_COL - n) / 2 + 1 : ECR_COL - n + 1, l);
+  int c = mode == 0 ? 0 : mode == 1 ? (ECR_COL - n) / 2 : ECR_COL - n;
+  String ligne = "";
+  for (int i = 0; i < c; i++) ligne += ' ';
+  ligne += s;
+  for (int i = c + n; i < ECR_COL; i++) ligne += ' ';
+  ecrEcrire(ligne, 1, l);
 }
 void ecrValeur(String nom, double v, String unite, int l) {
   ecrAligne(nom + " : " + texte(v) + (unite.length() ? " " + unite : String("")), l, 0);

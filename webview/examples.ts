@@ -568,6 +568,66 @@ export function menuProject(): Project {
   };
 }
 
+/** 8×8 LED matrix: a scrolling text, then an icon. */
+export function matriceProject(): Project {
+  const mx = (type: string, f: any = {}, i: Record<string, Blk> = {}) => B(type, P('matrice', f), i);
+  const loop = seq(
+    mx('comp_mx_scroll', { COLOR: '0,255,0' }, { TEXT: T('Bonjour ! '), MS: N(120) }),
+    mx('comp_mx_icon', { ICON: '5', COLOR: '255,0,0' }),
+    B('arduino_delay', {}, { MS: N(1000) }),
+    mx('comp_mx_icon', { ICON: '9', COLOR: '255,180,0' }),
+    B('arduino_delay', {}, { MS: N(1000) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] } },
+    circuit: [{ id: 'matrice', type: 'strip', name: 'Matrice', count: 64, cols: 8 }],
+  };
+}
+
+/** Gas / flame alarm: the screen blinks and the buzzer rings above a level. */
+export function alarmeProject(): Project {
+  const v = [{ name: 'gaz', id: 'v_g' }];
+  const loop = seq(
+    set('v_g', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_gas', P('gaz')) })),
+    B('comp_scr_value', P('ecran'), { LABEL: T('Gaz'), VALUE: get('v_g'), UNIT: T('%'), ROW: N(1) }),
+    B('comp_scr_blink', P('ecran', { ALIGN: '1' }), { TEXT: T('!! ALERTE !!'), ROW: N(2), COND: cmp('GT', get('v_g'), N(40)) }),
+    B('controls_if', {}, {
+      IF0: cmp('GT', get('v_g'), N(40)),
+      DO0: seq(B('comp_tone', P('bip'), { FREQ: N(1000), DURATION: N(150) })),
+    }),
+    B('arduino_delay', {}, { MS: N(100) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(B('comp_scr_splash', P('ecran', { EFFECT: '0' }), { TITLE: T('Alarme gaz'), SUB: T('Bonjour'), MS: N(1200) }), loop)] }, variables: v },
+    circuit: [
+      { id: 'gaz', type: 'gas', name: 'Capteur de gaz' },
+      { id: 'bip', type: 'buzzer', name: 'Alarme', pin: 8 },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
+/** A rotary encoder sets a level shown as a bar on the LCD. */
+export function encodeurProject(): Project {
+  const v = [{ name: 'volume', id: 'v_v' }];
+  const loop = seq(
+    B('controls_if', {}, { IF0: B('comp_enc_right', P('molette')), DO0: set('v_v', B('math_constrain', {}, { VALUE: B('math_arithmetic', { OP: 'ADD' }, { A: get('v_v'), B: N(10) }), LOW: N(0), HIGH: N(100) })) }),
+    B('controls_if', {}, { IF0: B('comp_enc_left', P('molette')), DO0: set('v_v', B('math_constrain', {}, { VALUE: B('math_arithmetic', { OP: 'MINUS' }, { A: get('v_v'), B: N(10) }), LOW: N(0), HIGH: N(100) })) }),
+    B('comp_scr_value', P('ecran'), { LABEL: T('Volume'), VALUE: get('v_v'), UNIT: T('%'), ROW: N(1) }),
+    B('comp_lcd_bar', P('ecran'), { VALUE: get('v_v'), ROW: N(2) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(set('v_v', N(50)), loop)] }, variables: v },
+    circuit: [
+      { id: 'molette', type: 'encoder', name: 'Molette' },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -589,5 +649,8 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   joystick: { label: 'Exemple : moteur au joystick', make: joystickProject },
   meteo: { label: 'Exemple : station météo (OLED, servo)', make: meteoProject },
   pages: { label: 'Exemple : station météo à pages (LCD, glissement)', make: pagesProject },
+  matrice: { label: 'Exemple : matrice de LEDs 8×8 (texte qui défile)', make: matriceProject },
+  alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
+  encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },
   menu: { label: 'Exemple : menu sur écran LCD (2 boutons, réglage)', make: menuProject },
 };
