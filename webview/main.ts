@@ -103,7 +103,7 @@ app.innerHTML = `
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
           <option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
-          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
@@ -593,6 +593,7 @@ ed.onSelect = (sel) => {
   }
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
+    html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
@@ -644,6 +645,12 @@ ed.onSelect = (sel) => {
     refreshCode();
   });
   document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
+  document.getElementById('insp-lcdbus')?.addEventListener('change', (e) => {
+    p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
+    ed.applyAttrs(p);
+    ed.rewire(p);
+    ed.select({ part: p.id });
+  });
   document.getElementById('insp-oled-rows')?.addEventListener('change', (e) => {
     p.oledRows = Number((e.target as HTMLSelectElement).value) === 32 ? 32 : 64;
     ed.onChange();
@@ -765,6 +772,7 @@ addMore.onchange = () => {
   if (runner) stopSim();
   if (v === 'custom') customDialog();
   else if (v === 'lcd4') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { rows: 4 });
+  else if (v === 'lcdp') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { lcdBus: 'parallele' });
   else ed.addFunction(v as PartType);
 };
 $('#open-drawings').onclick = () => openDrawings(drawingsChanged);
@@ -1780,7 +1788,13 @@ function startSim(hex: string) {
     const part = ed.circuit.parts.find((p) => p.id === sim.lcds[0].id)!;
     const el = ed.elementFor(part.id);
     const lcd = new LcdI2C(part.rows === 4 ? 20 : 16, part.rows === 4 ? 4 : 2);
-    r.i2c.set(0x27, lcd);
+    const lp = sim.lcds[0].pins;
+    if (lp) {
+      // same controller as the I2C module: the pins make the byte the PCF8574 would send (RS bit 0, E bit 2, D4-D7 bits 4-7)
+      const bits: [number, number][] = [[lp.RS, 0], [lp.E, 2], [lp.D4, 4], [lp.D5, 5], [lp.D6, 6], [lp.D7, 7]];
+      let v = 0x08;
+      for (const [pin, bit] of bits) r.onPin(pin, (high) => lcd.write((v = high ? v | (1 << bit) : v & ~(1 << bit))));
+    } else r.i2c.set(0x27, lcd);
     updaters.push(() => {
       if (lcd.dirty) {
         el.characters = lcd.characters();

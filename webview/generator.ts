@@ -662,7 +662,25 @@ char sansAccent(uint8_t a, uint8_t b) {
 function useLcd(g: Gen, rows: number) {
   useSansAccent(g);
   useTexte(g);
-  g.definitions.set('lcd', `// Écran LCD ${rows === 4 ? '20×4' : '16×2'} I2C (module PCF8574, adresse 0x27)
+  // shortcut: le premier écran LCD branché en parallèle décide du mode pour tout le programme (un seul LCD géré)
+  const par = state.sim?.lcds.find((l) => l.pins)?.pins;
+  const taille = rows === 4 ? '20×4' : '16×2';
+  const bus = par
+    ? `// Écran LCD ${taille} branché en parallèle (16 broches, mode 4 bits)
+const uint8_t LCD_RS = ${pinName(par.RS)}, LCD_E = ${pinName(par.E)};
+const uint8_t LCD_D[4] = {${[par.D4, par.D5, par.D6, par.D7].map(pinName).join(', ')}};  // D4 à D7
+const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
+const uint8_t LCD_LIGNES = ${rows};
+
+void lcdNibble(uint8_t v) {
+  digitalWrite(LCD_RS, v & 0x01);
+  for (uint8_t i = 0; i < 4; i++) digitalWrite(LCD_D[i], (v >> (4 + i)) & 1);
+  digitalWrite(LCD_E, HIGH);  // une impulsion sur E : l'écran lit la donnée
+  delayMicroseconds(1);
+  digitalWrite(LCD_E, LOW);
+  delayMicroseconds(50);
+}`
+    : `// Écran LCD ${taille} I2C (module PCF8574, adresse 0x27)
 #include <Wire.h>
 const uint8_t LCD_ADRESSE = 0x27;
 const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
@@ -673,7 +691,9 @@ void lcdNibble(uint8_t v) {
   Wire.write(v | 0x0C);  // rétroéclairage + E
   Wire.write(v | 0x08);  // E retombe : l'écran lit la donnée
   Wire.endTransmission();
-}
+}`;
+  const start = par ? 'pinMode(LCD_RS, OUTPUT);\n  pinMode(LCD_E, OUTPUT);\n  for (uint8_t i = 0; i < 4; i++) pinMode(LCD_D[i], OUTPUT);' : 'Wire.begin();';
+  g.definitions.set('lcd', `${bus}
 
 void lcdSend(uint8_t valeur, uint8_t mode) {
   lcdNibble((valeur & 0xF0) | mode);
@@ -687,7 +707,7 @@ void lcdCmd(uint8_t c) {
 }
 
 void lcdInit() {
-  Wire.begin();
+  ${start}
   delay(50);
   lcdNibble(0x30); delay(5);
   lcdNibble(0x30); delayMicroseconds(150);

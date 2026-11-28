@@ -16,6 +16,7 @@ export interface CPart {
   value?: number; // resistor, in ohms
   want?: number; // pin chosen when the part was added (for « Câbler pour moi »)
   name?: string; // name chosen by the user
+  lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
   anim?: string; // LCD: id of the animation (state.lcdAnims) played on this screen, written into loop()
   rows?: 2 | 4; // LCD
@@ -45,7 +46,7 @@ export interface Circuit {
 export interface SimMap {
   servos: { id: string; pin: number }[];
   ultrasonics: { id: string; trig: number; echo: number }[];
-  lcds: { id: string }[];
+  lcds: { id: string; pins?: Record<string, number> }[]; // pins: LCD branché en parallèle (RS, E, D4 à D7)
   oleds: { id: string }[];
   rgbs: { id: string; r: number | null; g: number | null; b: number | null }[];
   lights: { id: string; channel: number }[];
@@ -477,13 +478,20 @@ export function netLabels(c: Circuit, refs: string[]): Map<string, string> {
 }
 
 /** Pins of a part, in drawing order (without needing its element). */
+/** LCD à 16 broches branché directement : RS, E et D4 à D7 sur des broches numériques (D0 à D3 ne servent pas en mode 4 bits). */
+const LCD_PARALLELE: Record<string, Need> = {
+  // V0 au GND = contraste maximal ; pour le régler, un potentiomètre de 10 kΩ entre 5V et GND, curseur sur V0
+  VSS: 'GND', VDD: '5V', V0: 'GND', RS: 'digital', RW: 'GND', E: 'digital', D4: 'digital', D5: 'digital', D6: 'digital', D7: 'digital', A: '5V', K: 'GND',
+};
+const specOf = (p: CPart) => (p.type === 'lcd' && p.lcdBus === 'parallele' ? LCD_PARALLELE : MODULES[p.type]);
+
 export function partPins(p: CPart): string[] {
   const fixed: Partial<Record<PartType, string[]>> = {
     led: ['A', 'C'], resistor: ['1', '2'], button: ['1.l', '2.l'], buzzer: ['2', '1'], pot: ['VCC', 'SIG', 'GND'],
     display: DM_PINS, oled: OLED_PINS, rgb: ['R', 'G', 'B', 'COM'],
   };
   if (p.type === 'custom') return p.custom?.pins ?? [];
-  return fixed[p.type] ?? Object.keys(MODULES[p.type] ?? {});
+  return fixed[p.type] ?? Object.keys(specOf(p) ?? {});
 }
 
 /* ---------- Analysis ---------- */
@@ -706,7 +714,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
       case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': {
-        const spec = MODULES[p.type]!;
+        const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
         const wrong: string[] = [];
@@ -734,7 +742,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         if (complete) {
           if (p.type === 'servo') sim.servos.push({ id: p.id, pin: got.PWM });
           if (p.type === 'ultrasonic') sim.ultrasonics.push({ id: p.id, trig: got.TRIG, echo: got.ECHO });
-          if (p.type === 'lcd') sim.lcds.push({ id: p.id });
+          if (p.type === 'lcd') sim.lcds.push({ id: p.id, ...(p.lcdBus === 'parallele' ? { pins: got } : {}) });
           if (p.type === 'oled') sim.oleds.push({ id: p.id });
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
@@ -1233,7 +1241,7 @@ export class CircuitEditor {
           .filter((n, i, all) => all.indexOf(n) === i && !used.has(n) && !board.analogOnly.includes(n) && !freePwm.slice(0, 1).includes(n));
         const freeA = [A, A + 1, A + 2, A + 3].filter((n) => !used.has(n));
         let chosen = pin ?? part.want; // the pin picked by the user goes to the first signal pin
-        for (const [name, need] of Object.entries(MODULES[part.type]!)) {
+        for (const [name, need] of Object.entries(specOf(part)!)) {
           let target: string;
           if (need === 'pwm') {
             target = pinName(chosen !== undefined && board.pwm.has(chosen) ? chosen : freePwm.shift() ?? 9);
@@ -1321,7 +1329,7 @@ export class CircuitEditor {
       pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
-    if (p.type === 'lcd') el.setAttribute('pins', 'i2c');
+    if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');
     if (p.type === 'strip') el.setAttribute('count', String(p.count ?? 8));
     if (p.type === 'custom' && p.custom) {
       el.setAttribute('label', p.custom.label);
