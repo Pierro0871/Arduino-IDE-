@@ -1,7 +1,7 @@
 import {
   avrInstruction, AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState,
   portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config,
-  usart0Config, adcConfig, AVRTWI, twiConfig,
+  usart0Config, adcConfig, AVRTWI, twiConfig, AVRSPI, spiConfig,
   portAConfig, portEConfig, portFConfig, portGConfig, portHConfig, portJConfig, portKConfig, portLConfig,
 } from 'avr8js';
 import { board, boardPins, portOf } from './boards';
@@ -59,6 +59,7 @@ export class AVRRunner {
   readonly usart: AVRUSART;
   readonly adc: AVRADC;
   readonly twi: AVRTWI;
+  readonly spi: AVRSPI;
   readonly i2c = new Map<number, I2CDevice>();
   private listeners = new Map<number, PinListener[]>();
   private stopped = false;
@@ -106,6 +107,7 @@ export class AVRRunner {
         }
       });
     }
+    this.spi = new AVRSPI(this.cpu, board.id === 'mega' ? { ...spiConfig, spiInterrupt: 0x30 } : spiConfig, CPU_HZ);
     this.twi = new AVRTWI(this.cpu, board.id === 'mega' ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
     let current: I2CDevice | null = null;
     const twi = this.twi;
@@ -666,5 +668,60 @@ export class Oled implements I2CDevice {
     } else if (v >= 0xb0 && v <= 0xb7) this.page = v & 7;
     else if (v <= 0x0f) this.col = (this.col & 0xf0) | v;
     else if (v >= 0x10 && v <= 0x1f) this.col = ((v & 0x0f) << 4) | (this.col & 0x0f);
+  }
+}
+
+/** ILI9341 colour screen on the SPI bus: only the commands that draw (window, memory write) are followed. */
+export class Ili9341 {
+  readonly img = new Uint8ClampedArray(240 * 320 * 4);
+  dirty = true;
+  dc = false; // the D/C pin: low = a command, high = data
+  private cmd = 0;
+  private params: number[] = [];
+  private x0 = 0; private x1 = 239; private y0 = 0; private y1 = 319;
+  private cx = 0; private cy = 0;
+  private hi = -1;
+  constructor() {
+    for (let i = 3; i < this.img.length; i += 4) this.img[i] = 255;
+  }
+  feed(b: number) {
+    if (!this.dc) {
+      this.cmd = b;
+      this.params = [];
+      if (b === 0x2c) {
+        this.cx = this.x0;
+        this.cy = this.y0;
+        this.hi = -1;
+      }
+      return;
+    }
+    if (this.cmd === 0x2a || this.cmd === 0x2b) {
+      this.params.push(b);
+      if (this.params.length === 4) {
+        const [a, c, d, e] = this.params;
+        const lo = (a << 8) | c;
+        const hi = (d << 8) | e;
+        if (this.cmd === 0x2a) [this.x0, this.x1] = [lo, hi];
+        else [this.y0, this.y1] = [lo, hi];
+      }
+    } else if (this.cmd === 0x2c) {
+      if (this.hi < 0) {
+        this.hi = b;
+        return;
+      }
+      const c = (this.hi << 8) | b;
+      this.hi = -1;
+      if (this.cx < 240 && this.cy < 320) {
+        const i = (this.cy * 240 + this.cx) * 4;
+        this.img[i] = ((c >> 11) & 31) * 255 / 31;
+        this.img[i + 1] = ((c >> 5) & 63) * 255 / 63;
+        this.img[i + 2] = (c & 31) * 255 / 31;
+        this.dirty = true;
+      }
+      if (++this.cx > this.x1) {
+        this.cx = this.x0;
+        if (++this.cy > this.y1) this.cy = this.y0;
+      }
+    }
   }
 }

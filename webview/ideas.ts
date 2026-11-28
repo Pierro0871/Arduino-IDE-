@@ -68,6 +68,10 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  tft: [
+    { titre: 'Mon premier dessin couleur', quoi: 'Un fond, un rectangle et un texte.', blocs: 'effacer l’écran · rectangle plein · écrire un texte', code: 'tftRempli(0, 0, 240, 320, 0x0000);' },
+    { titre: 'Jauge de température', quoi: 'Une barre de couleur qui suit la mesure.', blocs: 'barre de progression · écrire la valeur', code: 'tftBarre(valeur, 20, 100, 200, 30, 0x07E0);' },
+  ],
   sound: [
     { titre: 'Interrupteur à claquement', quoi: 'La LED change d’état quand le niveau de bruit dépasse 60 %.', blocs: 'si niveau de bruit > 60 · allumer la LED', code: 'if (analogRead(A0) > 600) digitalWrite(13, HIGH);' },
   ],

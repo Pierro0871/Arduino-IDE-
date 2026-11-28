@@ -1319,6 +1319,138 @@ f['comp_strip_fill'] = (b, g) => {
   return `for (int ${i} = 1; ${i} <= ${s.n}; ${i}++) rubanCouleur(${s.buf}, ${s.n}, ${i}, ${r}, ${gg}, ${bl});\n` + s.send;
 };
 
+/* ---- Écran couleur TFT ILI9341 (SPI) ---- */
+const TFT_COLORS: [string, string][] = [['noir', '0x0000'], ['blanc', '0xFFFF'], ['rouge', '0xF800'], ['vert', '0x07E0'], ['bleu', '0x001F'], ['jaune', '0xFFE0'], ['orange', '0xFD20'], ['cyan', '0x07FF'], ['magenta', '0xF81F'], ['violet', '0x780F'], ['rose', '0xFE19'], ['gris', '0x8410']];
+function useTft(b: Blockly.Block, g: Gen): Record<string, string> | null {
+  const m = mod(b);
+  if (!m) return null;
+  useSansAccent(g);
+  g.definitions.set('tft', `// Écran couleur TFT ILI9341 240×320 en SPI : CS ${m.CS}, D/C ${m['D/C']}, RST ${m.RST} (MOSI et SCK sont les broches SPI de la carte)
+#include <SPI.h>
+const uint8_t TFT_CS = ${m.CS}, TFT_DC = ${m['D/C']}, TFT_RST = ${m.RST};
+const uint8_t POLICE_T[96][5] PROGMEM = {
+  ${fontTable()}
+};
+const uint8_t TFT_INIT[] PROGMEM = {
+  0xEF, 3, 0x03, 0x80, 0x02, 0xCF, 3, 0x00, 0xC1, 0x30, 0xED, 4, 0x64, 0x03, 0x12, 0x81, 0xE8, 3, 0x85, 0x00, 0x78,
+  0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02, 0xF7, 1, 0x20, 0xEA, 2, 0x00, 0x00, 0xC0, 1, 0x23, 0xC1, 1, 0x10,
+  0xC5, 2, 0x3E, 0x28, 0xC7, 1, 0x86, 0x36, 1, 0x48, 0x37, 1, 0x00, 0x3A, 1, 0x55, 0xB1, 2, 0x00, 0x18,
+  0xB6, 3, 0x08, 0x82, 0x27, 0xF2, 1, 0x00, 0x26, 1, 0x01,
+  0xE0, 15, 0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00,
+  0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F, 0
+};
+void tftCmd(uint8_t c) { digitalWrite(TFT_DC, LOW); digitalWrite(TFT_CS, LOW); SPI.transfer(c); digitalWrite(TFT_CS, HIGH); }
+void tftData(uint8_t d) { digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW); SPI.transfer(d); digitalWrite(TFT_CS, HIGH); }
+void tftData16(uint16_t d) { tftData(d >> 8); tftData(d & 0xFF); }
+void tftInit() {
+  pinMode(TFT_CS, OUTPUT); pinMode(TFT_DC, OUTPUT); pinMode(TFT_RST, OUTPUT);
+  digitalWrite(TFT_CS, HIGH);
+  SPI.begin();
+  SPI.setClockDivider(SPI_CLOCK_DIV2);
+  digitalWrite(TFT_RST, HIGH); delay(5); digitalWrite(TFT_RST, LOW); delay(20); digitalWrite(TFT_RST, HIGH); delay(150);
+  tftCmd(0x01); delay(150);
+  for (const uint8_t *p = TFT_INIT; pgm_read_byte(p); ) {
+    tftCmd(pgm_read_byte(p++));
+    uint8_t n = pgm_read_byte(p++);
+    while (n--) tftData(pgm_read_byte(p++));
+  }
+  tftCmd(0x11); delay(120);
+  tftCmd(0x29);
+}
+void tftFenetre(int x0, int y0, int x1, int y1) {
+  tftCmd(0x2A); tftData16(x0); tftData16(x1);
+  tftCmd(0x2B); tftData16(y0); tftData16(y1);
+  tftCmd(0x2C);
+}
+void tftFlux(uint16_t c, uint32_t n) {
+  uint8_t haut = c >> 8, bas = c & 0xFF;
+  digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
+  while (n--) { SPI.transfer(haut); SPI.transfer(bas); }
+  digitalWrite(TFT_CS, HIGH);
+}
+void tftRempli(int x, int y, int l, int h, uint16_t c) {
+  if (x < 0) { l += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  if (x + l > 240) l = 240 - x;
+  if (y + h > 320) h = 320 - y;
+  if (l <= 0 || h <= 0) return;
+  tftFenetre(x, y, x + l - 1, y + h - 1);
+  tftFlux(c, (uint32_t)l * h);
+}
+void tftPixel(int x, int y, uint16_t c) { tftRempli(x, y, 1, 1, c); }
+void tftLigne(int x0, int y0, int x1, int y1, uint16_t c) {
+  if (y0 == y1) { tftRempli(min(x0, x1), y0, abs(x1 - x0) + 1, 1, c); return; }
+  if (x0 == x1) { tftRempli(x0, min(y0, y1), 1, abs(y1 - y0) + 1, c); return; }
+  int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, err = dx + dy;
+  while (true) {
+    tftPixel(x0, y0, c);
+    if (x0 == x1 && y0 == y1) break;
+    int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+void tftRect(int x, int y, int l, int h, uint16_t c, bool plein) {
+  if (plein) { tftRempli(x, y, l, h, c); return; }
+  tftRempli(x, y, l, 1, c); tftRempli(x, y + h - 1, l, 1, c); tftRempli(x, y, 1, h, c); tftRempli(x + l - 1, y, 1, h, c);
+}
+void tftCercle(int cx, int cy, int r, uint16_t c, bool plein) {
+  int x = r, y = 0, err = 1 - r;
+  while (x >= y) {
+    if (plein) {
+      tftRempli(cx - x, cy + y, 2 * x + 1, 1, c); tftRempli(cx - x, cy - y, 2 * x + 1, 1, c);
+      tftRempli(cx - y, cy + x, 2 * y + 1, 1, c); tftRempli(cx - y, cy - x, 2 * y + 1, 1, c);
+    } else {
+      tftPixel(cx + x, cy + y, c); tftPixel(cx - x, cy + y, c); tftPixel(cx + x, cy - y, c); tftPixel(cx - x, cy - y, c);
+      tftPixel(cx + y, cy + x, c); tftPixel(cx - y, cy + x, c); tftPixel(cx + y, cy - x, c); tftPixel(cx - y, cy - x, c);
+    }
+    y++;
+    if (err < 0) err += 2 * y + 1; else { x--; err += 2 * (y - x) + 1; }
+  }
+}
+void tftCar(uint8_t ch, int x, int y, int t, uint16_t fg, uint16_t bg) {
+  if (ch < 32 || ch > 127) ch = '?';
+  if (x < 0 || y < 0 || x + 6 * t > 240 || y + 8 * t > 320) return;
+  tftFenetre(x, y, x + 6 * t - 1, y + 8 * t - 1);
+  digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
+  for (uint8_t ligne = 0; ligne < 8; ligne++)
+    for (uint8_t sy = 0; sy < t; sy++)
+      for (uint8_t col = 0; col < 6; col++) {
+        uint16_t c = (col < 5 && (pgm_read_byte(&POLICE_T[ch - 32][col]) & (1 << ligne))) ? fg : bg;
+        for (uint8_t sx = 0; sx < t; sx++) { SPI.transfer(c >> 8); SPI.transfer(c & 0xFF); }
+      }
+  digitalWrite(TFT_CS, HIGH);
+}
+void tftTexte(String s, int x, int y, int t, uint16_t fg, uint16_t bg) {
+  for (unsigned int i = 0; i < s.length(); i++, x += 6 * t) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    tftCar(c, x, y, t, fg, bg);
+  }
+}
+void tftBarre(float pourcent, int x, int y, int l, int h, uint16_t c) {
+  int plein = (l - 2) * constrain(pourcent, 0, 100) / 100;
+  tftRect(x, y, l, h, 0xFFFF, false);
+  tftRempli(x + 1, y + 1, plein, h - 2, c);
+  tftRempli(x + 1 + plein, y + 1, l - 2 - plein, h - 2, 0x0000);
+}`);
+  g.setups.set('tft', 'tftInit();');
+  return m;
+}
+const tftCol = (b: Blockly.Block, g: Gen, name: string, dflt: string) => g.value(b, name, Order.NONE, dflt);
+f['tft_color'] = (b) => [String(b.getFieldValue('COLOR') || '0xFFFF'), Order.ATOMIC];
+f['tft_rgb'] = (b, g) => {
+  g.definitions.set('tftcouleur', `uint16_t tftCouleur(int r, int v, int b) { return ((constrain(r, 0, 255) & 0xF8) << 8) | ((constrain(v, 0, 255) & 0xFC) << 3) | (constrain(b, 0, 255) >> 3); }`);
+  return [`tftCouleur(${g.value(b, 'R', Order.NONE, '0')}, ${g.value(b, 'G', Order.NONE, '0')}, ${g.value(b, 'B', Order.NONE, '0')})`, Order.ATOMIC];
+};
+f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n` : notWired(b));
+f['comp_tft_text'] = (b, g) => (useTft(b, g) ? `tftTexte(${textOf(b, g, 'TEXT')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'SIZE', Order.NONE, '2')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${tftCol(b, g, 'BG', '0')});\n` : notWired(b));
+f['comp_tft_rect'] = (b, g) => (useTft(b, g) ? `tftRect(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '10')}, ${g.value(b, 'H', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
+f['comp_tft_circle'] = (b, g) => (useTft(b, g) ? `tftCercle(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'R', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
+f['comp_tft_line'] = (b, g) => (useTft(b, g) ? `tftLigne(${g.value(b, 'X1', Order.NONE, '0')}, ${g.value(b, 'Y1', Order.NONE, '0')}, ${g.value(b, 'X2', Order.NONE, '10')}, ${g.value(b, 'Y2', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')});\n` : notWired(b));
+f['comp_tft_pixel'] = (b, g) => (useTft(b, g) ? `tftPixel(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${tftCol(b, g, 'COLOR', '0xFFFF')});\n` : notWired(b));
+f['comp_tft_bar'] = (b, g) => (useTft(b, g) ? `tftBarre(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '100')}, ${g.value(b, 'H', Order.NONE, '16')}, ${tftCol(b, g, 'COLOR', '0x07E0')});\n` : notWired(b));
+
 /* ---- Matrice de LEDs (un ruban rangé en lignes) ---- */
 function useMatrix(b: Blockly.Block, g: Gen, m: Record<string, string>) {
   const s = useStrip(b, g, m);

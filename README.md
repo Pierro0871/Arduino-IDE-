@@ -227,3 +227,4 @@ Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur
 - Capteurs de **son, gaz, flamme**. Correction : le capteur de lumière/température donne la bonne valeur dès la première lecture dans setup().
 - Import C++ → blocs : `switch`, constantes de broches (`const int LED = 9;`, `#define`). 3 nouvelles leçons guidées (menu LCD, dessin, matrice).
 - 3 nouveaux exemples (matrice, alarme gaz, volume à la molette). Le texte aligné s’écrit d’un coup (plus de scintillement).
+- **Écran couleur TFT 2,8" (ILI9341, SPI)** : fond, texte (tailles, couleurs), rectangles, cercles, lignes, points, barre ; couleurs toutes prêtes ou mélangées ; simulé (Uno/Nano/Mega) ; exemple « tableau de bord couleur ».

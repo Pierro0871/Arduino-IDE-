@@ -20,6 +20,8 @@ export interface Board {
   v5: string[];
   sda: number;
   scl: number;
+  mosi: number; // SPI pins (hardware SPI is on fixed pins)
+  sck: number;
   sdaPin: string; // pin name to wire for I2C
   sclPin: string;
   aliases: [string, string][]; // pins joined on the board
@@ -31,14 +33,14 @@ export interface Board {
 const UNO: Board = {
   id: 'uno', label: 'Arduino Uno', tag: 'wokwi-arduino-uno', fqbn: 'arduino:avr:uno', w: 274, h: 200,
   digital: 14, analog: 6, analogOnly: [], pwm: new Set([3, 5, 6, 9, 10, 11]),
-  gnd: ['GND.1', 'GND.2', 'GND.3'], v5: ['5V'], sda: A + 4, scl: A + 5, sdaPin: 'A4.2', sclPin: 'A5.2',
+  gnd: ['GND.1', 'GND.2', 'GND.3'], v5: ['5V'], sda: A + 4, mosi: 11, sck: 13, scl: A + 5, sdaPin: 'A4.2', sclPin: 'A5.2',
   aliases: [['A4', 'A4.2'], ['A5', 'A5.2']], hide: /^(IOREF|RESET|VIN|AREF|3\.3V)$/,
 };
 
 const NANO: Board = {
   id: 'nano', label: 'Arduino Nano', tag: 'wokwi-arduino-nano', fqbn: 'arduino:avr:nano', w: 170, h: 71,
   digital: 14, analog: 8, analogOnly: [A + 6, A + 7], pwm: new Set([3, 5, 6, 9, 10, 11]),
-  gnd: ['GND.1', 'GND.2', 'GND.3'], v5: ['5V', '5V.2'], sda: A + 4, scl: A + 5, sdaPin: 'A4', sclPin: 'A5',
+  gnd: ['GND.1', 'GND.2', 'GND.3'], v5: ['5V', '5V.2'], sda: A + 4, mosi: 11, sck: 13, scl: A + 5, sdaPin: 'A4', sclPin: 'A5',
   aliases: [['11', '11.2'], ['12', '12.2'], ['13', '13.2']], hide: /^(RESET.*|VIN|AREF|3\.3V|GND\.3|5V\.2|1[123]\.2)$/,
 };
 
@@ -46,7 +48,7 @@ const MEGA: Board = {
   id: 'mega', label: 'Arduino Mega', tag: 'wokwi-arduino-mega', fqbn: 'arduino:avr:mega', w: 388, h: 196,
   digital: 54, analog: 16, analogOnly: [],
   pwm: new Set([2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 44, 45, 46]),
-  gnd: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND.5'], v5: ['5V', '5V.1', '5V.2'], sda: 20, scl: 21, sdaPin: 'SDA', sclPin: 'SCL',
+  gnd: ['GND.1', 'GND.2', 'GND.3', 'GND.4', 'GND.5'], v5: ['5V', '5V.1', '5V.2'], sda: 20, mosi: 51, sck: 52, scl: 21, sdaPin: 'SDA', sclPin: 'SCL',
   aliases: [['SDA', '20'], ['SCL', '21']], hide: /^(IOREF|RESET|VIN|AREF|3\.3V)$/,
   // From variants/mega/pins_arduino.h: pins 0-53, then A0-A15
   ports: ('E0 E1 E4 E5 G5 E3 H3 H4 H5 H6 B4 B5 B6 B7 J1 J0 H1 H0 D3 D2 D1 D0 A0 A1 A2 A3 A4 A5 A6 A7 C7 C6 C5 C4 C3 C2 C1 C0 D7 G2 G1 G0 ' +
@@ -58,7 +60,7 @@ const MEGA: Board = {
 const ESP32: Board = {
   id: 'esp32', label: 'ESP32 DevKit', tag: 'wokwi-esp32-devkit-v1', fqbn: 'esp32:esp32:esp32', w: 200, h: 130,
   digital: 40, analog: 0, analogOnly: [], pwm: new Set(Array.from({ length: 40 }, (_, i) => i)),
-  gnd: ['GND.1', 'GND.2'], v5: [], sda: 21, scl: 22, sdaPin: 'D21', sclPin: 'D22', aliases: [],
+  gnd: ['GND.1', 'GND.2'], v5: [], sda: 21, mosi: 23, sck: 18, scl: 22, sdaPin: 'D21', sclPin: 'D22', aliases: [],
   hide: /^(EN|VN|VP|RX0|TX0|RX2|TX2|3V3|GND\.\d)$/,
 };
 

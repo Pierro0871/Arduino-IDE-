@@ -628,6 +628,30 @@ export function encodeurProject(): Project {
   };
 }
 
+/** Colour dashboard: the temperature as a big number and a coloured bar. */
+export function tftProject(): Project {
+  const v = [{ name: 'temperature', id: 'v_t' }];
+  const tft = (type: string, f: any = {}, i: Record<string, Blk> = {}) => B(type, P('ecran', f), i);
+  const setup = seq(
+    tft('comp_tft_clear', {}, { COLOR: B('tft_color', { COLOR: '0x0000' }) }),
+    tft('comp_tft_text', {}, { TEXT: T('Température'), X: N(20), Y: N(20), SIZE: N(3), COLOR: B('tft_color', { COLOR: '0x07FF' }), BG: B('tft_color', { COLOR: '0x0000' }) }),
+  );
+  const loop = seq(
+    set('v_t', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_temp', P('thermo')) })),
+    tft('comp_tft_text', {}, { TEXT: B('text_join', {}, { ADD0: get('v_t'), ADD1: T(' C  ') }, { itemCount: 2 }), X: N(20), Y: N(80), SIZE: N(6), COLOR: B('tft_color', { COLOR: '0xFFE0' }), BG: B('tft_color', { COLOR: '0x0000' }) }),
+    tft('comp_tft_bar', {}, { VALUE: B('math_arithmetic', { OP: 'MULTIPLY' }, { A: B('math_arithmetic', { OP: 'ADD' }, { A: get('v_t'), B: N(20) }), B: N(1.25) }), X: N(20), Y: N(200), W: N(200), H: N(30), COLOR: B('tft_color', { COLOR: '0xF800' }) }),
+    B('arduino_delay', {}, { MS: N(500) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: v },
+    circuit: [
+      { id: 'thermo', type: 'temp', name: 'Thermomètre' },
+      { id: 'ecran', type: 'tft', name: 'Écran couleur' },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -649,6 +673,7 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   joystick: { label: 'Exemple : moteur au joystick', make: joystickProject },
   meteo: { label: 'Exemple : station météo (OLED, servo)', make: meteoProject },
   pages: { label: 'Exemple : station météo à pages (LCD, glissement)', make: pagesProject },
+  tft: { label: 'Exemple : tableau de bord couleur (écran TFT)', make: tftProject },
   matrice: { label: 'Exemple : matrice de LEDs 8×8 (texte qui défile)', make: matriceProject },
   alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
   encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },

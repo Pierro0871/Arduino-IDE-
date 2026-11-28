@@ -13,7 +13,7 @@ import { openScreenWizard, ScreenTemplate } from './screenwizard';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { Ili9341, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -104,7 +104,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -1415,6 +1415,7 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['tft', 'Écran couleur TFT', 'Écran 240×320 en couleur, branché en SPI (MOSI, SCK, CS, D/C, RST).'],
   ['sound', 'Capteur de son', 'Niveau de bruit (sortie analogique).'],
   ['gas', 'Capteur de gaz', 'Niveau de gaz ou de fumée (sortie analogique).'],
   ['flame', 'Capteur de flamme', 'Détecte une flamme (sortie analogique).'],
@@ -1824,6 +1825,7 @@ function maxCurrent(p: CPart): number {
     case 'strip': return (p.count ?? 8) * 60;
     case 'relay': return 70;
     case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'gas': case 'flame': return 2;
+    case 'tft': return 80;
     default: return 0;
   }
 }
@@ -2157,6 +2159,22 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'tft': {
+        const tft = new Ili9341();
+        r.onPin(P['D/C'], (high) => (tft.dc = high));
+        r.spi.onByte = (v) => {
+          tft.feed(v);
+          r.spi.completeTransfer(0xff);
+        };
+        const ctx = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d');
+        updaters.push(() => {
+          if (!tft.dirty) return;
+          tft.dirty = false;
+          const c2 = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d') ?? ctx;
+          c2?.putImageData(new ImageData(tft.img, 240, 320), 0, 0);
+        });
+        break;
+      }
       case 'encoder': {
         // a turn is the 4 states of two contacts, held a little so that the program sees each one
         const seqs: Record<string, [boolean, boolean][]> = { 'rotate-cw': [[false, true], [false, false], [true, false], [true, true]], 'rotate-ccw': [[true, false], [false, false], [false, true], [true, true]] };

@@ -446,6 +446,11 @@ const RGB_COLORS: [string, string][] = [
 ];
 
 interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
+const TFT_COLORS: [string, string][] = [['noir', '0x0000'], ['blanc', '0xFFFF'], ['rouge', '0xF800'], ['vert', '0x07E0'], ['bleu', '0x001F'], ['jaune', '0xFFE0'], ['orange', '0xFD20'], ['cyan', '0x07FF'], ['magenta', '0xF81F'], ['violet', '0x780F'], ['rose', '0xFE19'], ['gris', '0x8410']];
+defineBlocks([
+  { type: 'tft_color', message0: 'couleur %1', args0: [{ type: 'field_dropdown', name: 'COLOR', options: TFT_COLORS }], output: 'Number', colour: 200, tooltip: 'Une couleur toute prête pour l’écran couleur.' },
+  { type: 'tft_rgb', message0: 'couleur rouge %1 vert %2 bleu %3 (0-255)', args0: [{ type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], inputsInline: true, output: 'Number', colour: 200, tooltip: 'Mélange ta propre couleur.' },
+]);
 const ALIGNS: [string, string][] = [['à gauche', '0'], ['au centre', '1'], ['à droite', '2']];
 const MX_COLORS: [string, string][] = [['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255'], ['jaune', '255,180,0'], ['blanc', '255,255,255'], ['violet', '160,0,255'], ['éteint', '0,0,0']];
 const ICONS: [string, string][] = [['thermomètre', '0'], ['pile', '1'], ['wifi', '2'], ['cloche', '3'], ['cadenas', '4'], ['cœur', '5'], ['note', '6'], ['sablier', '7'], ['coche', '8'], ['sourire', '9']];
@@ -487,6 +492,13 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_key_digit', msg: 'chiffre appuyé sur %1', part: ['keypad'], output: 'Number', tooltip: 'Le chiffre 0 à 9, ou -1 si aucune touche chiffre.' },
   { type: 'comp_joy', msg: 'position %2 de %1 (-100 à 100)', part: ['joystick'], output: 'Number', args: [{ type: 'field_dropdown', name: 'AXIS', options: [['gauche/droite', 'HORZ'], ['haut/bas', 'VERT']] }] },
   { type: 'comp_joy_press', msg: '%1 appuyé ?', part: ['joystick'], output: 'Boolean' },
+  { type: 'comp_tft_clear', msg: 'remplir tout l’écran %1 en %2', part: ['tft'], args: [{ type: 'input_value', name: 'COLOR', check: 'Number' }], tooltip: 'Peint tout l’écran d’une couleur.' },
+  { type: 'comp_tft_text', msg: 'écrire %2 sur %1 x %3 y %4 taille %5 couleur %6 fond %7', part: ['tft'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'SIZE', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }, { type: 'input_value', name: 'BG', check: 'Number' }], tooltip: 'Écrit un texte à la position x (0 à 239) et y (0 à 319). Le fond efface l’ancien texte. Taille 1 = petit, 3 = gros.' },
+  { type: 'comp_tft_rect', msg: 'rectangle %2 sur %1 x %3 y %4 largeur %5 hauteur %6 couleur %7', part: ['tft'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['plein', '1'], ['vide', '0']] }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'W', check: 'Number' }, { type: 'input_value', name: 'H', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }] },
+  { type: 'comp_tft_circle', msg: 'cercle %2 sur %1 centre x %3 y %4 rayon %5 couleur %6', part: ['tft'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['plein', '1'], ['vide', '0']] }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }] },
+  { type: 'comp_tft_line', msg: 'ligne sur %1 de x %2 y %3 à x %4 y %5 couleur %6', part: ['tft'], args: [{ type: 'input_value', name: 'X1', check: 'Number' }, { type: 'input_value', name: 'Y1', check: 'Number' }, { type: 'input_value', name: 'X2', check: 'Number' }, { type: 'input_value', name: 'Y2', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }] },
+  { type: 'comp_tft_pixel', msg: 'point x %2 y %3 sur %1 couleur %4', part: ['tft'], args: [{ type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }] },
+  { type: 'comp_tft_bar', msg: 'barre de progression sur %1 : %2 % x %3 y %4 largeur %5 hauteur %6 couleur %7', part: ['tft'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'W', check: 'Number' }, { type: 'input_value', name: 'H', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }], tooltip: 'Une barre qui se remplit de 0 à 100 %.' },
   { type: 'comp_sound', msg: 'niveau de bruit mesuré par %1 (%)', part: ['sound'], output: 'Number', tooltip: '0 = silence, 100 = très fort.' },
   { type: 'comp_gas', msg: 'taux de gaz mesuré par %1 (%)', part: ['gas'], output: 'Number', tooltip: '0 = air pur, 100 = beaucoup de gaz ou de fumée.' },
   { type: 'comp_flame', msg: 'flamme vue par %1 (%)', part: ['flame'], output: 'Number', tooltip: '0 = rien, 100 = grande flamme.' },
@@ -582,6 +594,16 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (btns[0]) inputs.NEXT = { block: { type: 'comp_button', fields: { PART: btns[0].id } } };
         if (btns[1]) inputs.OK = { block: { type: 'comp_button', fields: { PART: btns[1].id } } };
       }
+      if (d.type.startsWith('comp_tft')) {
+        const col = (v: string) => ({ shadow: { type: 'tft_color', fields: { COLOR: v } } });
+        inputs.COLOR = col(d.type === 'comp_tft_clear' ? '0x0000' : d.type === 'comp_tft_bar' ? '0x07E0' : '0xFFFF');
+        if (d.type === 'comp_tft_text') { inputs.BG = col('0x0000'); inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour' } } }; inputs.SIZE = num(2); inputs.X = num(10); inputs.Y = num(10); }
+        if (d.type === 'comp_tft_rect') Object.assign(inputs, { X: num(20), Y: num(40), W: num(100), H: num(60) });
+        if (d.type === 'comp_tft_circle') Object.assign(inputs, { X: num(120), Y: num(160), R: num(40) });
+        if (d.type === 'comp_tft_line') Object.assign(inputs, { X1: num(0), Y1: num(0), X2: num(239), Y2: num(319) });
+        if (d.type === 'comp_tft_pixel') Object.assign(inputs, { X: num(120), Y: num(160) });
+        if (d.type === 'comp_tft_bar') Object.assign(inputs, { VALUE: num(50), X: num(20), Y: num(100), W: num(200), H: num(24) });
+      }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
       const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
       for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
@@ -617,6 +639,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     const btn = state.circuit.parts.find((p) => p.type === 'button');
     if (btn) items.unshift({ kind: 'block', type: 'event_button', fields: { PART: btn.id } });
     if (types.has('oled')) items.push({ kind: 'button', text: t('🎨 Dessiner pour l’écran OLED…'), callbackKey: 'DESSINS' });
+    if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     return items;
   });
