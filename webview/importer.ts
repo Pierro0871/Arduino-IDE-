@@ -240,10 +240,10 @@ class Parser {
       for (const c of cases) {
         if (c.v === null) {
           hasElse = true;
-          if (c.body.length) inputs.ELSE = val(chain(c.body));
+          if (c.body.length) inputs.ELSE = val(chain(c.body)!);
         } else {
           inputs['IF' + n] = val({ type: 'logic_compare', fields: { OP: 'EQ' }, inputs: { A: val(subj), B: val(c.v) } });
-          if (c.body.length) inputs['DO' + n] = val(chain(c.body));
+          if (c.body.length) inputs["DO" + n] = val(chain(c.body)!);
           n++;
         }
       }
