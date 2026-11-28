@@ -278,7 +278,7 @@ registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing));
 ws.addChangeListener(Blockly.Events.disableOrphans);
 
 /** The screen of that kind in the circuit; one is added (and wired) when there is none. */
-function screenPart(type: 'oled' | 'lcd'): CPart {
+function screenPart(type: 'oled' | 'lcd' | 'tft'): CPart {
   const found = ed.circuit.parts.find((p) => p.type === type);
   if (found) return found;
   const added = ed.addFunction(type);
@@ -306,7 +306,7 @@ function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
 /** The assistant: makes sure the buttons exist, then puts the template's blocks in the program. */
 function screenWizard() {
   const lcd = ed.circuit.parts.find((p) => p.type === 'lcd');
-  const kind = lcd ? 'lcd' : ed.circuit.parts.some((p) => p.type === 'oled') ? 'oled' : 'lcd';
+  const kind: 'lcd' | 'oled' | 'tft' = lcd ? 'lcd' : ed.circuit.parts.some((p) => p.type === 'oled') ? 'oled' : ed.circuit.parts.some((p) => p.type === 'tft') ? 'tft' : 'lcd';
   openScreenWizard(kind === 'lcd', (tpl: ScreenTemplate) => {
     const scr = screenPart(kind);
     const btns = ed.circuit.parts.filter((p) => p.type === 'button');
@@ -714,7 +714,7 @@ ed.onSelect = (sel) => {
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
-  if (p.type === 'oled') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
+  if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
   if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;

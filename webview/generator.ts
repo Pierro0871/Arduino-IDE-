@@ -2177,6 +2177,7 @@ function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: 
   if (!kind) return null;
   let rows: number;
   if (kind === 'tft') {
+    useTexte(g);
     rows = 20; // text size 2 : 20 columns of 12 pixels, 20 lines of 16 pixels
     useTft(b, g);
   } else if (l) {
