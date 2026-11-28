@@ -1,6 +1,6 @@
 {
   "name": "blocs-arduino",
-  "version": "1.23.0",
+  "version": "1.24.0",
   "description": "Programmer l’Arduino avec des blocs puzzle, et simuler le montage directement dans l’IDE.",
   "main": "./dist/extension.js",
   "scripts": {
@@ -41,6 +41,10 @@
       {
         "command": "blocsArduino.checkUpdate",
         "title": "Blocs Arduino : chercher une mise à jour"
+      },
+      {
+        "command": "blocsArduino.libraries",
+        "title": "Blocs Arduino : bibliothèques"
       }
     ],
     "configuration": {

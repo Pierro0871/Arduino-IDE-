@@ -176,7 +176,7 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 ## Bibliothèques Arduino
 
-« 📚 Bibliothèques Arduino » liste les bibliothèques installées avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
+« 📚 Bibliothèques Arduino » ouvre une page entière de l'IDE (depuis la fenêtre d'accueil, le bouton de Blocs ou la commande « Blocs Arduino : bibliothèques »). Elle liste les bibliothèques installées (avec un filtre) avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
 
 ## Fenêtre d'accueil
 

@@ -6,6 +6,8 @@ import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit } from './update';
 import { launcherHtml } from './launcher';
+import { libsPageHtml } from './libsPage';
+import { LIBRARIES } from '../webview/libraries';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
 const PROJECT_FILE = 'blocs.json';
@@ -22,6 +24,7 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
     vscode.commands.registerCommand('blocsArduino.launcher', () => openLauncher(context)),
+    vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
   );
   if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
@@ -171,6 +174,45 @@ async function upload(code: string, fqbn: string) {
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/** The « Bibliothèques Arduino » page, as a full tab of the IDE. */
+let libsPanel: vscode.WebviewPanel | undefined;
+function openLibsPage(context: vscode.ExtensionContext) {
+  if (libsPanel) return libsPanel.reveal();
+  const view = (libsPanel = vscode.window.createWebviewPanel('blocsArduinoLibs', 'Bibliothèques Arduino', vscode.ViewColumn.Active, { enableScripts: true, retainContextWhenHidden: true }));
+  view.onDidDispose(() => (libsPanel = undefined));
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  view.webview.html = libsPageHtml(nonce, view.webview.cspSource);
+  view.webview.onDidReceiveMessage(async (msg) => {
+    if (msg?.type === 'libList') {
+      view.webview.postMessage({ type: 'needs', libs: projectLibs(context) });
+      await sendLibs(view.webview, true);
+    } else if (msg?.type === 'libSearch') await searchLibs(view.webview, msg.q);
+    else if (msg?.type === 'libRun') await libRun(view.webview, msg);
+  });
+}
+
+/** The usual libraries for the parts of the open Blocs project (name as in the library index, without its author). */
+function projectLibs(context: vscode.ExtensionContext): string[] {
+  const c: any = (loadProject(context) as any)?.circuit;
+  const parts: any[] = Array.isArray(c) ? c : c?.parts ?? [];
+  const names = parts.map((p) => (LIBRARIES as any)[p?.type]).filter((i) => i && !i.builtin).map((i) => String(i.lib).replace(/\s*\([^)]*\)\s*$/, ''));
+  return [...new Set(names)];
+}
+
+async function searchLibs(webview: vscode.Webview, query: unknown) {
+  const cli = findCli();
+  const q = String(query ?? '').slice(0, 60).trim();
+  if (!cli || !q || q.startsWith('-')) return;
+  const r = await cliRun(cli, ['lib', 'search', q, '--format', 'json']);
+  let items: ReturnType<typeof parseSearch> = [];
+  try {
+    items = parseSearch(r.out);
+  } catch {
+    /* not JSON: shown as an error below */
+  }
+  webview.postMessage({ type: 'libSearch', items, error: r.ok ? undefined : 'Recherche impossible : vérifie la connexion Internet.' });
 }
 
 /** Runs arduino-cli; each line it prints (out or err) can be followed as it comes. */
@@ -444,7 +486,8 @@ function openLauncher(context: vscode.ExtensionContext) {
     if (msg?.type !== 'go') return;
     view.dispose();
     if (msg.to === 'settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'blocsArduino');
-    else if (msg.to !== 'code') openPanel(context, ['libs', 'board', 'update', 'prefs'].includes(msg.to) ? msg.to : undefined);
+    else if (msg.to === 'libs') openLibsPage(context);
+    else if (msg.to !== 'code') openPanel(context, ['board', 'update', 'prefs'].includes(msg.to) ? msg.to : undefined);
   });
 }
 
@@ -585,25 +628,8 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         }
         break;
       }
-      case 'libList':
-        await sendLibs(webview, true);
-        break;
-      case 'libSearch': {
-        const cli = findCli();
-        const q = String(msg.q ?? '').slice(0, 60).trim();
-        if (!cli || !q || q.startsWith('-')) break;
-        const r = await cliRun(cli, ['lib', 'search', q, '--format', 'json']);
-        let items: ReturnType<typeof parseSearch> = [];
-        try {
-          items = parseSearch(r.out);
-        } catch {
-          /* not JSON: shown as an error below */
-        }
-        webview.postMessage({ type: 'libSearch', items, error: r.ok ? undefined : 'Recherche impossible : vérifie la connexion Internet.' });
-        break;
-      }
-      case 'libRun':
-        await libRun(webview, msg);
+      case 'openLibs':
+        openLibsPage(context);
         break;
       case 'checkUpdate':
         await checkUpdate(context);
