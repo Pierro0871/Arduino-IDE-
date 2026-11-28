@@ -1,6 +1,6 @@
 {
   "name": "blocs-arduino",
-  "version": "1.31.1",
+  "version": "1.31.2",
   "description": "Programmer l’Arduino avec des blocs puzzle, et simuler le montage directement dans l’IDE.",
   "main": "./dist/extension.js",
   "scripts": {

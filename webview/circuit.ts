@@ -927,6 +927,7 @@ export class CircuitEditor {
   locked = false;
   autoWire = true;
   onChange: () => void = () => {};
+  onPartDouble: (p: CPart) => void = () => {};
   onSelect: (sel: { part?: CPart; wire?: Wire } | null) => void = () => {};
   onHover: (text: string, ref?: string) => void = () => {};
   wireStyle: 'courbe' | 'droit' = 'courbe';
@@ -1994,6 +1995,11 @@ export class CircuitEditor {
 
   private bindPart(wrap: HTMLElement, id: string) {
     let drag: { x: number; y: number; px: number; py: number; moved: boolean; carried: { p: CPart; x: number; y: number }[] } | null = null;
+    wrap.addEventListener('dblclick', (e) => {
+      if ((e.target as Element).closest('.pin, .sensor-ctl')) return;
+      const p = this.circuit.parts.find((x) => x.id === id);
+      if (p) this.onPartDouble(p);
+    });
     wrap.addEventListener('pointerdown', (e) => {
       if (this.locked || this.measuring || (e.target as Element).closest('.pin, .sensor-ctl')) return; // measuring: the click goes to the board
       e.stopPropagation(); // keep the knob / button from reacting while editing

@@ -647,6 +647,11 @@ function currentPin(part: CPart): number | undefined {
   return hit ?? undefined;
 }
 
+// double-clic sur un écran : ses outils de dessin / d’animation
+ed.onPartDouble = (p) => {
+  if (p.type === 'oled') openDrawings(drawingsChanged, insertDrawing);
+  else if (p.type === 'lcd') lcdAnimDialog();
+};
 ed.onSelect = (sel) => {
   const box = $('#inspector');
   if (!sel) {
@@ -688,6 +693,7 @@ ed.onSelect = (sel) => {
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
+  if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
     if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
