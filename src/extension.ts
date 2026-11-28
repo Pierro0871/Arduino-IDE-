@@ -2,8 +2,10 @@ import * as vscode from 'vscode';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
+import { REPO, isNewer, pickVsix, fetchBuffer } from './update';
+import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
 const PROJECT_FILE = 'blocs.json';
 const STATE_KEY = 'blocsArduino.project';
@@ -154,6 +156,111 @@ async function upload(code: string, fqbn: string) {
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/** Runs arduino-cli; each line it prints (out or err) can be followed as it comes. */
+function cliRun(cli: string, args: string[], onLine?: (line: string) => void): Promise<{ ok: boolean; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(cli, [...args, ...cliConfig()]);
+    let out = '', err = '';
+    const lines = (t: string) => onLine && t.split(/\r?\n|\r/).forEach((l) => l.trim() && onLine(l.trim()));
+    p.stdout.on('data', (d: Buffer) => ((out += d), lines(d.toString())));
+    p.stderr.on('data', (d: Buffer) => ((err += d), lines(d.toString())));
+    p.on('error', (e) => resolve({ ok: false, out, err: err + e.message }));
+    p.on('close', (code) => resolve({ ok: code === 0, out, err }));
+  });
+}
+
+/** The libraries installed, the newer versions, and the space they take. */
+async function sendLibs(webview: vscode.Webview, refreshIndex = false) {
+  const cli = findCli();
+  if (!cli) return void webview.postMessage({ type: 'libs', noCli: true });
+  if (refreshIndex) {
+    webview.postMessage({ type: 'libProgress', line: 'Mise à jour de la liste des bibliothèques disponibles…' });
+    await cliRun(cli, ['lib', 'update-index']);
+  }
+  const [list, upd] = await Promise.all([cliRun(cli, ['lib', 'list', '--format', 'json']), cliRun(cli, ['lib', 'list', '--updatable', '--format', 'json'])]);
+  let items: Lib[] = [];
+  try {
+    items = parseLibList(list.out);
+    const newer = parseUpdatable(upd.out);
+    for (const l of items) {
+      const v = newer.get(l.name);
+      if (v && v !== l.version) l.latest = v;
+      if (l.user && l.dir && fs.existsSync(l.dir)) l.size = dirSize(l.dir);
+    }
+  } catch {
+    /* unreadable output: an empty list and the error below */
+  }
+  const dir = items.find((l) => l.user && l.dir)?.dir;
+  const folder = dir ? path.dirname(dir) : undefined;
+  let free: number | undefined;
+  try {
+    const st = (fs as any).statfsSync?.(folder ?? os.homedir());
+    if (st) free = st.bavail * st.bsize;
+  } catch {
+    /* older Node: free space unknown */
+  }
+  webview.postMessage({
+    type: 'libs', items, error: list.ok ? undefined : 'arduino-cli n’a pas pu lister les bibliothèques.',
+    storage: { used: items.reduce((a, l) => a + (l.size ?? 0), 0), free, folder },
+  });
+}
+
+/** Installs, updates or removes libraries one after the other, telling the webview how far it is. */
+async function libRun(webview: vscode.Webview, msg: any) {
+  const cli = findCli();
+  const op = ({ install: 'install', upgrade: 'upgrade', uninstall: 'uninstall' } as Record<string, string>)[msg.op];
+  const names: string[] = (Array.isArray(msg.names) ? msg.names : []).filter(safeLibName).slice(0, 50);
+  if (!cli || !op || !names.length) return;
+  if (op === 'uninstall') {
+    const ok = await vscode.window.showWarningMessage(`Supprimer ${names.join(', ')} de l’ordinateur ?`, { modal: true }, 'Supprimer');
+    if (ok !== 'Supprimer') return;
+  } else await cliRun(cli, ['lib', 'update-index']);
+  const failed: string[] = [];
+  for (let i = 0; i < names.length; i++) {
+    webview.postMessage({ type: 'libProgress', done: i, total: names.length, current: names[i], op });
+    const r = await cliRun(cli, ['lib', op, names[i]], (line) => webview.postMessage({ type: 'libProgress', line }));
+    if (!r.ok) failed.push(names[i]);
+  }
+  webview.postMessage({ type: 'libProgress', done: names.length, total: names.length, finished: true, failed, op });
+  await sendLibs(webview);
+}
+
+/** « Mise à jour » : downloads the newest .vsix of the GitHub releases into the IDE's plugins folder. */
+async function checkUpdate(context: vscode.ExtensionContext) {
+  const current = String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version);
+  let asset: ReturnType<typeof pickVsix>;
+  try {
+    asset = pickVsix(JSON.parse((await fetchBuffer(`https://api.github.com/repos/${REPO}/releases/latest`, 1024 * 1024)).toString('utf8')));
+  } catch (e) {
+    vscode.window.showWarningMessage(`Impossible de chercher une mise à jour (${(e as Error).message}). Vérifie la connexion Internet.`);
+    return;
+  }
+  if (!asset) {
+    vscode.window.showInformationMessage(`Aucune version téléchargeable pour l’instant. Tu as la version ${current}.`);
+    return;
+  }
+  if (!isNewer(asset.version, current)) {
+    vscode.window.showInformationMessage(`Tu as déjà la dernière version (${current}).`);
+    return;
+  }
+  const go = await vscode.window.showInformationMessage(`La version ${asset.version} est disponible (tu as ${current}).`, 'Installer');
+  if (go !== 'Installer') return;
+  try {
+    const data = await vscode.window.withProgress(
+      { location: vscode.ProgressLocation.Notification, title: `Téléchargement de la version ${asset.version}…` },
+      () => fetchBuffer(asset!.url, 20 * 1024 * 1024),
+    );
+    if (data[0] !== 0x50 || data[1] !== 0x4b) throw new Error('le fichier reçu n’est pas une extension');
+    const dir = path.join(os.homedir(), '.arduinoIDE', 'plugins');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, asset.name), data); // the new one first: an old version stays if this fails
+    for (const f of fs.readdirSync(dir)) if (f !== asset.name && /^blocs-arduino-[\d.]+\.vsix$/.test(f)) fs.rmSync(path.join(dir, f));
+    vscode.window.showInformationMessage(`Version ${asset.version} installée. Ferme puis rouvre l’Arduino IDE pour l’utiliser.`);
+  } catch (e) {
+    vscode.window.showErrorMessage(`La mise à jour a échoué : ${(e as Error).message}. Ta version actuelle est toujours là.`);
+  }
 }
 
 /** The boards plugged in, as arduino-cli sees them (empty when none, or when arduino-cli fails). */
@@ -430,6 +537,29 @@ function openPanel(context: vscode.ExtensionContext) {
         }
         break;
       }
+      case 'libList':
+        await sendLibs(webview, true);
+        break;
+      case 'libSearch': {
+        const cli = findCli();
+        const q = String(msg.q ?? '').slice(0, 60).trim();
+        if (!cli || !q || q.startsWith('-')) break;
+        const r = await cliRun(cli, ['lib', 'search', q, '--format', 'json']);
+        let items: ReturnType<typeof parseSearch> = [];
+        try {
+          items = parseSearch(r.out);
+        } catch {
+          /* not JSON: shown as an error below */
+        }
+        webview.postMessage({ type: 'libSearch', items, error: r.ok ? undefined : 'Recherche impossible : vérifie la connexion Internet.' });
+        break;
+      }
+      case 'libRun':
+        await libRun(webview, msg);
+        break;
+      case 'checkUpdate':
+        await checkUpdate(context);
+        break;
       case 'detectBoard': {
         const cli = findCli();
         webview.postMessage({ type: 'boards', noCli: !cli, ports: cli ? await listPorts(cli) : [] });

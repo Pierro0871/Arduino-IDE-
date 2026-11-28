@@ -50,7 +50,7 @@ app.innerHTML = `
 <div id="toolbar">
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
-  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
+  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
@@ -420,6 +420,82 @@ function boardBox(body: string) {
   };
   document.body.appendChild(box);
 }
+/* « Bibliothèques Arduino » : installed libraries, updates, search, progress and disk space (through arduino-cli) */
+type LibRow = { name: string; version: string; latest?: string; user: boolean; size?: number };
+const libs = { items: [] as LibRow[], found: [] as { name: string; latest: string; sentence: string }[], storage: {} as { used?: number; free?: number; folder?: string }, log: [] as string[], busy: false, error: '' };
+const fmtBytes = (n?: number) => (n === undefined ? '?' : n < 1048576 ? `${Math.round(n / 1024)} Ko` : n < 1073741824 ? `${(n / 1048576).toFixed(1).replace('.', ',')} Mo` : `${(n / 1073741824).toFixed(1).replace('.', ',')} Go`);
+function libsRender() {
+  const box = document.getElementById('libs-dlg');
+  if (!box) return;
+  const installed = new Set(libs.items.map((l) => l.name));
+  const updatable = libs.items.filter((l) => l.latest && l.user);
+  // the library index names a library without its author: « LiquidCrystal I2C (Frank de Brabander) » → « LiquidCrystal I2C »
+  const needs = libraryNeeds(ed.circuit.parts, (p) => partLabel(ed.circuit, p)).filter((n) => !n.info.builtin).map((n) => n.lib.replace(/\s*\([^)]*\)\s*$/, ''));
+  const missing = needs.filter((n) => !installed.has(n));
+  const { used, free, folder } = libs.storage;
+  const share = used !== undefined && free ? Math.min(100, (used / (used + free)) * 100) : 0;
+  const run = (op: string, names: string[], label: string) => `<button data-op="${op}" data-names="${esc(JSON.stringify(names))}"${libs.busy ? ' disabled' : ''}>${esc(label)}</button>`;
+  box.querySelector('.libs-body')!.innerHTML = `
+    ${libs.error ? `<p class="err">${esc(libs.error)}</p>` : ''}
+    <div class="libs-storage"><b>${esc(t('Stockage'))}</b> : ${esc(t('bibliothèques'))} ${fmtBytes(used)} · ${esc(t('disque libre'))} ${fmtBytes(free)}${folder ? ` <span class="hint">(${esc(folder)})</span>` : ''}
+      <div class="bar"><i style="width:${share.toFixed(1)}%"></i></div></div>
+    ${needs.length ? `<p><b>${esc(t('Bibliothèques usuelles pour tes composants'))}</b> : ${needs.map((n) => `${esc(n)} ${installed.has(n) ? '✓' : '✕'}`).join(' · ')} ${missing.length ? run('install', missing, t('Installer ce qui manque')) : ''}<br><span class="hint">${esc(t('Le code des blocs n’en a pas besoin ; elles servent si tu écris toi-même le code à partir des tutoriels.'))}</span></p>` : ''}
+    <div class="insp-row">${run('upgrade', updatable.map((l) => l.name), `${t('Tout mettre à jour')} (${updatable.length})`)}<button data-a="refresh"${libs.busy ? ' disabled' : ''}>${esc(t('Rafraîchir'))}</button>
+      <input id="libs-q" placeholder="${esc(t('Chercher une bibliothèque…'))}"><button data-a="search">${esc(t('Chercher'))}</button></div>
+    <div class="libs-progress"${libs.busy || libs.log.length ? '' : ' hidden'}><progress id="libs-bar" max="1" value="0"></progress> <span id="libs-now"></span><pre id="libs-log">${esc(libs.log.slice(-8).join('\n'))}</pre></div>
+    ${libs.found.length ? `<h4>${esc(t('Résultats'))}</h4><table class="libs-table">${libs.found.map((f) => `<tr><td><b>${esc(f.name)}</b><br><span class="hint">${esc(f.sentence)}</span></td><td>${esc(f.latest)}</td><td>${installed.has(f.name) ? '✓ ' + esc(t('installée')) : run('install', [f.name], t('Installer'))}</td></tr>`).join('')}</table>` : ''}
+    <h4>${esc(t('Installées'))} (${libs.items.length})</h4>
+    <table class="libs-table"><tr><th>${esc(t('Nom'))}</th><th>${esc(t('Version'))}</th><th>${esc(t('Taille'))}</th><th></th></tr>
+    ${libs.items.map((l) => `<tr><td>${esc(l.name)}</td><td>${esc(l.version)}${l.latest ? ` → <b>${esc(l.latest)}</b>` : ''}</td><td>${l.user ? fmtBytes(l.size) : esc(t('fournie avec l’IDE'))}</td><td>${l.user ? (l.latest ? run('upgrade', [l.name], t('Mettre à jour')) : '') + run('uninstall', [l.name], t('Supprimer')) : ''}</td></tr>`).join('')}</table>`;
+}
+function libsMessage(msg: any) {
+  if (msg.type === 'libs') {
+    libs.busy = false;
+    libs.error = msg.noCli ? t('arduino-cli est introuvable : renseigne le réglage blocsArduino.cliPath, ou utilise le gestionnaire de bibliothèques de l’Arduino IDE.') : msg.error ?? '';
+    libs.items = msg.items ?? [];
+    libs.storage = msg.storage ?? {};
+    libsRender();
+  } else if (msg.type === 'libSearch') {
+    libs.found = msg.items ?? [];
+    libs.error = msg.error ?? '';
+    libsRender();
+  } else {
+    if (msg.line) libs.log.push(msg.line);
+    if (msg.total) {
+      libs.busy = !msg.finished;
+      libsRender();
+      const bar = document.getElementById('libs-bar') as HTMLProgressElement | null;
+      if (bar) (bar.max = msg.total), (bar.value = msg.done);
+      const now = document.getElementById('libs-now');
+      if (now) now.textContent = msg.finished ? (msg.failed?.length ? `${t('Échec')} : ${msg.failed.join(', ')}` : t('Terminé')) : `${msg.done + 1} / ${msg.total} : ${msg.current}`;
+    } else {
+      const log = document.getElementById('libs-log');
+      if (log) (log.textContent = libs.log.slice(-8).join('\n')), log.parentElement!.removeAttribute('hidden');
+    }
+  }
+}
+$('#libs-open').onclick = () => {
+  document.getElementById('libs-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'libs-dlg';
+  box.innerHTML = `<div class="dr-panel ideas-panel"><div class="dr-head"><b>📚 ${esc(t('Bibliothèques Arduino'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div><div class="libs-body"><p>${esc(t('Lecture des bibliothèques installées…'))}</p></div></div>`;
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a],[data-op]');
+    if (!el || (el as HTMLButtonElement).disabled) return;
+    if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'refresh') return vscode.postMessage({ type: 'libList' });
+    if (el.dataset.a === 'search') return vscode.postMessage({ type: 'libSearch', q: (document.getElementById('libs-q') as HTMLInputElement).value });
+    const names = JSON.parse(el.dataset.names ?? '[]') as string[];
+    if (!names.length) return;
+    libs.busy = true;
+    libs.log = [];
+    vscode.postMessage({ type: 'libRun', op: el.dataset.op, names });
+    libsRender();
+  };
+  document.body.appendChild(box);
+  vscode.postMessage({ type: 'libList' });
+};
+$('#update-check').onclick = () => vscode.postMessage({ type: 'checkUpdate' });
 $('#board-check').onclick = () => {
   boardBox(`<p>${esc(t('Recherche des cartes branchées…'))}</p>`);
   vscode.postMessage({ type: 'detectBoard' });
@@ -2703,6 +2779,11 @@ $('#gallery-open').onclick = () => vscode.postMessage({ type: 'gallery', op: 'li
 window.addEventListener('message', (event) => {
   const msg = event.data;
   switch (msg?.type) {
+    case 'libs':
+    case 'libSearch':
+    case 'libProgress':
+      libsMessage(msg);
+      break;
     case 'boards':
       showBoards(msg);
       break;

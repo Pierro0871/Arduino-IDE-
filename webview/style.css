@@ -284,3 +284,9 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 #ideas .idea { margin: 6px 0; } #ideas pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 6px; border-radius: 4px; }
 
 #board-dlg { position: fixed; right: 16px; top: 60px; width: min(460px, 92vw); max-height: 70vh; overflow: auto; z-index: 60; }
+
+/* Arduino libraries window */
+#libs-dlg { position: fixed; right: 16px; top: 60px; width: min(640px, 94vw); max-height: 80vh; overflow: auto; z-index: 60; }
+.libs-table { width: 100%; border-collapse: collapse; font-size: 12px; } .libs-table td, .libs-table th { padding: 3px 4px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.libs-storage .bar { height: 6px; background: var(--border); border-radius: 3px; margin: 4px 0; } .libs-storage .bar i { display: block; height: 100%; background: #00878f; border-radius: 3px; }
+#libs-log { max-height: 120px; overflow: auto; font-size: 11px; white-space: pre-wrap; } #libs-bar { width: 60%; }

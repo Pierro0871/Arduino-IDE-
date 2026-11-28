@@ -170,6 +170,14 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 « 🔌 Ma carte » (à côté du choix de carte) cherche les cartes branchées en USB. Il dit quelle carte est reconnue, propose de choisir le bon modèle, et liste les causes courantes quand rien n'est trouvé (câble de charge seule, pilote CH340, prise USB). En cas d'échec du téléversement, l'erreur est expliquée en clair (carte qui ne répond pas, port occupé, programme trop gros, carte non installée). La détection utilise arduino-cli : réglage `blocsArduino.cliPath` s'il n'est pas trouvé.
 
+## Mettre à jour l'extension
+
+« ⟳ Mise à jour » cherche la dernière version publiée sur GitHub (Releases du dépôt). Si elle est plus récente, elle est téléchargée dans le dossier des plugins de l'Arduino IDE ; ferme puis rouvre l'IDE pour l'utiliser. L'ancienne version n'est retirée qu'une fois la nouvelle enregistrée.
+
+## Bibliothèques Arduino
+
+« 📚 Bibliothèques Arduino » liste les bibliothèques installées avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
+
 ## Développement
 
 ```
