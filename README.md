@@ -188,3 +188,5 @@ Au démarrage de l'Arduino IDE, une fenêtre propose : **Code** (l'éditeur C++ 
 npm install
 npm run package
 ```
+
+Publier une version : change `version` dans `package.json` et pousse sur `main`. Le workflow `.github/workflows/release.yml` construit le `.vsix` et crée la Release GitHub `vX.Y.Z` ; le bouton « Mise à jour » la trouve ensuite. Une version déjà publiée n'est pas republiée.
