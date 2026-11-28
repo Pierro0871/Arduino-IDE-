@@ -707,6 +707,7 @@ ed.onSelect = (sel) => {
   if (['ultrasonic', 'light', 'temp', 'pot', 'dht'].includes(p.type)) {
     html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
   }
+  if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
@@ -830,6 +831,10 @@ ed.onSelect = (sel) => {
     ed.onChange();
     ed.select({ part: p.id });
   };
+  document.getElementById('insp-toggle')?.addEventListener('change', (e) => {
+    p.toggle = (e.target as HTMLInputElement).checked || undefined;
+    ed.onChange();
+  });
   const bounce = document.getElementById('insp-bounce') as HTMLInputElement | null;
   if (bounce) bounce.onchange = () => {
     p.bounce = bounce.checked;
@@ -1988,15 +1993,20 @@ function startSim(hex: string) {
       } else if (runner === r) r.setInput(b.pin, target);
       el.pressed = down;
     };
-    const onDown = () => press(true);
-    const onUp = () => press(false);
+    // a switch (toggle) stays pressed until the next click
+    let latched = false;
+    const isToggle = () => !!ed.circuit.parts.find((x) => x.id === part0.id)?.toggle;
+    const onDown = () => (isToggle() ? press((latched = !latched)) : press(true));
+    const onUp = () => {
+      if (!isToggle()) press(false);
+    };
     el.addEventListener('button-press', onDown);
     el.addEventListener('button-release', onUp);
     cleanups.push(() => {
       el.removeEventListener('button-press', onDown);
       el.removeEventListener('button-release', onUp);
     });
-    keyButtons.push(press);
+    keyButtons.push((down) => (isToggle() ? down && press((latched = !latched)) : press(down)));
   }
 
   const tones: ToneMeter[] = [];

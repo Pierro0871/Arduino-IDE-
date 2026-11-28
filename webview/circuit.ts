@@ -29,6 +29,7 @@ export interface CPart {
   cols?: number; // LED matrix: columns (the strip is then a grid of count / cols rows)
   zigzag?: boolean; // matrix wired in a snake: odd rows run backwards
   noise?: number; // measurement noise in % (sensors)
+  toggle?: boolean; // the button stays pressed until the next click (a switch)
   bounce?: boolean; // the button's contact bounces when pressed
   custom?: { label: string; color: string; pins: string[] }; // a part made by the user
 }
