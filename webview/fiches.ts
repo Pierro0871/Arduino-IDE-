@@ -30,6 +30,7 @@ export const FICHES: Partial<Record<PartType, Fiche>> = {
   strip: { nom: 'Ruban LED NeoPixel (WS2812)', role: 'Chaque LED a sa couleur, commandée par un seul fil.', tension: '5 V', courant: 'jusqu’à 60 mA par LED en plein blanc', datasheet: 'WS2812B datasheet' },
   keypad: { nom: 'Clavier 4×4', role: 'Seize touches reliées en lignes et colonnes.', tension: 'aucune : ce sont des interrupteurs', courant: 'négligeable', datasheet: '4x4 membrane keypad datasheet' },
   joystick: { nom: 'Joystick 2 axes', role: 'Deux potentiomètres et un bouton.', tension: '5 V', courant: 'quelques mA', datasheet: 'KY-023 joystick module datasheet' },
+  encoder: { nom: 'Encodeur rotatif KY-040', role: 'Un bouton qui tourne cran par cran dans les deux sens, avec un poussoir.', tension: '5 V', courant: 'quelques mA', datasheet: 'KY-040 rotary encoder datasheet' },
   pir: { nom: 'Détecteur de mouvement PIR HC-SR501', role: 'Détecte la chaleur d’un corps qui bouge.', tension: '4,5 à 20 V (5 V courant)', courant: 'environ 50 µA', datasheet: 'HC-SR501 PIR datasheet' },
   dht: { nom: 'Capteur DHT22', role: 'Température et humidité, sur un seul fil de données.', tension: '3,3 à 6 V', courant: 'environ 1 à 1,5 mA', datasheet: 'DHT22 AM2302 datasheet' },
   rtc: { nom: 'Horloge DS1307', role: 'Garde l’heure, même quand l’Arduino est éteint (grâce à sa pile).', tension: '5 V ; pile 3 V pour l’heure', courant: 'environ 1,5 mA', datasheet: 'DS1307 datasheet' },

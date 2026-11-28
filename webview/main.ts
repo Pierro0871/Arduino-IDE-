@@ -104,7 +104,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -1398,6 +1398,7 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['encoder', 'Encodeur rotatif', 'Bouton qu’on tourne (KY-040) : parfait pour choisir dans un menu.'],
   ['pir', 'Détecteur de mouvement', 'Sortie HAUT quand quelqu’un bouge.'],
   ['dht', 'DHT22', 'Température et humidité (une seule broche de données).'],
   ['rtc', 'Horloge DS1307', 'Donne l’heure, branchée en I2C.'],
@@ -1802,7 +1803,7 @@ function maxCurrent(p: CPart): number {
     case 'stepper': return 240;
     case 'strip': return (p.count ?? 8) * 60;
     case 'relay': return 70;
-    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': return 2;
+    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': return 2;
     default: return 0;
   }
 }
@@ -2119,6 +2120,29 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'encoder': {
+        // a turn is the 4 states of two contacts, held a little so that the program sees each one
+        const seqs: Record<string, [boolean, boolean][]> = { 'rotate-cw': [[false, true], [false, false], [true, false], [true, true]], 'rotate-ccw': [[true, false], [false, false], [false, true], [true, true]] };
+        r.setInput(P.CLK, true);
+        r.setInput(P.DT, true);
+        r.setInput(P.SW, true);
+        let busy = false;
+        for (const ev of Object.keys(seqs))
+          el.addEventListener(ev, () => {
+            if (busy) return;
+            busy = true;
+            seqs[ev].forEach(([a, b], i) =>
+              window.setTimeout(() => {
+                r.setInput(P.CLK, a);
+                r.setInput(P.DT, b);
+                if (i === 3) busy = false;
+              }, 25 * (i + 1)),
+            );
+          });
+        el.addEventListener('button-press', () => r.setInput(P.SW, false));
+        el.addEventListener('button-release', () => r.setInput(P.SW, true));
+        break;
+      }
       case 'dht':
         dht22(r, P.SDA, () => ({ t: part.sensor ?? 22, h: part.sensor2 ?? 50 }));
         break;
@@ -2216,7 +2240,7 @@ function startSim(hex: string) {
       lastAngles.set(sv.id, a);
     }
     for (const p of ed.circuit.parts) {
-      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
+      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display', 'encoder'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
       if (p.type === 'strip') ed.elementFor(p.id).querySelectorAll('i').forEach((px: HTMLElement) => {
         const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(px.style.background);
         if (m) mA += ((Number(m[1]) + Number(m[2]) + Number(m[3]) - 90) / 3 / 255) * 60;

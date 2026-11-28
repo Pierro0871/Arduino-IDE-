@@ -1362,6 +1362,60 @@ f['comp_joy_press'] = (b, g) => {
   return [`(digitalRead(${m.SEL}) == LOW)`, Order.ATOMIC];
 };
 
+/* ---- Encodeur rotatif KY-040 ---- */
+function useEncoder(g: Gen, m: Record<string, string>) {
+  g.definitions.set('encodeur', `// Encodeur rotatif : CLK ${m.CLK}, DT ${m.DT}, SW ${m.SW}. Appelle encLire() souvent : les blocs le font pour toi.
+const uint8_t ENC_CLK = ${m.CLK}, ENC_DT = ${m.DT}, ENC_SW = ${m.SW};
+int encPosition = 0;
+int encDroite = 0, encGauche = 0;  // crans tournés depuis la dernière question
+uint8_t encEtat = 3;
+int8_t encPas = 0;
+void encLire() {
+  const int8_t table[16] = {0, -1, 1, 0, 1, 0, 0, -1, -1, 0, 0, 1, 0, 1, -1, 0};
+  uint8_t e = (digitalRead(ENC_CLK) << 1) | digitalRead(ENC_DT);
+  if (e == (encEtat & 3)) return;
+  encPas += table[((encEtat & 3) << 2) | e];
+  encEtat = e;
+  if (e == 3) {  // retour au repos : un cran de plus
+    if (encPas >= 2) { encPosition++; encDroite++; }
+    else if (encPas <= -2) { encPosition--; encGauche++; }
+    encPas = 0;
+  }
+}
+bool encCran(int &n) { encLire(); if (n > 0) { n--; return true; } return false; }`);
+  g.setups.set('encodeur', 'pinMode(ENC_CLK, INPUT_PULLUP);\n  pinMode(ENC_DT, INPUT_PULLUP);\n  pinMode(ENC_SW, INPUT_PULLUP);');
+}
+f['comp_enc_right'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useEncoder(g, m);
+  return ['encCran(encDroite)', Order.ATOMIC];
+};
+f['comp_enc_left'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useEncoder(g, m);
+  return ['encCran(encGauche)', Order.ATOMIC];
+};
+f['comp_enc_pos'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useEncoder(g, m);
+  return ['(encLire(), encPosition)', Order.ATOMIC];
+};
+f['comp_enc_reset'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useEncoder(g, m);
+  return `encPosition = ${g.value(b, 'VALUE', Order.NONE, '0')};\n`;
+};
+f['comp_enc_btn'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useEncoder(g, m);
+  return ['(digitalRead(ENC_SW) == LOW)', Order.ATOMIC];
+};
+
 /* ---- Détecteur de mouvement PIR ---- */
 f['comp_pir'] = (b, g) => {
   const m = mod(b);

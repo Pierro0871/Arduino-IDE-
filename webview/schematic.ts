@@ -140,6 +140,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'dht': return 'Capteur de température et d’humidité DHT22';
       case 'rtc': return 'Module horloge DS1307 (avec pile)';
       case 'relay': return 'Module relais 5 V 1 canal';
+      case 'encoder': return 'Encodeur rotatif KY-040 (avec bouton)';
       case 'tm1637': return 'Afficheur 4 chiffres TM1637 (avec deux-points)';
       case 'custom': return p.custom?.label ?? 'Module';
     }

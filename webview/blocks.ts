@@ -481,6 +481,11 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_key_digit', msg: 'chiffre appuyé sur %1', part: ['keypad'], output: 'Number', tooltip: 'Le chiffre 0 à 9, ou -1 si aucune touche chiffre.' },
   { type: 'comp_joy', msg: 'position %2 de %1 (-100 à 100)', part: ['joystick'], output: 'Number', args: [{ type: 'field_dropdown', name: 'AXIS', options: [['gauche/droite', 'HORZ'], ['haut/bas', 'VERT']] }] },
   { type: 'comp_joy_press', msg: '%1 appuyé ?', part: ['joystick'], output: 'Boolean' },
+  { type: 'comp_enc_right', msg: '%1 tourné vers la droite ?', part: ['encoder'], output: 'Boolean', tooltip: 'Vrai une fois par cran tourné vers la droite. Appelle-le souvent (dans la boucle ou un menu).' },
+  { type: 'comp_enc_left', msg: '%1 tourné vers la gauche ?', part: ['encoder'], output: 'Boolean', tooltip: 'Vrai une fois par cran tourné vers la gauche.' },
+  { type: 'comp_enc_pos', msg: 'position de %1', part: ['encoder'], output: 'Number', tooltip: 'Compte les crans : +1 vers la droite, −1 vers la gauche.' },
+  { type: 'comp_enc_reset', msg: 'mettre la position de %1 à %2', part: ['encoder'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }] },
+  { type: 'comp_enc_btn', msg: 'bouton de %1 appuyé ?', part: ['encoder'], output: 'Boolean', tooltip: 'Le bouton qu’on enfonce en appuyant sur l’axe.' },
   { type: 'comp_pir', msg: 'mouvement détecté par %1 ?', part: ['pir'], output: 'Boolean' },
   { type: 'comp_dht', msg: '%2 mesurée par %1', part: ['dht'], output: 'Number', args: [{ type: 'field_dropdown', name: 'WHAT', options: [['température (°C)', 'T'], ['humidité (%)', 'H']] }] },
   { type: 'comp_rtc', msg: '%2 de %1', part: ['rtc'], output: 'Number', args: [{ type: 'field_dropdown', name: 'WHAT', options: [['heures', '2'], ['minutes', '1'], ['secondes', '0'], ['jour', '4'], ['mois', '5'], ['année', '6']] }] },
@@ -544,7 +549,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_brightness: { VALUE: 100 }, comp_tm_number: { NUM: 1234 }, comp_tm_clock: { A: 12, B: 5 }, comp_tm_bright: { LEVEL: 7 }, comp_oled_text_xy: { X: 0, Y: 0 }, comp_oled_pixel: { X: 64, Y: 32 }, comp_oled_line: { X1: 0, Y1: 0, X2: 127, Y2: 63 },
   comp_oled_rect: { X: 10, Y: 10, W: 50, H: 30 }, comp_oled_circle: { X: 64, Y: 32, R: 20 }, comp_oled_bar: { VALUE: 50, X: 4, Y: 50, W: 120, H: 10 },
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
-  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
   comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
