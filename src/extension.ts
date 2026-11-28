@@ -28,6 +28,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
     vscode.commands.registerCommand('blocsArduino.report', () => reportProblem(context)),
   );
+  void newSketchAtStart(context);
   if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
@@ -46,6 +47,24 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+/** At IDE start: open a new empty sketch instead of the last one, then close the old window.
+ *  Only once per IDE run: every window starts the extension again. */
+async function newSketchAtStart(context: vscode.ExtensionContext) {
+  if (!vscode.workspace.getConfiguration('blocsArduino').get('newSketchAtStart', true)) return;
+  // the windows of one IDE run share the same parent process; a time guard in case they do not
+  const run = process.ppid;
+  const last = context.globalState.get<{ run: number; at: number }>('blocsArduino.newSketch');
+  if (last && (last.run === run || Date.now() - last.at < 120000)) return;
+  await context.globalState.update('blocsArduino.newSketch', { run, at: Date.now() });
+  const commands = await vscode.commands.getCommands(true);
+  const create = ['arduino-new-sketch', 'arduino.newSketch'].find((c) => commands.includes(c));
+  const close = ['close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
+  if (!create) return;
+  await vscode.commands.executeCommand(create);
+  // the new sketch opens in its own window: close this one (the old sketch), once the new one is there
+  if (close && sketchFolder()) setTimeout(() => void vscode.commands.executeCommand(close), 4000);
+}
 
 /* ------------------------------------------------------------------ */
 /* Sketch helpers                                                      */
