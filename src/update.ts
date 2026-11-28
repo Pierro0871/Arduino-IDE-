@@ -48,3 +48,28 @@ export function fetchBuffer(url: string, limit: number, redirects = 5): Promise<
     req.on('error', reject);
   });
 }
+
+/* Restart after an update: a small detached helper waits for the IDE to close, then starts it again. */
+const RELAUNCH = `
+const { spawn } = require('child_process');
+const job = JSON.parse(process.env.BLOCS_RELAUNCH);
+const alive = (p) => { try { process.kill(p, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+let waited = 0;
+const t = setInterval(() => {
+  waited += 500;
+  if (!job.pids.some(alive)) {
+    clearInterval(t);
+    const env = { ...process.env };
+    delete env.ELECTRON_RUN_AS_NODE;
+    delete env.BLOCS_RELAUNCH;
+    setTimeout(() => spawn(job.exe, job.args, { detached: true, stdio: 'ignore', env, windowsHide: false }).unref(), job.pause);
+  } else if (waited >= job.timeout) clearInterval(t); // the IDE was not closed (save cancelled): nothing is started
+}, 500);`;
+
+/** Starts exe again once every pid has ended. runner runs JavaScript: the IDE's own program (as Node) or node. */
+export function relaunchAfterExit(runner: string, exe: string, pids: number[], args: string[] = [], timeout = 60000, pause = 1500) {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { spawn } = require('child_process') as typeof import('child_process');
+  const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', BLOCS_RELAUNCH: JSON.stringify({ exe, args, pids, timeout, pause }) };
+  spawn(runner, ['-e', RELAUNCH], { detached: true, stdio: 'ignore', env, windowsHide: true }).unref();
+}

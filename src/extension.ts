@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
-import { REPO, isNewer, pickVsix, fetchBuffer } from './update';
+import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit } from './update';
 import { launcherHtml } from './launcher';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
@@ -242,6 +242,19 @@ async function libRun(webview: vscode.Webview, msg: any) {
   await sendLibs(webview);
 }
 
+/** Closes the IDE and starts it again, so the new version is loaded. Falls back to a message when that is not possible. */
+async function restartIde(version: string) {
+  const manual = () => vscode.window.showInformationMessage(`Version ${version} installée. Ferme puis rouvre l’Arduino IDE pour l’utiliser.`);
+  const exe = process.execPath; // the IDE's program: this extension runs inside it
+  const commands = await vscode.commands.getCommands(true);
+  const quit = ['workbench.action.quit', 'core.quit'].find((c) => commands.includes(c));
+  if (!quit || /^node(\.exe)?$/i.test(path.basename(exe))) return void manual();
+  vscode.window.showInformationMessage(`Version ${version} installée : l’Arduino IDE redémarre…`);
+  // shortcut: waits for this process and its parent (the IDE's back end); 1,5 s more for the window itself to close
+  relaunchAfterExit(exe, exe, [process.pid, process.ppid]);
+  await vscode.commands.executeCommand(quit);
+}
+
 /** « Mise à jour » : downloads the newest .vsix of the GitHub releases into the IDE's plugins folder. */
 async function checkUpdate(context: vscode.ExtensionContext) {
   const current = String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version);
@@ -274,7 +287,7 @@ async function checkUpdate(context: vscode.ExtensionContext) {
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, asset.name), data); // the new one first: an old version stays if this fails
     for (const f of fs.readdirSync(dir)) if (f !== asset.name && /^blocs-arduino-[\d.]+\.vsix$/.test(f)) fs.rmSync(path.join(dir, f));
-    vscode.window.showInformationMessage(`Version ${asset.version} installée. Ferme puis rouvre l’Arduino IDE pour l’utiliser.`);
+    await restartIde(asset.version);
   } catch (e) {
     vscode.window.showErrorMessage(`La mise à jour a échoué : ${(e as Error).message}. Ta version actuelle est toujours là.`);
   }
