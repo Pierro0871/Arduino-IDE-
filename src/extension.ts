@@ -30,6 +30,14 @@ export function activate(context: vscode.ExtensionContext) {
   item.command = 'blocsArduino.open';
   item.show();
   context.subscriptions.push(item);
+  // the update button lives in the IDE's own status bar, next to « Blocs »
+  context.subscriptions.push(vscode.commands.registerCommand('blocsArduino.checkUpdate', () => checkUpdate(context)));
+  const upd = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  upd.text = '$(sync) Mise à jour';
+  upd.tooltip = 'Chercher une nouvelle version de Blocs Arduino et l’installer';
+  upd.command = 'blocsArduino.checkUpdate';
+  upd.show();
+  context.subscriptions.push(upd);
 }
 
 export function deactivate() {}
