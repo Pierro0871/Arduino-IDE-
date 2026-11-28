@@ -5,7 +5,7 @@ import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
-import { state, LcdAnim } from './state';
+import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
@@ -271,8 +271,43 @@ const ws = Blockly.inject('blockly', {
   move: { scrollbars: true, drag: true, wheel: false },
 });
 registerListCategory(ws);
-registerCircuitCategory(ws, () => openDrawings(drawingsChanged));
+registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing));
 ws.addChangeListener(Blockly.Events.disableOrphans);
+
+/** The screen of that kind in the circuit; one is added (and wired) when there is none. */
+function screenPart(type: 'oled' | 'lcd'): CPart {
+  const found = ed.circuit.parts.find((p) => p.type === type);
+  if (found) return found;
+  const added = ed.addFunction(type);
+  state.circuit = ed.circuit; // the PART menus of the blocks read the circuit
+  return added;
+}
+
+/** Puts a block at the end of « au démarrage » (SETUP) or « répéter indéfiniment » (LOOP), and shows it. */
+function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
+  const prog = ws.getBlocksByType('arduino_programme', false)[0];
+  const block = Blockly.serialization.blocks.append(json, ws) as Blockly.BlockSvg;
+  if (prog) {
+    const conn = prog.getInput(where)!.connection!;
+    let last = conn.targetBlock();
+    if (!last) conn.connect(block.previousConnection!);
+    else {
+      while (last.getNextBlock()) last = last.getNextBlock()!;
+      last.nextConnection!.connect(block.previousConnection!);
+    }
+  }
+  block.select();
+  ws.centerOnBlock(block.id);
+}
+
+/** From the drawing editor: one image is shown at the start, an animation plays in the loop. */
+function insertDrawing(d: Drawing, ms: number) {
+  const oled = screenPart('oled');
+  const num = (n: number) => ({ shadow: { type: 'math_number', fields: { NUM: n } } });
+  if (d.frames.length > 1) addToProgram({ type: 'comp_oled_anim', fields: { PART: oled.id, DRAWING: d.id }, inputs: { MS: num(ms) } }, 'LOOP');
+  else addToProgram({ type: 'comp_oled_draw', fields: { PART: oled.id, DRAWING: d.id }, inputs: { FRAME: num(1) } }, 'SETUP');
+  setStatus(`« ${d.name} » ajouté au programme (${d.frames.length > 1 ? 'dans « répéter indéfiniment »' : 'dans « au démarrage »'})`, 'ok');
+}
 
 function drawingsChanged() {
   refreshCode();
@@ -858,7 +893,7 @@ addMore.onchange = () => {
   else if (v === 'lcdp') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { lcdBus: 'parallele' });
   else ed.addFunction(v as PartType);
 };
-$('#open-drawings').onclick = () => openDrawings(drawingsChanged);
+$('#open-drawings').onclick = () => openDrawings(drawingsChanged, insertDrawing);
 
 /* ---------------- Animations for the LCD text screen ---------------- */
 function lcdAnimDialog() {
@@ -898,7 +933,7 @@ function lcdAnimDialog() {
           <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms</td>
           <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
         </table>
-        <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button></div>
+        <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button><button data-a="insert" class="primary" title="${esc(t('Ajouter au programme un bloc qui joue cette animation'))}">➕ ${esc(t('Ajouter au programme'))}</button></div>
         <div class="lcd-screen" id="lcd-prev">${screen(a.frames[0])}</div>
         <p class="hint">${esc(t('Dans les blocs : « animation … sur l’écran » affiche ces images dans l’ordre. « faire défiler … » fait glisser un texte.'))}</p>`
         : `<p class="hint">${esc(t('Crée une animation pour commencer.'))}</p>`}
@@ -926,7 +961,11 @@ function lcdAnimDialog() {
       cur = state.lcdAnims[0] ?? null;
     } else if (act === 'add' && cur) cur.frames.push({ l1: '', l2: '', ms: 500 });
     else if (act === 'rm' && cur) cur.frames.splice(Number(el.dataset.f), 1);
-    else if (act === 'play' && cur) {
+    else if (act === 'insert' && cur) {
+      const lcd = screenPart('lcd');
+      addToProgram({ type: 'comp_lcd_anim', fields: { PART: lcd.id, DRAWING: cur.id } }, 'LOOP');
+      setStatus(`« ${cur.name} » ajoutée au programme (dans « répéter indéfiniment »)`, 'ok');
+    } else if (act === 'play' && cur) {
       stop();
       frame = 0;
       paint();

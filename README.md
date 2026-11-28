@@ -199,6 +199,10 @@ Clique sur un composant : le tableau « Câblage broche par broche » de l'inspe
 - « + Autres… » → « Afficheur 4 chiffres TM1637 » : l'afficheur d'horloge à 4 fils (CLK, DIO, VCC, GND), câblé tout seul. Blocs : afficher un nombre (-999 à 9999), afficher l'heure avec les deux-points, luminosité (0 à 7), effacer. Pas besoin de bibliothèque ; simulé.
 - OLED 1,3 pouce : dans l'inspecteur de l'écran, « Puce » → « SH1106 ». Ces écrans ressemblent aux SSD1306 mais ont une autre puce : avec le mauvais réglage, l'image est décalée ou brouillée.
 
+## Mettre un dessin ou une animation dans le programme
+
+Dans l'éditeur de dessins (🎨) et dans celui des animations LCD, le bouton « ➕ Ajouter au programme » pose le bon bloc : un dessin d'une image s'affiche « au démarrage », un dessin animé et une animation LCD se jouent dans « répéter indéfiniment ». S'il n'y a pas encore d'écran dans le montage, il est ajouté et câblé. Le code C++ suit tout seul ; tu peux ensuite déplacer le bloc où tu veux.
+
 ## Développement
 
 ```

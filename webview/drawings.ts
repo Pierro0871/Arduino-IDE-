@@ -47,7 +47,8 @@ const ICONES: [string, string[]][] = [
   ['Alerte', ['...##...', '...##...', '...##...', '...##...', '...##...', '........', '...##...', '........']],
 ];
 
-export function openDrawings(onChange: () => void) {
+/** onInsert: puts the drawing in the program (a block showing it, or playing it when it has several images). */
+export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: number) => void) {
   if (document.getElementById('drawings')) return;
   if (!state.drawings.length) state.drawings.push({ id: 'd' + Date.now().toString(36), name: 'smiley', frames: [toB64(smiley())] });
   let drawing: Drawing = state.drawings[0];
@@ -74,7 +75,7 @@ export function openDrawings(onChange: () => void) {
         </div>
         <canvas id="dr-canvas" width="512" height="256"></canvas>
         <div class="dr-frames-head">Images de l’animation <button id="dr-add">+ Image vide</button><button id="dr-dup">⧉ Dupliquer</button><button id="dr-fx-toggle" title="Créer des images d’animation à partir de celle-ci : glissement, clignotement, rideau…">✨ Effets</button><button id="dr-rmf">Supprimer l’image</button>
-          <button id="dr-play">▶ Aperçu</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label></div>
+          <button id="dr-play">▶ Aperçu</button><button id="dr-insert" class="primary" title="Ajouter au programme un bloc qui affiche ce dessin (ou le joue, s’il a plusieurs images)">➕ Ajouter au programme</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label></div>
         <div class="dr-fx" id="dr-fx-panel" hidden>
           <label>Effet <select id="dr-fx-kind"><option value="glisser">Glisser</option><option value="clignoter">Clignoter (image et négatif)</option><option value="rideau">Rideau qui se lève</option><option value="dissolution">Apparition pixel par pixel</option></select></label>
           <label id="dr-fx-dirlab">Sens <select id="dr-fx-dir"><option value="gauche">← gauche</option><option value="droite">→ droite</option><option value="haut">↑ haut</option><option value="bas">↓ bas</option><option value="haut-gauche">↖ haut-gauche</option><option value="haut-droite">↗ haut-droite</option><option value="bas-gauche">↙ bas-gauche</option><option value="bas-droite">↘ bas-droite</option></select></label>
@@ -353,6 +354,12 @@ export function openDrawings(onChange: () => void) {
     draw();
     thumbs();
     list();
+  };
+  $('dr-insert').onclick = () => {
+    drawing.frames[frame] = toB64(pixels);
+    onChange();
+    onInsert?.(drawing, Math.max(20, Number($<HTMLInputElement>('dr-ms').value) || 150));
+    $('dr-hint').textContent = `« ${drawing.name} » est dans le programme : regarde les blocs.`;
   };
   $('dr-close').onclick = () => {
     if (playing !== null) clearInterval(playing);
