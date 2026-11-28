@@ -54,5 +54,12 @@ const rp = await load('src/report.ts');
 const body = rp.reportBody({ version: '1.26.0', ide: 'Arduino IDE 1.80', system: 'Windows_NT 10.0 x64', cli: true, ports: ['COM3 Arduino Uno'], log: 'programme C:\\Users\\pierre\\x.exe', home: 'C:\\Users\\pierre' });
 assert(body.includes('- Blocs Arduino : 1.26.0') && body.includes('COM3 Arduino Uno') && body.includes('programme ~\\x.exe') && !body.includes('pierre'));
 
+// C++ → blocks: switch, pin constants and a plain sketch convert without leftovers
+const im = await load('webview/importer.ts');
+assert.strictEqual(im.codeToBlocks('void setup(){ pinMode(13, OUTPUT);} void loop(){ digitalWrite(13,HIGH); delay(500); digitalWrite(13,LOW); delay(500);}').untranslated, 0);
+assert.strictEqual(im.codeToBlocks('int x=0;\nvoid setup(){}\nvoid loop(){ switch(x){ case 1: x=2; break; case 2: x=3; break; default: x=0; } }').untranslated, 0);
+const withConst = JSON.stringify(im.codeToBlocks('const int LED = 9;\nvoid setup(){ pinMode(LED, OUTPUT);}\nvoid loop(){ analogWrite(LED, 128); }').workspace);
+assert(withConst.includes('arduino_analog_write') && !withConst.includes('arduino_raw'));
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('selfcheck OK');

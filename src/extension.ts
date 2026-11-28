@@ -28,7 +28,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
     vscode.commands.registerCommand('blocsArduino.report', () => reportProblem(context)),
   );
-  void newSketchAtStart(context);
+  void newSketchAtStart(context).finally(() => setTimeout(announceWindow, 3000));
   if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
@@ -61,9 +61,33 @@ async function newSketchAtStart(context: vscode.ExtensionContext) {
   const create = ['arduino-new-sketch', 'arduino.newSketch'].find((c) => commands.includes(c));
   const close = ['close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
   if (!create) return;
+  const started = Date.now();
+  const mine = sketchFolder();
   await vscode.commands.executeCommand(create);
-  // the new sketch opens in its own window: close this one (the old sketch), once the new one is there
-  if (close && sketchFolder()) setTimeout(() => void vscode.commands.executeCommand(close), 4000);
+  // The new sketch opens in its own window. This one (the old sketch) is closed only once that window has
+  // announced itself in a file: never close the last window of the IDE on a guess.
+  if (!close || !mine) return;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    try {
+      const m = JSON.parse(fs.readFileSync(windowMarker(), 'utf8'));
+      if (m.at > started && m.folder && m.folder !== mine) {
+        await vscode.commands.executeCommand(close);
+        return;
+      }
+    } catch {
+      /* not there yet */
+    }
+  }
+}
+const windowMarker = () => path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-window.json');
+/** Every window says « I am here, on this sketch »: the old window waits for that before it closes. */
+function announceWindow() {
+  try {
+    fs.writeFileSync(windowMarker(), JSON.stringify({ at: Date.now(), folder: sketchFolder() ?? null }));
+  } catch {
+    /* not a reason to stop */
+  }
 }
 
 /* ------------------------------------------------------------------ */
