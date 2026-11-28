@@ -486,6 +486,39 @@ const LCD_PARALLELE: Record<string, Need> = {
 };
 const specOf = (p: CPart) => (p.type === 'lcd' && p.lcdBus === 'parallele' ? LCD_PARALLELE : MODULES[p.type]);
 
+/** Where each pin of the simple parts must go (the modules use their spec), with a note for the reader. */
+const PIN_NEEDS: Partial<Record<PartType, Record<string, [Need, string?]>>> = {
+  led: { A: ['digital', 'par une résistance de 220 Ω'], C: ['GND'] },
+  rgb: { R: ['pwm', 'par une résistance de 220 Ω'], G: ['pwm', 'par une résistance de 220 Ω'], B: ['pwm', 'par une résistance de 220 Ω'], COM: ['GND'] },
+  button: { '1.l': ['digital'], '2.l': ['GND'] },
+  buzzer: { '2': ['digital'], '1': ['GND'] },
+  pot: { VCC: ['5V'], SIG: ['analog'], GND: ['GND'] },
+  display: { VCC: ['5V'], GND: ['GND'], DATA: ['digital'], CLK: ['digital'], LATCH: ['digital'] },
+};
+const PIN_LABEL: Record<string, string> = { A: 'A (patte longue, +)', C: 'C (patte courte, −)', '1.l': 'patte 1', '2.l': 'patte 2' };
+
+/** For each pin of a part: where it is wired now, where it must go, and whether that is right. */
+export function wiringGuide(c: Circuit, p: CPart): { pin: string; now: string; need: string; ok: boolean }[] {
+  const spec: Record<string, [Need, string?]> = PIN_NEEDS[p.type] ?? Object.fromEntries(Object.entries(specOf(p) ?? {}).map(([k, v]) => [k, [v]]));
+  return partPins(p)
+    .filter((pin) => spec[pin])
+    .map((pin) => {
+      const [need, note] = spec[pin];
+      const { sigs, viaResistor } = netSignals(c, `${p.id}:${pin}`);
+      const d = sigs.find((x) => typeof x === 'number') as number | undefined;
+      const ok =
+        need === 'GND' ? sigs.includes('GND') :
+        need === '5V' ? sigs.includes('5V') || sigs.includes('3.3V') :
+        need === 'analog' ? d !== undefined && d >= A :
+        need === 'pwm' ? d !== undefined && board.pwm.has(d) :
+        need === 'sda' ? d === board.sda :
+        need === 'scl' ? d === board.scl : d !== undefined;
+      const label = p.type === 'buzzer' ? (pin === '2' ? '+' : '−') : p.type === 'led' || p.type === 'button' ? PIN_LABEL[pin] ?? pin : pin;
+      const now = sigs.length ? sigs.map((x) => (typeof x === 'number' ? pinName(x) : x)).join(', ') + (viaResistor ? ' (par une résistance)' : '') : 'rien';
+      return { pin: label, now, need: NEED_TEXT[need] + (note ? ' ' + note : ''), ok };
+    });
+}
+
 export function partPins(p: CPart): string[] {
   const fixed: Partial<Record<PartType, string[]>> = {
     led: ['A', 'C'], resistor: ['1', '2'], button: ['1.l', '2.l'], buzzer: ['2', '1'], pot: ['VCC', 'SIG', 'GND'],

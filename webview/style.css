@@ -285,3 +285,7 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 
 #board-dlg { position: fixed; right: 16px; top: 60px; width: min(460px, 92vw); max-height: 70vh; overflow: auto; z-index: 60; }
 
+
+/* Wiring guide of a part, in the inspector */
+.wiring { width: 100%; font-size: 12px; margin: 6px 0; } .wiring table { border-collapse: collapse; width: 100%; } .wiring td { padding: 2px 4px; border-bottom: 1px solid var(--border); }
+.wiring tr.ok td:last-child { color: #2e9e4f; } .wiring tr.ko td:last-child { color: #c0392b; }

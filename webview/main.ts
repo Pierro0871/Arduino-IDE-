@@ -13,7 +13,7 @@ import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
-  CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName,
+  CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
 } from './circuit';
 import { toWokwiDiagram } from './wokwi';
@@ -690,6 +690,13 @@ ed.onSelect = (sel) => {
     html += `<div class="insp-free">${esc(t('Broches libres sur la carte'))} : ${free.length ? esc(free.slice(0, 16).join(', ')) + (free.length > 16 ? '…' : '') : esc(t('aucune'))}</div>`;
     const suggested = suggestPin(p, used);
     if (suggested !== undefined) html += `<div class="insp-free">${esc(t('Broche conseillée'))} : <b>${esc(pinName(suggested))}</b> <button id="insp-suggest" data-pin="${suggested}">${esc(t('Brancher là'))}</button></div>`;
+  }
+  // « Comment câbler ? » : each pin, where it is now, where it must go
+  const guide = wiringGuide(ed.circuit, p);
+  if (guide.length) {
+    html += `<details class="wiring" open><summary>${esc(t('Câblage broche par broche'))}</summary><table>${guide
+      .map((g) => `<tr class="${g.ok ? 'ok' : 'ko'}"><td><b>${esc(g.pin)}</b></td><td>→ ${esc(t(g.need))}</td><td>${g.ok ? '✓' : '✕'} ${esc(g.now)}</td></tr>`)
+      .join('')}</table></details>`;
   }
   html += `<button id="insp-del" class="danger">Supprimer</button></div>`;
   box.innerHTML = html;

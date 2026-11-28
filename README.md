@@ -190,6 +190,10 @@ Dans l'inspecteur d'un LCD I2C ou d'un OLED, « Adresse I2C » choisit l'adresse
 
 Fenêtre d'accueil → « Signaler un problème », ou commande « Blocs Arduino : signaler un problème » : la page GitHub d'un nouveau rapport s'ouvre, déjà remplie avec la version, l'IDE, le système, les cartes branchées et le journal des mises à jour (ton dossier personnel est remplacé par ~). Il reste à décrire le problème. Il faut être connecté à GitHub.
 
+## Comment câbler chaque broche
+
+Clique sur un composant : le tableau « Câblage broche par broche » de l'inspecteur liste chaque broche, où elle doit aller (une broche, une broche ~ PWM, une entrée analogique, 5V, GND, SDA/SCL, par une résistance…) et où elle est branchée maintenant, avec ✓ quand c'est bon et ✕ sinon. Survoler une broche du montage donne aussi son rôle.
+
 ## Développement
 
 ```
