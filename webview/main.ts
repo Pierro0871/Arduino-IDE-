@@ -272,6 +272,7 @@ const ws = Blockly.inject('blockly', {
   grid: { spacing: 24, length: 2, colour: dark ? '#333' : '#dde', snap: true },
   move: { scrollbars: true, drag: true, wheel: false },
 });
+(window as any).__ws = ws; // handle for the automatic tests
 registerListCategory(ws);
 registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing));
 ws.addChangeListener(Blockly.Events.disableOrphans);
