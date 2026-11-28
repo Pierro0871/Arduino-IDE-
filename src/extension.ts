@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFile } from 'child_process';
+import { Port, parsePorts, explainUpload } from './uploadHelp';
 
 const PROJECT_FILE = 'blocs.json';
 const STATE_KEY = 'blocsArduino.project';
@@ -133,21 +134,7 @@ async function upload(code: string, fqbn: string) {
     vscode.window.showWarningMessage('Le sketch est à jour : clique sur la flèche → de l’Arduino IDE pour téléverser.');
     return;
   }
-  const ports = await new Promise<{ label: string; description: string }[]>((resolve) =>
-    execFile(cli, ['board', 'list', '--format', 'json', ...cliConfig()], (err, stdout) => {
-      try {
-        const data = JSON.parse(stdout);
-        const list = (Array.isArray(data) ? data : data.detected_ports ?? []).map((d: any) => {
-          const port = d.port ?? d;
-          const name = (d.matching_boards ?? d.boards ?? [])[0]?.name ?? port.protocol_label ?? '';
-          return { label: port.address, description: name };
-        });
-        resolve(err ? [] : list);
-      } catch {
-        resolve([]);
-      }
-    }),
-  );
+  const ports = (await listPorts(cli)).map((p) => ({ label: p.address, description: p.name }));
   if (!ports.length) {
     vscode.window.showWarningMessage('Aucune carte trouvée : branche l’Arduino en USB, puis réessaie.');
     return;
@@ -160,9 +147,26 @@ async function upload(code: string, fqbn: string) {
   output.appendLine(`Téléversement sur ${pick.label} (${fqbn})…`);
   execFile(cli, ['compile', '--upload', '-p', pick.label, '--fqbn', fqbn, ...cliConfig(), folder], { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
     output!.append(stdout + stderr);
-    if (err) vscode.window.showErrorMessage('Le téléversement a échoué : regarde la fenêtre « Blocs Arduino » en bas.');
+    if (err) {
+      const why = explainUpload(stdout + stderr);
+      if (why) output!.appendLine('\n→ ' + why);
+      vscode.window.showErrorMessage('Le téléversement a échoué. ' + (why ?? 'Regarde la fenêtre « Blocs Arduino » en bas.'));
+    }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/** The boards plugged in, as arduino-cli sees them (empty when none, or when arduino-cli fails). */
+function listPorts(cli: string): Promise<Port[]> {
+  return new Promise((resolve) =>
+    execFile(cli, ['board', 'list', '--format', 'json', ...cliConfig()], (err, stdout) => {
+      try {
+        resolve(err ? [] : parsePorts(stdout));
+      } catch {
+        resolve([]);
+      }
+    }),
+  );
 }
 
 /** A project file must be a Blocs project: a version, a workspace and a circuit. */
@@ -424,6 +428,11 @@ function openPanel(context: vscode.ExtensionContext) {
         } catch (e) {
           vscode.window.showErrorMessage('Import impossible : ' + (e as Error).message);
         }
+        break;
+      }
+      case 'detectBoard': {
+        const cli = findCli();
+        webview.postMessage({ type: 'boards', noCli: !cli, ports: cli ? await listPorts(cli) : [] });
         break;
       }
       case 'upload':

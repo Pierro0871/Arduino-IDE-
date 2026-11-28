@@ -50,7 +50,7 @@ app.innerHTML = `
 <div id="toolbar">
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
-  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select>
+  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
@@ -400,6 +400,60 @@ fondSel.onchange = () => {
   try { localStorage.setItem('blocs-fond', fondSel.value); } catch { /* no storage */ }
 };
 $('#c-tidy').onclick = () => ed.tidy();
+/* « Ma carte » : the boards plugged in, and what to check when none is found */
+const FQBN_BOARD: [RegExp, BoardId][] = [[/^arduino:avr:uno/, 'uno'], [/^arduino:avr:nano/, 'nano'], [/^arduino:avr:mega/, 'mega'], [/^esp32:/, 'esp32']];
+function boardBox(body: string) {
+  document.getElementById('board-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'board-dlg';
+  box.innerHTML = `<div class="dr-panel ideas-panel"><div class="dr-head"><b>🔌 ${esc(t('Ma carte'))}</b><button data-a="again">${esc(t('Chercher à nouveau'))}</button><button data-a="close">${esc(t('Fermer'))}</button></div>${body}</div>`;
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (el?.dataset.a === 'close') box.remove();
+    if (el?.dataset.a === 'again') $('#board-check').click();
+    if (el?.dataset.a === 'use') {
+      const sel = $<HTMLSelectElement>('#board');
+      sel.value = el.dataset.board!;
+      sel.dispatchEvent(new Event('change'));
+      box.remove();
+    }
+  };
+  document.body.appendChild(box);
+}
+$('#board-check').onclick = () => {
+  boardBox(`<p>${esc(t('Recherche des cartes branchées…'))}</p>`);
+  vscode.postMessage({ type: 'detectBoard' });
+};
+function showBoards(msg: { noCli?: boolean; ports?: { address: string; name: string; fqbn?: string }[] }) {
+  if (msg.noCli) {
+    boardBox(`<p>${esc(t('Je ne trouve pas arduino-cli. Choisis la carte et le port dans la barre de l’Arduino IDE (en haut), puis téléverse. Pour la détection ici, renseigne le réglage blocsArduino.cliPath.'))}</p>`);
+    return;
+  }
+  const ports = msg.ports ?? [];
+  if (!ports.length) {
+    const tips = [
+      'Le câble USB transporte-t-il les données ? Beaucoup de câbles ne servent qu’à charger : essaie-en un autre.',
+      'La LED « ON » de la carte est-elle allumée ? Sinon, la carte n’est pas alimentée.',
+      'Carte « clone » (puce CH340) : installe le pilote CH340, puis rebranche la carte.',
+      'Essaie une autre prise USB de l’ordinateur, sans hub.',
+      'Débranche et rebranche la carte, puis clique sur « Chercher à nouveau ».',
+    ];
+    boardBox(`<p><b>${esc(t('Aucune carte trouvée.'))}</b> ${esc(t('À vérifier :'))}</p><ol>${tips.map((x) => `<li>${esc(t(x))}</li>`).join('')}</ol>`);
+    return;
+  }
+  const rows = ports.map((p) => {
+    const id = FQBN_BOARD.find(([re]) => p.fqbn && re.test(p.fqbn))?.[1];
+    const what = !p.fqbn
+      ? esc(t('carte non reconnue : souvent un clone (puce CH340). Choisis le modèle toi-même ; s’il ne téléverse pas, essaie un autre modèle.'))
+      : id === board.id
+        ? `✓ ${esc(t('c’est la carte choisie dans le projet'))}`
+        : id
+          ? `${esc(t('le projet est réglé sur'))} ${esc(board.label)} <button data-a="use" data-board="${id}">${esc(t('Utiliser'))} ${esc(BOARDS[id].label)}</button>`
+          : esc(t('carte reconnue mais pas gérée par Blocs Arduino'));
+    return `<li><b>${esc(p.address)}</b> — ${esc(p.name || t('port série'))} : ${what}</li>`;
+  });
+  boardBox(`<ul>${rows.join('')}</ul><p class="hint">${esc(t('Pour téléverser, choisis aussi ce port dans la barre de l’Arduino IDE.'))}</p>`);
+}
 $('#c-clear').onclick = () => {
   if (ed.circuit.parts.length || ed.circuit.wires.length) ed.clearAll();
 };
@@ -2649,6 +2703,9 @@ $('#gallery-open').onclick = () => vscode.postMessage({ type: 'gallery', op: 'li
 window.addEventListener('message', (event) => {
   const msg = event.data;
   switch (msg?.type) {
+    case 'boards':
+      showBoards(msg);
+      break;
     case 'load':
       loadProject(msg.project);
       if (msg.from) scheduleSave(); // opened from the gallery: it becomes the sketch's project

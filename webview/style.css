@@ -282,3 +282,5 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 /* Ideas of code shown after adding a component */
 #ideas { position: fixed; right: 16px; bottom: 16px; width: min(420px, 90vw); max-height: 60vh; overflow: auto; z-index: 50; }
 #ideas .idea { margin: 6px 0; } #ideas pre { white-space: pre-wrap; font-size: 12px; background: var(--bg); padding: 6px; border-radius: 4px; }
+
+#board-dlg { position: fixed; right: 16px; top: 60px; width: min(460px, 92vw); max-height: 70vh; overflow: auto; z-index: 60; }

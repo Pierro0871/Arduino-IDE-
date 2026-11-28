@@ -158,6 +158,18 @@ La liste « Vérification du montage » propose des corrections en un clic quand
 - LED avec une résistance qui ne convient pas : **Mettre 220 Ω** (ou la valeur conseillée pour la couleur) règle la résistance.
 - Deux broches reliées par un fil : **Retirer ce fil** enlève le fil fautif.
 
+## Dessiner sur l'écran OLED
+
+Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4, normal ou gras), pixel, ligne, rectangle et cercle (vide, plein ou effacé), barre de progression, jauge à aiguille, et courbe qui défile (une mesure par tour de boucle). Ces blocs gardent une image de l'écran en mémoire (1 Ko sur un 128×64) ; elle n'est ajoutée au programme que si un de ces blocs est utilisé.
+
+## Écran LCD à 16 broches
+
+« + Autres… » → « Écran LCD 16×2 à 16 broches » : l'écran sans module I2C, branché directement. Câblage automatique : RS 7, E 6, D4 à D7 sur 5, 4, 3, 2, RW et V0 au GND, A au 5V, K au GND. V0 au GND donne le contraste maximal ; pour le régler, mets un potentiomètre de 10 kΩ (5V et GND aux bornes, curseur sur V0). Dans l'inspecteur d'un LCD, « Branchement » passe d'un mode à l'autre.
+
+## Connecter la carte
+
+« 🔌 Ma carte » (à côté du choix de carte) cherche les cartes branchées en USB. Il dit quelle carte est reconnue, propose de choisir le bon modèle, et liste les causes courantes quand rien n'est trouvé (câble de charge seule, pilote CH340, prise USB). En cas d'échec du téléversement, l'erreur est expliquée en clair (carte qui ne répond pas, port occupé, programme trop gros, carte non installée). La détection utilise arduino-cli : réglage `blocsArduino.cliPath` s'il n'est pas trouvé.
+
 ## Développement
 
 ```
