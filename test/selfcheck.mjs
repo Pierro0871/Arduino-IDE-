@@ -1,0 +1,50 @@
+// Self-checks of the parts that need no IDE: run with « npm test » (and by GitHub at each push).
+import * as esbuild from 'esbuild';
+import assert from 'assert';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createRequire } from 'module';
+
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-test-'));
+const require = createRequire(import.meta.url);
+async function load(entry) {
+  const out = path.join(tmp, path.basename(entry) + '.cjs');
+  await esbuild.build({ entryPoints: [entry], bundle: true, platform: 'node', format: 'cjs', outfile: out, logLevel: 'warning' });
+  return require(out);
+}
+
+// Updates: versions, the .vsix of a release, the Windows restart script
+const u = await load('src/update.ts');
+assert(u.isNewer('1.20.0', '1.19.0') && u.isNewer('2.0.0', '1.99.9') && !u.isNewer('1.9.0', '1.19.0') && !u.isNewer('1.2.3', '1.2.3'));
+assert.deepStrictEqual(u.pickVsix({ assets: [{ name: 'notes.txt', browser_download_url: 'https://x/n' }, { name: 'blocs-arduino-1.20.0.vsix', browser_download_url: 'https://github.com/a.vsix' }] }),
+  { url: 'https://github.com/a.vsix', name: 'blocs-arduino-1.20.0.vsix', version: '1.20.0' });
+assert.strictEqual(u.pickVsix({ assets: [{ name: '../evil.vsix', browser_download_url: 'https://x' }] }), null);
+assert.strictEqual(u.pickVsix({ assets: [{ name: 'blocs-arduino-1.20.0.vsix', browser_download_url: 'http://x' }] }), null);
+const ps = u.windowsRelaunchScript("C:\\Users\\O'Brien\\Arduino IDE.exe", [12, 34.5]);
+assert(ps.includes("'C:\\Users\\O''Brien\\Arduino IDE.exe'") && ps.includes('@(12, 34)'));
+
+// Board help: ports seen by arduino-cli, upload errors explained
+const h = await load('src/uploadHelp.ts');
+assert.deepStrictEqual(h.parsePorts(JSON.stringify({ detected_ports: [{ port: { address: 'COM3', protocol_label: 'Serial Port (USB)' }, matching_boards: [{ name: 'Arduino Uno', fqbn: 'arduino:avr:uno' }] }] })),
+  [{ address: 'COM3', name: 'Arduino Uno', fqbn: 'arduino:avr:uno' }]);
+assert.match(h.explainUpload('avrdude: stk500_recv(): programmer is not responding'), /ne répond pas/);
+assert.match(h.explainUpload('can\'t open device "\\\\.\\COM3": Access is denied.'), /occupé/);
+assert.strictEqual(h.explainUpload('tout va bien'), null);
+
+// Libraries: arduino-cli answers, names passed as arguments
+const l = await load('src/libs.ts');
+assert.deepStrictEqual(l.parseLibList(JSON.stringify({ installed_libraries: [{ library: { name: 'Servo', version: '1.2.1', install_dir: '/u/Servo', location: 'user' } }, { library: { name: 'Wire', version: '1.0', location: 'platform' } }] })),
+  [{ name: 'Servo', version: '1.2.1', dir: '/u/Servo', user: true }, { name: 'Wire', version: '1.0', dir: undefined, user: false }]);
+assert.strictEqual(l.parseUpdatable(JSON.stringify({ installed_libraries: [{ library: { name: 'Servo' }, release: { version: '1.2.2' } }] })).get('Servo'), '1.2.2');
+assert.strictEqual(l.parseSearch(JSON.stringify({ libraries: [{ name: 'U8g2', releases: { '2.34.0': {}, '2.35.0': { sentence: 'OLED' } } }] }))[0].latest, '2.35.0');
+assert(l.safeLibName('LiquidCrystal I2C') && !l.safeLibName('--config-file=x') && !l.safeLibName('a;b'));
+
+// MicroPython export: a simple program converts fully and is valid Python
+const x = await load('webview/exports.ts');
+const r = x.toMicroPython('void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(13, HIGH);\n  delay(500);\n}\n');
+assert.strictEqual(r.unsupported.length, 0);
+assert(r.py.includes('pins[13] = Pin(13, Pin.OUT)') && r.py.includes('time.sleep_ms(500)'));
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log('selfcheck OK');

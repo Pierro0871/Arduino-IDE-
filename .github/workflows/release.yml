@@ -27,6 +27,6 @@ jobs:
       - id: known
         run: if gh release view "${{ steps.v.outputs.tag }}" > /dev/null 2>&1; then echo "yes=1" >> "$GITHUB_OUTPUT"; fi
       - if: steps.known.outputs.yes != '1'
-        run: npm ci && npx tsc -p . --noEmit && npm run package
+        run: npm ci && npx tsc -p . --noEmit && npm test && npm run package
       - if: steps.known.outputs.yes != '1'
         run: gh release create "${{ steps.v.outputs.tag }}" blocs-arduino-*.vsix --target "$GITHUB_SHA" --title "Blocs Arduino ${{ steps.v.outputs.tag }}" --generate-notes
