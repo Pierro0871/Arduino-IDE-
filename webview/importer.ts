@@ -197,6 +197,59 @@ class Parser {
       }
       return { type: 'controls_if', inputs, extraState: n || hasElse ? { ...(n ? { elseIfCount: n } : {}), ...(hasElse ? { hasElse: true } : {}) } : undefined };
     }
+    if (this.is('switch')) {
+      // switch → a chain of « si / sinon si / sinon » (each case must end with break)
+      this.eat();
+      this.eat('(');
+      const subj = this.expr();
+      this.eat(')');
+      if (subj.type !== 'variables_get') throw new Error('switch');
+      this.eat('{');
+      const cases: { v: Blk | null; body: Blk[]; closed: boolean }[] = [];
+      while (!this.is('}')) {
+        if (this.is('case')) {
+          this.eat();
+          const v = this.expr();
+          this.eat(':');
+          cases.push({ v, body: [], closed: false });
+        } else if (this.is('default')) {
+          this.eat();
+          this.eat(':');
+          cases.push({ v: null, body: [], closed: false });
+        } else {
+          const c = cases[cases.length - 1];
+          if (!c) throw new Error('switch');
+          if (this.is('break')) {
+            this.eat();
+            this.eat(';');
+            c.closed = true;
+            continue;
+          }
+          if (c.closed) throw new Error('switch');
+          const st = this.statement();
+          if (st) c.body.push(...(Array.isArray(st) ? st : [st]));
+        }
+      }
+      this.eat('}');
+      cases.forEach((c, i) => {
+        if ((!c.closed && i < cases.length - 1) || (c.v === null && i < cases.length - 1)) throw new Error('switch'); // fall-through: stays in C++
+      });
+      const inputs: Record<string, any> = {};
+      let n = 0;
+      let hasElse = false;
+      for (const c of cases) {
+        if (c.v === null) {
+          hasElse = true;
+          if (c.body.length) inputs.ELSE = val(chain(c.body));
+        } else {
+          inputs['IF' + n] = val({ type: 'logic_compare', fields: { OP: 'EQ' }, inputs: { A: val(subj), B: val(c.v) } });
+          if (c.body.length) inputs['DO' + n] = val(chain(c.body));
+          n++;
+        }
+      }
+      if (!n) throw new Error('switch');
+      return { type: 'controls_if', inputs, extraState: n > 1 || hasElse ? { ...(n > 1 ? { elseIfCount: n - 1 } : {}), ...(hasElse ? { hasElse: true } : {}) } : undefined };
+    }
     if (this.is('while')) {
       this.eat();
       this.eat('(');
@@ -468,6 +521,13 @@ function clean(o: any): any {
 
 /** Converts Arduino code into a Blockly workspace (JSON) and says how many parts stayed in C++. */
 export function codeToBlocks(src: string): { workspace: any; untranslated: number } {
+  // pins named by a constant (const int LED = 9; #define LED 9): replaced by the number, so the pin blocks can be used
+  const consts = new Map<string, string>();
+  src = src.replace(/^[ \t]*(?:const\s+(?:int|byte|uint8_t)\s+(\w+)\s*=\s*(\d{1,2}|A[0-5])\s*;|#define\s+(\w+)\s+(\d{1,2}|A[0-5])\s*)[ \t]*$/gm, (_m, a1, v1, a2, v2) => {
+    consts.set(a1 ?? a2, v1 ?? v2);
+    return '';
+  });
+  for (const [name, v] of consts) src = src.replace(new RegExp('\\b' + name + '\\b', 'g'), v);
   const p = new Parser(tokenize(src), src);
   const { setup, loop, extra } = p.program();
   const includes = src.match(/^\s*#.*$/gm);

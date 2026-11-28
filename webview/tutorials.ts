@@ -31,6 +31,38 @@ export const TUTORIALS: Tutorial[] = [
       { text: 'Clique sur Simuler, puis sur le bouton du montage : la LED s’allume.', target: '#run' },
     ],
   },
+  {
+    title: 'Un menu sur écran LCD',
+    steps: [
+      { text: 'On va faire un menu avec deux boutons : un change de choix, l’autre valide.' },
+      { text: 'Ajoute un écran LCD avec « + Autres… », puis deux boutons avec « Bouton ».', target: '#circuit-bar' },
+      { text: 'Clique une fois sur l’écran dans le montage : un bouton « 🧩 Assistant d’écran » apparaît à droite.', target: '#stage' },
+      { text: 'Dans l’assistant, choisis « Menu à 3 choix » puis « Ajouter au programme ». Les blocs sont prêts.', target: '#blockly' },
+      { text: 'Dans chaque « choix », mets les blocs à faire quand on le valide (allumer une LED, écrire un texte…).', target: '#blockly' },
+      { text: 'Clique sur Simuler, puis sur les boutons du montage : « > » montre le choix actuel.', target: '#run' },
+    ],
+  },
+  {
+    title: 'Dessiner sur l’écran',
+    steps: [
+      { text: 'On va dessiner une image et la montrer sur l’écran, pixel par pixel.' },
+      { text: 'Ajoute un écran OLED (« + Autres… ») pour un grand dessin, ou un LCD pour de petites images.', target: '#circuit-bar' },
+      { text: 'Double-clique sur l’écran dans le montage : la fenêtre de dessin s’ouvre.', target: '#stage' },
+      { text: 'Dessine avec le crayon, les formes, ou prends une animation toute prête. « ? Aide » explique tout.' },
+      { text: 'Clique « ➕ Ajouter au programme » : le bloc qui affiche ton dessin est ajouté.', target: '#blockly' },
+      { text: 'Clique sur Simuler pour le voir sur l’écran.', target: '#run' },
+    ],
+  },
+  {
+    title: 'Une matrice de LEDs',
+    steps: [
+      { text: 'Une matrice 8×8 est un petit écran de 64 LEDs de couleur.' },
+      { text: 'Ajoute un « Ruban LED » avec « + Autres… ».', target: '#circuit-bar' },
+      { text: 'Clique sur le ruban dans le montage, puis choisis « matrice 8×8 (écran) » dans « Forme ».', target: '#stage' },
+      { text: 'Dans « Mon montage », prends « faire défiler … sur la matrice » et mets-le dans « répéter indéfiniment ».', target: '#blockly' },
+      { text: 'Clique sur Simuler : ton texte défile.', target: '#run' },
+    ],
+  },
 ];
 
 let box: HTMLElement | null = null;
