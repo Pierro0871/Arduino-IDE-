@@ -11,7 +11,7 @@ import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -103,7 +103,7 @@ app.innerHTML = `
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
           <option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
-          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
@@ -653,7 +653,10 @@ ed.onSelect = (sel) => {
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
-  if (p.type === 'oled') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
+  if (p.type === 'oled') {
+    html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
+    if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
+  }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled') {
     // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
     const addrs: [string, string][] = p.type === 'lcd' ? [['39', '0x27'], ['63', '0x3F']] : [['60', '0x3C'], ['61', '0x3D']];
@@ -717,6 +720,13 @@ ed.onSelect = (sel) => {
     p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
     ed.applyAttrs(p);
     ed.rewire(p);
+    ed.select({ part: p.id });
+  });
+  document.getElementById('insp-oled-chip')?.addEventListener('change', (e) => {
+    p.oledChip = (e.target as HTMLSelectElement).value === 'sh1106' ? 'sh1106' : undefined;
+    if (p.oledChip) p.oledRows = undefined; // SH1106 : 128×64
+    ed.onChange();
+    refreshCode();
     ed.select({ part: p.id });
   });
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
@@ -1880,7 +1890,9 @@ function startSim(hex: string) {
   if (sim.oleds.length) {
     const el = ed.elementFor(sim.oleds[0].id);
     const oled = new Oled();
-    r.i2c.set(ed.circuit.parts.find((p) => p.id === sim.oleds[0].id)?.i2cAddr ?? 0x3c, oled);
+    const op = ed.circuit.parts.find((p) => p.id === sim.oleds[0].id);
+    if (op?.oledChip === 'sh1106') oled.offset = 2;
+    r.i2c.set(op?.i2cAddr ?? 0x3c, oled);
     updaters.push(() => {
       if (!oled.dirty) return;
       el.show(oled.vram, oled.rows);
@@ -1917,6 +1929,15 @@ function startSim(hex: string) {
       case 'relay':
         updaters.push(() => (el.on = r.isHigh(P.IN)));
         break;
+      case 'tm1637': {
+        const tm = new Tm1637();
+        r.onPin(P.CLK, (high) => tm.setClk(high));
+        r.onPin(P.DIO, (high) => tm.setDio(high));
+        updaters.push(() => {
+          if (tm.dirty) el.show(tm.seg, tm.on, tm.level), (tm.dirty = false);
+        });
+        break;
+      }
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;

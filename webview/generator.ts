@@ -681,7 +681,7 @@ void lcdNibble(uint8_t v) {
   digitalWrite(LCD_E, LOW);
   delayMicroseconds(50);
 }`
-    : `// Écran LCD ${taille} I2C (module PCF8574, adresse ${adresse} ; l'autre adresse courante est 0x27 ou 0x3F)
+    : `// Écran LCD ${taille} I2C (module PCF8574, adresse ${adresse} ; adresses courantes : 0x27 ou 0x3F)
 #include <Wire.h>
 const uint8_t LCD_ADRESSE = ${adresse};
 uint8_t lcdLumiere = 0x08;  // 0x08 : rétroéclairage allumé, 0 : éteint
@@ -804,10 +804,13 @@ function oledRowsOf(b: Blockly.Block): number {
 }
 
 function useOled(g: Gen, rows = 64) {
+  // shortcut: the first OLED of the circuit decides the chip for the whole program (one OLED handled)
+  const sh = state.circuit.parts.find((p) => p.type === 'oled')?.oledChip === 'sh1106';
+  if (sh) rows = 64; // SH1106 screens are 128×64
   useSansAccent(g);
   useTexte(g);
   const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'oled')?.i2cAddr ?? 0x3c).toString(16).toUpperCase();
-  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (SSD1306, adresse ${adresse} ; l'autre adresse courante est 0x3C ou 0x3D)
+  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (${sh ? 'SH1106' : 'SSD1306'}, adresse ${adresse} ; adresses courantes : 0x3C ou 0x3D)
 #define OLED_HAUTEUR ${rows}
 #define OLED_PAGES ${rows / 8}
 #include <Wire.h>
@@ -823,21 +826,28 @@ void oledCmd(uint8_t c) {
   Wire.endTransmission();
 }
 
+${sh ? `// SH1106 : pas de zone, seulement la page et la colonne de départ (sa mémoire commence 2 colonnes avant l'écran)
 void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
+  oledCmd(0xB0 | page1);
+  oledCmd(0x00 | ((col1 + 2) & 0x0F));
+  oledCmd(0x10 | ((col1 + 2) >> 4));
+}` : `void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
   oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
   oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);
-}
+}`}
 
 #ifdef OLED_TAMPON
 // L'image de l'écran en mémoire : on dessine dedans, puis on l'envoie d'un coup
 uint8_t oledTampon[128 * OLED_PAGES];
 void oledMontrer() {
-  oledZone(0, 127, 0, OLED_PAGES - 1);
-  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
-    Wire.beginTransmission(OLED_ADRESSE);
-    Wire.write(0x40);
-    for (uint8_t k = 0; k < 16; k++) Wire.write(oledTampon[i + k]);
-    Wire.endTransmission();
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    oledZone(0, 127, p, p);  // page par page : marche aussi avec le SH1106
+    for (int i = p * 128; i < (p + 1) * 128; i += 16) {
+      Wire.beginTransmission(OLED_ADRESSE);
+      Wire.write(0x40);
+      for (uint8_t k = 0; k < 16; k++) Wire.write(oledTampon[i + k]);
+      Wire.endTransmission();
+    }
   }
 }
 void oledPixel(int x, int y, bool allume) {
@@ -852,12 +862,14 @@ void oledEffacer() {
   memset(oledTampon, 0, sizeof(oledTampon));
   oledMontrer();
 #else
-  oledZone(0, 127, 0, OLED_PAGES - 1);
-  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
-    Wire.beginTransmission(OLED_ADRESSE);
-    Wire.write(0x40);
-    for (uint8_t k = 0; k < 16; k++) Wire.write(0);
-    Wire.endTransmission();
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    oledZone(0, 127, p, p);  // page par page : marche aussi avec le SH1106
+    for (int i = p * 128; i < (p + 1) * 128; i += 16) {
+      Wire.beginTransmission(OLED_ADRESSE);
+      Wire.write(0x40);
+      for (uint8_t k = 0; k < 16; k++) Wire.write(0);
+      Wire.endTransmission();
+    }
   }
 #endif
 }
@@ -870,8 +882,9 @@ void oledLuminosite(int pourcent) {
 void oledInit() {
   Wire.begin();
   Wire.setClock(400000);
-  const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, OLED_HAUTEUR - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-                          0xA1, 0xC8, 0xDA, OLED_HAUTEUR == 64 ? 0x12 : 0x02, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};
+  ${sh ? `const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};` : `const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, OLED_HAUTEUR - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                          0xA1, 0xC8, 0xDA, OLED_HAUTEUR == 64 ? 0x12 : 0x02, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};`}
   for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);
   oledEffacer();
 }
@@ -882,12 +895,14 @@ void oledImage(const uint8_t *image) {
   memcpy_P(oledTampon, image, sizeof(oledTampon));
   oledMontrer();
 #else
-  oledZone(0, 127, 0, OLED_PAGES - 1);
-  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
-    Wire.beginTransmission(OLED_ADRESSE);
-    Wire.write(0x40);
-    for (uint8_t k = 0; k < 16; k++) Wire.write(pgm_read_byte(image + i + k));
-    Wire.endTransmission();
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    oledZone(0, 127, p, p);  // page par page : marche aussi avec le SH1106
+    for (int i = p * 128; i < (p + 1) * 128; i += 16) {
+      Wire.beginTransmission(OLED_ADRESSE);
+      Wire.write(0x40);
+      for (uint8_t k = 0; k < 16; k++) Wire.write(pgm_read_byte(image + i + k));
+      Wire.endTransmission();
+    }
   }
 #endif
 }
@@ -1083,6 +1098,11 @@ f['comp_screen_clear'] = (b, g) => {
   if (comp(b, 'oleds')) {
     useOled(g, oledRowsOf(b));
     return 'oledEffacer();\n';
+  }
+  const tm = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))?.type === 'tm1637' ? mod(b) : null;
+  if (tm) {
+    useTm(g, tm);
+    return 'tmEffacer();\n';
   }
   return notWired(b);
 };
@@ -1436,6 +1456,116 @@ f['comp_rtc_set'] = (b, g) => {
 };
 
 /* ---- Relais ---- */
+/** TM1637 : the display is driven with two wires, no library. */
+function useTm(g: Gen, m: Record<string, string>) {
+  g.definitions.set('tm1637', `// Afficheur 4 chiffres TM1637 : CLK ${m.CLK}, DIO ${m.DIO}
+const uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};
+const uint8_t TM_CHIFFRES[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+uint8_t tmSeg[4] = {0, 0, 0, 0};  // ce qui est affiché (segments a à g, point)
+uint8_t tmLum = 7;                // luminosité de 0 à 7
+
+void tmDebut() {
+  pinMode(TM_DIO, OUTPUT);
+  digitalWrite(TM_DIO, HIGH);
+  digitalWrite(TM_CLK, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(TM_DIO, LOW);
+  delayMicroseconds(5);
+}
+
+void tmFin() {
+  digitalWrite(TM_CLK, LOW);
+  digitalWrite(TM_DIO, LOW);
+  delayMicroseconds(5);
+  digitalWrite(TM_CLK, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(TM_DIO, HIGH);
+  delayMicroseconds(5);
+}
+
+void tmOctet(uint8_t b) {
+  for (uint8_t i = 0; i < 8; i++) {
+    digitalWrite(TM_CLK, LOW);
+    digitalWrite(TM_DIO, b & 1);
+    b >>= 1;
+    delayMicroseconds(5);
+    digitalWrite(TM_CLK, HIGH);
+    delayMicroseconds(5);
+  }
+  digitalWrite(TM_CLK, LOW);
+  pinMode(TM_DIO, INPUT);  // l'afficheur répond (accusé de réception) : on lâche la ligne
+  delayMicroseconds(5);
+  digitalWrite(TM_CLK, HIGH);
+  delayMicroseconds(5);
+  digitalWrite(TM_CLK, LOW);
+  digitalWrite(TM_DIO, LOW);  // on reprend la ligne à 0, horloge basse
+  pinMode(TM_DIO, OUTPUT);
+}
+
+void tmEnvoyer() {
+  tmDebut(); tmOctet(0x40); tmFin();  // écriture avec adresse qui avance
+  tmDebut(); tmOctet(0xC0);
+  for (uint8_t i = 0; i < 4; i++) tmOctet(tmSeg[i]);
+  tmFin();
+  tmDebut(); tmOctet(0x88 | tmLum); tmFin();  // allumé, luminosité
+}
+
+void tmNombre(long n) {
+  bool negatif = n < 0;
+  if (negatif) n = -n;
+  for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
+  if (n > (negatif ? 999 : 9999)) {
+    for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0x40;  // trop grand : ----
+  } else {
+    int i = 3;
+    do {
+      tmSeg[i--] = TM_CHIFFRES[n % 10];
+      n /= 10;
+    } while (n > 0 && i >= 0);
+    if (negatif && i >= 0) tmSeg[i] = 0x40;
+  }
+  tmEnvoyer();
+}
+
+void tmHeure(int a, int b) {
+  a = constrain(a, 0, 99);
+  b = constrain(b, 0, 99);
+  tmSeg[0] = TM_CHIFFRES[a / 10];
+  tmSeg[1] = TM_CHIFFRES[a % 10] | 0x80;  // le point du 2e chiffre allume les deux-points
+  tmSeg[2] = TM_CHIFFRES[b / 10];
+  tmSeg[3] = TM_CHIFFRES[b % 10];
+  tmEnvoyer();
+}
+
+void tmLuminosite(int niveau) {
+  tmLum = constrain(niveau, 0, 7);
+  tmEnvoyer();
+}
+
+void tmEffacer() {
+  for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
+  tmEnvoyer();
+}`);
+  g.setups.set('tm1637', 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);');
+}
+f['comp_tm_number'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useTm(g, m);
+  return `tmNombre(${g.value(b, 'NUM', Order.NONE, '0')});\n`;
+};
+f['comp_tm_clock'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useTm(g, m);
+  return `tmHeure(${g.value(b, 'A', Order.NONE, '12')}, ${g.value(b, 'B', Order.NONE, '0')});\n`;
+};
+f['comp_tm_bright'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useTm(g, m);
+  return `tmLuminosite(${g.value(b, 'LEVEL', Order.NONE, '7')});\n`;
+};
 f['comp_relay'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);

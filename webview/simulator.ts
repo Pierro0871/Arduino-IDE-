@@ -544,6 +544,54 @@ export function lcdFontWithGlyphs(base: Uint8Array, cgram: Uint8Array): Uint8Arr
 }
 
 /** SSD1306 OLED 128×64 (horizontal and page addressing). */
+/** TM1637 : bytes on two wires, least significant bit first, a 9th clock for the acknowledge.
+ *  Start = DIO falls while CLK is high ; stop = DIO rises while CLK is high. */
+export class Tm1637 {
+  readonly seg = new Uint8Array(6);
+  on = false;
+  level = 7;
+  dirty = true;
+  private clk = true;
+  private dio = true;
+  private started = false;
+  private bit = 0;
+  private cur = 0;
+  private bytes: number[] = [];
+  setClk(high: boolean) {
+    if (high && !this.clk && this.started) {
+      if (this.bit < 8) {
+        if (this.dio) this.cur |= 1 << this.bit;
+        this.bit++;
+      } else {
+        this.bytes.push(this.cur); // 9th clock: acknowledge
+        this.bit = this.cur = 0;
+      }
+    }
+    this.clk = high;
+  }
+  setDio(high: boolean) {
+    if (this.clk && high !== this.dio) {
+      if (!high) (this.started = true), (this.bit = this.cur = 0), (this.bytes = []);
+      else if (this.started) this.stop();
+    }
+    this.dio = high;
+  }
+  private stop() {
+    this.started = false;
+    const [cmd, ...data] = this.bytes;
+    if (cmd === undefined) return;
+    if ((cmd & 0xc0) === 0xc0) {
+      let a = cmd & 0x0f;
+      for (const d of data) if (a < 6) this.seg[a++] = d;
+      this.dirty = true;
+    } else if ((cmd & 0xc0) === 0x80) {
+      this.on = !!(cmd & 0x08);
+      this.level = cmd & 7;
+      this.dirty = true;
+    }
+  }
+}
+
 export class Oled implements I2CDevice {
   readonly vram = new Uint8Array(1024);
   private mode: 'ctrl' | 'cmd' | 'data' = 'ctrl';
@@ -558,6 +606,8 @@ export class Oled implements I2CDevice {
   private p0 = 0;
   private p1 = 7;
   dirty = true;
+  /** SH1106 : its memory is 132 columns wide, the screen starts at column 2. */
+  offset = 0;
   /** Contrast set by the program (command 0x81), 0 to 255. */
   contrast = 0xcf;
   /** Rows of the screen: the program sets it with the multiplex command (0xA8): 64, or 32 for a 128×32 screen. */
@@ -576,14 +626,15 @@ export class Oled implements I2CDevice {
     if (this.single) this.mode = 'ctrl';
   }
   private data(v: number) {
-    this.vram[this.page * 128 + this.col] = v;
+    const x = this.col - this.offset;
+    if (x >= 0 && x < 128) this.vram[this.page * 128 + x] = v;
     this.dirty = true;
     if (this.addrMode === 0) {
       if (++this.col > this.c1) {
         this.col = this.c0;
         if (++this.page > this.p1) this.page = this.p0;
       }
-    } else if (this.col < 127) this.col++;
+    } else if (this.col < 127 + this.offset) this.col++;
   }
   private cmd(v: number) {
     if (this.pending) {

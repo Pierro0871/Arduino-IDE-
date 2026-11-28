@@ -125,8 +125,8 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'display': return 'Afficheur 7 segments 2 chiffres + 2 × 74HC595';
       case 'servo': return 'Servomoteur SG90';
       case 'ultrasonic': return 'Capteur ultrason HC-SR04';
-      case 'lcd': return `Écran LCD ${p.rows === 4 ? '20×4' : '16×2'} avec module I2C (PCF8574)`;
-      case 'oled': return 'Écran OLED 0,96" 128×64 I2C (SSD1306)';
+      case 'lcd': return p.lcdBus === 'parallele' ? `Écran LCD ${p.rows === 4 ? '20×4' : '16×2'} à 16 broches (sans module I2C) + potentiomètre 10 kΩ pour le contraste` : `Écran LCD ${p.rows === 4 ? '20×4' : '16×2'} avec module I2C (PCF8574)`;
+      case 'oled': return p.oledChip === 'sh1106' ? 'Écran OLED 1,3" 128×64 I2C (SH1106)' : p.oledRows === 32 ? 'Écran OLED 0,91" 128×32 I2C (SSD1306)' : 'Écran OLED 0,96" 128×64 I2C (SSD1306)';
       case 'rgb': return 'LED RGB 5 mm à cathode commune';
       case 'light': return 'Module capteur de lumière (photorésistance)';
       case 'temp': return 'Module thermistance NTC 10 kΩ';
@@ -140,6 +140,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'dht': return 'Capteur de température et d’humidité DHT22';
       case 'rtc': return 'Module horloge DS1307 (avec pile)';
       case 'relay': return 'Module relais 5 V 1 canal';
+      case 'tm1637': return 'Afficheur 4 chiffres TM1637 (avec deux-points)';
       case 'custom': return p.custom?.label ?? 'Module';
     }
   };

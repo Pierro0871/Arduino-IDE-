@@ -68,6 +68,10 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  tm1637: [
+    { titre: 'Horloge', quoi: 'Affiche les heures et les minutes avec les deux-points.', blocs: 'afficher l’heure … : … sur l’afficheur', code: 'tmHeure(12, 34);' },
+    { titre: 'Compte à rebours', quoi: 'Le nombre descend de 10 à 0, une fois par seconde.', blocs: 'compter de 10 à 0 · afficher le nombre · attendre 1000 ms', code: 'for (int i = 10; i >= 0; i--) {\n  tmNombre(i);\n  delay(1000);\n}' },
+  ],
   display: [
     { titre: 'Compteur', quoi: 'Le nombre s’affiche et augmente chaque seconde.', blocs: 'afficher le nombre · incrémenter · attendre 1 s', code: 'afficherNombre(compteur);' },
   ],

@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'custom';
 
 export interface CPart {
   id: string;
@@ -18,6 +18,7 @@ export interface CPart {
   name?: string; // name chosen by the user
   i2cAddr?: number; // LCD ou OLED en I2C : adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED)
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
+  oledChip?: 'sh1106'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
   anim?: string; // LCD: id of the animation (state.lcdAnims) played on this screen, written into loop()
   rows?: 2 | 4; // LCD
@@ -80,13 +81,13 @@ const TYPE_NAMES: Record<PartType, string> = {
   servo: 'Servo', ultrasonic: 'Capteur ultrason', lcd: 'Écran LCD', oled: 'Écran OLED', rgb: 'LED RGB',
   light: 'Capteur de lumière', temp: 'Capteur de température', breadboard: 'Plaque d’essai',
   motor: 'Moteur', stepper: 'Moteur pas à pas', strip: 'Ruban LED', keypad: 'Clavier', joystick: 'Joystick',
-  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', custom: 'Module',
+  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
   motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120],
-  dht: [57, 160], rtc: [98, 88], relay: [110, 80], custom: [120, 70],
+  dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
   p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
@@ -109,6 +110,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   dht: { VCC: '5V', SDA: 'digital', GND: 'GND' },
   rtc: { GND: 'GND', '5V': '5V', SDA: 'sda', SCL: 'scl' },
   relay: { IN: 'digital', VCC: '5V', GND: 'GND' },
+  tm1637: { CLK: 'digital', DIO: 'digital', VCC: '5V', GND: 'GND' },
 };
 const NEED_TEXT: Record<Need, string> = {
   GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL',
@@ -251,6 +253,31 @@ class RelayModule extends HTMLElement {
     return headerPins(this, ['IN', 'VCC', 'GND'], 10, 76, 16);
   }
 }
+/** TM1637 : 4-digit clock display with its two-wire chip (CLK, DIO). */
+class Tm1637Module extends HTMLElement {
+  private seg: any = null;
+  connectedCallback() {
+    if (this.seg) return;
+    this.innerHTML = `<div class="mod" style="width:150px;height:84px">
+      <div class="mod-board" style="left:0;top:0;width:150px;height:84px;background:#1c4f8a"></div>
+      <wokwi-7segment digits="4" colon pins="none" color="red" style="position:absolute;left:8px;top:6px;width:134px"></wokwi-7segment>
+      <div class="mod-pins" style="left:28px;top:70px"><span>CLK</span><span>DIO</span><span>VCC</span><span>GND</span></div></div>`;
+    this.seg = this.querySelector('wokwi-7segment');
+    this.seg.values = new Array(32).fill(0);
+  }
+  /** seg: 4 bytes (a…g, dp = bits 0 to 7); on: the display is switched on; level: brightness 0 to 7. */
+  show(seg: ArrayLike<number>, on: boolean, level: number) {
+    if (!this.seg) return;
+    const values: number[] = [];
+    for (let d = 0; d < 4; d++) for (let b = 0; b < 8; b++) values.push(on && seg[d] & (1 << b) ? 1 : 0);
+    this.seg.values = values;
+    this.seg.colonValue = on && !!(seg[1] & 0x80); // the colon is the point of the second digit
+    this.seg.style.opacity = String(0.45 + (0.55 * level) / 7);
+  }
+  get pinInfo() {
+    return headerPins(this, ['CLK', 'DIO', 'VCC', 'GND'], 34, 80, 16);
+  }
+}
 /** A module made by the user: a board of its colour with its name and pins along the bottom. */
 class CustomModule extends HTMLElement {
   static observedAttributes = ['label', 'color', 'pins'];
@@ -276,7 +303,7 @@ class CustomModule extends HTMLElement {
     return this.names().map((name, i) => ({ name, x: 14 + i * 12, y: 66, signals: [] }));
   }
 }
-for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule]] as const) {
+for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule], ['ba-tm1637', Tm1637Module]] as const) {
   if (!customElements.get(tag)) customElements.define(tag, cls as any);
 }
 
@@ -747,7 +774,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -780,7 +807,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'oled') sim.oleds.push({ id: p.id });
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
@@ -1267,7 +1294,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1360,7 +1387,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');

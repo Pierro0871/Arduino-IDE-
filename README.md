@@ -194,6 +194,11 @@ Fenêtre d'accueil → « Signaler un problème », ou commande « Blocs Arduino
 
 Clique sur un composant : le tableau « Câblage broche par broche » de l'inspecteur liste chaque broche, où elle doit aller (une broche, une broche ~ PWM, une entrée analogique, 5V, GND, SDA/SCL, par une résistance…) et où elle est branchée maintenant, avec ✓ quand c'est bon et ✕ sinon. Survoler une broche du montage donne aussi son rôle.
 
+## Afficheur TM1637 et OLED SH1106
+
+- « + Autres… » → « Afficheur 4 chiffres TM1637 » : l'afficheur d'horloge à 4 fils (CLK, DIO, VCC, GND), câblé tout seul. Blocs : afficher un nombre (-999 à 9999), afficher l'heure avec les deux-points, luminosité (0 à 7), effacer. Pas besoin de bibliothèque ; simulé.
+- OLED 1,3 pouce : dans l'inspecteur de l'écran, « Puce » → « SH1106 ». Ces écrans ressemblent aux SSD1306 mais ont une autre puce : avec le mauvais réglage, l'image est décalée ou brouillée.
+
 ## Développement
 
 ```
