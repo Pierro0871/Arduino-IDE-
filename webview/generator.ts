@@ -105,6 +105,8 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     }
     if (board.id === 'esp32') this.definitions.set('esp32', '// ESP32 : broches analogiques (ADC1)\n#define A0 36\n#define A1 39\n#define A2 34\n#define A3 35\n#define A4 32\n#define A5 33');
     // before the definitions are read: the screens' animations may need their own set-up
+    const oled = this.definitions.get('oled');
+    if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     const screensLoop = lcdPartsCode(this).split('\n').map((l) => (l ? this.INDENT + l : l)).join('\n').replace(/\s+$/, '');
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     const defs = [...this.definitions.values()];
@@ -796,7 +798,30 @@ void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
   oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);
 }
 
+#ifdef OLED_TAMPON
+// L'image de l'écran en mémoire : on dessine dedans, puis on l'envoie d'un coup
+uint8_t oledTampon[128 * OLED_PAGES];
+void oledMontrer() {
+  oledZone(0, 127, 0, OLED_PAGES - 1);
+  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
+    Wire.beginTransmission(OLED_ADRESSE);
+    Wire.write(0x40);
+    for (uint8_t k = 0; k < 16; k++) Wire.write(oledTampon[i + k]);
+    Wire.endTransmission();
+  }
+}
+void oledPixel(int x, int y, bool allume) {
+  if (x < 0 || x > 127 || y < 0 || y >= OLED_HAUTEUR) return;
+  uint8_t &o = oledTampon[(y >> 3) * 128 + x];
+  if (allume) o |= 1 << (y & 7); else o &= ~(1 << (y & 7));
+}
+#endif
+
 void oledEffacer() {
+#ifdef OLED_TAMPON
+  memset(oledTampon, 0, sizeof(oledTampon));
+  oledMontrer();
+#else
   oledZone(0, 127, 0, OLED_PAGES - 1);
   for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
     Wire.beginTransmission(OLED_ADRESSE);
@@ -804,6 +829,7 @@ void oledEffacer() {
     for (uint8_t k = 0; k < 16; k++) Wire.write(0);
     Wire.endTransmission();
   }
+#endif
 }
 
 void oledInit() {
@@ -817,6 +843,10 @@ void oledInit() {
 
 // Une image = 128 × OLED_PAGES octets en mémoire flash (bandes de 8 pixels × 128 colonnes)
 void oledImage(const uint8_t *image) {
+#ifdef OLED_TAMPON
+  memcpy_P(oledTampon, image, sizeof(oledTampon));
+  oledMontrer();
+#else
   oledZone(0, 127, 0, OLED_PAGES - 1);
   for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
     Wire.beginTransmission(OLED_ADRESSE);
@@ -824,27 +854,39 @@ void oledImage(const uint8_t *image) {
     for (uint8_t k = 0; k < 16; k++) Wire.write(pgm_read_byte(image + i + k));
     Wire.endTransmission();
   }
+#endif
 }
 
 void oledCar(uint8_t c, uint8_t x, uint8_t page, uint8_t taille) {
   if (c == 0xDF) c = 127;
   if (c < 32 || c > 127) c = '?';
   for (uint8_t moitie = 0; moitie < taille; moitie++) {
+#ifdef OLED_TAMPON
+    if (page + moitie >= OLED_PAGES) return;
+    uint8_t *o = oledTampon + (page + moitie) * 128 + x;
+#else
     oledZone(x, x + 6 * taille - 1, page + moitie, page + moitie);
     Wire.beginTransmission(OLED_ADRESSE);
     Wire.write(0x40);
+#endif
     for (uint8_t i = 0; i < 6; i++) {
       uint8_t b = i < 5 ? pgm_read_byte(&POLICE[c - 32][i]) : 0;
-      if (taille == 1) {
-        Wire.write(b);
-      } else {
+      if (taille != 1) {
         uint8_t n = moitie ? b >> 4 : b & 0x0F, w = 0;
         for (uint8_t k = 0; k < 4; k++) if (n & (1 << k)) w |= 3 << (2 * k);
-        Wire.write(w);
-        Wire.write(w);
+        b = w;
+      }
+      for (uint8_t r = 0; r < taille; r++) {
+#ifdef OLED_TAMPON
+        if (x + i * taille + r < 128) o[i * taille + r] = b;
+#else
+        Wire.write(b);
+#endif
       }
     }
+#ifndef OLED_TAMPON
     Wire.endTransmission();
+#endif
   }
 }
 
@@ -857,9 +899,127 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
     if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
     oledCar(c, x, page, taille);
   }
+#ifdef OLED_TAMPON
+  oledMontrer();
+#endif
 }`);
   g.setups.set('oled', 'oledInit();');
 }
+/** Drawing on the OLED needs the screen image in memory (1 Ko on a 128×64): only when a drawing block is used. */
+function useOledTampon(g: Gen) {
+  g.definitions.set('oledtampon', `// Dessin sur l'écran OLED : lignes, rectangles, cercles, texte au pixel près, barre, jauge, courbe
+void oledLigne(int x0, int y0, int x1, int y1, bool allume) {
+  int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+  int dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+  int err = dx + dy;
+  while (true) {
+    oledPixel(x0, y0, allume);
+    if (x0 == x1 && y0 == y1) break;
+    int e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x0 += sx; }
+    if (e2 <= dx) { err += dx; y0 += sy; }
+  }
+}
+
+// mode : 0 = contour, 1 = plein, 2 = effacer la zone
+void oledRectangle(int x, int y, int l, int h, uint8_t mode) {
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < l; i++) {
+      bool bord = i == 0 || j == 0 || i == l - 1 || j == h - 1;
+      if (mode == 2) oledPixel(x + i, y + j, false);
+      else if (mode == 1 || bord) oledPixel(x + i, y + j, true);
+    }
+}
+
+void oledCercle(int cx, int cy, int r, uint8_t mode) {
+  if (r < 0) return;
+  if (mode != 0) {
+    for (int y = -r; y <= r; y++)
+      for (int x = -r; x <= r; x++)
+        if (x * x + y * y <= r * r + r) oledPixel(cx + x, cy + y, mode == 1);
+    return;
+  }
+  int x = r, y = 0, e = 1 - r;
+  while (x >= y) {
+    oledPixel(cx + x, cy + y, true); oledPixel(cx - x, cy + y, true); oledPixel(cx + x, cy - y, true); oledPixel(cx - x, cy - y, true);
+    oledPixel(cx + y, cy + x, true); oledPixel(cx - y, cy + x, true); oledPixel(cx + y, cy - x, true); oledPixel(cx - y, cy - x, true);
+    y++;
+    if (e < 0) e += 2 * y + 1;
+    else { x--; e += 2 * (y - x) + 1; }
+  }
+}
+
+void oledTexteXY(String s, int x, int y, uint8_t taille, bool gras) {
+  if (taille < 1) taille = 1;
+  for (unsigned int i = 0; i < s.length(); i++) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    if (c == 0xDF) c = 127;
+    if (c < 32 || c > 127) c = '?';
+    for (uint8_t col = 0; col < 5; col++) {
+      uint8_t b = pgm_read_byte(&POLICE[c - 32][col]);
+      for (uint8_t bit = 0; bit < 8; bit++)
+        if (b & (1 << bit))
+          for (uint8_t dx = 0; dx < taille + (gras ? 1 : 0); dx++)
+            for (uint8_t dy = 0; dy < taille; dy++) oledPixel(x + col * taille + dx, y + bit * taille + dy, true);
+    }
+    x += 6 * taille + (gras ? 1 : 0);
+  }
+}
+
+void oledBarre(float pourcent, int x, int y, int l, int h) {
+  pourcent = constrain(pourcent, 0, 100);
+  oledRectangle(x, y, l, h, 2);
+  oledRectangle(x, y, l, h, 0);
+  int plein = (int)((l - 4) * pourcent / 100.0 + 0.5);
+  if (plein > 0 && h > 4) oledRectangle(x + 2, y + 2, plein, h - 4, 1);
+}
+
+void oledJauge(float v, float mini, float maxi, int cx, int cy, int r) {
+  oledRectangle(cx - r - 1, cy - r - 1, 2 * r + 3, r + 2, 2);
+  for (int a = 0; a <= 180; a += 2) {
+    float t = a * PI / 180.0;
+    oledPixel(cx + (int)round(r * cos(t)), cy - (int)round(r * sin(t)), true);
+  }
+  float k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0, 1) : 0;
+  float t = PI - k * PI;
+  oledLigne(cx, cy, cx + (int)round((r - 3) * cos(t)), cy - (int)round((r - 3) * sin(t)), true);
+}
+
+// shortcut: une seule courbe par programme (un seul historique), à revoir si on en veut plusieurs
+uint8_t oledHistorique[128];
+uint8_t oledNbPoints = 0;
+void oledCourbe(float v, float mini, float maxi, int x, int y, int l, int h) {
+  if (l > 128) l = 128;
+  if (l < 4 || h < 4) return;
+  if (oledNbPoints >= l - 2) { memmove(oledHistorique, oledHistorique + 1, l - 3); oledNbPoints = l - 3; }
+  float k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0, 1) : 0;
+  oledHistorique[oledNbPoints++] = (uint8_t)round(k * (h - 3));
+  oledRectangle(x, y, l, h, 2);
+  oledRectangle(x, y, l, h, 0);
+  for (uint8_t j = 1; j < oledNbPoints; j++)
+    oledLigne(x + j, y + h - 2 - oledHistorique[j - 1], x + j + 1, y + h - 2 - oledHistorique[j], true);
+}`);
+}
+/** A drawing block: draw in the screen image, then show it. */
+function oledDraw(b: Blockly.Block, g: Gen, call: string): string {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  useOledTampon(g);
+  return `${call};\noledMontrer();\n`;
+}
+const n = (b: Blockly.Block, g: Gen, name: string, def = '0') => g.value(b, name, Order.NONE, def);
+f['comp_oled_text_xy'] = (b, g) =>
+  oledDraw(b, g, `oledTexteXY(texte(${n(b, g, 'TEXT', '""')}), ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${b.getFieldValue('SIZE')}, ${b.getFieldValue('STYLE') === '1' ? 'true' : 'false'})`);
+f['comp_oled_pixel'] = (b, g) => oledDraw(b, g, `oledPixel(${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${b.getFieldValue('ON') === '1' ? 'true' : 'false'})`);
+f['comp_oled_line'] = (b, g) => oledDraw(b, g, `oledLigne(${n(b, g, 'X1')}, ${n(b, g, 'Y1')}, ${n(b, g, 'X2')}, ${n(b, g, 'Y2')}, true)`);
+f['comp_oled_rect'] = (b, g) => oledDraw(b, g, `oledRectangle(${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'W')}, ${n(b, g, 'H')}, ${b.getFieldValue('MODE')})`);
+f['comp_oled_circle'] = (b, g) => oledDraw(b, g, `oledCercle(${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'R')}, ${b.getFieldValue('MODE')})`);
+f['comp_oled_bar'] = (b, g) => oledDraw(b, g, `oledBarre(${n(b, g, 'VALUE')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'W')}, ${n(b, g, 'H')})`);
+f['comp_oled_gauge'] = (b, g) =>
+  oledDraw(b, g, `oledJauge(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'R', '20')})`);
+f['comp_oled_graph'] = (b, g) =>
+  oledDraw(b, g, `oledCourbe(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'W', '128')}, ${n(b, g, 'H', '64')})`);
 f['comp_oled_print'] = (b, g) => {
   if (!comp(b, 'oleds')) return notWired(b);
   useOled(g, oledRowsOf(b));
