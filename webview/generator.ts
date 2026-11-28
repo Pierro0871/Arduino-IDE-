@@ -4,6 +4,7 @@ import { state, LcdAnim } from './state';
 import { pinName } from './circuit';
 import { board } from './boards';
 import { fontA00 } from '@wokwi/elements';
+import { uniqueCells, MAX_CELLS } from './lcdpix';
 
 /** C++ operator precedence (lower = binds tighter). */
 export const Order = {
@@ -769,7 +770,7 @@ void lcdCaracteres() {
 /** Text for the screen, where {0}…{7} stand for the custom characters. */
 function glyphExpr(s: string, g: Gen): string {
   const parts = s.split(/\{([0-7])\}/);
-  const out = parts.map((x, i) => (i % 2 ? `String((char)${x})` : x ? g.quote_(x) : '')).filter(Boolean);
+  const out = parts.map((x, i) => (i % 2 ? `String((char)${x === '0' ? 8 : x})` : x ? g.quote_(x) : '')).filter(Boolean);
   return out.length ? out.join(' + ') : '""';
 }
 const visible = (s: string) => s.replace(/\{[0-7]\}/g, 'x');
@@ -1729,8 +1730,25 @@ f['liste_texte_get'] = (b, g) => [`${g.varName(b, 'LIST')}[${textIndex(b, g)}]`,
 function lcdAnimCode(anim: LcdAnim, g: Gen): string {
   return anim.frames
     .map((fr) => {
+      // drawn cells: each different one takes one of the 8 screen characters, loaded before the image is shown
+      const cells = uniqueCells(fr).slice(0, MAX_CELLS);
+      let load = '';
+      if (cells.length) {
+        load = `{\n  const uint8_t m[${cells.length}][8] = {${cells.map((c) => '{' + c.bits.map((v) => '0x' + v.toString(16).padStart(2, '0')).join(', ') + '}').join(', ')}};\n  for (uint8_t n = 0; n < ${cells.length}; n++) {\n    lcdCmd(0x40 | (n << 3));\n    for (uint8_t r = 0; r < 8; r++) lcdSend(m[n][r], 1);\n  }\n}\n`;
+        for (const row of [0, 1]) {
+          const src = (row ? fr.l2 : fr.l1) ?? '';
+          let s = '';
+          for (let c = 0; c < 16; c++) {
+            const bits = fr.px?.[row * 16 + c];
+            const n = bits ? cells.findIndex((x) => x.key === bits.join(',')) : -1;
+            s += n >= 0 ? `{${n}}` : src[c] === '{' ? ' ' : (src[c] ?? ' ');
+          }
+          if (row) fr = { ...fr, l2: s.trimEnd() };
+          else fr = { ...fr, l1: s.trimEnd() };
+        }
+      }
       const line = (x: string) => `String(${glyphExpr(x, g)})` + (16 - visible(x).length > 0 ? ` + String(${g.quote_(' '.repeat(16 - visible(x).length))})` : '');
-      return `lcdEffacer();\nlcdEcrire(${line(fr.l1)}, 1, 1);\nlcdEcrire(${line(fr.l2)}, 1, 2);\ndelay(${Math.max(20, Math.round(fr.ms))});\n`;
+      return `${load}lcdEffacer();\nlcdEcrire(${line(fr.l1)}, 1, 1);\nlcdEcrire(${line(fr.l2)}, 1, 2);\ndelay(${Math.max(20, Math.round(fr.ms))});\n`;
     })
     .join('');
 }

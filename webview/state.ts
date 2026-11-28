@@ -13,6 +13,7 @@ export interface LcdFrame {
   l1: string;
   l2: string;
   ms: number;
+  px?: Record<number, number[]>; // drawn cells (index = line × 16 + column): 8 rows of 5 bits
 }
 export interface LcdAnim {
   id: string;

@@ -9,6 +9,7 @@ import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
+import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
@@ -923,6 +924,8 @@ function lcdAnimDialog() {
   let cur: LcdAnim | null = state.lcdAnims[0] ?? null;
   let timer: number | undefined;
   let frame = 0;
+  let sel = 0; // image being drawn on
+  let tool: 'pen' | 'eraser' = 'pen';
   const changed = () => {
     scheduleSave();
     refreshCode();
@@ -933,8 +936,8 @@ function lcdAnimDialog() {
     return f ? `<div>${pad(f.l1)}</div><div>${pad(f.l2)}</div>` : '<div>&nbsp;</div><div>&nbsp;</div>';
   };
   const paint = () => {
-    const prev = box.querySelector('#lcd-prev');
-    if (prev && cur) prev.innerHTML = screen(cur.frames[frame % Math.max(1, cur.frames.length)]);
+    const cv = box.querySelector<HTMLCanvasElement>('#lcd-cv');
+    if (cv && cur) paintFrame(cv.getContext('2d')!, cur.frames[frame % Math.max(1, cur.frames.length)], 8);
   };
   const render = () => {
     const a = cur;
@@ -946,18 +949,82 @@ function lcdAnimDialog() {
         ${a ? `<input data-a="name" maxlength="30" value="${esc(a.name)}"><button data-a="del" class="danger">${esc(t('Supprimer'))}</button>` : ''}
       </div>
       ${a ? `<table class="lcd-frames"><tr><th>#</th><th>${esc(t('Ligne 1'))}</th><th>${esc(t('Ligne 2'))}</th><th>${esc(t('Durée'))}</th><th></th></tr>
-        ${a.frames.map((f, i) => `<tr><td>${i + 1}</td>
+        ${a.frames.map((f, i) => `<tr class="${i === sel ? 'lcd-sel' : ''}"><td><button data-a="sel" data-f="${i}" title="Dessiner sur cette image">${i + 1}</button></td>
           <td><input data-f="${i}" data-k="l1" maxlength="16" value="${esc(f.l1)}"></td>
           <td><input data-f="${i}" data-k="l2" maxlength="16" value="${esc(f.l2)}"></td>
           <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms</td>
           <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
         </table>
         <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button><button data-a="insert" class="primary" title="${esc(t('Ajouter au programme un bloc qui joue cette animation'))}">➕ ${esc(t('Ajouter au programme'))}</button></div>
-        <div class="lcd-screen" id="lcd-prev">${screen(a.frames[0])}</div>
+        <div class="insp-row"><b>${esc(t('Dessiner sur l’image'))} ${sel + 1}</b>
+          <button data-a="tool" data-tool="pen" class="${tool === 'pen' ? 'on' : ''}">✏ ${esc(t('Crayon'))}</button><button data-a="tool" data-tool="eraser" class="${tool === 'eraser' ? 'on' : ''}">⌫ ${esc(t('Gomme'))}</button>
+          <button data-a="clearpx" title="${esc(t('Enlève les pixels dessinés de cette image'))}">${esc(t('Effacer le dessin'))}</button>
+          <select data-a="tpl"><option value="">${esc(t('Modèle…'))}</option><option value="menu">${esc(t('Menu à 2 choix'))}</option><option value="title">${esc(t('Titre centré'))}</option><option value="bar">${esc(t('Barre de chargement'))}</option><option value="heart">${esc(t('Cœur'))}</option><option value="arrow">${esc(t('Flèches'))}</option></select>
+          <span id="lcd-count" class="hint"></span></div>
+        <canvas id="lcd-cv" width="640" height="128" class="lcd-cv"></canvas>
+        <p class="hint">${esc(t('Clic gauche : allumer · clic droit : éteindre. Les lettres tapées au-dessus sont dessinées aussi : tu peux les modifier pixel par pixel. L’écran ne sait afficher que 8 cases dessinées différentes à la fois.'))}</p>
         <p class="hint">${esc(t('Dans les blocs : « animation … sur l’écran » affiche ces images dans l’ordre. « faire défiler … » fait glisser un texte.'))}</p>`
         : `<p class="hint">${esc(t('Crée une animation pour commencer.'))}</p>`}
     </div>`;
+    setupCanvas();
   };
+  function setupCanvas() {
+    const cv = box.querySelector<HTMLCanvasElement>('#lcd-cv');
+    const f = cur?.frames[Math.min(sel, (cur?.frames.length ?? 1) - 1)];
+    if (!cv || !cur || !f) return;
+    sel = cur.frames.indexOf(f);
+    const ctx = cv.getContext('2d')!;
+    const redraw = () => {
+      paintFrame(ctx, f, 8);
+      ctx.strokeStyle = 'rgba(0,0,0,.25)';
+      ctx.beginPath();
+      for (let c = 0; c <= 16; c++) (ctx.moveTo(c * 40 + 0.5, 0), ctx.lineTo(c * 40 + 0.5, 128));
+      ctx.moveTo(0, 64.5);
+      ctx.lineTo(640, 64.5);
+      ctx.stroke();
+      const n = uniqueCells(f).length;
+      const info = box.querySelector<HTMLElement>('#lcd-count');
+      if (info) {
+        info.textContent = `${t('Cases dessinées')} : ${n} / ${MAX_CELLS}` + (n > MAX_CELLS ? ' ⚠ ' + t('trop : les dernières ne seront pas affichées') : '');
+        info.style.color = n > MAX_CELLS ? '#e55' : '';
+      }
+    };
+    redraw();
+    let paint: boolean | null = null;
+    const put = (e: PointerEvent, on: boolean) => {
+      const r = cv.getBoundingClientRect();
+      const px = Math.floor(((e.clientX - r.left) / r.width) * 80);
+      const py = Math.floor(((e.clientY - r.top) / r.height) * 16);
+      if (px < 0 || py < 0 || px > 79 || py > 15) return;
+      const cell = Math.floor(py / 8) * 16 + Math.floor(px / 5);
+      f.px ??= {};
+      if (!f.px[cell]) {
+        f.px[cell] = [...cellBits(f, cell)]; // starts from the letter that was there
+        const key = cell >> 4 ? 'l2' : 'l1';
+        const s = (f[key] ?? '').padEnd(16);
+        f[key] = (s.slice(0, cell & 15) + ' ' + s.slice(( cell & 15) + 1)).trimEnd();
+        const inp = box.querySelector<HTMLInputElement>(`[data-f="${sel}"][data-k="${key}"]`);
+        if (inp) inp.value = f[key];
+      }
+      const bit = 1 << (4 - (px % 5));
+      const row = py % 8;
+      f.px[cell][row] = on ? f.px[cell][row] | bit : f.px[cell][row] & ~bit;
+      redraw();
+    };
+    cv.oncontextmenu = (e) => e.preventDefault();
+    cv.onpointerdown = (e) => {
+      e.preventDefault();
+      cv.setPointerCapture(e.pointerId);
+      paint = e.button !== 2 && tool === 'pen';
+      put(e, paint);
+    };
+    cv.onpointermove = (e) => paint !== null && put(e, paint);
+    cv.onpointerup = () => {
+      if (paint === null) return;
+      paint = null;
+      changed();
+    };
+  }
   const stop = () => {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
@@ -971,7 +1038,19 @@ function lcdAnimDialog() {
       box.remove();
       return;
     }
-    if (act === 'new') {
+    if (act === 'sel') {
+      sel = Number(el.dataset.f) || 0;
+      stop();
+      render();
+      return;
+    }
+    if (act === 'tool') {
+      tool = el.dataset.tool === 'eraser' ? 'eraser' : 'pen';
+      render();
+      return;
+    }
+    if (act === 'clearpx' && cur?.frames[sel]) delete cur.frames[sel].px;
+    else if (act === 'new') {
       const x: LcdAnim = { id: 'l' + Date.now().toString(36), name: t('Animation') + ' ' + (state.lcdAnims.length + 1), frames: [{ l1: 'Bonjour !', l2: '', ms: 500 }, { l1: '', l2: 'Bonjour !', ms: 500 }] };
       state.lcdAnims.push(x);
       cur = x;
@@ -1001,7 +1080,28 @@ function lcdAnimDialog() {
   };
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
-    if (el.dataset.a === 'pick') cur = state.lcdAnims.find((x) => x.id === el.value) ?? null;
+    if (el.dataset.a === 'tpl') {
+      const f = cur?.frames[sel];
+      if (f && el.value) {
+        const T: Record<string, [string, string]> = { menu: ['> Jouer', '  Réglages'], title: ['    Bonjour !', '  ' + t('Appuie sur OK')], bar: [t('Chargement'), '████████'], heart: ['', ''], arrow: ['← →  ↑ ↓', ''] };
+        const [a1, a2] = T[el.value];
+        f.l1 = a1.slice(0, 16);
+        f.l2 = a2.slice(0, 16);
+        delete f.px;
+        if (el.value === 'bar') {
+          f.l2 = '';
+          f.px = {};
+          for (let c = 0; c < 8; c++) f.px[16 + c] = Array(8).fill(0x1f);
+        } else if (el.value === 'heart') {
+          const heart = [0, 0x0a, 0x1f, 0x1f, 0x0e, 0x04, 0, 0];
+          f.px = { 7: heart, 8: heart.map((v) => v) };
+          f.l1 = '';
+        } else if (el.value === 'arrow') {
+          f.px = { 2: [0x04, 0x08, 0x1f, 0x08, 0x04, 0, 0, 0], 5: [0x04, 0x02, 0x1f, 0x02, 0x04, 0, 0, 0], 8: [0x04, 0x0e, 0x15, 0x04, 0x04, 0x04, 0, 0], 11: [0x04, 0x04, 0x04, 0x15, 0x0e, 0x04, 0, 0] };
+          f.l1 = '';
+        }
+      }
+    } else if (el.dataset.a === 'pick') cur = state.lcdAnims.find((x) => x.id === el.value) ?? null;
     else if (el.dataset.a === 'name' && cur) cur.name = el.value.trim() || t('Animation');
     else if (el.dataset.f !== undefined && cur) {
       const f = cur.frames[Number(el.dataset.f)];

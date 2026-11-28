@@ -211,6 +211,8 @@ kbd { font: 11px monospace; background: var(--bg); border: 1px solid var(--borde
 .lib-example { background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px; font: 11px/1.35 monospace; white-space: pre; overflow-x: auto; margin: 0; }
 #diag-out { margin: 0; padding-left: 18px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
 #lcd-dlg { position: fixed; inset: 0; z-index: 55; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+#lcd-dlg .lcd-cv { width: 100%; max-width: 640px; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.lcd-sel td { background: rgba(0,140,150,.15); } .lcd-frames button.on, #lcd-dlg .insp-row button.on { background: var(--primary); color: var(--primary-fg); }
 #lcd-dlg .lcd-panel { width: min(640px, 96vw); font-size: 12px; display: flex; flex-direction: column; gap: 8px; }
 .lcd-frames { border-collapse: collapse; width: 100%; } .lcd-frames th, .lcd-frames td { padding: 2px 4px; text-align: left; }
 .lcd-frames input { width: 100%; box-sizing: border-box; font: 12px monospace; padding: 2px 4px; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 3px; }
