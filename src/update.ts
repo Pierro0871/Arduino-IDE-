@@ -33,7 +33,7 @@ export function fetchBuffer(url: string, limit: number, redirects = 5): Promise<
       }
       if (res.statusCode !== 200) {
         res.resume();
-        return reject(new Error(res.statusCode === 404 ? 'aucune version publiée' : `le serveur répond ${res.statusCode}`));
+        return reject(Object.assign(new Error(`le serveur répond ${res.statusCode}`), { status: res.statusCode }));
       }
       const chunks: Buffer[] = [];
       let size = 0;

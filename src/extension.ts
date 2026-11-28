@@ -249,7 +249,9 @@ async function checkUpdate(context: vscode.ExtensionContext) {
   try {
     asset = pickVsix(JSON.parse((await fetchBuffer(`https://api.github.com/repos/${REPO}/releases/latest`, 1024 * 1024)).toString('utf8')));
   } catch (e) {
-    vscode.window.showWarningMessage(`Impossible de chercher une mise à jour (${(e as Error).message}). Vérifie la connexion Internet.`);
+    // 404 : GitHub answered, the project simply has no published release yet
+    if ((e as { status?: number }).status === 404) vscode.window.showInformationMessage(`Aucune version publiée sur GitHub pour l’instant. Tu as la version ${current}.`);
+    else vscode.window.showWarningMessage(`Impossible de chercher une mise à jour (${(e as Error).message}). Vérifie la connexion Internet.`);
     return;
   }
   if (!asset) {
