@@ -133,7 +133,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'breadboard': return 'Plaque d’essai (breadboard) 400 points';
       case 'motor': return 'Moteur à courant continu + pont en H L298N';
       case 'stepper': return 'Moteur pas à pas 28BYJ-48 + carte ULN2003';
-      case 'strip': return `Ruban LED WS2812 (NeoPixel), ${p.count ?? 8} LEDs`;
+      case 'strip': return p.cols ? `Matrice de LEDs WS2812 ${p.cols}×${(p.count ?? 64) / p.cols}` : `Ruban LED WS2812 (NeoPixel), ${p.count ?? 8} LEDs`;
       case 'keypad': return 'Clavier à membrane 4×4';
       case 'joystick': return 'Module joystick 2 axes';
       case 'pir': return 'Détecteur de mouvement PIR HC-SR501';

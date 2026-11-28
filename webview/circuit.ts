@@ -26,6 +26,8 @@ export interface CPart {
   sensor?: number; // simulated reading: distance (cm), light (%), temperature (°C), motion (0/1)
   sensor2?: number; // second reading: humidity (%)
   count?: number; // LED strip length
+  cols?: number; // LED matrix: columns (the strip is then a grid of count / cols rows)
+  zigzag?: boolean; // matrix wired in a snake: odd rows run backwards
   noise?: number; // measurement noise in % (sensors)
   bounce?: boolean; // the button's contact bounces when pressed
   custom?: { label: string; color: string; pins: string[] }; // a part made by the user
@@ -217,7 +219,7 @@ class StepperModule extends HTMLElement {
   }
 }
 class StripModule extends HTMLElement {
-  static observedAttributes = ['count'];
+  static observedAttributes = ['count', 'cols', 'zigzag'];
   attributeChangedCallback() {
     this.render();
   }
@@ -226,9 +228,18 @@ class StripModule extends HTMLElement {
   }
   private render() {
     const n = Number(this.getAttribute('count') ?? 8);
-    this.innerHTML = `<div class="strip" style="width:${Math.max(60, 30 + n * 20)}px">${'<i></i>'.repeat(n)}<div class="mod-pins strip-pins"><span>DIN</span><span>5V</span><span>GND</span></div></div>`;
+    const cols = Number(this.getAttribute('cols') ?? 0);
+    const pins = '<div class="mod-pins strip-pins"><span>DIN</span><span>5V</span><span>GND</span></div>';
+    this.innerHTML = cols
+      ? `<div class="strip matrix" style="--cols:${cols}">${'<i></i>'.repeat(n)}${pins}</div>`
+      : `<div class="strip" style="width:${Math.max(60, 30 + n * 20)}px">${'<i></i>'.repeat(n)}${pins}</div>`;
   }
   setPixel(i: number, r: number, g: number, b: number) {
+    const cols = Number(this.getAttribute('cols') ?? 0);
+    if (cols && this.getAttribute('zigzag') === '1') {
+      const row = Math.floor(i / cols);
+      if (row % 2) i = row * cols + (cols - 1 - (i % cols));
+    }
     const px = this.querySelectorAll('i')[i] as HTMLElement | undefined;
     if (px) px.style.background = r + g + b ? `rgb(${Math.min(255, r * 1.5 + 30)},${Math.min(255, g * 1.5 + 30)},${Math.min(255, b * 1.5 + 30)})` : '';
   }
@@ -1394,7 +1405,11 @@ export class CircuitEditor {
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');
-    if (p.type === 'strip') el.setAttribute('count', String(p.count ?? 8));
+    if (p.type === 'strip') {
+      el.setAttribute('count', String(p.count ?? 8));
+      p.cols ? el.setAttribute('cols', String(p.cols)) : el.removeAttribute('cols');
+      el.setAttribute('zigzag', p.zigzag ? '1' : '0');
+    }
     if (p.type === 'custom' && p.custom) {
       el.setAttribute('label', p.custom.label);
       el.setAttribute('color', p.custom.color);

@@ -447,6 +447,7 @@ const RGB_COLORS: [string, string][] = [
 
 interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
 const ALIGNS: [string, string][] = [['à gauche', '0'], ['au centre', '1'], ['à droite', '2']];
+const MX_COLORS: [string, string][] = [['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255'], ['jaune', '255,180,0'], ['blanc', '255,255,255'], ['violet', '160,0,255'], ['éteint', '0,0,0']];
 const ICONS: [string, string][] = [['thermomètre', '0'], ['pile', '1'], ['wifi', '2'], ['cloche', '3'], ['cadenas', '4'], ['cœur', '5'], ['note', '6'], ['sablier', '7'], ['coche', '8'], ['sourire', '9']];
 defineBlocks([
   { type: 'comp_scr_page', message0: 'page %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Une page : les blocs qui l’écrivent.' },
@@ -475,6 +476,11 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_stepper', msg: 'tourner %1 de %2 degrés %3', part: ['stepper'], args: [{ type: 'input_value', name: 'DEG', check: 'Number' }, { type: 'field_dropdown', name: 'DIR', options: [['dans le sens des aiguilles', '1'], ['dans l’autre sens', '-1']] }], tooltip: 'Le programme attend que le moteur ait fini de tourner (environ 6 s par tour).' },
   { type: 'comp_strip_pixel', msg: 'colorier la LED n° %2 de %1 en %3', part: ['strip'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'field_dropdown', name: 'COLOR', options: RGB_COLORS }] },
   { type: 'comp_strip_rgb', msg: 'LED n° %2 de %1 : rouge %3 vert %4 bleu %5', part: ['strip'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }] },
+  { type: 'comp_mx_pixel', msg: 'pixel colonne %2 ligne %3 de %1 en %4', part: ['strip'], args: [{ type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'field_dropdown', name: 'COLOR', options: MX_COLORS }], tooltip: 'Pour une matrice de LEDs : colonne et ligne partent de 1 en haut à gauche. « éteint » efface le pixel.' },
+  { type: 'comp_mx_clear', msg: 'tout éteindre sur %1', part: ['strip'], tooltip: 'Éteint toutes les LEDs de la matrice.' },
+  { type: 'comp_mx_char', msg: 'lettre %2 sur %1 en %3', part: ['strip'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'field_dropdown', name: 'COLOR', options: MX_COLORS }], tooltip: 'Affiche une lettre ou un chiffre sur la matrice.' },
+  { type: 'comp_mx_scroll', msg: 'faire défiler %2 sur %1 en %3 (%4 ms par pas)', part: ['strip'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'field_dropdown', name: 'COLOR', options: MX_COLORS }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Un texte qui défile de droite à gauche sur la matrice.' },
+  { type: 'comp_mx_icon', msg: 'icône %2 sur %1 en %3', part: ['strip'], args: [{ type: 'field_dropdown', name: 'ICON', options: ICONS }, { type: 'field_dropdown', name: 'COLOR', options: MX_COLORS }], tooltip: 'Affiche une petite image prête (cœur, wifi, thermomètre…) sur la matrice.' },
   { type: 'comp_strip_fill', msg: 'colorier tout %1 en %2', part: ['strip'], args: [{ type: 'field_dropdown', name: 'COLOR', options: RGB_COLORS }] },
   { type: 'comp_key_is', msg: 'touche %2 appuyée sur %1 ?', part: ['keypad'], output: 'Boolean', args: [{ type: 'field_dropdown', name: 'KEY', options: '1 2 3 A 4 5 6 B 7 8 9 C * 0 # D'.split(' ').map((k) => [k, k]) }] },
   { type: 'comp_key_text', msg: 'touche appuyée sur %1', part: ['keypad'], output: null as any, tooltip: 'Le texte de la touche (« 5 », « A », « # »…), ou rien si aucune touche.' },
@@ -549,7 +555,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_brightness: { VALUE: 100 }, comp_tm_number: { NUM: 1234 }, comp_tm_clock: { A: 12, B: 5 }, comp_tm_bright: { LEVEL: 7 }, comp_oled_text_xy: { X: 0, Y: 0 }, comp_oled_pixel: { X: 64, Y: 32 }, comp_oled_line: { X1: 0, Y1: 0, X2: 127, Y2: 63 },
   comp_oled_rect: { X: 10, Y: 10, W: 50, H: 30 }, comp_oled_circle: { X: 64, Y: 32, R: 20 }, comp_oled_bar: { VALUE: 50, X: 4, Y: 50, W: 120, H: 10 },
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
-  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_mx_pixel: { X: 1, Y: 1 }, comp_mx_scroll: { MS: 100 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
   comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
@@ -574,7 +580,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (btns[1]) inputs.OK = { block: { type: 'comp_button', fields: { PART: btns[1].id } } };
       }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
-      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
+      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
       for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
       if (d.type === 'comp_scr_pages' || d.type === 'comp_scr_menu') {
         const say = (s: string) => ({ block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt(s), ROW: num(1) } } });

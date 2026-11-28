@@ -1277,6 +1277,7 @@ void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
         : [port] "e"(port), [haut] "r"(haut), [bas] "r"(bas));
   }
   SREG = sreg;
+  delayMicroseconds(80);  // pause de plus de 50 µs : les LEDs gardent les couleurs reçues
 }
 
 void rubanCouleur(uint8_t *ruban, int nombre, int n, float r, float v, float b) {
@@ -1309,6 +1310,85 @@ f['comp_strip_fill'] = (b, g) => {
   const [r, gg, bl] = String(b.getFieldValue('COLOR')).split(',');
   const i = g.nameDB_!.getDistinctName('led', Blockly.Names.NameType.VARIABLE);
   return `for (int ${i} = 1; ${i} <= ${s.n}; ${i}++) rubanCouleur(${s.buf}, ${s.n}, ${i}, ${r}, ${gg}, ${bl});\n` + s.send;
+};
+
+/* ---- Matrice de LEDs (un ruban rangé en lignes) ---- */
+function useMatrix(b: Blockly.Block, g: Gen, m: Record<string, string>) {
+  const s = useStrip(b, g, m);
+  const part = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'));
+  const cols = part?.cols ?? 8;
+  const rows = Math.max(1, Math.round(s.n / cols));
+  const zig = part?.zigzag ? 'true' : 'false';
+  useSansAccent(g);
+  g.definitions.set('matrice', `// Matrice de LEDs : ${cols} colonnes, ${rows} lignes${part?.zigzag ? ', câblée en zigzag' : ''}. Les coordonnées partent de 1 en haut à gauche.
+const uint8_t POLICE_MX[96][5] PROGMEM = {
+  ${fontTable()}
+};
+const uint8_t ICONES_MX[${ECR_ICONES.length}][8] PROGMEM = {
+${ECR_ICONES.map(([n, v]) => `  {${v}},  // ${n}`).join('\n')}
+};
+void matPixel(uint8_t *buf, int cols, int nombre, bool zigzag, int x, int y, float r, float v, float b) {
+  x--; y--;
+  if (x < 0 || y < 0 || x >= cols || y * cols >= nombre) return;
+  rubanCouleur(buf, nombre, y * cols + ((zigzag && (y & 1)) ? cols - 1 - x : x) + 1, r, v, b);
+}
+void matTexte(uint8_t *buf, int cols, int nombre, bool zigzag, String s, int decalage, float r, float v, float b) {
+  String t = "";
+  for (unsigned int i = 0; i < s.length(); i++) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    t += (char)c;
+  }
+  memset(buf, 0, nombre * 3);
+  int lignes = nombre / cols;
+  for (int x = 0; x < cols; x++) {
+    int pos = x + decalage, c = pos / 6, col = pos % 6;
+    if (pos < 0 || c >= (int)t.length() || col == 5) continue;
+    uint8_t ch = t[c];
+    if (ch < 32 || ch > 127) ch = '?';
+    uint8_t colonne = pgm_read_byte(&POLICE_MX[ch - 32][col]);
+    for (int y = 0; y < 8 && y < lignes; y++) if (colonne & (1 << y)) matPixel(buf, cols, nombre, zigzag, x + 1, y + 1, r, v, b);
+  }
+}
+void matIcone(uint8_t *buf, int cols, int nombre, bool zigzag, int i, float r, float v, float b) {
+  memset(buf, 0, nombre * 3);
+  for (int y = 0; y < 8; y++)
+    for (int x = 0; x < 5; x++)
+      if (pgm_read_byte(&ICONES_MX[i][y]) & (1 << (4 - x))) matPixel(buf, cols, nombre, zigzag, x + 1 + (cols - 5) / 2, y + 1, r, v, b);
+}`);
+  return { ...s, args: `${s.buf}, ${cols}, ${s.n}, ${zig}`, cols };
+}
+const mxColor = (b: Blockly.Block) => String(b.getFieldValue('COLOR') || '255,255,255');
+f['comp_mx_pixel'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  return `matPixel(${s.args}, ${g.value(b, 'X', Order.NONE, '1')}, ${g.value(b, 'Y', Order.NONE, '1')}, ${mxColor(b)});\n` + s.send;
+};
+f['comp_mx_clear'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  return `memset(${s.buf}, 0, sizeof(${s.buf}));\n` + s.send;
+};
+f['comp_mx_char'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  return `matTexte(${s.args}, ${textOf(b, g, 'TEXT')}, -(${s.cols} - 5) / 2, ${mxColor(b)});\n` + s.send;
+};
+f['comp_mx_icon'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  return `matIcone(${s.args}, ${Number(b.getFieldValue('ICON')) || 0}, ${mxColor(b)});\n` + s.send;
+};
+f['comp_mx_scroll'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  const i = g.nameDB_!.getDistinctName('pas', Blockly.Names.NameType.VARIABLE);
+  return `{\n  String t = ${textOf(b, g, 'TEXT')};\n  for (int ${i} = -${s.cols}; ${i} < (int)t.length() * 6; ${i}++) {\n    matTexte(${s.args}, t, ${i}, ${mxColor(b)});\n    ${s.send.trim()}\n    delay(${g.value(b, 'MS', Order.NONE, '100')});\n  }\n}\n`;
 };
 
 /* ---- Clavier 4×4 ---- */

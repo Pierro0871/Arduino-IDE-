@@ -304,3 +304,5 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 #more-menu { position: absolute; top: 100%; left: 0; z-index: 40; margin-top: 4px; min-width: 210px; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 #more-menu[hidden] { display: none; }
 #more-menu button, #more-menu select { text-align: left; width: 100%; }
+.strip.matrix { display: grid; grid-template-columns: repeat(var(--cols), 14px); gap: 5px; height: auto; align-items: center; padding: 8px 8px 8px 30px; }
+.strip.matrix .strip-pins { grid-column: auto; }

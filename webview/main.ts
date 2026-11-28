@@ -730,7 +730,8 @@ ed.onSelect = (sel) => {
   }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
-    html += `<label>LEDs ${select([['8', '8'], ['16', '16'], ['30', '30']], String(p.count ?? 8), 'insp-count')}</label>`;
+    html += `<label>${esc(t('Forme'))} ${select([['8', t('ruban 8 LEDs')], ['16', t('ruban 16 LEDs')], ['30', t('ruban 30 LEDs')], ['m8', t('matrice 8×8 (écran)')], ['m16', t('matrice 16×8 (écran)')]], p.cols ? 'm' + p.cols : String(p.count ?? 8), 'insp-count')}</label>`;
+    if (p.cols) html += `<label title="${esc(t('Beaucoup de matrices sont câblées en serpent : une ligne dans un sens, la suivante dans l’autre.'))}"><input type="checkbox" id="insp-zig"${p.zigzag ? ' checked' : ''}> ${esc(t('câblage en zigzag'))}</label>`;
   }
   if (p.type === 'resistor') {
     html += `<button id="insp-rot" title="Mettre la résistance debout ou à plat">⟳ Tourner</button>`;
@@ -836,10 +837,20 @@ ed.onSelect = (sel) => {
   };
   const cust = document.getElementById('insp-custom');
   if (cust) cust.onclick = () => customDialog(p);
+  document.getElementById('insp-zig')?.addEventListener('change', (e) => {
+    p.zigzag = (e.target as HTMLInputElement).checked || undefined;
+    ed.elementFor(p.id).setAttribute('zigzag', p.zigzag ? '1' : '0');
+    ed.onChange();
+    refreshCode();
+  });
   const cnt = document.getElementById('insp-count') as HTMLSelectElement | null;
   if (cnt) cnt.onchange = () => {
-    p.count = Number(cnt.value);
-    ed.elementFor(p.id).setAttribute('count', cnt.value);
+    const m = /^m(\d+)$/.exec(cnt.value);
+    p.cols = m ? Number(m[1]) : undefined;
+    p.count = m ? Number(m[1]) * 8 : Number(cnt.value);
+    const el = ed.elementFor(p.id);
+    el.setAttribute('count', String(p.count));
+    p.cols ? el.setAttribute('cols', String(p.cols)) : el.removeAttribute('cols');
     ed.onChange();
     ed.refresh();
     ed.select({ part: p.id });
