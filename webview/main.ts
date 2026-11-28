@@ -2784,6 +2784,12 @@ window.addEventListener('message', (event) => {
     case 'libProgress':
       libsMessage(msg);
       break;
+    case 'openTool': {
+      // asked from the start window: the same as clicking the button
+      const id = ({ libs: '#libs-open', board: '#board-check', update: '#update-check', prefs: '#prefs' } as Record<string, string>)[msg.tool];
+      if (id) $(id).click();
+      break;
+    }
     case 'boards':
       showBoards(msg);
       break;

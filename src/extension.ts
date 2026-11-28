@@ -5,6 +5,7 @@ import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
 import { REPO, isNewer, pickVsix, fetchBuffer } from './update';
+import { launcherHtml } from './launcher';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
 const PROJECT_FILE = 'blocs.json';
@@ -13,10 +14,16 @@ const SIM_SKETCH = 'blocs_sim';
 
 let panel: vscode.WebviewPanel | undefined;
 
+const LAUNCHER_KEY = 'blocsArduino.launcherAtStart';
+/** A tool of the blocks window to open once it is ready (libraries, board, update, preferences). */
+let pendingTool: string | undefined;
+
 export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
+    vscode.commands.registerCommand('blocsArduino.launcher', () => openLauncher(context)),
   );
+  if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
   item.tooltip = 'Ouvrir l’éditeur de blocs Arduino';
@@ -404,11 +411,27 @@ function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
 /* Webview                                                             */
 /* ------------------------------------------------------------------ */
 
-function openPanel(context: vscode.ExtensionContext) {
+/** The start window: each choice opens the right place. */
+function openLauncher(context: vscode.ExtensionContext) {
+  const view = vscode.window.createWebviewPanel('blocsArduinoLauncher', 'Accueil Blocs Arduino', vscode.ViewColumn.Active, { enableScripts: true });
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  view.webview.html = launcherHtml(nonce, view.webview.cspSource, context.globalState.get(LAUNCHER_KEY, true));
+  view.webview.onDidReceiveMessage((msg) => {
+    if (msg?.type === 'atStart') return void context.globalState.update(LAUNCHER_KEY, !!msg.on);
+    if (msg?.type !== 'go') return;
+    view.dispose();
+    if (msg.to === 'settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'blocsArduino');
+    else if (msg.to !== 'code') openPanel(context, ['libs', 'board', 'update', 'prefs'].includes(msg.to) ? msg.to : undefined);
+  });
+}
+
+function openPanel(context: vscode.ExtensionContext, tool?: string) {
   if (panel) {
     panel.reveal();
+    if (tool) panel.webview.postMessage({ type: 'openTool', tool });
     return;
   }
+  pendingTool = tool;
   const media = vscode.Uri.joinPath(context.extensionUri, 'dist');
   panel = vscode.window.createWebviewPanel('blocsArduino', 'Blocs Arduino', vscode.ViewColumn.Active, {
     enableScripts: true,
@@ -435,6 +458,8 @@ function openPanel(context: vscode.ExtensionContext) {
           project: loadProject(context),
           sketch: sketchFolder() ? path.basename(sketchFolder()!) : null,
         });
+        if (pendingTool) webview.postMessage({ type: 'openTool', tool: pendingTool });
+        pendingTool = undefined;
         break;
       case 'save':
         saveProject(context, msg.project);

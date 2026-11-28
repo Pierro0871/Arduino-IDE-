@@ -178,6 +178,10 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 « 📚 Bibliothèques Arduino » liste les bibliothèques installées avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
 
+## Fenêtre d'accueil
+
+Au démarrage de l'Arduino IDE, une fenêtre propose : **Code** (l'éditeur C++ de l'IDE), **Code puzzle** (blocs, montage, simulation), **Gestion** (ma carte, bibliothèques, mise à jour) et **Paramètres** (affichage, réglages de l'extension). Décoche « Afficher cette fenêtre au démarrage » pour ne plus la voir ; elle reste accessible par la commande « Blocs Arduino : fenêtre d’accueil » (Ctrl+Maj+P).
+
 ## Développement
 
 ```
