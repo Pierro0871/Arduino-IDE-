@@ -172,7 +172,7 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 ## Mettre à jour l'extension
 
-« ⟳ Mise à jour » (dans la barre du bas de l'Arduino IDE, à côté de « Blocs », ou commande « Blocs Arduino : chercher une mise à jour ») cherche la dernière version publiée sur GitHub (Releases du dépôt). Si elle est plus récente, elle est téléchargée dans le dossier des plugins de l'Arduino IDE ; l'IDE se ferme puis se rouvre tout seul (il demande d'abord d'enregistrer les fichiers modifiés ; si tu annules, il ne redémarre pas). L'ancienne version n'est retirée qu'une fois la nouvelle enregistrée.
+« ⟳ Mise à jour » (dans la barre du bas de l'Arduino IDE, à côté de « Blocs », ou commande « Blocs Arduino : chercher une mise à jour ») cherche la dernière version publiée sur GitHub (Releases du dépôt). Si elle est plus récente, elle est téléchargée dans le dossier des plugins de l'Arduino IDE ; l'IDE se ferme puis se rouvre tout seul (il demande d'abord d'enregistrer les fichiers modifiés ; si tu annules, il ne redémarre pas). Chaque redémarrage est noté dans `%USERPROFILE%\.arduinoIDE\blocs-arduino-maj.log`. L'ancienne version n'est retirée qu'une fois la nouvelle enregistrée.
 
 ## Bibliothèques Arduino
 

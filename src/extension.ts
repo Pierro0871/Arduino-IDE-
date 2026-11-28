@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainUpload } from './uploadHelp';
-import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit } from './update';
+import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { launcherHtml } from './launcher';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
@@ -286,14 +286,30 @@ async function libRun(webview: vscode.Webview, msg: any) {
 
 /** Closes the IDE and starts it again, so the new version is loaded. Falls back to a message when that is not possible. */
 async function restartIde(version: string) {
-  const manual = () => vscode.window.showInformationMessage(`Version ${version} installée. Ferme puis rouvre l’Arduino IDE pour l’utiliser.`);
   const exe = process.execPath; // the IDE's program: this extension runs inside it
   const commands = await vscode.commands.getCommands(true);
   const quit = ['workbench.action.quit', 'core.quit'].find((c) => commands.includes(c));
-  if (!quit || /^node(\.exe)?$/i.test(path.basename(exe))) return void manual();
-  vscode.window.showInformationMessage(`Version ${version} installée : l’Arduino IDE redémarre…`);
+  // what happened, written next to the plugins: to find out why if the IDE does not come back
+  const log = (line: string) => {
+    try {
+      fs.appendFileSync(path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-maj.log'), `${new Date().toISOString()} ${line}\n`);
+    } catch {
+      /* no log: not a reason to stop */
+    }
+  };
+  log(`version ${version} ; programme ${exe} ; processus ${process.pid}/${process.ppid} ; ${process.platform} ; commande ${quit ?? 'aucune'}`);
+  const manual = (why: string) => {
+    log('pas de redémarrage : ' + why);
+    vscode.window.showInformationMessage(`Version ${version} installée. Ferme puis rouvre l’Arduino IDE pour l’utiliser.`);
+  };
+  if (!quit) return manual('pas de commande pour quitter');
+  if (/^node(\.exe)?$/i.test(path.basename(exe))) return manual('programme de l’IDE introuvable');
   // shortcut: waits for this process and its parent (the IDE's back end); 1,5 s more for the window itself to close
-  relaunchAfterExit(exe, exe, [process.pid, process.ppid]);
+  if (process.platform === 'win32') {
+    if (!(await relaunchWindows(exe, [process.pid, process.ppid]))) return manual('Windows a refusé de créer le programme de relance');
+  } else relaunchAfterExit(exe, exe, [process.pid, process.ppid]);
+  log('programme de relance lancé, fermeture de l’IDE');
+  vscode.window.showInformationMessage(`Version ${version} installée : l’Arduino IDE redémarre…`);
   await vscode.commands.executeCommand(quit);
 }
 

@@ -73,3 +73,27 @@ export function relaunchAfterExit(runner: string, exe: string, pids: number[], a
   const env = { ...process.env, ELECTRON_RUN_AS_NODE: '1', BLOCS_RELAUNCH: JSON.stringify({ exe, args, pids, timeout, pause }) };
   spawn(runner, ['-e', RELAUNCH], { detached: true, stdio: 'ignore', env, windowsHide: true }).unref();
 }
+
+/** The PowerShell script that waits for the IDE to close, then starts it again (Windows). */
+export function windowsRelaunchScript(exe: string, pids: number[], timeoutS = 60, pauseMs = 1500): string {
+  const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+  return [
+    `$p = @(${pids.map((n) => Math.trunc(n)).join(', ')}); $t = 0`,
+    `while ((Get-Process -Id $p -ErrorAction SilentlyContinue) -and $t -lt ${timeoutS}) { Start-Sleep -Milliseconds 500; $t += 0.5 }`,
+    `if (Get-Process -Id $p -ErrorAction SilentlyContinue) { exit }`, // still open: the user cancelled the closing
+    `Start-Sleep -Milliseconds ${pauseMs}`,
+    `Start-Process -FilePath ${q(exe)}`,
+  ].join('; ');
+}
+
+/** Windows closes every program the IDE started when it quits, even « detached » ones. So the helper is created
+ *  by the Windows management service (WMI): it does not belong to the IDE and survives its closing. Resolves true when created. */
+export function relaunchWindows(exe: string, pids: number[]): Promise<boolean> {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { execFile } = require('child_process') as typeof import('child_process');
+  const encoded = Buffer.from(windowsRelaunchScript(exe, pids), 'utf16le').toString('base64');
+  const create = `$r = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = 'powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -EncodedCommand ${encoded}' }; exit $r.ReturnValue`;
+  return new Promise((resolve) =>
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', create], { windowsHide: true, timeout: 20000 }, (err) => resolve(!err)),
+  );
+}
