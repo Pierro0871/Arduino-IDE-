@@ -512,6 +512,62 @@ export function courbesProject(): Project {
   };
 }
 
+/** Weather station with pages: temperature, light, welcome — the button changes page, with a slide. */
+export function pagesProject(): Project {
+  const v = [{ name: 'temperature', id: 'v_t' }, { name: 'lumiere', id: 'v_l' }];
+  const scr = (type: string, f: any = {}, i: Record<string, Blk> = {}) => B(type, P('ecran', f), i);
+  const page = (...blocks: Blk[]) => B('comp_scr_page', {}, { DO: seq(...blocks) });
+  const pages = B('comp_scr_pages', P('ecran', { TRANS: '1' }), {
+    NEXT: B('comp_button', P('suiv')), SECS: N(6),
+    PAGES: seq(
+      page(scr('comp_scr_icon', { ICON: '0' }, { ROW: N(1), COL: N(1) }), scr('comp_scr_value', {}, { LABEL: T('  Temp'), VALUE: get('v_t'), UNIT: T('°C'), ROW: N(1) }), scr('comp_scr_align', { ALIGN: '1' }, { TEXT: T('Appuie : page suivante'), ROW: N(2) })),
+      page(scr('comp_scr_value', {}, { LABEL: T('Lumiere'), VALUE: get('v_l'), UNIT: T('%'), ROW: N(1) }), scr('comp_scr_align', { ALIGN: '1' }, { TEXT: T('Page 2 / 2'), ROW: N(2) })),
+    ),
+  });
+  const loop = seq(
+    set('v_t', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_temp', P('thermo')) })),
+    set('v_l', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_light', P('lumiere')) })),
+    pages,
+  );
+  const setup = scr('comp_scr_splash', { EFFECT: '1' }, { TITLE: T('Station meteo'), SUB: T('v1.0'), MS: N(1500) });
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: v },
+    circuit: [
+      { id: 'thermo', type: 'temp', name: 'Thermomètre' },
+      { id: 'lumiere', type: 'light', name: 'Capteur de lumière' },
+      { id: 'suiv', type: 'button', pin: 2, color: 'green' },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
+/** A menu on the LCD: two buttons, a LED, and a setting. */
+export function menuProject(): Project {
+  const v = [{ name: 'luminosite', id: 'v_lum' }];
+  const say = (s: string) => B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T(s), ROW: N(1) });
+  const item = (title: string, ...blocks: Blk[]) => B('comp_scr_item', { TITLE: title }, { DO: seq(...blocks) });
+  const menu = B('comp_scr_menu', P('ecran', { AFTER: 'sortir' }), {
+    NEXT: B('comp_button', P('suiv')), OK: B('comp_button', P('ok')),
+    ITEMS: seq(
+      item('LED allumee', B('comp_led', P('led', { STATE: 'HIGH' })), say('LED allumee'), B('arduino_delay', {}, { MS: N(800) })),
+      item('LED eteinte', B('comp_led', P('led', { STATE: 'LOW' })), say('LED eteinte'), B('arduino_delay', {}, { MS: N(800) })),
+      item('Luminosite', B('comp_scr_setting', P('ecran', { VAR: { id: 'v_lum' } }), { LABEL: T('Luminosite %'), MIN: N(0), MAX: N(100), STEP: N(25), UP: B('comp_button', P('suiv')), OK: B('comp_button', P('ok')) }), B('comp_led_pwm', P('led'), { VALUE: get('v_lum') })),
+    ),
+  });
+  const setup = seq(B('comp_scr_splash', P('ecran', { EFFECT: '0' }), { TITLE: T('Mon menu'), SUB: T('bouton 1 : suivant'), MS: N(1500) }));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, menu)] }, variables: v },
+    circuit: [
+      { id: 'suiv', type: 'button', pin: 2, color: 'green' },
+      { id: 'ok', type: 'button', pin: 3, color: 'red' },
+      { id: 'led', type: 'led', pin: 9, color: 'red' },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -532,4 +588,6 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   code: { label: 'Exemple : verrou au clavier (clavier, pas à pas)', make: codeProject },
   joystick: { label: 'Exemple : moteur au joystick', make: joystickProject },
   meteo: { label: 'Exemple : station météo (OLED, servo)', make: meteoProject },
+  pages: { label: 'Exemple : station météo à pages (LCD, glissement)', make: pagesProject },
+  menu: { label: 'Exemple : menu sur écran LCD (2 boutons, réglage)', make: menuProject },
 };

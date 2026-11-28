@@ -9,6 +9,7 @@ import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
+import { openScreenWizard, ScreenTemplate } from './screenwizard';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
@@ -299,6 +300,23 @@ function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
   }
   block.select();
   ws.centerOnBlock(block.id);
+}
+
+/** The assistant: makes sure the buttons exist, then puts the template's blocks in the program. */
+function screenWizard() {
+  const lcd = ed.circuit.parts.find((p) => p.type === 'lcd');
+  const kind = lcd ? 'lcd' : ed.circuit.parts.some((p) => p.type === 'oled') ? 'oled' : 'lcd';
+  openScreenWizard(kind === 'lcd', (tpl: ScreenTemplate) => {
+    const scr = screenPart(kind);
+    const btns = ed.circuit.parts.filter((p) => p.type === 'button');
+    while (btns.length < tpl.buttons) btns.push(ed.addFunction('button'));
+    state.circuit = ed.circuit;
+    const made = tpl.make(scr.id, btns.map((b) => b.id));
+    for (const j of made.setup ?? []) addToProgram(j, 'SETUP');
+    for (const j of made.loop ?? []) addToProgram(j, 'LOOP');
+    document.getElementById('scr-wiz')?.remove();
+    setStatus(`« ${tpl.title} » ajouté au programme`, 'ok');
+  });
 }
 
 /** From the drawing editor: one image is shown at the start, an animation plays in the loop. */
@@ -692,8 +710,9 @@ ed.onSelect = (sel) => {
   if (p.type === 'lcd') {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
-    html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
+    html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
+  if (p.type === 'oled') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
   if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
@@ -763,6 +782,7 @@ ed.onSelect = (sel) => {
     refreshCode();
   });
   document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
+  document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard());
   document.getElementById('insp-lcdbus')?.addEventListener('change', (e) => {
     p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
     ed.applyAttrs(p);

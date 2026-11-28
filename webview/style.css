@@ -296,3 +296,7 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .dr-guide ol { margin: 4px 0 8px; padding-left: 20px; } .dr-guide p { margin: 4px 0 0; opacity: .8; }
 .dr-move button { padding: 2px 6px; }
 #drawings [hidden] { display: none !important; }
+#scr-wiz { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.scr-panel { width: min(760px, 96vw); } .scr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
+.scr-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 12px; }
+.scr-card .lcd-screen { font-size: 12px; min-height: 34px; width: auto; }

@@ -2119,11 +2119,23 @@ ${cases}
 }
 `;
 };
+const eepromSlots = new WeakMap<Gen, string[]>();
 f['comp_scr_setting'] = (b, g) => {
   if (!ecrOf(b, g)) return notWired(b);
   const v = g.varName(b);
   const ok = g.value(b, 'OK', Order.NONE, 'false');
   const up = g.value(b, 'UP', Order.NONE, 'false');
+  let save = '';
+  if (b.getFieldValue('SAVE') === 'TRUE') {
+    // the value survives a power cut: a flag byte then the number, at an address of its own
+    const slots = eepromSlots.get(g) ?? [];
+    if (!slots.includes(v)) slots.push(v);
+    eepromSlots.set(g, slots);
+    const a = slots.indexOf(v) * 9;
+    g.definitions.set('eeprom', '#include <EEPROM.h>');
+    g.setups.set('eeprom_' + v, `${board.id === 'esp32' ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${a}) == 0xA5) EEPROM.get(${a + 1}, ${v});`);
+    save = `\n  EEPROM.put(${a + 1}, ${v});\n  EEPROM.write(${a}, 0xA5);${board.id === 'esp32' ? '\n  EEPROM.commit();' : ''}`;
+  }
   return `{
   double v = ${v};
   const double mini = ${g.value(b, 'MIN', Order.NONE, '0')}, maxi = ${g.value(b, 'MAX', Order.NONE, '100')}, pas = ${g.value(b, 'STEP', Order.NONE, '1')};
@@ -2138,7 +2150,7 @@ f['comp_scr_setting'] = (b, g) => {
     delay(30);
     while ((${up}) || (${ok})) delay(10);
   }
-  ${v} = v;
+  ${v} = v;${save}
   ecrEffacer();
 }
 `;
