@@ -479,7 +479,7 @@ function partName(b: Blockly.Block) {
   return p ? state.label(p) : 'composant';
 }
 const notWired = (b: Blockly.Block) => `// ⚠ ${partName(b)} n’est pas (bien) branché dans le montage\n`;
-const notWiredVal = (b: Blockly.Block): Val => [`0 /* ⚠ ${partName(b)} pas branché */`, Order.ATOMIC];
+const notWiredVal = (b: Blockly.Block): Val => [`0.0 /* ⚠ ${partName(b)} pas branché */`, Order.ATOMIC];
 
 f['comp_led'] = (b, g) => {
   const c = comp(b, 'leds');
