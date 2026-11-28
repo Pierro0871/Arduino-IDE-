@@ -953,7 +953,8 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
   oledMontrer();
 #endif
 }`);
-  g.setups.set('oled', 'oledInit();');
+  const lum = state.circuit.parts.find((p) => p.type === 'oled')?.bright;
+  g.setups.set('oled', lum == null ? 'oledInit();' : `oledInit();\n  oledLuminosite(${lum});`);
 }
 /** Drawing on the OLED needs the screen image in memory (1 Ko on a 128×64): only when a drawing block is used. */
 function useOledTampon(g: Gen) {
@@ -1546,7 +1547,8 @@ void tmEffacer() {
   for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
   tmEnvoyer();
 }`);
-  g.setups.set('tm1637', 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);');
+  const lum = state.circuit.parts.find((p) => p.type === 'tm1637')?.bright;
+  g.setups.set('tm1637', 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);' + (lum == null ? '' : `\n  tmLuminosite(${lum});`));
 }
 f['comp_tm_number'] = (b, g) => {
   const m = mod(b);
@@ -1744,6 +1746,96 @@ function lcdPartsCode(g: Gen): string {
   }
   return out;
 }
+function lcdOf(b: Blockly.Block, g: Gen) {
+  const c = comp(b, 'lcds');
+  if (!c) return 0;
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  const rows = part?.rows === 4 ? 4 : 2;
+  useLcd(g, rows);
+  return rows;
+}
+function useLcdPlus(g: Gen) {
+  g.definitions.set('lcdplus', `// Aides pour l'écran LCD : centrer, effacer une ligne, barre, symbole
+void lcdSymbole(uint8_t code, int colonne, int ligne) {
+  const uint8_t debut[4] = {0x00, 0x40, 0x14, 0x54};
+  lcdCmd(0x80 | (debut[constrain(ligne, 1, LCD_LIGNES) - 1] + constrain(colonne, 1, LCD_COLONNES) - 1));
+  lcdSend(code, 1);
+}
+
+void lcdEffacerLigne(int ligne) {
+  String vide = "";
+  for (uint8_t i = 0; i < LCD_COLONNES; i++) vide += ' ';
+  lcdEcrire(vide, 1, ligne);
+}
+
+void lcdCentre(String s, int ligne) {
+  lcdEffacerLigne(ligne);
+  lcdEcrire(s, max(1, (LCD_COLONNES - (int)s.length()) / 2 + 1), ligne);
+}
+
+void lcdBarre(int pourcent, int ligne) {
+  int plein = map(constrain(pourcent, 0, 100), 0, 100, 0, LCD_COLONNES);
+  for (int i = 0; i < LCD_COLONNES; i++) lcdSymbole(i < plein ? 255 : ' ', i + 1, ligne);
+}`);
+}
+f['comp_lcd_center'] = (b, g) => {
+  if (!lcdOf(b, g)) return notWired(b);
+  useLcdPlus(g);
+  return `lcdCentre(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+f['comp_lcd_clear_line'] = (b, g) => {
+  if (!lcdOf(b, g)) return notWired(b);
+  useLcdPlus(g);
+  return `lcdEffacerLigne(${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+f['comp_lcd_bar'] = (b, g) => {
+  if (!lcdOf(b, g)) return notWired(b);
+  useLcdPlus(g);
+  return `lcdBarre(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'ROW', Order.NONE, '2')});\n`;
+};
+f['comp_lcd_icon'] = (b, g) => {
+  if (!lcdOf(b, g)) return notWired(b);
+  useLcdPlus(g);
+  return `lcdSymbole(${Number(b.getFieldValue('ICON')) || 0}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+f['comp_lcd_cursor'] = (b, g) => {
+  if (!lcdOf(b, g)) return notWired(b);
+  return `lcdCmd(${Number(b.getFieldValue('MODE')) || 12});\n`;
+};
+f['comp_lcd_menu'] = (b, g) => {
+  const rows = lcdOf(b, g);
+  if (!rows) return notWiredVal(b);
+  useLcdPlus(g);
+  g.definitions.set('lcdmenu', `// Menu : les choix sont séparés par « ; ». Rend le numéro du choix validé (1, 2, 3…).
+String lcdChoix(const String &choix, int n) {
+  int debut = 0;
+  for (int i = 0; i < n; i++) {
+    debut = choix.indexOf(';', debut);
+    if (debut < 0) return "";
+    debut++;
+  }
+  int fin = choix.indexOf(';', debut);
+  return choix.substring(debut, fin < 0 ? choix.length() : fin);
+}
+
+int lcdMenu(const String &choix, bool (*suivant)(), bool (*valider)()) {
+  int nb = 1;
+  for (unsigned int i = 0; i < choix.length(); i++) if (choix[i] == ';') nb++;
+  int n = 0;
+  while (true) {
+    lcdEffacer();
+    for (int l = 0; l < LCD_LIGNES && n + l < nb; l++) lcdEcrire(String(l == 0 ? ">" : " ") + lcdChoix(choix, n + l), 1, l + 1);
+    while (!suivant() && !valider()) delay(10);  // attend un bouton
+    bool ok = valider();
+    delay(30);
+    while (suivant() || valider()) delay(10);   // attend qu'on lâche le bouton
+    if (ok) return n + 1;
+    n = (n + 1) % nb;
+  }
+}`);
+  const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
+  return [`lcdMenu(${textOf(b, g, 'ITEMS')}, ${fn('NEXT')}, ${fn('OK')})`, Order.ATOMIC];
+};
 f['comp_lcd_anim'] = (b, g) => {
   const c = comp(b, 'lcds');
   if (!c) return notWired(b);

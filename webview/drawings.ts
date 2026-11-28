@@ -54,7 +54,14 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   let drawing: Drawing = state.drawings[0];
   H = drawing.h ?? 64;
   let frame = 0;
-  let tool: 'pen' | 'eraser' | 'text' = 'pen';
+  let tool: 'pen' | 'eraser' | 'text' | 'line' | 'rect' | 'circle' | 'fill' = 'pen';
+  const undo: string[] = [];
+  const redo: string[] = [];
+  const remember = () => {
+    undo.push(toB64(pixels));
+    if (undo.length > 50) undo.shift();
+    redo.length = 0;
+  };
   let playing: number | null = null;
 
   const box = document.createElement('div');
@@ -67,14 +74,15 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       <div class="dr-main">
         <div class="dr-tools">
           <label>Nom <input id="dr-name" maxlength="20"></label>
-          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="text">T Texte</button>
+          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="line" title="Glisse pour tracer un trait droit">╱ Trait</button><button data-tool="rect" title="Glisse pour tracer un rectangle">▭ Rectangle</button><button data-tool="circle" title="Glisse depuis le centre pour tracer un cercle">◯ Cercle</button><button data-tool="fill" title="Clique dans une zone fermée pour la remplir">🪣 Remplir</button><button data-tool="text">T Texte</button><label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label><button id="dr-undo" title="Annuler (Ctrl+Z)">↶</button><button id="dr-redo" title="Refaire (Ctrl+Y)">↷</button><button id="dr-help" title="Comment ça marche ?">? Aide</button>
           <input id="dr-text" value="Bonjour" maxlength="21" hidden><select id="dr-size" hidden><option value="1">petit</option><option value="2">grand</option></select>
           <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*" hidden>
           <select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button>
+          <select id="dr-tpl" title="Animation toute prête, à modifier ensuite">${MODELES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-tpl-go" title="Crée un nouveau dessin avec cette animation">✨ Animation toute prête</button><span class="dr-move" title="Décaler tout le dessin d’un pixel (ou flèches du clavier)"><button data-move="-1,0">←</button><button data-move="1,0">→</button><button data-move="0,-1">↑</button><button data-move="0,1">↓</button></span>
           <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-del" class="danger">Supprimer le dessin</button>
         </div>
         <canvas id="dr-canvas" width="512" height="256"></canvas>
-        <div class="dr-frames-head">Images de l’animation <button id="dr-add">+ Image vide</button><button id="dr-dup">⧉ Dupliquer</button><button id="dr-fx-toggle" title="Créer des images d’animation à partir de celle-ci : glissement, clignotement, rideau…">✨ Effets</button><button id="dr-rmf">Supprimer l’image</button>
+        <div class="dr-frames-head">Images de l’animation <button id="dr-add">+ Image vide</button><button id="dr-dup">⧉ Dupliquer</button><button id="dr-fx-toggle" title="Créer des images d’animation à partir de celle-ci : glissement, clignotement, rideau…">✨ Effets</button><button id="dr-rmf">Supprimer l’image</button><label title="Montre en transparence l’image d’avant, pour bien placer le mouvement"><input id="dr-onion" type="checkbox" checked> voir l’image d’avant</label>
           <button id="dr-play">▶ Aperçu</button><button id="dr-insert" class="primary" title="Ajouter au programme un bloc qui affiche ce dessin (ou le joue, s’il a plusieurs images)">➕ Ajouter au programme</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label></div>
         <div class="dr-fx" id="dr-fx-panel" hidden>
           <label>Effet <select id="dr-fx-kind"><option value="glisser">Glisser</option><option value="clignoter">Clignoter (image et négatif)</option><option value="rideau">Rideau qui se lève</option><option value="dissolution">Apparition pixel par pixel</option></select></label>
@@ -85,6 +93,21 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
           <button id="dr-fx-go" class="primary">Créer l’effet</button>
         </div>
         <div id="dr-frames"></div>
+        <div class="dr-guide" id="dr-guide" hidden>
+          <b>Faire un dessin</b>
+          <ol><li>Choisis un outil : ✏ crayon, ╱ trait, ▭ rectangle, ◯ cercle, 🪣 remplir, T texte. Clic droit = effacer.</li>
+          <li>Pas d’idée ? Prends une <b>icône</b> ou une <b>animation toute prête</b>, puis modifie-la.</li>
+          <li>Une photo ? <b>🖼 Importer une image</b> : elle devient noir et blanc.</li></ol>
+          <b>Faire une animation</b>
+          <ol><li>Clique <b>⧉ Dupliquer</b> : tu as une 2ᵉ image identique.</li>
+          <li>Change un peu la 2ᵉ image (décale avec ← → ↑ ↓). L’image d’avant se voit en transparence.</li>
+          <li>Recommence, puis <b>▶ Aperçu</b>. Plus le nombre de ms est petit, plus ça va vite.</li>
+          <li>Ou bien <b>✨ Effets</b> : glisser, clignoter, rideau… fabriquent les images pour toi.</li></ol>
+          <b>Le mettre sur l’écran</b>
+          <ol><li>Clique <b>➕ Ajouter au programme</b> : un bloc apparaît dans le programme.</li>
+          <li>Teste avec <b>▶ Simuler</b>, puis téléverse sur la carte.</li></ol>
+          <p>Astuce : un écran OLED a 128×64 pixels. Les traits d’1 pixel sont fins : fais-les de 2 pixels pour bien les voir.</p>
+        </div>
       </div>
     </div>
   </div>`;
@@ -103,6 +126,11 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   function draw(f = pixels) {
     ctx.fillStyle = '#060a14';
     ctx.fillRect(0, 0, 512, H * 4);
+    if (f === pixels && playing === null && frame > 0 && $<HTMLInputElement>('dr-onion').checked) {
+      const prev = fromB64(drawing.frames[frame - 1]);
+      ctx.fillStyle = 'rgba(255,170,80,.28)';
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (getPx(prev, x, y)) ctx.fillRect(x * 4, y * 4, 4, 4);
+    }
     ctx.fillStyle = '#8cdcff';
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (getPx(f, x, y)) ctx.fillRect(x * 4, y * 4, 4, 4);
     ctx.strokeStyle = 'rgba(255,255,255,.06)';
@@ -149,6 +177,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   }
 
   function selectFrame(i: number) {
+    undo.length = redo.length = 0;
     drawing.frames[frame] = toB64(pixels);
     frame = i;
     pixels = fromB64(drawing.frames[i]);
@@ -169,6 +198,16 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
 
   // Drawing with the mouse
   let painting: boolean | null = null;
+  let shape: { x: number; y: number; on: boolean; base: Uint8Array } | null = null;
+  const HINTS: Record<string, string> = {
+    pen: 'Clic gauche : dessiner · clic droit : effacer',
+    eraser: 'Passe sur les pixels pour les effacer',
+    line: 'Appuie, glisse puis lâche : un trait droit',
+    rect: 'Appuie sur un coin, glisse jusqu’au coin opposé',
+    circle: 'Appuie au centre, glisse pour choisir la taille',
+    fill: 'Clique dans une zone fermée pour la remplir (clic droit : la vider)',
+    text: 'Clique où le texte doit commencer',
+  };
   let last = [0, 0];
   const at = (e: PointerEvent) => {
     const r = canvas.getBoundingClientRect();
@@ -178,6 +217,19 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   canvas.addEventListener('pointerdown', (e) => {
     e.preventDefault();
     const [x, y] = at(e);
+    remember();
+    if (tool === 'fill') {
+      fillArea(pixels, x, y, e.button !== 2, H);
+      draw();
+      save();
+      thumbs();
+      return;
+    }
+    if (tool === 'line' || tool === 'rect' || tool === 'circle') {
+      shape = { x, y, on: e.button !== 2, base: pixels.slice() };
+      canvas.setPointerCapture(e.pointerId);
+      return;
+    }
     if (tool === 'text') {
       stampText(pixels, $<HTMLInputElement>('dr-text').value, x, y, Number($<HTMLSelectElement>('dr-size').value));
       draw();
@@ -192,6 +244,13 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     draw();
   });
   canvas.addEventListener('pointermove', (e) => {
+    if (shape) {
+      const [x, y] = at(e);
+      pixels.set(shape.base);
+      drawShape(pixels, tool, shape.x, shape.y, x, y, shape.on, $<HTMLInputElement>('dr-filled').checked);
+      draw();
+      return;
+    }
     if (painting === null) return;
     const [x, y] = at(e);
     // join with the previous point so fast strokes have no gaps
@@ -201,6 +260,12 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     draw();
   });
   canvas.addEventListener('pointerup', () => {
+    if (shape) {
+      shape = null;
+      save();
+      thumbs();
+      return;
+    }
     if (painting === null) return;
     painting = null;
     save();
@@ -212,6 +277,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       tool = b.dataset.tool as typeof tool;
       box.querySelectorAll('[data-tool]').forEach((x) => x.classList.toggle('on', x === b));
       $('dr-text').hidden = $('dr-size').hidden = tool !== 'text';
+      $('dr-hint').textContent = HINTS[tool] + ` · écran 128×${H}`;
     };
   });
   $('dr-name').oninput = () => {
@@ -232,6 +298,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       $('dr-hint').textContent = 'Cette image ne peut pas être lue. Essaie un PNG ou un JPG.';
       return;
     }
+    remember();
     pixels.set(monochrome(img, $<HTMLSelectElement>('dr-dither').value === '1'));
     draw();
     save();
@@ -239,6 +306,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     $('dr-hint').textContent = `Image importée sur l’image n° ${frame + 1} (écran 128×64).`;
   };
   $('dr-stamp').onclick = () => {
+    remember();
     const [, rows] = ICONES[Number($<HTMLSelectElement>('dr-icon').value) || 0];
     const k = 3;
     const x0 = Math.round((W - 8 * k) / 2);
@@ -252,12 +320,14 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     thumbs();
   };
   $('dr-clear').onclick = () => {
+    remember();
     pixels.fill(0);
     draw();
     save();
     thumbs();
   };
   $('dr-invert').onclick = () => {
+    remember();
     for (let i = 0; i < pixels.length; i++) pixels[i] ^= 0xff;
     draw();
     save();
@@ -341,6 +411,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       frames: Number($<HTMLInputElement>('dr-fx-n').value) || 12,
       direction: $<HTMLSelectElement>('dr-fx-dir').value as Direction,
       loop: $<HTMLInputElement>('dr-fx-loop').checked,
+      h: H as 32 | 64,
     }).map(toB64);
     if ($<HTMLSelectElement>('dr-fx-mode').value === 'remplacer') {
       drawing.frames = made;
@@ -361,7 +432,54 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     onInsert?.(drawing, Math.max(20, Number($<HTMLInputElement>('dr-ms').value) || 150));
     $('dr-hint').textContent = `« ${drawing.name} » est dans le programme : regarde les blocs.`;
   };
+  const restore = (from: string[], to: string[]) => {
+    const s = from.pop();
+    if (!s) return;
+    to.push(toB64(pixels));
+    pixels = fromB64(s);
+    draw();
+    save();
+    thumbs();
+  };
+  $('dr-undo').onclick = () => restore(undo, redo);
+  $('dr-redo').onclick = () => restore(redo, undo);
+  const shift = (dx: number, dy: number) => {
+    remember();
+    const old = pixels.slice();
+    pixels.fill(0);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (getPx(old, x, y)) setPx(pixels, x + dx, y + dy, true);
+    draw();
+    save();
+    thumbs();
+  };
+  box.querySelectorAll<HTMLButtonElement>('[data-move]').forEach((b) => {
+    const [dx, dy] = b.dataset.move!.split(',').map(Number);
+    b.onclick = () => shift(dx, dy);
+  });
+  const keys = (e: KeyboardEvent) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT') return;
+    const k = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && k === 'z') restore(undo, redo);
+    else if ((e.ctrlKey || e.metaKey) && k === 'y') restore(redo, undo);
+    else if (e.key.startsWith('Arrow')) shift(e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0);
+    else return;
+    e.preventDefault();
+  };
+  document.addEventListener('keydown', keys);
+  $('dr-onion').onchange = () => draw();
+  $('dr-help').onclick = () => ($('dr-guide').hidden = !$('dr-guide').hidden);
+  $('dr-tpl-go').onclick = () => {
+    const i = Number($<HTMLSelectElement>('dr-tpl').value) || 0;
+    const [name, make] = MODELES[i];
+    const d: Drawing = { id: 'd' + Date.now().toString(36), name: name.toLowerCase().slice(0, 20), frames: make(H, $<HTMLInputElement>('dr-text').value || 'Bonjour').map(toB64), h: H as 32 | 64 };
+    if (H === 64) delete d.h;
+    state.drawings.push(d);
+    onChange();
+    selectDrawing(d);
+    $('dr-hint').textContent = `« ${name} » créé (${d.frames.length} images). Clique ▶ Aperçu, puis ➕ Ajouter au programme.`;
+  };
   $('dr-close').onclick = () => {
+    document.removeEventListener('keydown', keys);
     if (playing !== null) clearInterval(playing);
     drawing.frames[frame] = toB64(pixels);
     onChange();
@@ -416,3 +534,94 @@ function smiley(): Uint8Array {
   for (const [x, y] of [[54, 22], [74, 22]]) for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 3; dy++) setPx(f, x + dx, y + dy, true);
   return f;
 }
+
+/** Line, rectangle or circle from (x0,y0) to (x1,y1). */
+function drawShape(f: Uint8Array, kind: string, x0: number, y0: number, x1: number, y1: number, on: boolean, filled: boolean) {
+  [x0, y0, x1, y1] = [x0, y0, x1, y1].map(Math.round);
+  if (kind === 'line') {
+    const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+    for (let i = 0; i <= n; i++) setPx(f, Math.round(x0 + ((x1 - x0) * i) / n), Math.round(y0 + ((y1 - y0) * i) / n), on);
+  } else if (kind === 'rect') {
+    const [ax, bx] = [Math.min(x0, x1), Math.max(x0, x1)];
+    const [ay, by] = [Math.min(y0, y1), Math.max(y0, y1)];
+    for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) if (filled || x === ax || x === bx || y === ay || y === by) setPx(f, x, y, on);
+  } else {
+    const r = Math.round(Math.hypot(x1 - x0, y1 - y0));
+    for (let y = -r; y <= r; y++)
+      for (let x = -r; x <= r; x++) {
+        const d = Math.hypot(x, y);
+        if (filled ? d <= r + 0.5 : Math.abs(d - r) < 0.6) setPx(f, x0 + x, y0 + y, on);
+      }
+  }
+}
+
+/** Fills the area around (x,y) that has the same colour. */
+function fillArea(f: Uint8Array, x: number, y: number, on: boolean, h: number) {
+  const want = on ? 1 : 0;
+  if (x < 0 || y < 0 || x >= W || y >= h || getPx(f, x, y) === want) return;
+  const todo = [[x, y]];
+  while (todo.length) {
+    const [px, py] = todo.pop()!;
+    if (px < 0 || py < 0 || px >= W || py >= h || getPx(f, px, py) === want) continue;
+    setPx(f, px, py, on);
+    todo.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+  }
+}
+
+const blank = (h: number) => new Uint8Array((W * h) / 8);
+/** Ready-made animations: [name, frames for a screen h rows high]. */
+const MODELES: [string, (h: number, text: string) => Uint8Array[]][] = [
+  ['Balle qui rebondit', (h) => Array.from({ length: 16 }, (_, k) => {
+    const f = blank(h);
+    const t = k / 16;
+    const x = Math.round(8 + t * (W - 16));
+    const y = Math.round(h - 7 - Math.abs(Math.sin(t * Math.PI * 3)) * (h - 16));
+    drawShape(f, 'circle', x, y, x + 5, y, true, true);
+    drawShape(f, 'line', 0, h - 1, W - 1, h - 1, true, false);
+    return f;
+  })],
+  ['Chargement', (h) => Array.from({ length: 11 }, (_, k) => {
+    const f = blank(h);
+    stampText(f, `Chargement ${k * 10}%`, 4, h / 2 - 14, 1);
+    drawShape(f, 'rect', 4, h / 2, W - 5, h / 2 + 10, true, false);
+    if (k) drawShape(f, 'rect', 6, h / 2 + 2, 6 + Math.round(((W - 13) * k) / 10), h / 2 + 8, true, true);
+    return f;
+  })],
+  ['Cœur qui bat', (h) => [3, 4, 5, 4].map((k) => {
+    const f = blank(h);
+    const rows = ICONES[1][1];
+    const x0 = Math.round((W - 8 * k) / 2);
+    const y0 = Math.round((h - 8 * k) / 2);
+    rows.forEach((row, y) => [...row].forEach((c, x) => {
+      if (c === '#') for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) setPx(f, x0 + x * k + dx, y0 + y * k + dy, true);
+    }));
+    return f;
+  })],
+  ['Texte qui défile', (h, text) => {
+    const size = h === 64 ? 2 : 1;
+    const len = text.length * 6 * size;
+    const n = Math.ceil((W + len) / 4);
+    return Array.from({ length: n }, (_, k) => {
+      const f = blank(h);
+      stampText(f, text, W - k * 4, Math.round((h - 8 * size) / 2), size);
+      return f;
+    });
+  }],
+  ['Compte à rebours 3-2-1', (h) => ['3', '2', '1', 'GO!'].map((t) => {
+    const f = blank(h);
+    const size = h === 64 ? 5 : 3;
+    stampText(f, t, Math.round((W - t.length * 6 * size) / 2), Math.round((h - 8 * size) / 2), size);
+    return f;
+  })],
+  ['Clin d’œil', (h) => [false, false, false, true].map((wink) => {
+    const f = blank(h);
+    const cy = h / 2;
+    const r = Math.round(h / 2 - 3);
+    drawShape(f, 'circle', 64, cy, 64 + r, cy, true, false);
+    drawShape(f, 'circle', 64 - r / 3, cy - r / 3, 64 - r / 3 + 3, cy - r / 3, true, true);
+    if (wink) drawShape(f, 'line', 64 + r / 3 - 4, cy - r / 3, 64 + r / 3 + 4, cy - r / 3, true, false);
+    else drawShape(f, 'circle', 64 + r / 3, cy - r / 3, 64 + r / 3 + 3, cy - r / 3, true, true);
+    for (let x = -r / 2; x <= r / 2; x++) setPx(f, Math.round(64 + x), Math.round(cy + r / 3 + Math.sqrt(Math.max(0, (r / 2) ** 2 - x * x)) / 2), true);
+    return f;
+  })],
+];

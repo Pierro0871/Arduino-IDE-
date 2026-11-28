@@ -289,3 +289,8 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 /* Wiring guide of a part, in the inspector */
 .wiring { width: 100%; font-size: 12px; margin: 6px 0; } .wiring table { border-collapse: collapse; width: 100%; } .wiring td { padding: 2px 4px; border-bottom: 1px solid var(--border); }
 .wiring tr.ok td:last-child { color: #2e9e4f; } .wiring tr.ko td:last-child { color: #c0392b; }
+
+.dr-guide { font-size: 12px; background: var(--bg, rgba(0,0,0,.15)); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; max-width: 512px; }
+.dr-guide ol { margin: 4px 0 8px; padding-left: 20px; } .dr-guide p { margin: 4px 0 0; opacity: .8; }
+.dr-move button { padding: 2px 6px; }
+#drawings [hidden] { display: none !important; }

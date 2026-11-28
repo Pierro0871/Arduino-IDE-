@@ -483,6 +483,12 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_relay', msg: '%2 %1', part: ['relay'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
   { type: 'comp_lcd_anim', msg: 'animation %2 sur %1', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'DRAWING', options: lcdAnimOptions }], tooltip: 'Affiche les images de l’animation créée avec « 🔤 Animations LCD », l’une après l’autre.' },
   { type: 'comp_lcd_scroll', msg: 'faire défiler %2 sur %1 ligne %3 (%4 ms par pas) vers %5', part: ['lcd'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'MS', check: 'Number' }, { type: 'field_dropdown', name: 'SENS', options: [['← gauche', 'gauche'], ['→ droite', 'droite'], ['↓ bas', 'bas'], ['↑ haut', 'haut']] }], tooltip: 'Fait défiler un texte dans le sens choisi. Vers le haut ou le bas, le texte passe d’une ligne à l’autre.' },
+  { type: 'comp_lcd_center', msg: 'écrire %2 au centre de %1 ligne %3', part: ['lcd'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Efface la ligne puis écrit le texte bien centré.' },
+  { type: 'comp_lcd_clear_line', msg: 'effacer la ligne %2 de %1', part: ['lcd'], args: [{ type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Efface une seule ligne, sans toucher aux autres.' },
+  { type: 'comp_lcd_bar', msg: 'barre sur %1 : %2 % ligne %3', part: ['lcd'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Une barre de 0 à 100 % sur toute la largeur de la ligne (volume, batterie, chargement…).' },
+  { type: 'comp_lcd_icon', msg: 'symbole %2 sur %1 ligne %3 colonne %4', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'ICON', options: [['█ pavé plein', '255'], ['→ flèche droite', '126'], ['← flèche gauche', '127'], ['° degré', '223'], ['· point', '165'], ['caractère perso 1', '0'], ['caractère perso 2', '1'], ['caractère perso 3', '2'], ['caractère perso 4', '3']] }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Affiche un symbole à un endroit précis. Les caractères perso se dessinent dans « 🔤 Animations LCD ».' },
+  { type: 'comp_lcd_cursor', msg: 'curseur de %1 : %2', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['caché', '12'], ['trait', '14'], ['clignotant', '15']] }], tooltip: 'Montre où le prochain texte va s’écrire.' },
+  { type: 'comp_lcd_menu', msg: 'menu sur %1 : choix %2 bouton suivant %3 bouton valider %4', part: ['lcd'], output: 'Number', args: [{ type: 'input_value', name: 'ITEMS' }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }], tooltip: 'Affiche un menu (choix séparés par « ; »). « suivant » passe au choix d’après, « valider » choisit. Donne le numéro du choix (1, 2, 3…). Le programme attend le choix.' },
   { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier de -999 à 9999 sur l’afficheur 4 chiffres.' },
   { type: 'comp_tm_clock', msg: 'afficher l’heure %2 : %3 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'A', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], tooltip: 'Affiche deux nombres de 0 à 99 séparés par les deux-points, comme une horloge (12:05).' },
   { type: 'comp_tm_bright', msg: 'luminosité de %1 : %2 (0 à 7)', part: ['tm1637'], args: [{ type: 'input_value', name: 'LEVEL', check: 'Number' }], tooltip: 'Règle la luminosité de l’afficheur, de 0 (faible) à 7 (fort).' },
@@ -523,6 +529,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_rect: { X: 10, Y: 10, W: 50, H: 30 }, comp_oled_circle: { X: 64, Y: 32, R: 20 }, comp_oled_bar: { VALUE: 50, X: 4, Y: 50, W: 120, H: 10 },
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
   comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
 /** "Mon montage" category: blocks for the components that are in the circuit. */
@@ -538,6 +545,13 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
       for (const [k, v] of Object.entries(NUM_DEFAULTS[d.type] ?? {})) inputs[k] = num(v);
       if (d.type === 'comp_oled_text_xy') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour' } } };
       if (d.type === 'comp_lcd_print' || d.type === 'comp_oled_print') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour !' } } };
+      if (d.type === 'comp_lcd_center') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bienvenue' } } };
+      if (d.type === 'comp_lcd_menu') {
+        inputs.ITEMS = { shadow: { type: 'text', fields: { TEXT: 'Jouer;Réglages;Infos' } } };
+        const btns = state.circuit.parts.filter((p) => p.type === 'button');
+        if (btns[0]) inputs.NEXT = { block: { type: 'comp_button', fields: { PART: btns[0].id } } };
+        if (btns[1]) inputs.OK = { block: { type: 'comp_button', fields: { PART: btns[1].id } } };
+      }
       if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
 
       const fields: any = { PART: part.id };
