@@ -1,0 +1,605 @@
+import {
+  avrInstruction, AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState,
+  portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config,
+  usart0Config, adcConfig, AVRTWI, twiConfig,
+  portAConfig, portEConfig, portFConfig, portGConfig, portHConfig, portJConfig, portKConfig, portLConfig,
+} from 'avr8js';
+import { board, boardPins, portOf } from './boards';
+
+const PORT_CONFIGS: Record<string, any> = {
+  A: portAConfig, B: portBConfig, C: portCConfig, D: portDConfig, E: portEConfig, F: portFConfig,
+  G: portGConfig, H: portHConfig, J: portJConfig, K: portKConfig, L: portLConfig,
+};
+/** ATmega2560: same registers as the 328P for timers 0-2, USART0, ADC and TWI, but other interrupt vectors. */
+const megaTimer = (base: any, v: number[], pins: [string, number][], regs: any = {}) =>
+  Object.assign({}, base, {
+    captureInterrupt: v[0], compAInterrupt: v[1], compBInterrupt: v[2], compCInterrupt: v[3], ovfInterrupt: v[4],
+    compPortA: PORT_CONFIGS[pins[0][0]].PORT, compPinA: pins[0][1],
+    compPortB: PORT_CONFIGS[pins[1][0]].PORT, compPinB: pins[1][1],
+    compPortC: pins[2] ? PORT_CONFIGS[pins[2][0]].PORT : 0, compPinC: pins[2]?.[1] ?? 0,
+  }, regs);
+const t16 = (a: number, timsk: number, tifr: number) => ({
+  TCCRA: a, TCCRB: a + 1, TCCRC: a + 2, TCNT: a + 4, ICR: a + 6, OCRA: a + 8, OCRB: a + 10, OCRC: a + 12, TIMSK: timsk, TIFR: tifr,
+});
+const MEGA_TIMERS = () => [
+  megaTimer(timer0Config, [0, 0x2a, 0x2c, 0, 0x2e], [['B', 7], ['G', 5]]),
+  megaTimer(timer1Config, [0x20, 0x22, 0x24, 0x26, 0x28], [['B', 5], ['B', 6], ['B', 7]]),
+  megaTimer(timer2Config, [0, 0x1a, 0x1c, 0, 0x1e], [['B', 4], ['H', 6]]),
+  megaTimer(timer1Config, [0x3e, 0x40, 0x42, 0x44, 0x46], [['E', 3], ['E', 4], ['E', 5]], t16(0x90, 0x71, 0x38)),
+  megaTimer(timer1Config, [0x52, 0x54, 0x56, 0x58, 0x5a], [['H', 3], ['H', 4], ['H', 5]], t16(0xa0, 0x72, 0x39)),
+  megaTimer(timer1Config, [0x5c, 0x5e, 0x60, 0x62, 0x64], [['L', 3], ['L', 4], ['L', 5]], t16(0x120, 0x73, 0x3a)),
+];
+
+export const CPU_HZ = 16_000_000;
+
+/** Parts of the virtual circuit. Pins use Arduino numbering (A0 = 14 … A5 = 19). */
+export type Part =
+  | { id: string; type: 'led'; pin: number; color: string }
+  | { id: string; type: 'button'; pin: number; color: string }
+  | { id: string; type: 'buzzer'; pin: number }
+  | { id: string; type: 'pot'; pin: number }
+  | { id: string; type: 'display'; data: number; clock: number; latch: number };
+
+export function loadHex(source: string, target: Uint8Array) {
+  for (const line of source.split('\n')) {
+    if (line[0] === ':' && line.substr(7, 2) === '00') {
+      const bytes = parseInt(line.substr(1, 2), 16);
+      const addr = parseInt(line.substr(3, 4), 16);
+      for (let i = 0; i < bytes; i++) target[addr + i] = parseInt(line.substr(9 + i * 2, 2), 16);
+    }
+  }
+}
+
+type PinListener = (high: boolean, cycles: number) => void;
+
+export class AVRRunner {
+  readonly program = new Uint16Array(board.id === 'mega' ? 0x20000 : 0x4000);
+  readonly cpu: CPU;
+  readonly ports = new Map<string, AVRIOPort>();
+  readonly usart: AVRUSART;
+  readonly adc: AVRADC;
+  readonly twi: AVRTWI;
+  readonly i2c = new Map<number, I2CDevice>();
+  private listeners = new Map<number, PinListener[]>();
+  private stopped = false;
+  /** Step-by-step: the program wrote to GPIOR0 (cmd) with a 16-bit value in GPIOR2:GPIOR1. */
+  onDebug: ((cmd: number, value: number) => void) | null = null;
+  paused = false;
+
+  constructor(hex: string) {
+    loadHex(hex, new Uint8Array(this.program.buffer));
+    this.cpu = new CPU(this.program, board.id === 'mega' ? 0x2200 : 8192); // Mega: 8 Ko de RAM à partir de 0x200
+    this.cpu.writeHooks[0x3e] = (value) => {
+      this.onDebug?.(value, this.cpu.data[0x4a] | (this.cpu.data[0x4b] << 8));
+      return false;
+    };
+    const mega = board.id === 'mega';
+    for (const t of mega ? MEGA_TIMERS() : [timer0Config, timer1Config, timer2Config]) new AVRTimer(this.cpu, t);
+    for (const n of boardPins()) {
+      const po = portOf(n);
+      if (po && !this.ports.has(po[0])) this.ports.set(po[0], new AVRIOPort(this.cpu, PORT_CONFIGS[po[0]]));
+    }
+    this.usart = new AVRUSART(this.cpu, mega ? { ...usart0Config, rxCompleteInterrupt: 0x32, dataRegisterEmptyInterrupt: 0x34, txCompleteInterrupt: 0x36 } : usart0Config, CPU_HZ);
+    this.adc = new AVRADC(this.cpu, mega ? { ...adcConfig, adcInterrupt: 0x3a } : adcConfig);
+    // Unconnected analog inputs float: give them random noise so randomSeed() varies.
+    for (let i = 0; i < 8; i++) this.adc.channelValues[i] = Math.random() * 5;
+
+    // Pin listeners: which Arduino pins sit on each port bit
+    const byPort = new Map<string, [number, number][]>();
+    for (const n of boardPins()) {
+      const po = portOf(n);
+      if (!po) continue;
+      if (!byPort.has(po[0])) byPort.set(po[0], []);
+      byPort.get(po[0])!.push([po[1], n]);
+    }
+    for (const [letter, bits] of byPort) {
+      const port = this.ports.get(letter)!;
+      port.addListener((value, old) => {
+        const changed = value ^ old;
+        for (const [bit, pin] of bits) {
+          if (!(changed & (1 << bit))) continue;
+          const ls = this.listeners.get(pin);
+          if (ls) {
+            const high = port.pinState(bit) === PinState.High;
+            for (const l of ls) l(high, this.cpu.cycles);
+          }
+        }
+      });
+    }
+    this.twi = new AVRTWI(this.cpu, board.id === 'mega' ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
+    let current: I2CDevice | null = null;
+    const twi = this.twi;
+    twi.eventHandler = {
+      start: () => twi.completeStart(),
+      stop: () => {
+        current?.stop?.();
+        current = null;
+        twi.completeStop();
+      },
+      connectToSlave: (addr: number) => {
+        current = this.i2c.get(addr) ?? null;
+        current?.begin();
+        twi.completeConnect(!!current);
+      },
+      writeByte: (v: number) => {
+        current?.write(v);
+        twi.completeWrite(!!current);
+      },
+      readByte: () => twi.completeRead(current?.read?.() ?? 0xff),
+    };
+    // Unconnected analog inputs float: give them random noise so randomSeed() varies.
+    for (let i = 0; i < 8; i++) this.adc.channelValues[i] = Math.random() * 5;
+
+  }
+
+  /** null for a pin without digital port (Nano A6/A7). */
+  portFor(pin: number): [AVRIOPort, number] | null {
+    const po = portOf(pin);
+    return po ? [this.ports.get(po[0])!, po[1]] : null;
+  }
+
+  onPin(pin: number, l: PinListener) {
+    if (!this.listeners.has(pin)) this.listeners.set(pin, []);
+    this.listeners.get(pin)!.push(l);
+  }
+
+  isHigh(pin: number) {
+    const pb = this.portFor(pin);
+    return !!pb && pb[0].pinState(pb[1]) === PinState.High;
+  }
+
+  /** Output (HIGH/LOW) or input, and the level the chip reads on the pin. */
+  probe(pin: number): { output: boolean; high: boolean } {
+    const pb = this.portFor(pin);
+    if (!pb) return { output: false, high: false };
+    const [port, bit] = pb;
+    const st = port.pinState(bit);
+    return { output: st === PinState.High || st === PinState.Low, high: !!((this.cpu.data[port.portConfig.PIN] >> bit) & 1) };
+  }
+
+  setInput(pin: number, high: boolean) {
+    this.portFor(pin)?.[0].setPin(this.portFor(pin)![1], high);
+  }
+
+  /** Runs the CPU in real time, calling onFrame after each slice. */
+  start(onFrame: (elapsedCycles: number) => void) {
+    let last = performance.now();
+    const frame = () => {
+      if (this.stopped) return;
+      const now = performance.now();
+      const ms = Math.min(now - last, 50);
+      last = now;
+      const start = this.cpu.cycles;
+      const target = start + Math.floor(ms * (CPU_HZ / 1000));
+      const cpu = this.cpu;
+      while (cpu.cycles < target && !this.paused) {
+        avrInstruction(cpu);
+        cpu.tick();
+      }
+      onFrame(cpu.cycles - start);
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  }
+
+  stop() {
+    this.stopped = true;
+  }
+
+  /** Values in RAM (little-endian), for the step-by-step variables panel. */
+  readFloat(addr: number) {
+    return new DataView(this.cpu.data.buffer).getFloat32(addr, true);
+  }
+  /** Arduino String object on AVR: char *buffer, capacity, length (2 bytes each). */
+  readString(addr: number) {
+    const d = this.cpu.data;
+    const ptr = d[addr] | (d[addr + 1] << 8);
+    const len = d[addr + 4] | (d[addr + 5] << 8);
+    if (!ptr || len > 200) return '';
+    return new TextDecoder().decode(d.slice(ptr, ptr + len));
+  }
+}
+
+/** Measures how long a pin stays high during a frame (for LED brightness / PWM). */
+export class DutyMeter {
+  private highSince: number | null = null;
+  private acc = 0;
+  private frameStart = 0;
+  constructor(private runner: AVRRunner, pin: number) {
+    this.frameStart = runner.cpu.cycles;
+    if (runner.isHigh(pin)) this.highSince = this.frameStart;
+    runner.onPin(pin, (high, c) => {
+      if (high && this.highSince === null) this.highSince = c;
+      if (!high && this.highSince !== null) {
+        this.acc += c - this.highSince;
+        this.highSince = null;
+      }
+    });
+  }
+  /** Returns the duty cycle (0…1) since the previous call. */
+  sample(): number {
+    const now = this.runner.cpu.cycles;
+    let acc = this.acc;
+    if (this.highSince !== null) {
+      acc += now - this.highSince;
+      this.highSince = now;
+    }
+    const total = now - this.frameStart || 1;
+    this.acc = 0;
+    this.frameStart = now;
+    return Math.max(0, Math.min(1, acc / total));
+  }
+}
+
+/** Detects the frequency of a square wave on a pin (Arduino tone()). */
+export class ToneMeter {
+  private lastEdge = 0;
+  private halfPeriods: number[] = [];
+  constructor(private runner: AVRRunner, pin: number) {
+    runner.onPin(pin, (_h, c) => {
+      if (this.lastEdge) {
+        this.halfPeriods.push(c - this.lastEdge);
+        if (this.halfPeriods.length > 8) this.halfPeriods.shift();
+      }
+      this.lastEdge = c;
+    });
+  }
+  /** Current frequency in Hz, or 0 when silent. */
+  frequency(): number {
+    const idle = this.runner.cpu.cycles - this.lastEdge;
+    if (!this.lastEdge || idle > CPU_HZ * 0.03 || this.halfPeriods.length < 2) return 0;
+    const avg = this.halfPeriods.reduce((a, b) => a + b, 0) / this.halfPeriods.length;
+    const f = CPU_HZ / (2 * avg);
+    return f > 20 && f < 20000 ? f : 0;
+  }
+}
+
+/** Two daisy-chained 74HC595 shift registers (16 bits). */
+export class ShiftRegister16 {
+  private shift = 0;
+  output = 0;
+  constructor(runner: AVRRunner, data: number, clock: number, latch: number, onLatch: (v: number) => void) {
+    runner.onPin(clock, (high) => {
+      if (high) this.shift = ((this.shift << 1) | (runner.isHigh(data) ? 1 : 0)) & 0xffff;
+    });
+    runner.onPin(latch, (high) => {
+      if (high) {
+        this.output = this.shift;
+        onLatch(this.output);
+      }
+    });
+  }
+}
+
+/** Simple square-wave beeper with WebAudio. */
+export class Beeper {
+  private ctx: AudioContext | null = null;
+  private osc: OscillatorNode | null = null;
+  private gain: GainNode | null = null;
+  muted = false;
+
+  set(freq: number) {
+    if (this.muted) freq = 0;
+    if (!freq) {
+      if (this.gain && this.ctx) this.gain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.005);
+      return;
+    }
+    if (!this.ctx) {
+      try {
+        this.ctx = new AudioContext();
+      } catch {
+        return;
+      }
+      this.osc = this.ctx.createOscillator();
+      this.osc.type = 'square';
+      this.gain = this.ctx.createGain();
+      this.gain.gain.value = 0;
+      this.osc.connect(this.gain).connect(this.ctx.destination);
+      this.osc.start();
+    }
+    if (this.ctx.state === 'suspended') void this.ctx.resume();
+    this.osc!.frequency.setTargetAtTime(freq, this.ctx.currentTime, 0.002);
+    this.gain!.gain.setTargetAtTime(0.05, this.ctx.currentTime, 0.005);
+  }
+
+  close() {
+    this.set(0);
+    void this.ctx?.close();
+    this.ctx = null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Servo: pulse width → angle                                          */
+/* ------------------------------------------------------------------ */
+export class ServoMeter {
+  angle = 90;
+  constructor(runner: AVRRunner, pin: number) {
+    let rise = 0;
+    runner.onPin(pin, (high, c) => {
+      if (high) rise = c;
+      else if (rise) {
+        const us = (c - rise) / 16;
+        if (us > 400 && us < 2600) this.angle = Math.max(0, Math.min(180, ((us - 544) / (2400 - 544)) * 180));
+      }
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* HC-SR04: a pulse on TRIG gives an ECHO pulse of 58 µs per cm        */
+/* ------------------------------------------------------------------ */
+export function ultrasonic(runner: AVRRunner, trig: number, echo: number, distance: () => number) {
+  let rise = 0;
+  runner.setInput(echo, false);
+  runner.onPin(trig, (high, c) => {
+    if (high) {
+      rise = c;
+      return;
+    }
+    if (!rise || c - rise < 16 * 8) return;
+    rise = 0;
+    const cm = Math.max(2, Math.min(400, distance()));
+    runner.cpu.addClockEvent(() => {
+      runner.setInput(echo, true);
+      runner.cpu.addClockEvent(() => runner.setInput(echo, false), Math.round(cm * 58 * 16));
+    }, 16 * 250);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* I2C devices                                                         */
+/* ------------------------------------------------------------------ */
+export interface I2CDevice {
+  begin(): void;
+  write(v: number): void;
+  read?(): number;
+  stop?(): void;
+}
+
+/** DS1307 real-time clock: gives the computer's time (plus the offset set by the program). */
+export class Ds1307 implements I2CDevice {
+  private ptr = 0;
+  private first = true;
+  private offset = 0; // ms
+  private pending: number[] = [];
+  begin() {
+    this.first = true;
+    this.pending = [];
+  }
+  private now() {
+    return new Date(Date.now() + this.offset);
+  }
+  private regs(): number[] {
+    const d = this.now();
+    const bcd = (n: number) => ((Math.floor(n / 10) << 4) | n % 10);
+    return [bcd(d.getSeconds()), bcd(d.getMinutes()), bcd(d.getHours()), d.getDay() + 1, bcd(d.getDate()), bcd(d.getMonth() + 1), bcd(d.getFullYear() % 100)];
+  }
+  write(v: number) {
+    if (this.first) {
+      this.ptr = v;
+      this.first = false;
+      return;
+    }
+    this.pending.push(v);
+  }
+  stop() {
+    if (!this.pending.length) return;
+    // The program sets the time: keep the difference with the real clock
+    const r = this.regs();
+    this.pending.forEach((v, i) => (r[this.ptr + i] = v));
+    const dec = (v: number) => (v >> 4) * 10 + (v & 15);
+    const d = this.now();
+    d.setHours(dec(r[2] & 0x3f), dec(r[1]), dec(r[0] & 0x7f));
+    this.offset += d.getTime() - this.now().getTime();
+    this.pending = [];
+  }
+  read() {
+    return this.regs()[this.ptr++ % 7] ?? 0;
+  }
+}
+
+/** WS2812 LED strip: a long high pulse is a 1, a short one a 0; 24 bits per LED (green, red, blue). */
+export function ws2812(runner: AVRRunner, pin: number, onPixel: (i: number, r: number, g: number, b: number) => void) {
+  let rise = 0;
+  let lastFall = 0;
+  let bits = 0;
+  let value = 0;
+  runner.onPin(pin, (high, c) => {
+    if (high) {
+      if (c - lastFall > 16 * 40) bits = value = 0; // > 40 µs at 0 V: a new frame starts
+      rise = c;
+      return;
+    }
+    lastFall = c;
+    value = (value << 1) | (c - rise > 9 ? 1 : 0);
+    bits++;
+    if (bits % 24 === 0) {
+      onPixel(bits / 24 - 1, (value >> 8) & 0xff, (value >> 16) & 0xff, value & 0xff);
+      value = 0;
+    }
+  });
+}
+
+/** Stepper with 4 coil inputs: each change of the coil pattern is one step forward or back. */
+export function stepper(runner: AVRRunner, pins: number[], onStep: (dir: number) => void) {
+  const SEQ = [0b0011, 0b0110, 0b1100, 0b1001];
+  let last = -1;
+  const update = () => {
+    const pattern = pins.reduce((v, p, i) => v | ((runner.isHigh(p) ? 1 : 0) << i), 0);
+    const idx = SEQ.indexOf(pattern);
+    if (idx < 0) return;
+    if (last >= 0 && idx !== last) onStep(((idx - last + 4) % 4) === 1 ? 1 : -1);
+    last = idx;
+  };
+  for (const p of pins) runner.onPin(p, update);
+}
+
+/** DHT22: answers the start signal with 40 bits (humidity, temperature, checksum). */
+export function dht22(runner: AVRRunner, pin: number, read: () => { t: number; h: number }) {
+  let fall = 0;
+  runner.setInput(pin, true);
+  runner.onPin(pin, (high, c) => {
+    if (!high) {
+      fall = c;
+      return;
+    }
+    if (!fall || c - fall < 16 * 800) return; // not a start signal
+    fall = 0;
+    const { t, h } = read();
+    const hv = Math.round(h * 10);
+    const tv = Math.round(Math.abs(t) * 10) | (t < 0 ? 0x8000 : 0);
+    const bytes = [hv >> 8, hv & 0xff, tv >> 8, tv & 0xff];
+    bytes.push((bytes[0] + bytes[1] + bytes[2] + bytes[3]) & 0xff);
+    const levels: [boolean, number][] = [[false, 80], [true, 80]];
+    for (const byte of bytes) for (let i = 7; i >= 0; i--) levels.push([false, 50], [true, (byte >> i) & 1 ? 70 : 26]);
+    levels.push([false, 50], [true, 0]);
+    let at = 16 * 60; // the sensor answers ~60 µs after the start signal ends
+    for (const [lvl, us] of levels) {
+      runner.cpu.addClockEvent(() => runner.setInput(pin, lvl), at);
+      at += us * 16;
+    }
+  });
+}
+
+
+/** HD44780 character LCD behind a PCF8574 I2C backpack. */
+export class LcdI2C implements I2CDevice {
+  readonly ddram = new Uint8Array(128).fill(32);
+  private ac = 0;
+  private fourBit = false;
+  /** Custom characters: 8 glyphs × 8 rows, 5 bits each (bit 4 = leftmost column, as on a real HD44780). */
+  readonly cgram = new Uint8Array(64);
+  private cg = false;
+  private cgAddr = 0;
+  private high: number | null = null;
+  private last = 0;
+  dirty = true;
+  constructor(readonly cols: number, readonly rows: number) {}
+  begin() {}
+  write(v: number) {
+    const en = v & 0x04;
+    if (this.last & 0x04 && !en) this.nibble(this.last >> 4, this.last & 0x01);
+    this.last = v;
+  }
+  private nibble(n: number, rs: number) {
+    if (!this.fourBit) {
+      this.exec(n << 4, rs);
+      return;
+    }
+    if (this.high === null) this.high = n;
+    else {
+      const byte = (this.high << 4) | n;
+      this.high = null;
+      this.exec(byte, rs);
+    }
+  }
+  private exec(b: number, rs: number) {
+    this.dirty = true;
+    if (rs) {
+      if (this.cg) {
+        this.cgram[this.cgAddr & 63] = b & 0x1f;
+        this.cgAddr = (this.cgAddr + 1) & 63;
+        return;
+      }
+      this.ddram[this.ac & 0x7f] = b;
+      this.ac = (this.ac + 1) & 0x7f;
+      return;
+    }
+    if (b & 0x80) {
+      this.cg = false;
+      this.ac = b & 0x7f;
+    } else if (b & 0x40) {
+      this.cg = true;
+      this.cgAddr = b & 0x3f;
+    } else if (b & 0x20) this.fourBit = !(b & 0x10);
+    else if (b === 0x01) {
+      this.ddram.fill(32);
+      this.ac = 0;
+    } else if ((b & 0xfe) === 0x02) this.ac = 0;
+  }
+  /** Characters in display order (row by row). */
+  characters(): Uint8Array {
+    const start = [0x00, 0x40, 0x14, 0x54];
+    const out = new Uint8Array(this.cols * this.rows);
+    for (let r = 0; r < this.rows; r++) for (let c = 0; c < this.cols; c++) out[r * this.cols + c] = this.ddram[start[r] + c];
+    return out;
+  }
+}
+
+/** Font for the Wokwi LCD element: its normal characters, with the custom glyphs in codes 0-7. */
+export function lcdFontWithGlyphs(base: Uint8Array, cgram: Uint8Array): Uint8Array {
+  const f = new Uint8Array(base);
+  for (let row = 0; row < 64; row++) {
+    const v = cgram[row] & 0x1f;
+    let rev = 0; // Wokwi draws bit 0 as the leftmost column
+    for (let x = 0; x < 5; x++) if (v & (1 << (4 - x))) rev |= 1 << x;
+    f[row] = rev;
+  }
+  return f;
+}
+
+/** SSD1306 OLED 128×64 (horizontal and page addressing). */
+export class Oled implements I2CDevice {
+  readonly vram = new Uint8Array(1024);
+  private mode: 'ctrl' | 'cmd' | 'data' = 'ctrl';
+  private single = false;
+  private args: number[] = [];
+  private pending = 0;
+  private addrMode = 2;
+  private col = 0;
+  private page = 0;
+  private c0 = 0;
+  private c1 = 127;
+  private p0 = 0;
+  private p1 = 7;
+  dirty = true;
+  /** Rows of the screen: the program sets it with the multiplex command (0xA8): 64, or 32 for a 128×32 screen. */
+  rows = 64;
+  begin() {
+    this.mode = 'ctrl';
+  }
+  write(v: number) {
+    if (this.mode === 'ctrl') {
+      this.single = !!(v & 0x80);
+      this.mode = v & 0x40 ? 'data' : 'cmd';
+      return;
+    }
+    if (this.mode === 'data') this.data(v);
+    else this.cmd(v);
+    if (this.single) this.mode = 'ctrl';
+  }
+  private data(v: number) {
+    this.vram[this.page * 128 + this.col] = v;
+    this.dirty = true;
+    if (this.addrMode === 0) {
+      if (++this.col > this.c1) {
+        this.col = this.c0;
+        if (++this.page > this.p1) this.page = this.p0;
+      }
+    } else if (this.col < 127) this.col++;
+  }
+  private cmd(v: number) {
+    if (this.pending) {
+      this.args.push(v);
+      if (--this.pending) return;
+      const [op, a, b] = this.args;
+      if (op === 0x20) this.addrMode = a & 3;
+      if (op === 0x21) [this.c0, this.c1, this.col] = [a & 127, b & 127, a & 127];
+      if (op === 0x22) [this.p0, this.p1, this.page] = [a & 7, b & 7, a & 7];
+      if (op === 0xa8) {
+        const rows = (a & 63) + 1;
+        if (rows !== this.rows) this.dirty = true;
+        this.rows = rows >= 16 ? rows : 64;
+      }
+      return;
+    }
+    const argc: Record<number, number> = { 0x20: 1, 0x21: 2, 0x22: 2, 0x81: 1, 0x8d: 1, 0xa8: 1, 0xd3: 1, 0xd5: 1, 0xd9: 1, 0xda: 1, 0xdb: 1 };
+    if (argc[v]) {
+      this.args = [v];
+      this.pending = argc[v];
+    } else if (v >= 0xb0 && v <= 0xb7) this.page = v & 7;
+    else if (v <= 0x0f) this.col = (this.col & 0xf0) | v;
+    else if (v >= 0x10 && v <= 0x1f) this.col = ((v & 0x0f) << 4) | (this.col & 0x0f);
+  }
+}

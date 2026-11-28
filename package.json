@@ -1,0 +1,49 @@
+{
+  "name": "blocs-arduino",
+  "version": "1.18.0",
+  "description": "Programmer l’Arduino avec des blocs puzzle, et simuler le montage directement dans l’IDE.",
+  "main": "./dist/extension.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "package": "node build.mjs && vsce package --no-dependencies --allow-missing-repository"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "@types/vscode": "^1.75.1",
+    "@vscode/vsce": "^3.2.1",
+    "esbuild": "^0.24.0",
+    "typescript": "^5.6.3"
+  },
+  "dependencies": {
+    "@wokwi/elements": "^1.9.1",
+    "avr8js": "^0.21.0",
+    "blockly": "^11.2.1"
+  },
+  "displayName": "Blocs Arduino",
+  "publisher": "pierrick",
+  "engines": {
+    "vscode": "^1.75.0"
+  },
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "blocsArduino.open",
+        "title": "Blocs Arduino : ouvrir l’éditeur de blocs"
+      }
+    ],
+    "configuration": {
+      "title": "Blocs Arduino",
+      "properties": {
+        "blocsArduino.cliPath": {
+          "type": "string",
+          "default": "",
+          "description": "Chemin vers arduino-cli (laisser vide pour la détection automatique)."
+        }
+      }
+    }
+  }
+}

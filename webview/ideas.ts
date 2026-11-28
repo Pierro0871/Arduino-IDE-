@@ -1,0 +1,79 @@
+import type { PartType } from './circuit';
+
+/* Ideas of code for each component: what to do with it, the blocks to use, and a short example. */
+export interface Idea {
+  titre: string;
+  quoi: string;
+  blocs: string;
+  code: string;
+}
+
+export const IDEES: Partial<Record<PartType, Idea[]>> = {
+  led: [
+    { titre: 'Clignoter', quoi: 'La LED s’allume et s’éteint toutes les demi-secondes.', blocs: 'répéter indéfiniment · allumer la LED · attendre 500 ms · éteindre la LED', code: 'digitalWrite(13, HIGH);\ndelay(500);\ndigitalWrite(13, LOW);\ndelay(500);' },
+    { titre: 'Luminosité progressive', quoi: 'La LED s’éclaire peu à peu (la broche doit être une broche ~).', blocs: 'pour i de 0 à 255 · régler la luminosité de la LED (PWM)', code: 'for (int i = 0; i <= 255; i++) {\n  analogWrite(9, i);\n  delay(5);\n}' },
+  ],
+  button: [
+    { titre: 'Compter les appuis', quoi: 'Chaque appui ajoute 1 à un compteur.', blocs: 'si bouton appuyé · changer la variable de 1', code: 'if (digitalRead(2) == LOW) {\n  compteur++;\n  delay(200);\n}' },
+    { titre: 'Allumer tant qu’on appuie', quoi: 'La LED ne s’allume que pendant l’appui.', blocs: 'répéter indéfiniment · si bouton appuyé · allumer la LED', code: 'digitalWrite(13, digitalRead(2) == LOW ? HIGH : LOW);' },
+  ],
+  buzzer: [
+    { titre: 'Une petite mélodie', quoi: 'Le buzzer joue trois notes.', blocs: 'jouer la note · attendre', code: 'tone(8, 262, 300);\ndelay(350);\ntone(8, 330, 300);\ndelay(350);' },
+    { titre: 'Alarme', quoi: 'Le buzzer sonne en alternant deux fréquences.', blocs: 'répéter 5 fois · jouer la note 800 Hz · jouer la note 400 Hz', code: 'for (int i = 0; i < 5; i++) {\n  tone(8, 800, 150);\n  delay(150);\n  tone(8, 400, 150);\n  delay(150);\n}' },
+  ],
+  pot: [
+    { titre: 'Régler une vitesse', quoi: 'Le potentiomètre règle un nombre que tu peux utiliser partout.', blocs: 'valeur du potentiomètre · régler la luminosité', code: 'int valeur = analogRead(A0);  // 0 à 1023' },
+    { titre: 'Afficher la valeur', quoi: 'La valeur du potentiomètre s’écrit sur le moniteur série.', blocs: 'écrire dans le moniteur série · valeur du potentiomètre', code: 'Serial.println(analogRead(A0));' },
+  ],
+  servo: [
+    { titre: 'Balayage', quoi: 'Le servo va d’un bout à l’autre, puis revient.', blocs: 'pour i de 0 à 180 · tourner le servo · attendre 15 ms', code: 'for (int a = 0; a <= 180; a++) {\n  servo.write(a);\n  delay(15);\n}' },
+    { titre: 'Suivre un capteur', quoi: 'Le servo se place selon la valeur d’un potentiomètre.', blocs: 'tourner le servo · valeur du potentiomètre (converti en angle)', code: 'servo.write(map(analogRead(A0), 0, 1023, 0, 180));' },
+  ],
+  ultrasonic: [
+    { titre: 'Alarme de distance', quoi: 'Une LED ou un buzzer s’active quand un objet est trop près.', blocs: 'si distance < 20 cm · allumer la LED', code: 'if (distanceCm() < 20) digitalWrite(13, HIGH);\nelse digitalWrite(13, LOW);' },
+    { titre: 'Mesure affichée', quoi: 'La distance s’écrit sur l’écran.', blocs: 'écrire sur l’écran LCD · distance (cm)', code: 'lcdEcrire(String(distanceCm()) + " cm", 1, 1);' },
+  ],
+  lcd: [
+    { titre: 'Afficher un message', quoi: 'Le texte apparaît sur deux lignes.', blocs: 'écrire sur l’écran LCD · ligne 1 · colonne 1', code: 'lcdEffacer();\nlcdEcrire("Bonjour !", 1, 1);' },
+    { titre: 'Texte qui défile', quoi: 'Le texte glisse de droite à gauche, ou dans le sens choisi.', blocs: 'faire défiler le texte · ligne 1 · vers gauche', code: '// bloc « faire défiler » : choisis le sens dans le bloc' },
+  ],
+  oled: [
+    { titre: 'Un dessin', quoi: 'Affiche une image dessinée dans l’éditeur de dessins.', blocs: 'afficher le dessin · image n° 1', code: 'oledImage(dessin_1);' },
+    { titre: 'Une animation', quoi: 'Les images du dessin s’enchaînent.', blocs: 'jouer le dessin animé · 150 ms par image', code: '// bloc « jouer le dessin animé » : une image après l’autre' },
+  ],
+  light: [
+    { titre: 'Allumer la nuit', quoi: 'La LED s’allume quand il fait sombre.', blocs: 'si lumière < 30 % · allumer la LED', code: 'if (lumiere() < 30) digitalWrite(13, HIGH);\nelse digitalWrite(13, LOW);' },
+  ],
+  temp: [
+    { titre: 'Alerte chaleur', quoi: 'Un buzzer sonne si la température dépasse 30 °C.', blocs: 'si température > 30 · jouer la note', code: 'if (temperatureC() > 30) tone(8, 800, 500);' },
+  ],
+  motor: [
+    { titre: 'Tourner dans un sens puis l’autre', quoi: 'Le moteur tourne 2 s, puis 2 s dans l’autre sens.', blocs: 'faire tourner le moteur (avant) · attendre · faire tourner le moteur (arrière)', code: '// moteur : une alimentation séparée est nécessaire' },
+  ],
+  relay: [
+    { titre: 'Allumer une lampe', quoi: 'Le relais ferme le circuit de la lampe.', blocs: 'allumer le relais · attendre · éteindre le relais', code: 'digitalWrite(7, HIGH);\ndelay(2000);\ndigitalWrite(7, LOW);' },
+  ],
+  strip: [
+    { titre: 'Arc-en-ciel', quoi: 'Chaque LED du ruban prend une couleur différente.', blocs: 'pour chaque LED · régler la couleur', code: '// bloc « régler la couleur d’une LED » dans une boucle' },
+  ],
+  keypad: [
+    { titre: 'Code secret', quoi: 'Le programme attend une touche et compare.', blocs: 'si touche « 1 » appuyée · …', code: '// bloc « touche appuyée » : une condition par touche' },
+  ],
+  pir: [
+    { titre: 'Détecteur de présence', quoi: 'Une alarme sonne quand quelqu’un bouge.', blocs: 'si mouvement détecté · jouer la note', code: 'if (digitalRead(2) == HIGH) tone(8, 1000, 300);' },
+  ],
+  dht: [
+    { titre: 'Température et humidité', quoi: 'Les deux valeurs s’écrivent sur le moniteur série.', blocs: 'écrire dans le moniteur série · température · humidité', code: 'Serial.println(temperatureC());' },
+  ],
+  rgb: [
+    { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
+  ],
+  display: [
+    { titre: 'Compteur', quoi: 'Le nombre s’affiche et augmente chaque seconde.', blocs: 'afficher le nombre · incrémenter · attendre 1 s', code: 'afficherNombre(compteur);' },
+  ],
+};
+
+/** The ideas for a component, shown in a box after it is added. */
+export function ideasFor(type: PartType): Idea[] {
+  return IDEES[type] ?? [];
+}

@@ -1,0 +1,535 @@
+import type { Part } from './simulator';
+import type { Circuit } from './circuit';
+import type { Drawing, LcdAnim } from './state';
+
+export interface Project {
+  version: 1;
+  workspace: any;
+  circuit: Part[] | Circuit | any[];
+  drawings?: Drawing[];
+  lcdAnims?: LcdAnim[];
+  lcdGlyphs?: number[][];
+}
+
+/* Tiny helpers to write Blockly JSON by hand ------------------------- */
+type Blk = { type: string; fields?: any; inputs?: any; extraState?: any; next?: any; x?: number; y?: number };
+const B = (type: string, fields: any = {}, inputs: Record<string, Blk> = {}, extraState?: any): Blk => {
+  const ins: any = {};
+  for (const k of Object.keys(inputs)) ins[k] = { block: inputs[k] };
+  return { type, fields, inputs: ins, ...(extraState ? { extraState } : {}) };
+};
+const seq = (...blocks: Blk[]): Blk => {
+  for (let i = 0; i < blocks.length - 1; i++) {
+    let tail = blocks[i];
+    while (tail.next) tail = tail.next.block; // a block may already be a chain
+    tail.next = { block: blocks[i + 1] };
+  }
+  return blocks[0];
+};
+const N = (n: number) => B('math_number', { NUM: n });
+const T = (t: string) => B('text', { TEXT: t });
+const get = (id: string) => B('variables_get', { VAR: { id } });
+const set = (id: string, v: Blk) => B('variables_set', { VAR: { id } }, { VALUE: v });
+const item = (list: string, idx: Blk) => B('liste_get', { LIST: { id: list } }, { INDEX: idx });
+const forLoop = (id: string, from: Blk, to: Blk, body: Blk) =>
+  B('controls_for', { VAR: { id } }, { FROM: from, TO: to, BY: N(1), DO: body });
+const cmp = (op: string, a: Blk, b: Blk) => B('logic_compare', { OP: op }, { A: a, B: b });
+
+function programme(setup: Blk | null, loop: Blk | null): Blk {
+  const inputs: any = {};
+  if (setup) inputs.SETUP = setup;
+  if (loop) inputs.LOOP = loop;
+  return { ...B('arduino_programme', {}, inputs), x: 20, y: 20 };
+}
+
+/* Examples ------------------------------------------------------------ */
+
+export function emptyProject(): Project {
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, null)] } },
+    circuit: [],
+  };
+}
+
+export function blinkProject(): Project {
+  return {
+    version: 1,
+    workspace: {
+      blocks: {
+        languageVersion: 0,
+        blocks: [
+          programme(
+            null,
+            seq(
+              B('arduino_led', { STATE: 'HIGH', PIN: '13' }),
+              B('arduino_delay', {}, { MS: N(500) }),
+              B('arduino_led', { STATE: 'LOW', PIN: '13' }),
+              B('arduino_delay', {}, { MS: N(500) }),
+            ),
+          ),
+        ],
+      },
+    },
+    circuit: [],
+  };
+}
+
+export function simonProject(): Project {
+  const vars = ['score', 'i', 'c', 'appui', 'perdu'].map((n) => ({ name: n, id: 'v_' + n }));
+  const lists = ['sequence', 'leds', 'boutons', 'notes'].map((n) => ({ name: n, id: 'l_' + n, type: 'Liste' }));
+
+  const setup = seq(
+    B('liste_remplir', { LIST: { id: 'l_leds' }, VALUES: '9, 10, 11, 12' }),
+    B('liste_remplir', { LIST: { id: 'l_boutons' }, VALUES: '2, 3, 4, 5' }),
+    B('liste_remplir', { LIST: { id: 'l_notes' }, VALUES: '262, 330, 392, 523' }),
+    forLoop('v_i', N(1), N(4), seq(
+      B('arduino_pin_mode', { MODE: 'OUTPUT' }, { PIN: item('l_leds', get('v_i')) }),
+      B('arduino_pin_mode', { MODE: 'INPUT_PULLUP' }, { PIN: item('l_boutons', get('v_i')) }),
+    )),
+    B('arduino_display_setup', { DATA: 'A1', CLOCK: 'A2', LATCH: 'A3' }),
+    B('arduino_random_seed'),
+    B('arduino_serial_print', {}, { TEXT: T('Simon : regarde, puis répète la séquence !') }),
+    set('v_score', N(0)),
+  );
+
+  const loop = seq(
+    B('arduino_display_number', {}, { NUM: get('v_score') }),
+    B('arduino_delay', {}, { MS: N(700) }),
+    B('math_change', { VAR: { id: 'v_score' } }, { DELTA: N(1) }),
+    B('liste_set', { LIST: { id: 'l_sequence' } }, {
+      INDEX: get('v_score'),
+      VALUE: B('math_random_int', {}, { FROM: N(1), TO: N(4) }),
+    }),
+    // Montrer la séquence
+    forLoop('v_i', N(1), get('v_score'), seq(
+      set('v_c', item('l_sequence', get('v_i'))),
+      B('procedures_callnoreturn', {}, {}, { name: 'montrerCouleur' }),
+      B('arduino_delay', {}, { MS: N(150) }),
+    )),
+    // Le joueur répète
+    set('v_perdu', N(0)),
+    forLoop('v_i', N(1), get('v_score'),
+      B('controls_if', {}, {
+        IF0: cmp('NEQ', B('procedures_callreturn', {}, {}, { name: 'lireBouton' }), item('l_sequence', get('v_i'))),
+        DO0: seq(set('v_perdu', N(1)), B('controls_flow_statements', { FLOW: 'BREAK' })),
+      }),
+    ),
+    B('controls_if', {}, {
+      IF0: cmp('EQ', get('v_perdu'), N(1)),
+      DO0: seq(
+        B('arduino_display_text'),
+        B('arduino_serial_print', {}, {
+          TEXT: B('text_join', {}, {
+            ADD0: T('Perdu ! Score : '),
+            ADD1: B('math_arithmetic', { OP: 'MINUS' }, { A: get('v_score'), B: N(1) }),
+          }, { itemCount: 2 }),
+        }),
+        B('arduino_tone_duration', { PIN: '8' }, { FREQ: N(196), DURATION: N(300) }),
+        B('arduino_tone_duration', { PIN: '8' }, { FREQ: N(147), DURATION: N(600) }),
+        set('v_score', N(0)),
+        B('arduino_delay', {}, { MS: N(1000) }),
+      ),
+      ELSE: seq(
+        B('arduino_delay', {}, { MS: N(200) }),
+        B('arduino_tone_duration', { PIN: '8' }, { FREQ: N(523), DURATION: N(80) }),
+        B('arduino_tone_duration', { PIN: '8' }, { FREQ: N(784), DURATION: N(120) }),
+      ),
+    }, { hasElse: true }),
+  );
+
+  const montrer = {
+    ...B('procedures_defnoreturn', { NAME: 'montrerCouleur' }, {
+      STACK: seq(
+        B('arduino_digital_write', { STATE: 'HIGH' }, { PIN: item('l_leds', get('v_c')) }),
+        B('arduino_tone_duration', { PIN: '8' }, { FREQ: item('l_notes', get('v_c')), DURATION: N(300) }),
+        B('arduino_digital_write', { STATE: 'LOW' }, { PIN: item('l_leds', get('v_c')) }),
+      ),
+    }),
+    x: 900, y: 20,
+  };
+
+  const lire = {
+    ...B('procedures_defreturn', { NAME: 'lireBouton' }, {
+      STACK: seq(
+        set('v_appui', N(0)),
+        B('controls_whileUntil', { MODE: 'WHILE' }, {
+          BOOL: cmp('EQ', get('v_appui'), N(0)),
+          DO: forLoop('v_c', N(1), N(4),
+            B('controls_if', {}, {
+              IF0: B('arduino_button_var', {}, { PIN: item('l_boutons', get('v_c')) }),
+              DO0: set('v_appui', get('v_c')),
+            }),
+          ),
+        }),
+        B('arduino_digital_write', { STATE: 'HIGH' }, { PIN: item('l_leds', get('v_appui')) }),
+        B('arduino_tone', { PIN: '8' }, { FREQ: item('l_notes', get('v_appui')) }),
+        B('controls_whileUntil', { MODE: 'WHILE' }, {
+          BOOL: B('arduino_button_var', {}, { PIN: item('l_boutons', get('v_appui')) }),
+          DO: B('arduino_delay', {}, { MS: N(10) }),
+        }),
+        B('arduino_delay', {}, { MS: N(100) }),
+        B('arduino_no_tone', { PIN: '8' }),
+        B('arduino_digital_write', { STATE: 'LOW' }, { PIN: item('l_leds', get('v_appui')) }),
+      ),
+      RETURN: get('v_appui'),
+    }),
+    x: 900, y: 260,
+  };
+
+  return {
+    version: 1,
+    workspace: {
+      blocks: { languageVersion: 0, blocks: [programme(setup, loop), montrer, lire] },
+      variables: [...vars, ...lists],
+    },
+    circuit: [
+      { id: 'led1', type: 'led', pin: 9, color: 'red' },
+      { id: 'led2', type: 'led', pin: 10, color: 'green' },
+      { id: 'led3', type: 'led', pin: 11, color: 'blue' },
+      { id: 'led4', type: 'led', pin: 12, color: 'yellow' },
+      { id: 'btn1', type: 'button', pin: 2, color: 'red' },
+      { id: 'btn2', type: 'button', pin: 3, color: 'green' },
+      { id: 'btn3', type: 'button', pin: 4, color: 'blue' },
+      { id: 'btn4', type: 'button', pin: 5, color: 'yellow' },
+      { id: 'buzz', type: 'buzzer', pin: 8 },
+      { id: 'aff', type: 'display', data: 15, clock: 16, latch: 17 },
+    ],
+  };
+}
+
+const P = (id: string, extra: any = {}) => ({ PART: id, ...extra });
+
+export function radarProject(): Project {
+  const v = [{ name: 'distance', id: 'v_d' }];
+  const say = (row: number, text: Blk) => B('comp_lcd_print', P('ecran'), { TEXT: text, ROW: N(row), COL: N(1) });
+  const loop = seq(
+    set('v_d', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_distance', P('radar')) })),
+    say(1, T('Distance :')),
+    say(2, B('text_join', {}, { ADD0: get('v_d'), ADD1: T(' cm      ') }, { itemCount: 2 })),
+    B('controls_if', {}, {
+      IF0: cmp('LT', get('v_d'), N(20)),
+      DO0: seq(B('comp_rgb', P('voyant', { COLOR: '255,0,0' })), B('comp_tone', P('bip'), { FREQ: N(880), DURATION: N(80) }), B('arduino_delay', {}, { MS: N(60) })),
+      IF1: cmp('LT', get('v_d'), N(50)),
+      DO1: seq(B('comp_rgb', P('voyant', { COLOR: '255,180,0' })), B('comp_tone', P('bip'), { FREQ: N(440), DURATION: N(80) }), B('arduino_delay', {}, { MS: N(300) })),
+      ELSE: seq(B('comp_rgb', P('voyant', { COLOR: '0,255,0' })), B('arduino_delay', {}, { MS: N(200) })),
+    }, { elseIfCount: 1, hasElse: true }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(B('comp_screen_clear', P('ecran')), loop)] }, variables: v },
+    circuit: [
+      { id: 'radar', type: 'ultrasonic', name: 'Radar', sensor: 80 },
+      { id: 'voyant', type: 'rgb', name: 'Voyant' },
+      { id: 'bip', type: 'buzzer', name: 'Bip', pin: 8 },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
+export function meteoProject(): Project {
+  const v = [{ name: 'temperature', id: 'v_t' }, { name: 'lumiere', id: 'v_l' }];
+  const loop = seq(
+    set('v_t', B('comp_temp', P('thermo'))),
+    set('v_l', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_light', P('lumiere')) })),
+    B('comp_oled_print', P('oled', { SIZE: '2' }), {
+      TEXT: B('text_join', {}, { ADD0: B('math_round', { OP: 'ROUND' }, { NUM: get('v_t') }), ADD1: T(' °C   ') }, { itemCount: 2 }), ROW: N(1), COL: N(1),
+    }),
+    B('comp_oled_print', P('oled', { SIZE: '1' }), {
+      TEXT: B('text_join', {}, { ADD0: T('Lumière : '), ADD1: get('v_l'), ADD2: T(' %  ') }, { itemCount: 3 }), ROW: N(5), COL: N(1),
+    }),
+    // The servo is the needle of a thermometer: -20 °C → 0°, 60 °C → 180°
+    B('comp_servo', P('aiguille'), {
+      ANGLE: B('math_arithmetic', { OP: 'MULTIPLY' }, { A: B('math_arithmetic', { OP: 'ADD' }, { A: get('v_t'), B: N(20) }), B: N(2.25) }),
+    }),
+    B('arduino_delay', {}, { MS: N(300) }),
+  );
+  const setup = seq(B('comp_oled_anim', P('oled', { DRAWING: 'soleil' }), { MS: N(250) }), B('comp_screen_clear', P('oled')));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: v },
+    circuit: [
+      { id: 'thermo', type: 'temp', name: 'Thermomètre' },
+      { id: 'lumiere', type: 'light', name: 'Capteur de lumière' },
+      { id: 'aiguille', type: 'servo', name: 'Aiguille', pin: 9 },
+      { id: 'oled', type: 'oled', name: 'Écran OLED' },
+    ],
+    drawings: [{ id: 'soleil', name: 'soleil', frames: sunFrames() }],
+  };
+}
+
+/** A small sun whose rays turn: 4 frames. */
+function sunFrames(): string[] {
+  const frames: string[] = [];
+  for (let k = 0; k < 4; k++) {
+    const f = new Uint8Array(1024);
+    const px = (x: number, y: number) => {
+      if (x >= 0 && y >= 0 && x < 128 && y < 64) f[(y >> 3) * 128 + x] |= 1 << (y & 7);
+    };
+    for (let y = -12; y <= 12; y++) for (let x = -12; x <= 12; x++) if (x * x + y * y <= 144) px(64 + x, 32 + y);
+    for (let r = 0; r < 8; r++) {
+      const a = ((r + k / 4) * Math.PI) / 4;
+      for (let d = 17; d < 28; d++) px(Math.round(64 + d * Math.cos(a)), Math.round(32 + d * Math.sin(a)));
+    }
+    frames.push(btoa(String.fromCharCode(...f)));
+  }
+  return frames;
+}
+
+export function evenementsProject(): Project {
+  const v = [{ name: 'compteur', id: 'v_n' }, { name: 'allumee', id: 'v_on' }];
+  const appui = { ...B('event_button', P('bouton'), { DO: B('math_change', { VAR: { id: 'v_n' } }, { DELTA: N(1) }) }), x: 20, y: 260 };
+  const clignote = {
+    ...B('event_every', {}, {
+      MS: N(500),
+      DO: seq(
+        set('v_on', B('math_arithmetic', { OP: 'MINUS' }, { A: N(1), B: get('v_on') })),
+        B('controls_if', {}, {
+          IF0: cmp('EQ', get('v_on'), N(1)),
+          DO0: B('comp_led', P('led', { STATE: 'HIGH' })),
+          ELSE: B('comp_led', P('led', { STATE: 'LOW' })),
+        }, { hasElse: true }),
+      ),
+    }),
+    x: 20, y: 380,
+  };
+  const loop = seq(B('comp_display', P('aff'), { NUM: get('v_n') }), B('arduino_delay', {}, { MS: N(1000) }));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop), appui, clignote] }, variables: v },
+    circuit: [
+      { id: 'bouton', type: 'button', name: 'Bouton', pin: 2, color: 'green' },
+      { id: 'led', type: 'led', name: 'LED', pin: 9, color: 'red' },
+      { id: 'aff', type: 'display', name: 'Afficheur' },
+    ],
+  };
+}
+
+export function feuProject(): Project {
+  const step = (id: string, ms: number) => seq(B('comp_led', P(id, { STATE: 'HIGH' })), B('arduino_delay', {}, { MS: N(ms) }), B('comp_led', P(id, { STATE: 'LOW' })));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, seq(step('vert', 3000), step('orange', 1000), step('rouge', 3000)))] } },
+    circuit: [
+      { id: 'rouge', type: 'led', name: 'Rouge', color: 'red', pin: 11 },
+      { id: 'orange', type: 'led', name: 'Orange', color: 'orange', pin: 10 },
+      { id: 'vert', type: 'led', name: 'Vert', color: 'green', pin: 9 },
+    ],
+  };
+}
+
+export function pianoProject(): Project {
+  const keys: [string, number, string][] = [['do', 262, 'red'], ['re', 294, 'yellow'], ['mi', 330, 'green'], ['fa', 349, 'blue']];
+  const inputs: any = {};
+  keys.forEach(([id, f], i) => {
+    inputs['IF' + i] = B('comp_button', P(id));
+    inputs['DO' + i] = B('comp_tone', P('hp'), { FREQ: N(f), DURATION: N(50) });
+  });
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, B('controls_if', {}, inputs, { elseIfCount: 3 }))] } },
+    circuit: [
+      ...keys.map(([id, , color], i) => ({ id, type: 'button', name: ['Do', 'Ré', 'Mi', 'Fa'][i], color, pin: 2 + i })),
+      { id: 'hp', type: 'buzzer', name: 'Haut-parleur', pin: 8 },
+    ],
+  };
+}
+
+export function deProject(): Project {
+  const lancer = {
+    ...B('event_button', P('lancer'), {
+      DO: B('controls_repeat_ext', {}, {
+        TIMES: N(12),
+        DO: seq(B('comp_display', P('de'), { NUM: B('math_random_int', {}, { FROM: N(1), TO: N(6) }) }), B('arduino_delay', {}, { MS: N(60) })),
+      }),
+    }),
+    x: 20, y: 200,
+  };
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(B('arduino_random_seed'), null), lancer] } },
+    circuit: [{ id: 'lancer', type: 'button', name: 'Lancer', color: 'blue', pin: 2 }, { id: 'de', type: 'display', name: 'Dé' }],
+  };
+}
+
+export function servoPotProject(): Project {
+  const angle = B('math_arithmetic', { OP: 'DIVIDE' }, {
+    A: B('math_arithmetic', { OP: 'MULTIPLY' }, { A: B('comp_pot', P('bouton')), B: N(180) }), B: N(1023),
+  });
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, seq(B('comp_servo', P('bras'), { ANGLE: angle }), B('arduino_delay', {}, { MS: N(20) })))] } },
+    circuit: [{ id: 'bouton', type: 'pot', name: 'Bouton tournant', pin: 14 }, { id: 'bras', type: 'servo', name: 'Bras', pin: 9 }],
+  };
+}
+
+const lcd = (row: number, text: Blk) => B('comp_lcd_print', P('ecran'), { TEXT: text, ROW: N(row), COL: N(1) });
+const join = (...items: Blk[]) => {
+  const inputs: any = {};
+  items.forEach((x, i) => (inputs['ADD' + i] = x));
+  return B('text_join', {}, inputs, { itemCount: items.length });
+};
+
+export function ventiloProject(): Project {
+  const v = [{ name: 'temperature', id: 'v_t' }];
+  const loop = seq(
+    set('v_t', B('comp_dht', P('dht', { WHAT: 'T' }))),
+    lcd(1, join(T('Temp : '), get('v_t'), T(' °C  '))),
+    lcd(2, join(T('Humidité : '), B('comp_dht', P('dht', { WHAT: 'H' })), T(' %  '))),
+    // Fan speed: 0 % at 20 °C, 100 % at 30 °C
+    B('comp_motor', P('ventilo', { DIR: '1' }), { SPEED: B('math_constrain', {}, { VALUE: B('math_arithmetic', { OP: 'MULTIPLY' }, { A: B('math_arithmetic', { OP: 'MINUS' }, { A: get('v_t'), B: N(20) }), B: N(10) }), LOW: N(0), HIGH: N(100) }) }),
+    B('arduino_delay', {}, { MS: N(500) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] }, variables: v },
+    circuit: [{ id: 'dht', type: 'dht', name: 'Météo' }, { id: 'ventilo', type: 'motor', name: 'Ventilateur' }, { id: 'ecran', type: 'lcd', name: 'Écran' }],
+  };
+}
+
+export function horlogeProject(): Project {
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(lcd(1, T('Il est :')), seq(lcd(2, B('comp_rtc_text', P('horloge'))), B('arduino_delay', {}, { MS: N(250) })))] } },
+    circuit: [{ id: 'horloge', type: 'rtc', name: 'Horloge' }, { id: 'ecran', type: 'lcd', name: 'Écran' }],
+  };
+}
+
+export function veilleuseProject(): Project {
+  const loop = B('controls_if', {}, {
+    IF0: B('comp_pir', P('pir')),
+    DO0: seq(B('comp_relay', P('lampe', { STATE: 'HIGH' })), B('comp_strip_fill', P('ruban', { COLOR: '0,255,0' })), B('arduino_delay', {}, { MS: N(2000) })),
+    ELSE: seq(B('comp_relay', P('lampe', { STATE: 'LOW' })), B('comp_strip_fill', P('ruban', { COLOR: '0,0,0' })), B('arduino_delay', {}, { MS: N(100) })),
+  }, { hasElse: true });
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] } },
+    circuit: [{ id: 'pir', type: 'pir', name: 'Détecteur' }, { id: 'lampe', type: 'relay', name: 'Lampe' }, { id: 'ruban', type: 'strip', name: 'Ruban' }],
+  };
+}
+
+export function codeProject(): Project {
+  const loop = seq(
+    B('controls_if', {}, {
+      IF0: B('comp_key_is', P('clavier', { KEY: 'A' })),
+      DO0: B('comp_stepper', P('verrou', { DIR: '1' }), { DEG: N(90) }),
+      IF1: B('comp_key_is', P('clavier', { KEY: 'B' })),
+      DO1: B('comp_stepper', P('verrou', { DIR: '-1' }), { DEG: N(90) }),
+    }, { elseIfCount: 1 }),
+    B('arduino_delay', {}, { MS: N(20) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] } },
+    circuit: [{ id: 'clavier', type: 'keypad', name: 'Clavier' }, { id: 'verrou', type: 'stepper', name: 'Verrou' }],
+  };
+}
+
+export function joystickProject(): Project {
+  const loop = seq(
+    B('comp_motor', P('moteur', { DIR: '1' }), { SPEED: B('comp_joy', P('manette', { AXIS: 'VERT' })) }),
+    B('arduino_delay', {}, { MS: N(50) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] } },
+    circuit: [{ id: 'manette', type: 'joystick', name: 'Manette' }, { id: 'moteur', type: 'motor', name: 'Moteur' }],
+  };
+}
+
+export function musiqueProject(): Project {
+  const loop = seq(
+    B('controls_if', {}, {
+      IF0: B('comp_button', P('b1')), DO0: B('music_preset', P('hp', { TUNE: 'lune' })),
+      IF1: B('comp_button', P('b2')), DO1: B('music_play', P('hp', { NOTES: 'do:8 mi:8 sol:8 do5:4 - sol:8 do5:2' }), { TEMPO: N(140) }),
+    }, { elseIfCount: 1 }),
+    B('arduino_delay', {}, { MS: N(20) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(null, loop)] } },
+    circuit: [{ id: 'b1', type: 'button', name: 'Chanson', color: 'blue', pin: 2 }, { id: 'b2', type: 'button', name: 'Fanfare', color: 'red', pin: 3 }, { id: 'hp', type: 'buzzer', name: 'Haut-parleur', pin: 8 }],
+  };
+}
+
+export function perroquetProject(): Project {
+  const say = (t: Blk) => B('arduino_serial_print', {}, { TEXT: t });
+  const ev = {
+    ...B('event_serial', {}, {
+      DO: seq(
+        say(join(T('Tu as écrit : '), B('serial_text'))),
+        say(join(T('Le double de ce nombre : '), B('math_arithmetic', { OP: 'MULTIPLY' }, { A: B('serial_number'), B: N(2) }))),
+      ),
+    }),
+    x: 20, y: 160,
+  };
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(say(T('Écris un message ou un nombre puis Entrée.')), B('arduino_delay', {}, { MS: N(100) })), ev] } },
+    circuit: [],
+  };
+}
+
+export function chronoProject(): Project {
+  const v = [{ name: 'temps', id: 'v_t' }];
+  const loop = seq(
+    lcd(1, T('Appuie vite !   ')),
+    B('arduino_delay', {}, { MS: B('math_random_int', {}, { FROM: N(1000), TO: N(3000) }) }),
+    B('comp_led', P('led', { STATE: 'HIGH' })),
+    B('chrono_start', { N: '0' }),
+    B('controls_whileUntil', { MODE: 'UNTIL' }, { BOOL: B('comp_button', P('bouton')), DO: B('arduino_delay', {}, { MS: N(1) }) }),
+    set('v_t', B('chrono_value', { N: '0' })),
+    B('comp_led', P('led', { STATE: 'LOW' })),
+    lcd(2, join(T('Réflexe : '), get('v_t'), T(' s  '))),
+    B('arduino_delay', {}, { MS: N(2000) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(B('arduino_random_seed'), loop)] }, variables: v },
+    circuit: [{ id: 'led', type: 'led', name: 'Signal', color: 'green', pin: 9 }, { id: 'bouton', type: 'button', name: 'Bouton', color: 'red', pin: 2 }, { id: 'ecran', type: 'lcd', name: 'Écran' }],
+  };
+}
+
+export function courbesProject(): Project {
+  const vars = [{ name: 'tour', id: 'v_tour' }, { name: 'valeur', id: 'v_val' }, { name: 'couleur', id: 't_col', type: 'Texte' }, { name: 'couleurs', id: 'l_cols', type: 'ListeTexte' }];
+  const setup = B('liste_texte_remplir', { LIST: { id: 'l_cols' }, VALUES: 'rouge, vert, bleu' });
+  const loop = seq(
+    B('math_change', { VAR: { id: 'v_tour' } }, { DELTA: N(1) }),
+    set('v_val', B('comp_pot', P('bouton'))),
+    B('comp_led_pwm', P('led'), { VALUE: B('math_arithmetic', { OP: 'DIVIDE' }, { A: B('math_arithmetic', { OP: 'MULTIPLY' }, { A: get('v_val'), B: N(100) }), B: N(1023) }) }),
+    B('arduino_serial_print', {}, { TEXT: join(T('pot:'), get('v_val')) }),
+    B('texte_set', { VAR: { id: 't_col' } }, { VALUE: B('liste_texte_get', { LIST: { id: 'l_cols' } }, { INDEX: B('math_arithmetic', { OP: 'ADD' }, { A: B('math_modulo', {}, { DIVIDEND: get('v_tour'), DIVISOR: N(3) }), B: N(1) }) }) }),
+    B('controls_if', {}, {
+      IF0: B('logic_compare', { OP: 'EQ' }, { A: B('texte_get', { VAR: { id: 't_col' } }), B: T('vert') }),
+      DO0: B('arduino_serial_print', {}, { TEXT: T('vert !') }),
+    }),
+    B('arduino_delay', {}, { MS: N(200) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: vars },
+    circuit: [{ id: 'bouton', type: 'pot', name: 'Bouton tournant', pin: 14 }, { id: 'led', type: 'led', name: 'LED', color: 'green', pin: 9 }],
+  };
+}
+
+export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
+  vide: { label: 'Nouveau projet vide', make: emptyProject },
+  blink: { label: 'Exemple : clignotement', make: blinkProject },
+  feu: { label: 'Exemple : feu tricolore', make: feuProject },
+  piano: { label: 'Exemple : piano 4 touches', make: pianoProject },
+  de: { label: 'Exemple : dé électronique', make: deProject },
+  servopot: { label: 'Exemple : servo et potentiomètre', make: servoPotProject },
+  simon: { label: 'Exemple : jeu Simon', make: simonProject },
+  radar: { label: 'Exemple : radar de recul (ultrason, LCD)', make: radarProject },
+  evenements: { label: 'Exemple : compteur d’appuis (événements)', make: evenementsProject },
+  courbes: { label: 'Exemple : textes, courbes et oscilloscope', make: courbesProject },
+  musique: { label: 'Exemple : boîte à musique', make: musiqueProject },
+  perroquet: { label: 'Exemple : perroquet (moniteur série)', make: perroquetProject },
+  chrono: { label: 'Exemple : chrono de réflexe', make: chronoProject },
+  ventilo: { label: 'Exemple : ventilateur automatique (DHT22, moteur)', make: ventiloProject },
+  horloge: { label: 'Exemple : horloge (DS1307, LCD)', make: horlogeProject },
+  veilleuse: { label: 'Exemple : veilleuse à détecteur (PIR, relais, ruban)', make: veilleuseProject },
+  code: { label: 'Exemple : verrou au clavier (clavier, pas à pas)', make: codeProject },
+  joystick: { label: 'Exemple : moteur au joystick', make: joystickProject },
+  meteo: { label: 'Exemple : station météo (OLED, servo)', make: meteoProject },
+};

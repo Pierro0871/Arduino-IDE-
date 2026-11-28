@@ -1,0 +1,1454 @@
+import * as Blockly from 'blockly/core';
+import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
+import { state, LcdAnim } from './state';
+import { pinName } from './circuit';
+import { board } from './boards';
+import { fontA00 } from '@wokwi/elements';
+
+/** C++ operator precedence (lower = binds tighter). */
+export const Order = {
+  ATOMIC: 0,
+  POSTFIX: 1,
+  PREFIX: 2,
+  MULTIPLICATIVE: 3,
+  ADDITIVE: 4,
+  RELATIONAL: 6,
+  EQUALITY: 7,
+  LOGICAL_AND: 11,
+  LOGICAL_OR: 12,
+  CONDITIONAL: 13,
+  ASSIGNMENT: 14,
+  NONE: 99,
+};
+
+type Gen = ArduinoGenerator;
+type Val = [string, number];
+
+class ArduinoGenerator extends Blockly.CodeGenerator {
+  definitions: Map<string, string> = new Map();
+  prototypes: Map<string, string> = new Map();
+  setups: Map<string, string> = new Map();
+  mainSetup = '';
+  mainLoop = '';
+  events: string[] = [];
+  melodies = new Map<string, string>(); // notes → name of the table
+  /** Step-by-step mode: a call before each block tells the simulator where the program is. */
+  stepping = false;
+  stepIds: string[] = [];
+  stepVars: { name: string; type: string }[] = [];
+  /** For each statement block: first and last line (0-based) of its code in the result. */
+  lineMap = new Map<string, [number, number]>();
+
+  constructor() {
+    super('Arduino');
+    this.INDENT = '  ';
+    this.addReservedWords(
+      'setup,loop,if,else,for,while,do,break,continue,return,switch,case,default,int,long,float,double,char,byte,bool,boolean,void,unsigned,const,static,true,false,HIGH,LOW,INPUT,OUTPUT,INPUT_PULLUP,' +
+        'pinMode,digitalWrite,digitalRead,analogRead,analogWrite,delay,millis,micros,tone,noTone,random,randomSeed,Serial,String,abs,min,max,constrain,map,pow,sqrt,shiftOut,new,delete,class,struct,this,auto,register,' +
+        'afficherNombre,afficherTirets,envoyerAfficheur,CHIFFRES_7SEG,AFF_DATA,AFF_HORLOGE,AFF_VERROU,A0,A1,A2,A3,A4,A5,' +
+        'texte,sansAccent,servoAttach,servoWrite,distanceCm,temperatureC,lcdInit,lcdEcrire,lcdEffacer,lcdCmd,lcdSend,oledInit,oledCmd,oledZone,oledEffacer,oledImage,oledEcrire,oledCar,POLICE,Wire,float,fmod,fabs',
+    );
+  }
+
+  init(workspace: Blockly.Workspace) {
+    super.init(workspace);
+    this.definitions = new Map();
+    this.prototypes = new Map();
+    this.setups = new Map();
+    this.functions = new Map();
+    this.events = [];
+    this.melodies = new Map();
+    this.stepIds = [];
+    this.stepVars = [];
+    this.mainSetup = '';
+    this.mainLoop = '';
+    if (!this.nameDB_) this.nameDB_ = new Blockly.Names(this.RESERVED_WORDS_);
+    else this.nameDB_.reset();
+    this.nameDB_.setVariableMap(workspace.getVariableMap());
+    this.nameDB_.populateVariables(workspace);
+    this.nameDB_.populateProcedures(workspace);
+
+    const decl: string[] = [];
+    for (const v of workspace.getAllVariables()) {
+      const name = this.nameDB_.getName(v.getId(), Blockly.Names.NameType.VARIABLE);
+      this.stepVars.push({ name, type: v.type });
+      if (v.type === LIST_TYPE) decl.push(`float ${name}[${LIST_SIZE}];`);
+      else if (v.type === TEXT_TYPE) decl.push(`String ${name} = "";`);
+      else if (v.type === TEXT_LIST_TYPE) decl.push(`String ${name}[${TEXT_LIST_SIZE}];`);
+      else decl.push(`float ${name} = 0;`);
+    }
+    if (decl.length) this.definitions.set('variables', decl.join('\n'));
+  }
+
+  finish(_code: string): string {
+    if (this.events.length) {
+      // Events are checked at each turn of loop() and while waiting (attendre replaces delay).
+      this.prototypes.set('evenements', 'void evenements();');
+      this.functions.set('evenements', `void evenements() {\n  static bool enCours = false;  // un événement ne s'interrompt pas lui-même\n  if (enCours) return;\n  enCours = true;\n${this.events.join('')}  enCours = false;\n}`);
+      this.definitions.set('attendre', `// Comme delay(), mais les événements continuent pendant l'attente
+void evenements();
+void attendre(unsigned long ms) {
+  unsigned long debut = millis();
+  do evenements(); while (millis() - debut < ms);
+}`);
+      const swap = (code: string) => code.replace(/\bdelay\(/g, 'attendre(');
+      this.mainSetup = swap(this.mainSetup);
+      this.mainLoop = this.INDENT + 'evenements();\n' + swap(this.mainLoop);
+      for (const [k, v] of this.functions) this.functions.set(k, swap(v));
+    }
+    if (this.stepping) {
+      this.definitions.set('pas', `// Mode pas à pas (seulement pour la simulation) : les registres GPIOR ne servent à rien d'autre
+void blocsPas(uint16_t n) { GPIOR1 = n & 0xFF; GPIOR2 = n >> 8; GPIOR0 = 1; }
+void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0xFF; GPIOR2 = a >> 8; GPIOR0 = 0x80 | i; }`);
+      const regs = this.stepVars.map((v, i) => `${this.INDENT}blocsAdresse(${i}, &${v.name});`).join('\n');
+      if (regs) this.mainSetup = regs + '\n' + this.mainSetup;
+    }
+    if (board.id === 'esp32') this.definitions.set('esp32', '// ESP32 : broches analogiques (ADC1)\n#define A0 36\n#define A1 39\n#define A2 34\n#define A3 35\n#define A4 32\n#define A5 33');
+    // before the definitions are read: the screens' animations may need their own set-up
+    const screensLoop = lcdPartsCode(this).split('\n').map((l) => (l ? this.INDENT + l : l)).join('\n').replace(/\s+$/, '');
+    const parts: string[] = ['// Code généré par Blocs Arduino', ''];
+    const defs = [...this.definitions.values()];
+    if (this.prototypes.size) defs.splice(1, 0, [...this.prototypes.values()].join('\n'));
+    if (defs.length) parts.push(defs.join('\n\n'), '');
+    const setupBody = [...this.setups.values()].map((l) => this.INDENT + l).join('\n');
+    parts.push('void setup() {', [setupBody, this.mainSetup.replace(/\s+$/, '')].filter(Boolean).join('\n'), '}', '');
+    parts.push('void loop() {', [this.mainLoop.replace(/\s+$/, ''), screensLoop].filter(Boolean).join('\n'), '}', '');
+    const fns = [...this.functions.values()];
+    if (fns.length) parts.push(fns.join('\n\n'), '');
+    super.finish('');
+    return this.stripMarkers(parts.join('\n').replace(/\n{3,}/g, '\n\n'));
+  }
+
+  /** Removes the block markers and records the lines of each block. */
+  private stripMarkers(text: string): string {
+    this.lineMap = new Map();
+    const open = new Map<string, number>();
+    let line = 0;
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (ch === '\u0001' || ch === '\u0003') {
+        const end = text.indexOf('\u0002', i);
+        const id = text.slice(i + 1, end);
+        if (ch === '\u0001') open.set(id, line);
+        else this.lineMap.set(id, [open.get(id) ?? line, line]);
+        i = end;
+        continue;
+      }
+      if (ch === '\n') line++;
+      out += ch;
+    }
+    return out;
+  }
+
+  functions: Map<string, string> = new Map();
+
+  scrubNakedValue(_line: string) {
+    return '';
+  }
+
+  quote_(text: string) {
+    return '"' + text.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n') + '"';
+  }
+
+  scrub_(block: Blockly.Block, code: string, thisOnly?: boolean): string {
+    // Mark statement code with the block id (end marker before the last newline, so indentation stays right)
+    if (code && !block.outputConnection && code.endsWith('\n')) {
+      // a note written on a block (its comment bubble) becomes a C++ comment above it
+      const note = (block as any).getCommentText?.() as string | null;
+      if (note && note.trim()) code = note.trim().split('\n').map((l) => '// ' + l.trim()).join('\n') + '\n' + code;
+      if (this.stepping) {
+        this.stepIds.push(block.id);
+        code = `blocsPas(${this.stepIds.length - 1});\n` + code;
+      }
+      code = `\u0001${block.id}\u0002${code.slice(0, -1)}\u0003${block.id}\u0002\n`;
+    }
+    const next = block.nextConnection?.targetBlock();
+    if (next && !thisOnly) return code + this.blockToCode(next);
+    return code;
+  }
+
+  varName(block: Blockly.Block, field = 'VAR') {
+    return this.getVariableName(block.getFieldValue(field));
+  }
+
+  value(block: Blockly.Block, name: string, order: number, fallback = '0') {
+    return this.valueToCode(block, name, order) || fallback;
+  }
+}
+
+export const arduino = new ArduinoGenerator();
+
+const f = arduino.forBlock as Record<string, (b: Blockly.Block, g: Gen) => string | Val | null>;
+
+const outputPin = (g: Gen, pin: string) => g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
+
+/* ---- Arduino ---- */
+f['arduino_programme'] = (b, g) => {
+  const note = (b as any).getCommentText?.() as string | null;
+  if (note && note.trim()) g.definitions.set('note:' + b.id, note.trim().split('\n').map((l) => '// ' + l.trim()).join('\n'));
+  g.mainSetup = g.statementToCode(b, 'SETUP');
+  g.mainLoop = g.statementToCode(b, 'LOOP');
+  return '';
+};
+f['arduino_led'] = (b, g) => {
+  const pin = b.getFieldValue('PIN');
+  outputPin(g, pin);
+  return `digitalWrite(${pin}, ${b.getFieldValue('STATE')});\n`;
+};
+f['arduino_digital_write'] = (b, g) =>
+  `digitalWrite(${g.value(b, 'PIN', Order.NONE)}, ${b.getFieldValue('STATE')});\n`;
+f['arduino_pin_mode'] = (b, g) =>
+  `pinMode(${g.value(b, 'PIN', Order.NONE)}, ${b.getFieldValue('MODE')});\n`;
+f['arduino_analog_write'] = (b, g) => {
+  const pin = b.getFieldValue('PIN');
+  outputPin(g, pin);
+  return `analogWrite(${pin}, ${g.value(b, 'VALUE', Order.NONE)});\n`;
+};
+f['arduino_pin_number'] = (b) => [b.getFieldValue('PIN'), Order.ATOMIC];
+f['arduino_button'] = (b, g) => {
+  const pin = b.getFieldValue('PIN');
+  g.setups.set('pin' + pin, `pinMode(${pin}, INPUT_PULLUP);`);
+  return [`(digitalRead(${pin}) == LOW)`, Order.ATOMIC];
+};
+f['arduino_button_var'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == LOW)`, Order.ATOMIC];
+f['arduino_digital_read'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == HIGH)`, Order.ATOMIC];
+f['arduino_analog_read'] = (b) => [`analogRead(${b.getFieldValue('PIN')})`, Order.POSTFIX];
+f['arduino_delay'] = (b, g) => `delay(${g.value(b, 'MS', Order.NONE)});\n`;
+f['arduino_millis'] = () => ['(float)millis()', Order.PREFIX];
+f['arduino_random_seed'] = () => 'randomSeed(analogRead(A5) + micros());\n';
+f['arduino_tone'] = (b, g) => `tone(${b.getFieldValue('PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;
+f['arduino_tone_duration'] = (b, g) => {
+  const pin = b.getFieldValue('PIN');
+  const d = g.value(b, 'DURATION', Order.NONE, '200');
+  return `tone(${pin}, ${g.value(b, 'FREQ', Order.NONE, '440')}, ${d});\ndelay(${d});\n`;
+};
+f['arduino_no_tone'] = (b) => `noTone(${b.getFieldValue('PIN')});\n`;
+f['arduino_note'] = (b) => [b.getFieldValue('NOTE'), Order.ATOMIC];
+f['arduino_serial_print'] = (b, g) => {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  useTexte(g);
+  return `Serial.println(texte(${g.value(b, 'TEXT', Order.NONE, '""')}));\n`;
+};
+
+/* ---- Afficheur 7 segments sur 2 x 74HC595 ---- */
+function displayHelpers(g: Gen, data: string, clock: string, latch: string) {
+  g.definitions.set(
+    'afficheur',
+    `// Afficheur 7 segments 2 chiffres via deux 74HC595 (bit 0 = segment A ... bit 6 = G)
+const byte CHIFFRES_7SEG[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+const int AFF_DATA = ${data};
+const int AFF_HORLOGE = ${clock};
+const int AFF_VERROU = ${latch};
+
+void envoyerAfficheur(byte unites, byte dizaines) {
+  digitalWrite(AFF_VERROU, LOW);
+  shiftOut(AFF_DATA, AFF_HORLOGE, MSBFIRST, unites);
+  shiftOut(AFF_DATA, AFF_HORLOGE, MSBFIRST, dizaines);
+  digitalWrite(AFF_VERROU, HIGH);
+}
+
+void afficherNombre(long n) {
+  n = constrain(n, 0, 99);
+  envoyerAfficheur(CHIFFRES_7SEG[n % 10], n >= 10 ? CHIFFRES_7SEG[n / 10] : 0);
+}
+
+void afficherTirets() {
+  envoyerAfficheur(0x40, 0x40);
+}`,
+  );
+  outputPin(g, data);
+  outputPin(g, clock);
+  outputPin(g, latch);
+}
+f['arduino_display_setup'] = (b, g) => {
+  displayHelpers(g, b.getFieldValue('DATA'), b.getFieldValue('CLOCK'), b.getFieldValue('LATCH'));
+  return '';
+};
+function ensureDisplay(b: Blockly.Block, g: Gen) {
+  if (g.definitions.has('afficheur')) return;
+  const setup = b.workspace.getBlocksByType('arduino_display_setup', false).find((x) => x.isEnabled());
+  if (setup) f['arduino_display_setup'](setup, g);
+  else displayHelpers(g, 'A1', 'A2', 'A3');
+}
+f['arduino_display_number'] = (b, g) => {
+  ensureDisplay(b, g);
+  return `afficherNombre(${g.value(b, 'NUM', Order.NONE)});\n`;
+};
+f['arduino_display_text'] = (b, g) => {
+  ensureDisplay(b, g);
+  return 'afficherTirets();\n';
+};
+
+/* ---- Listes ---- */
+const listIndex = (b: Blockly.Block, g: Gen) =>
+  `(int)constrain(${g.value(b, 'INDEX', Order.ADDITIVE, '1')} - 1, 0, ${LIST_SIZE - 1})`;
+f['liste_remplir'] = (b, g) => {
+  const list = g.varName(b, 'LIST');
+  const values = String(b.getFieldValue('VALUES'))
+    .split(/[,;\s]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^-?\d+(\.\d+)?$/.test(s))
+    .slice(0, LIST_SIZE);
+  return values.map((v, i) => `${list}[${i}] = ${v};`).join(' ') + '\n';
+};
+f['liste_set'] = (b, g) => `${g.varName(b, 'LIST')}[${listIndex(b, g)}] = ${g.value(b, 'VALUE', Order.ASSIGNMENT)};\n`;
+f['liste_get'] = (b, g) => [`${g.varName(b, 'LIST')}[${listIndex(b, g)}]`, Order.POSTFIX];
+
+/* ---- Logique ---- */
+f['controls_if'] = (b, g) => {
+  let n = 0;
+  let code = '';
+  do {
+    const cond = g.value(b, 'IF' + n, Order.NONE, 'false');
+    code += (n > 0 ? ' else ' : '') + `if (${cond}) {\n${g.statementToCode(b, 'DO' + n)}}`;
+    n++;
+  } while (b.getInput('IF' + n));
+  if (b.getInput('ELSE')) code += ` else {\n${g.statementToCode(b, 'ELSE')}}`;
+  return code + '\n';
+};
+const CMP: Record<string, [string, number]> = {
+  EQ: ['==', Order.EQUALITY], NEQ: ['!=', Order.EQUALITY], LT: ['<', Order.RELATIONAL],
+  LTE: ['<=', Order.RELATIONAL], GT: ['>', Order.RELATIONAL], GTE: ['>=', Order.RELATIONAL],
+};
+const TEXT_BLOCKS = new Set(['text', 'text_join', 'texte_get', 'texte_upper', 'liste_texte_get', 'serial_text', 'comp_key_text', 'comp_rtc_text']);
+f['logic_compare'] = (b, g) => {
+  const [op, order] = CMP[b.getFieldValue('OP')];
+  // Texts: compare the letters, not where they are in memory ("a" == "a" is false in C++)
+  const isText = ['A', 'B'].some((k) => TEXT_BLOCKS.has(b.getInputTargetBlock(k)?.type ?? ''));
+  if (isText) {
+    useTexte(g);
+    return [`texte(${g.value(b, 'A', Order.NONE, '""')}) ${op} texte(${g.value(b, 'B', Order.NONE, '""')})`, order];
+  }
+  return [`${g.value(b, 'A', order)} ${op} ${g.value(b, 'B', order)}`, order];
+};
+f['logic_operation'] = (b, g) => {
+  const and = b.getFieldValue('OP') === 'AND';
+  const order = and ? Order.LOGICAL_AND : Order.LOGICAL_OR;
+  return [`${g.value(b, 'A', order, 'false')} ${and ? '&&' : '||'} ${g.value(b, 'B', order, 'false')}`, order];
+};
+f['logic_negate'] = (b, g) => [`!${g.value(b, 'BOOL', Order.PREFIX, 'true')}`, Order.PREFIX];
+f['logic_boolean'] = (b) => [b.getFieldValue('BOOL') === 'TRUE' ? 'true' : 'false', Order.ATOMIC];
+
+/* ---- Boucles ---- */
+f['controls_repeat_ext'] = (b, g) => {
+  const i = g.nameDB_!.getDistinctName('compteur', Blockly.Names.NameType.VARIABLE);
+  return `for (long ${i} = 0; ${i} < ${g.value(b, 'TIMES', Order.RELATIONAL)}; ${i}++) {\n${g.statementToCode(b, 'DO')}}\n`;
+};
+f['controls_whileUntil'] = (b, g) => {
+  const until = b.getFieldValue('MODE') === 'UNTIL';
+  let cond = g.value(b, 'BOOL', until ? Order.PREFIX : Order.NONE, 'false');
+  if (until) cond = '!' + cond;
+  return `while (${cond}) {\n${g.statementToCode(b, 'DO')}}\n`;
+};
+f['controls_for'] = (b, g) => {
+  const v = g.varName(b);
+  const from = g.value(b, 'FROM', Order.ASSIGNMENT);
+  const to = g.value(b, 'TO', Order.RELATIONAL);
+  const by = g.value(b, 'BY', Order.ASSIGNMENT, '1');
+  return `for (${v} = ${from}; ${v} <= ${to}; ${v} += ${by}) {\n${g.statementToCode(b, 'DO')}}\n`;
+};
+f['controls_flow_statements'] = (b) => (b.getFieldValue('FLOW') === 'BREAK' ? 'break;\n' : 'continue;\n');
+
+/* ---- Maths ---- */
+f['math_number'] = (b) => {
+  const n = Number(b.getFieldValue('NUM'));
+  return [String(n), n < 0 ? Order.PREFIX : Order.ATOMIC];
+};
+const ARITH: Record<string, [string, number]> = {
+  ADD: [' + ', Order.ADDITIVE], MINUS: [' - ', Order.ADDITIVE],
+  MULTIPLY: [' * ', Order.MULTIPLICATIVE], DIVIDE: [' / ', Order.MULTIPLICATIVE],
+};
+f['math_arithmetic'] = (b, g) => {
+  const op = b.getFieldValue('OP');
+  if (op === 'POWER') return [`pow(${g.value(b, 'A', Order.NONE)}, ${g.value(b, 'B', Order.NONE)})`, Order.POSTFIX];
+  const [sym, order] = ARITH[op];
+  // (float): in C++, 7 / 2 would give 3 with whole numbers; here it gives 3.5
+  if (op === 'DIVIDE') return [`${g.value(b, 'A', order)} / (float)${g.value(b, 'B', Order.PREFIX)}`, order];
+  return [g.value(b, 'A', order) + sym + g.value(b, 'B', order + (op === 'MINUS' ? -0.5 : 0)), order];
+};
+f['math_random_int'] = (b, g) =>
+  [`random(${g.value(b, 'FROM', Order.NONE)}, ${g.value(b, 'TO', Order.ADDITIVE)} + 1)`, Order.POSTFIX];
+f['math_modulo'] = (b, g) =>
+  [`fmod(${g.value(b, 'DIVIDEND', Order.NONE)}, ${g.value(b, 'DIVISOR', Order.NONE)})`, Order.POSTFIX];
+f['math_single'] = (b, g) => {
+  const x = g.value(b, 'NUM', Order.NONE);
+  const fn: Record<string, string> = {
+    ROOT: `sqrt(${x})`, ABS: `fabs(${x})`, NEG: `-(${x})`, LN: `log(${x})`,
+    LOG10: `log10(${x})`, EXP: `exp(${x})`, POW10: `pow(10, ${x})`,
+  };
+  return [fn[b.getFieldValue('OP')] ?? x, Order.PREFIX];
+};
+f['math_round'] = (b, g) => {
+  const fn = { ROUND: 'round', ROUNDUP: 'ceil', ROUNDDOWN: 'floor' }[b.getFieldValue('OP') as string] ?? 'round';
+  return [`${fn}(${g.value(b, 'NUM', Order.NONE)})`, Order.POSTFIX];
+};
+f['math_trig'] = (b, g) => {
+  // Arduino works in radians for sin/cos/tan and returns radians for asin/acos/atan: the block works in degrees
+  const x = g.value(b, 'NUM', Order.NONE);
+  const op = b.getFieldValue('OP') as string;
+  const inverse: Record<string, string> = { ASIN: 'asin', ACOS: 'acos', ATAN: 'atan' };
+  if (inverse[op]) return [`degrees(${inverse[op]}(${x}))`, Order.POSTFIX];
+  return [`${op.toLowerCase()}(radians(${x}))`, Order.POSTFIX];
+};
+f['math_map'] = (b, g) =>
+  [`map(${g.value(b, 'VALUE', Order.NONE)}, ${g.value(b, 'FROM_LOW', Order.NONE)}, ${g.value(b, 'FROM_HIGH', Order.NONE)}, ${g.value(b, 'TO_LOW', Order.NONE)}, ${g.value(b, 'TO_HIGH', Order.NONE)})`, Order.POSTFIX];
+f['math_constrain'] = (b, g) =>
+  [`constrain(${g.value(b, 'VALUE', Order.NONE)}, ${g.value(b, 'LOW', Order.NONE)}, ${g.value(b, 'HIGH', Order.NONE)})`, Order.POSTFIX];
+
+/* ---- Texte ---- */
+f['text'] = (b, g) => [g.quote_(b.getFieldValue('TEXT')), Order.ATOMIC];
+f['text_join'] = (b, g) => {
+  const n = (b as any).itemCount_ ?? 0;
+  if (!n) return ['""', Order.ATOMIC];
+  const parts: string[] = [];
+  useTexte(g);
+  for (let i = 0; i < n; i++) parts.push(`texte(${g.value(b, 'ADD' + i, Order.NONE, '""')})`);
+  return [parts.join(' + '), Order.ADDITIVE];
+};
+
+/* ---- Variables ---- */
+f['variables_get'] = (b, g) => [g.varName(b), Order.ATOMIC];
+f['variables_set'] = (b, g) => `${g.varName(b)} = ${g.value(b, 'VALUE', Order.ASSIGNMENT)};\n`;
+f['math_change'] = (b, g) => `${g.varName(b)} += ${g.value(b, 'DELTA', Order.ASSIGNMENT, '1')};\n`;
+
+/* ---- Fonctions ---- */
+function procedureDef(b: Blockly.Block, g: Gen) {
+  const name = g.getProcedureName(b.getFieldValue('NAME'));
+  const args = (b as any).getVarModels().map((v: Blockly.VariableModel) => 'float ' + g.getVariableName(v.getId()));
+  const ret = b.getInput('RETURN') ? g.valueToCode(b, 'RETURN', Order.NONE) || '0' : '';
+  const type = b.type === 'procedures_defreturn' ? 'float' : 'void';
+  let body = g.statementToCode(b, 'STACK');
+  if (type === 'float') body += `${g.INDENT}return ${ret};\n`;
+  const sig = `${type} ${name}(${args.join(', ')})`;
+  g.prototypes.set(name, sig + ';');
+  g.functions.set(name, `${sig} {\n${body}}`);
+  return null;
+}
+f['procedures_defnoreturn'] = procedureDef as any;
+f['procedures_defreturn'] = procedureDef as any;
+function call(b: Blockly.Block, g: Gen) {
+  const name = g.getProcedureName(b.getFieldValue('NAME'));
+  const n = (b as any).getVars().length;
+  const args: string[] = [];
+  for (let i = 0; i < n; i++) args.push(g.value(b, 'ARG' + i, Order.NONE));
+  return `${name}(${args.join(', ')})`;
+}
+f['procedures_callnoreturn'] = (b, g) => call(b, g) + ';\n';
+f['procedures_callreturn'] = (b, g) => [call(b, g), Order.POSTFIX];
+f['procedures_ifreturn'] = (b, g) => {
+  const cond = g.value(b, 'CONDITION', Order.NONE, 'false');
+  const hasValue = (b as any).hasReturnValue_;
+  const v = hasValue ? ' ' + g.value(b, 'VALUE', Order.NONE) : '';
+  return `if (${cond}) {\n${g.INDENT}return${v};\n}\n`;
+};
+
+/* ------------------------------------------------------------------ */
+/* Text helper: numbers without useless decimals, French comma        */
+/* ------------------------------------------------------------------ */
+function useTexte(g: Gen) {
+  if (g.definitions.has('texte')) return;
+  g.definitions.set(
+    'texte',
+    `// Transforme un nombre en texte : 3 → "3", 2.5 → "2,5"
+String texte(const String &s) { return s; }
+String texte(const char *s) { return String(s); }
+String texte(double x) {
+  if (x == (long)x) return String((long)x);
+  String s = String(x, 2);
+  if (s.endsWith("0")) s.remove(s.length() - 1);
+  s.replace('.', ',');
+  return s;
+}`,
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Components used by name: the pins come from the circuit's wires    */
+/* ------------------------------------------------------------------ */
+type SimKey = 'leds' | 'buttons' | 'buzzers' | 'pots' | 'displays' | 'servos' | 'ultrasonics' | 'lcds' | 'oleds' | 'rgbs' | 'lights' | 'temps';
+function comp<K extends SimKey>(b: Blockly.Block, key: K): any | null {
+  const id = b.getFieldValue('PART');
+  return (state.sim?.[key] as any[] | undefined)?.find((x) => x.id === id) ?? null;
+}
+function partName(b: Blockly.Block) {
+  const p = state.circuit.parts.find((x) => x.id === b.getFieldValue('PART'));
+  return p ? state.label(p) : 'composant';
+}
+const notWired = (b: Blockly.Block) => `// ⚠ ${partName(b)} n’est pas (bien) branché dans le montage\n`;
+const notWiredVal = (b: Blockly.Block): Val => [`0 /* ⚠ ${partName(b)} pas branché */`, Order.ATOMIC];
+
+f['comp_led'] = (b, g) => {
+  const c = comp(b, 'leds');
+  if (c?.pin == null) return notWired(b);
+  outputPin(g, pinName(c.pin));
+  return `digitalWrite(${pinName(c.pin)}, ${b.getFieldValue('STATE')});\n`;
+};
+f['comp_led_pwm'] = (b, g) => {
+  const c = comp(b, 'leds');
+  if (c?.pin == null) return notWired(b);
+  outputPin(g, pinName(c.pin));
+  return `analogWrite(${pinName(c.pin)}, constrain(${g.value(b, 'VALUE', Order.MULTIPLICATIVE)} * 255 / 100, 0, 255));\n`;
+};
+f['comp_button'] = (b, g) => {
+  const c = comp(b, 'buttons');
+  if (!c) return notWiredVal(b);
+  const pin = pinName(c.pin);
+  g.setups.set('pin' + pin, `pinMode(${pin}, ${c.activeLow ? 'INPUT_PULLUP' : 'INPUT'});`);
+  return [`(digitalRead(${pin}) == ${c.activeLow ? 'LOW' : 'HIGH'})`, Order.ATOMIC];
+};
+f['comp_tone'] = (b, g) => {
+  const c = comp(b, 'buzzers');
+  if (!c) return notWired(b);
+  const d = g.value(b, 'DURATION', Order.NONE, '200');
+  return `tone(${pinName(c.pin)}, ${g.value(b, 'FREQ', Order.NONE, '440')}, ${d});\ndelay(${d});\n`;
+};
+f['comp_no_tone'] = (b) => {
+  const c = comp(b, 'buzzers');
+  return c ? `noTone(${pinName(c.pin)});\n` : notWired(b);
+};
+f['comp_pot'] = (b) => {
+  const c = comp(b, 'pots');
+  return c ? [`analogRead(A${c.channel})`, Order.POSTFIX] : notWiredVal(b);
+};
+f['comp_light'] = (b) => {
+  const c = comp(b, 'lights');
+  // The module's output voltage goes down when there is more light.
+  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+};
+f['comp_temp'] = (b, g) => {
+  const c = comp(b, 'temps');
+  if (!c) return notWiredVal(b);
+  g.definitions.set('temperature', `// Capteur de température à thermistance (NTC 10 kΩ, bêta 3950)
+float temperatureC(int broche) {
+  float v = analogRead(broche);
+  if (v < 1) v = 1;
+  if (v > 1022) v = 1022;
+  return 1 / (log(1 / (1023.0 / v - 1)) / 3950 + 1.0 / 298.15) - 273.15;
+}`);
+  return [`temperatureC(A${c.channel})`, Order.POSTFIX];
+};
+f['comp_rgb'] = (b, g) => {
+  const c = comp(b, 'rgbs');
+  if (!c) return notWired(b);
+  const [r, gg, bl] = String(b.getFieldValue('COLOR')).split(',');
+  return rgbCode(g, c, r, gg, bl);
+};
+f['comp_rgb_mix'] = (b, g) => {
+  const c = comp(b, 'rgbs');
+  if (!c) return notWired(b);
+  return rgbCode(g, c, g.value(b, 'R', Order.NONE), g.value(b, 'G', Order.NONE), g.value(b, 'B', Order.NONE));
+};
+function rgbCode(g: Gen, c: any, r: string, gg: string, bl: string) {
+  let code = '';
+  for (const [pin, v] of [[c.r, r], [c.g, gg], [c.b, bl]] as [number | null, string][]) {
+    if (pin === null) continue;
+    outputPin(g, pinName(pin));
+    code += `analogWrite(${pinName(pin)}, constrain(${v}, 0, 255));\n`;
+  }
+  return code;
+}
+f['comp_display'] = (b, g) => {
+  const c = comp(b, 'displays');
+  if (!c) return notWired(b);
+  displayHelpers(g, pinName(c.data), pinName(c.clock), pinName(c.latch));
+  return `afficherNombre(${g.value(b, 'NUM', Order.NONE)});\n`;
+};
+
+/* ---- Servo (own driver on Timer 1: no library needed) ---- */
+f['comp_servo'] = (b, g) => {
+  const c = comp(b, 'servos');
+  if (!c) return notWired(b);
+  g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms toutes les 20 ms (Timer 1)
+const uint8_t SERVO_MAX = 6;
+volatile uint8_t servoBroches[SERVO_MAX];
+volatile uint16_t servoDurees[SERVO_MAX];
+volatile uint8_t servoNombre = 0;
+volatile int8_t servoActuel = -1;
+
+ISR(TIMER1_COMPA_vect) {
+  if (servoActuel < 0) TCNT1 = 0;
+  else digitalWrite(servoBroches[servoActuel], LOW);
+  servoActuel++;
+  if (servoActuel < servoNombre) {
+    OCR1A = TCNT1 + servoDurees[servoActuel];
+    digitalWrite(servoBroches[servoActuel], HIGH);
+  } else {
+    OCR1A = TCNT1 + 100 < 40000 ? 40000 : TCNT1 + 100;
+    servoActuel = -1;
+  }
+}
+
+int servoIndex(uint8_t broche) {
+  for (uint8_t i = 0; i < servoNombre; i++) if (servoBroches[i] == broche) return i;
+  return -1;
+}
+
+void servoAttach(uint8_t broche) {
+  if (servoIndex(broche) >= 0 || servoNombre >= SERVO_MAX) return;
+  pinMode(broche, OUTPUT);
+  noInterrupts();
+  servoBroches[servoNombre] = broche;
+  servoDurees[servoNombre] = 3000;
+  servoNombre++;
+  if (servoNombre == 1) {
+    TCCR1A = 0;
+    TCCR1B = _BV(CS11);  // 16 MHz / 8 : 0,5 µs par tic
+    TCNT1 = 0;
+    OCR1A = 100;
+    TIFR1 |= _BV(OCF1A);
+    TIMSK1 |= _BV(OCIE1A);
+  }
+  interrupts();
+}
+
+void servoWrite(uint8_t broche, float angle) {
+  int i = servoIndex(broche);
+  if (i < 0) return;
+  angle = constrain(angle, 0, 180);
+  uint16_t ticks = (544 + angle * (2400 - 544) / 180) * 2;
+  noInterrupts();
+  servoDurees[i] = ticks;
+  interrupts();
+}`);
+  const pin = pinName(c.pin);
+  g.setups.set('servo' + pin, `servoAttach(${pin});`);
+  return `servoWrite(${pin}, ${g.value(b, 'ANGLE', Order.NONE, '90')});\n`;
+};
+
+/* ---- Capteur ultrason HC-SR04 ---- */
+f['comp_distance'] = (b, g) => {
+  const c = comp(b, 'ultrasonics');
+  if (!c) return notWiredVal(b);
+  g.definitions.set('distance', `// Capteur ultrason HC-SR04 : distance en cm (400 si rien n’est détecté)
+float distanceCm(int trig, int echo) {
+  digitalWrite(trig, LOW);
+  delayMicroseconds(2);
+  digitalWrite(trig, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(trig, LOW);
+  unsigned long duree = pulseIn(echo, HIGH, 30000UL);
+  return duree == 0 ? 400 : duree / 58.0;
+}`);
+  const t = pinName(c.trig);
+  const e = pinName(c.echo);
+  g.setups.set('pin' + t, `pinMode(${t}, OUTPUT);`);
+  g.setups.set('pin' + e, `pinMode(${e}, INPUT);`);
+  return [`distanceCm(${t}, ${e})`, Order.POSTFIX];
+};
+
+/* ---- Accents for the screens (they only know ASCII) ---- */
+function useSansAccent(g: Gen) {
+  g.definitions.set('sansAccent', `// Les écrans ne connaissent pas les accents : é → e, ° reste °
+char sansAccent(uint8_t a, uint8_t b) {
+  if (a == 0xC2 && b == 0xB0) return (char)0xDF;
+  if (a != 0xC3) return '?';
+  if (b >= 0xA0 && b <= 0xA5) return 'a';
+  if (b == 0xA7) return 'c';
+  if (b >= 0xA8 && b <= 0xAB) return 'e';
+  if (b >= 0xAC && b <= 0xAF) return 'i';
+  if (b >= 0xB2 && b <= 0xB6) return 'o';
+  if (b >= 0xB9 && b <= 0xBC) return 'u';
+  if (b >= 0x80 && b <= 0x85) return 'A';
+  if (b == 0x87) return 'C';
+  if (b >= 0x88 && b <= 0x8B) return 'E';
+  return '?';
+}`);
+}
+
+/* ---- Écran LCD I2C (PCF8574 à l'adresse 0x27) ---- */
+function useLcd(g: Gen, rows: number) {
+  useSansAccent(g);
+  useTexte(g);
+  g.definitions.set('lcd', `// Écran LCD ${rows === 4 ? '20×4' : '16×2'} I2C (module PCF8574, adresse 0x27)
+#include <Wire.h>
+const uint8_t LCD_ADRESSE = 0x27;
+const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
+const uint8_t LCD_LIGNES = ${rows};
+
+void lcdNibble(uint8_t v) {
+  Wire.beginTransmission(LCD_ADRESSE);
+  Wire.write(v | 0x0C);  // rétroéclairage + E
+  Wire.write(v | 0x08);  // E retombe : l'écran lit la donnée
+  Wire.endTransmission();
+}
+
+void lcdSend(uint8_t valeur, uint8_t mode) {
+  lcdNibble((valeur & 0xF0) | mode);
+  lcdNibble(((valeur << 4) & 0xF0) | mode);
+  delayMicroseconds(40);
+}
+
+void lcdCmd(uint8_t c) {
+  lcdSend(c, 0);
+  if (c < 4) delay(2);
+}
+
+void lcdInit() {
+  Wire.begin();
+  delay(50);
+  lcdNibble(0x30); delay(5);
+  lcdNibble(0x30); delayMicroseconds(150);
+  lcdNibble(0x30);
+  lcdNibble(0x20);
+  lcdCmd(0x28);  // 4 bits, 2 lignes
+  lcdCmd(0x0C);  // affichage allumé, pas de curseur
+  lcdCmd(0x06);  // écriture de gauche à droite
+  lcdCmd(0x01);  // effacer
+}
+
+void lcdEffacer() {
+  lcdCmd(0x01);
+}
+
+void lcdEcrire(String s, int colonne, int ligne) {
+  const uint8_t debut[4] = {0x00, 0x40, 0x14, 0x54};
+  ligne = constrain(ligne, 1, LCD_LIGNES);
+  colonne = constrain(colonne, 1, LCD_COLONNES);
+  lcdCmd(0x80 | (debut[ligne - 1] + colonne - 1));
+  for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    lcdSend(c, 1);
+  }
+}`);
+  g.setups.set('lcd', 'lcdInit();');
+  useGlyphs(g);
+}
+
+/** Custom characters: if any is drawn, they are sent to the screen at start-up. */
+function useGlyphs(g: Gen) {
+  const used = state.lcdGlyphs.some((gl) => gl.some((row) => row));
+  if (!used || g.definitions.has('glyphs')) return;
+  const rows = state.lcdGlyphs.map((gl) => `  {${gl.map((r) => '0x' + (r & 0x1f).toString(16).padStart(2, '0')).join(', ')}}`).join(',\n');
+  g.definitions.set('glyphs', `// Caractères personnalisés (0 à 7) : envoyés à l’écran au démarrage
+const uint8_t LCD_CARACTERES[8][8] PROGMEM = {
+${rows}
+};
+void lcdCaracteres() {
+  for (uint8_t n = 0; n < 8; n++) {
+    lcdCmd(0x40 | (n << 3));  // adresse de la mémoire des caractères
+    for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(&LCD_CARACTERES[n][r]), 1);
+  }
+  lcdCmd(0x80);  // retour au début de l’écran
+}`);
+  g.setups.set('glyphs', 'lcdCaracteres();');
+}
+
+/** Text for the screen, where {0}…{7} stand for the custom characters. */
+function glyphExpr(s: string, g: Gen): string {
+  const parts = s.split(/\{([0-7])\}/);
+  const out = parts.map((x, i) => (i % 2 ? `String((char)${x})` : x ? g.quote_(x) : '')).filter(Boolean);
+  return out.length ? out.join(' + ') : '""';
+}
+const visible = (s: string) => s.replace(/\{[0-7]\}/g, 'x');
+f['comp_lcd_print'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  useLcd(g, part?.rows === 4 ? 4 : 2);
+  return `lcdEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+
+/* ---- Écran OLED 128×64 I2C (SSD1306 à l'adresse 0x3C) ---- */
+/** 5×8 font (ASCII 32-126 + ° at 127), column by column, built from the HD44780 font. */
+function fontTable(): string {
+  const rows: string[] = [];
+  for (let c = 32; c <= 127; c++) {
+    const code = c === 127 ? 0xdf : c;
+    const cols: string[] = [];
+    for (let x = 0; x < 5; x++) {
+      let v = 0;
+      for (let y = 0; y < 8; y++) if (fontA00[code * 8 + y] & (1 << x)) v |= 1 << y;
+      cols.push('0x' + v.toString(16).padStart(2, '0'));
+    }
+    rows.push(`{${cols.join(',')}}`);
+  }
+  return rows.join(',\n  ');
+}
+/** The screen's height in rows: 64 (128×64) or 32 (128×32). */
+function oledRowsOf(b: Blockly.Block): number {
+  const p = state.circuit.parts.find((x) => x.id === b.getFieldValue('PART'));
+  return p?.oledRows === 32 ? 32 : 64;
+}
+
+function useOled(g: Gen, rows = 64) {
+  useSansAccent(g);
+  useTexte(g);
+  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (SSD1306, adresse 0x3C)
+#define OLED_HAUTEUR ${rows}
+#define OLED_PAGES ${rows / 8}
+#include <Wire.h>
+const uint8_t OLED_ADRESSE = 0x3C;
+const uint8_t POLICE[96][5] PROGMEM = {
+  ${fontTable()}
+};
+
+void oledCmd(uint8_t c) {
+  Wire.beginTransmission(OLED_ADRESSE);
+  Wire.write(0x00);
+  Wire.write(c);
+  Wire.endTransmission();
+}
+
+void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
+  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
+  oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);
+}
+
+void oledEffacer() {
+  oledZone(0, 127, 0, OLED_PAGES - 1);
+  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
+    Wire.beginTransmission(OLED_ADRESSE);
+    Wire.write(0x40);
+    for (uint8_t k = 0; k < 16; k++) Wire.write(0);
+    Wire.endTransmission();
+  }
+}
+
+void oledInit() {
+  Wire.begin();
+  Wire.setClock(400000);
+  const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, OLED_HAUTEUR - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                          0xA1, 0xC8, 0xDA, OLED_HAUTEUR == 64 ? 0x12 : 0x02, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};
+  for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);
+  oledEffacer();
+}
+
+// Une image = 128 × OLED_PAGES octets en mémoire flash (bandes de 8 pixels × 128 colonnes)
+void oledImage(const uint8_t *image) {
+  oledZone(0, 127, 0, OLED_PAGES - 1);
+  for (int i = 0; i < 128 * OLED_PAGES; i += 16) {
+    Wire.beginTransmission(OLED_ADRESSE);
+    Wire.write(0x40);
+    for (uint8_t k = 0; k < 16; k++) Wire.write(pgm_read_byte(image + i + k));
+    Wire.endTransmission();
+  }
+}
+
+void oledCar(uint8_t c, uint8_t x, uint8_t page, uint8_t taille) {
+  if (c == 0xDF) c = 127;
+  if (c < 32 || c > 127) c = '?';
+  for (uint8_t moitie = 0; moitie < taille; moitie++) {
+    oledZone(x, x + 6 * taille - 1, page + moitie, page + moitie);
+    Wire.beginTransmission(OLED_ADRESSE);
+    Wire.write(0x40);
+    for (uint8_t i = 0; i < 6; i++) {
+      uint8_t b = i < 5 ? pgm_read_byte(&POLICE[c - 32][i]) : 0;
+      if (taille == 1) {
+        Wire.write(b);
+      } else {
+        uint8_t n = moitie ? b >> 4 : b & 0x0F, w = 0;
+        for (uint8_t k = 0; k < 4; k++) if (n & (1 << k)) w |= 3 << (2 * k);
+        Wire.write(w);
+        Wire.write(w);
+      }
+    }
+    Wire.endTransmission();
+  }
+}
+
+void oledEcrire(String s, int colonne, int ligne, int taille) {
+  int x = (colonne - 1) * 6 * taille;
+  int page = (ligne - 1) * taille;
+  if (x < 0 || page < 0 || page > 7) return;
+  for (unsigned int i = 0; i < s.length() && x <= 128 - 6 * taille; i++, x += 6 * taille) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    oledCar(c, x, page, taille);
+  }
+}`);
+  g.setups.set('oled', 'oledInit();');
+}
+f['comp_oled_print'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
+};
+f['comp_screen_clear'] = (b, g) => {
+  const lcd = comp(b, 'lcds');
+  if (lcd) {
+    const part = state.circuit.parts.find((p) => p.id === lcd.id);
+    useLcd(g, part?.rows === 4 ? 4 : 2);
+    return 'lcdEffacer();\n';
+  }
+  if (comp(b, 'oleds')) {
+    useOled(g, oledRowsOf(b));
+    return 'oledEffacer();\n';
+  }
+  return notWired(b);
+};
+
+/** Puts a drawing's frames in flash memory and returns the name of its table. */
+function useDrawing(b: Blockly.Block, g: Gen): { name: string; count: number; h: number } | null {
+  const d = state.drawings.find((x) => x.id === b.getFieldValue('DRAWING'));
+  if (!d) return null;
+  const name = 'dessin_' + (d.name.normalize('NFD').replace(/[^\w]/g, '_').replace(/^(\d)/, '_$1') || d.id);
+  const n = 16 * (d.h ?? 64); // bytes of a frame: 128 columns, 8 rows per byte
+  if (!g.definitions.has('dessin:' + d.id)) {
+    const frames = d.frames.map((f64, i) => {
+      const bytes = Uint8Array.from(atob(f64), (ch) => ch.charCodeAt(0));
+      const hex: string[] = [];
+      for (let k = 0; k < n; k++) hex.push('0x' + (bytes[k] ?? 0).toString(16).padStart(2, '0'));
+      const lines: string[] = [];
+      for (let k = 0; k < n; k += 16) lines.push('  ' + hex.slice(k, k + 16).join(','));
+      return `const uint8_t ${name}_${i + 1}[${n}] PROGMEM = {\n${lines.join(',\n')}\n};`;
+    });
+    g.definitions.set(
+      'dessin:' + d.id,
+      `// Dessin « ${d.name} » (${d.frames.length} image${d.frames.length > 1 ? 's' : ''})\n${frames.join('\n')}\nconst uint8_t *const ${name}[] PROGMEM = {${d.frames.map((_, i) => `${name}_${i + 1}`).join(', ')}};`,
+    );
+  }
+  return { name, count: d.frames.length, h: d.h ?? 64 };
+}
+f['comp_oled_draw'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  const d = useDrawing(b, g);
+  if (!d) return '// ⚠ choisis un dessin\n';
+  if (d.h !== oledRowsOf(b)) return `// ⚠ ce dessin est en 128×${d.h} mais l’écran est en 128×${oledRowsOf(b)} : change la taille de l’écran (inspecteur) ou du dessin\n`;
+  const k = g.value(b, 'FRAME', Order.NONE, '1');
+  return `oledImage((const uint8_t *)pgm_read_ptr(&${d.name}[(int)constrain(${k}, 1, ${d.count}) - 1]));\n`;
+};
+f['comp_oled_anim'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  const d = useDrawing(b, g);
+  if (!d) return '// ⚠ choisis un dessin\n';
+  if (d.h !== oledRowsOf(b)) return `// ⚠ ce dessin est en 128×${d.h} mais l’écran est en 128×${oledRowsOf(b)} : change la taille de l’écran (inspecteur) ou du dessin\n`;
+  const i = g.nameDB_!.getDistinctName('image', Blockly.Names.NameType.VARIABLE);
+  return `for (int ${i} = 0; ${i} < ${d.count}; ${i}++) {\n  oledImage((const uint8_t *)pgm_read_ptr(&${d.name}[${i}]));\n  delay(${g.value(b, 'MS', Order.NONE, '150')});\n}\n`;
+};
+
+/* ---- Événements ---- */
+f['event_button'] = (b, g) => {
+  const c = comp(b, 'buttons');
+  const body = g.statementToCode(b, 'DO');
+  if (!c) {
+    g.events.push(g.prefixLines(notWired(b), g.INDENT));
+    return null;
+  }
+  const pin = pinName(c.pin);
+  g.setups.set('pin' + pin, `pinMode(${pin}, ${c.activeLow ? 'INPUT_PULLUP' : 'INPUT'});`);
+  const v = g.nameDB_!.getDistinctName('avant', Blockly.Names.NameType.VARIABLE);
+  g.events.push(g.prefixLines(`// quand ${partName(b)} est appuyé
+static bool ${v} = false;
+bool ${v}Maintenant = (digitalRead(${pin}) == ${c.activeLow ? 'LOW' : 'HIGH'});
+if (${v}Maintenant && !${v}) {
+${body}}
+${v} = ${v}Maintenant;
+`, g.INDENT));
+  return null;
+};
+f['event_every'] = (b, g) => {
+  const ms = g.value(b, 'MS', Order.NONE, '1000');
+  const v = g.nameDB_!.getDistinctName('dernier', Blockly.Names.NameType.VARIABLE);
+  g.events.push(g.prefixLines(`// toutes les ${ms} ms
+static unsigned long ${v} = 0;
+if (millis() - ${v} >= (unsigned long)(${ms})) {
+  ${v} = millis();
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+
+/* ------------------------------------------------------------------ */
+/* Lot 4: motors, LED strip, keypad, joystick, sensors, clock, relay  */
+/* ------------------------------------------------------------------ */
+function mod(b: Blockly.Block): Record<string, string> | null {
+  const id = b.getFieldValue('PART');
+  const m = state.sim?.mods.find((x) => x.id === id);
+  if (!m) return null;
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(m.pins)) out[k] = pinName(v);
+  return out;
+}
+const cname = (b: Blockly.Block) => 'c' + String(b.getFieldValue('PART')).replace(/[^A-Za-z0-9]/g, '_');
+
+/* ---- Moteur à courant continu (pont L298N) ---- */
+function useMotor(g: Gen, m: Record<string, string>) {
+  g.definitions.set('moteur', `// Moteur à courant continu avec un pont L298N : vitesse de -100 à 100 %
+void moteurVitesse(uint8_t ena, uint8_t in1, uint8_t in2, float vitesse) {
+  vitesse = constrain(vitesse, -100, 100);
+  digitalWrite(in1, vitesse > 0 ? HIGH : LOW);
+  digitalWrite(in2, vitesse < 0 ? HIGH : LOW);
+  analogWrite(ena, fabs(vitesse) * 255 / 100);
+}`);
+  for (const k of ['ENA', 'IN1', 'IN2']) outputPin(g, m[k]);
+}
+f['comp_motor'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useMotor(g, m);
+  return `moteurVitesse(${m.ENA}, ${m.IN1}, ${m.IN2}, ${b.getFieldValue('DIR') === '-1' ? '-' : ''}(${g.value(b, 'SPEED', Order.NONE, '50')}));\n`;
+};
+f['comp_motor_stop'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useMotor(g, m);
+  return `moteurVitesse(${m.ENA}, ${m.IN1}, ${m.IN2}, 0);\n`;
+};
+
+/* ---- Moteur pas à pas 28BYJ-48 (carte ULN2003) ---- */
+f['comp_stepper'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  g.definitions.set('pasapas', `// Moteur pas à pas 28BYJ-48 : 2048 pas par tour, 2 bobines à la fois
+const uint8_t PAS_SEQUENCE[4] = {0b0011, 0b0110, 0b1100, 0b1001};
+void pasTourner(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4, int &phase, float degres) {
+  long pas = degres * 2048 / 360;
+  int sens = pas >= 0 ? 1 : -1;
+  for (long i = 0; i < labs(pas); i++) {
+    phase = (phase + sens + 4) % 4;
+    uint8_t s = PAS_SEQUENCE[phase];
+    digitalWrite(in1, s & 1);
+    digitalWrite(in2, (s >> 1) & 1);
+    digitalWrite(in3, (s >> 2) & 1);
+    digitalWrite(in4, (s >> 3) & 1);
+    delay(3);
+  }
+  digitalWrite(in1, LOW); digitalWrite(in2, LOW); digitalWrite(in3, LOW); digitalWrite(in4, LOW);  // moteur au repos
+}`);
+  const ph = 'phase_' + cname(b);
+  g.definitions.set('phase:' + ph, `int ${ph} = 0;`);
+  for (const k of ['IN1', 'IN2', 'IN3', 'IN4']) outputPin(g, m[k]);
+  const dir = b.getFieldValue('DIR') === '-1' ? '-' : '';
+  return `pasTourner(${m.IN1}, ${m.IN2}, ${m.IN3}, ${m.IN4}, ${ph}, ${dir}(${g.value(b, 'DEG', Order.NONE, '90')}));\n`;
+};
+
+/* ---- Ruban de LEDs WS2812 (NeoPixel) ---- */
+function useStrip(b: Blockly.Block, g: Gen, m: Record<string, string>) {
+  const part = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'));
+  const n = part?.count ?? 8;
+  const buf = 'ruban_' + cname(b);
+  g.definitions.set('ruban', `// Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
+void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
+  volatile uint8_t *port = portOutputRegister(digitalPinToPort(broche));
+  uint8_t masque = digitalPinToBitMask(broche);
+  uint8_t haut = *port | masque, bas = *port & ~masque;
+  uint8_t sreg = SREG;
+  cli();  // le timing doit être exact : 0,375 µs (bit 0) ou 0,75 µs (bit 1) à l'état haut
+  while (octets--) {
+    uint8_t octet = *donnees++, bits;
+    asm volatile(
+        "ldi %[bits], 8\\n"
+        "1: st %a[port], %[haut]\\n"
+        "nop\\n nop\\n nop\\n"
+        "sbrs %[octet], 7\\n"
+        "st %a[port], %[bas]\\n"
+        "lsl %[octet]\\n"
+        "nop\\n nop\\n nop\\n nop\\n"
+        "st %a[port], %[bas]\\n"
+        "nop\\n nop\\n"
+        "dec %[bits]\\n"
+        "brne 1b\\n"
+        : [octet] "+r"(octet), [bits] "=&d"(bits)
+        : [port] "e"(port), [haut] "r"(haut), [bas] "r"(bas));
+  }
+  SREG = sreg;
+}
+
+void rubanCouleur(uint8_t *ruban, int nombre, int n, float r, float v, float b) {
+  if (n < 1 || n > nombre) return;
+  ruban[(n - 1) * 3] = constrain(v, 0, 255);
+  ruban[(n - 1) * 3 + 1] = constrain(r, 0, 255);
+  ruban[(n - 1) * 3 + 2] = constrain(b, 0, 255);
+}`);
+  g.definitions.set('buf:' + buf, `uint8_t ${buf}[${n * 3}];  // ${n} LEDs`);
+  outputPin(g, m.DIN);
+  return { buf, n, send: `rubanEnvoyer(${m.DIN}, ${buf}, ${n * 3});\n` };
+}
+f['comp_strip_pixel'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useStrip(b, g, m);
+  const [r, gg, bl] = String(b.getFieldValue('COLOR')).split(',');
+  return `rubanCouleur(${s.buf}, ${s.n}, ${g.value(b, 'N', Order.NONE, '1')}, ${r}, ${gg}, ${bl});\n` + s.send;
+};
+f['comp_strip_rgb'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useStrip(b, g, m);
+  return `rubanCouleur(${s.buf}, ${s.n}, ${g.value(b, 'N', Order.NONE, '1')}, ${g.value(b, 'R', Order.NONE)}, ${g.value(b, 'G', Order.NONE)}, ${g.value(b, 'B', Order.NONE)});\n` + s.send;
+};
+f['comp_strip_fill'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useStrip(b, g, m);
+  const [r, gg, bl] = String(b.getFieldValue('COLOR')).split(',');
+  const i = g.nameDB_!.getDistinctName('led', Blockly.Names.NameType.VARIABLE);
+  return `for (int ${i} = 1; ${i} <= ${s.n}; ${i}++) rubanCouleur(${s.buf}, ${s.n}, ${i}, ${r}, ${gg}, ${bl});\n` + s.send;
+};
+
+/* ---- Clavier 4×4 ---- */
+function useKeypad(g: Gen, m: Record<string, string>) {
+  g.definitions.set('clavier', `// Clavier 4×4 : on met une ligne à 0 V et on regarde quelle colonne passe à 0 V
+char clavierTouche(uint8_t l1, uint8_t l2, uint8_t l3, uint8_t l4, uint8_t c1, uint8_t c2, uint8_t c3, uint8_t c4) {
+  const char touches[4][4] = {{'1', '2', '3', 'A'}, {'4', '5', '6', 'B'}, {'7', '8', '9', 'C'}, {'*', '0', '#', 'D'}};
+  const uint8_t lignes[4] = {l1, l2, l3, l4}, colonnes[4] = {c1, c2, c3, c4};
+  char trouve = 0;
+  for (uint8_t c = 0; c < 4; c++) pinMode(colonnes[c], INPUT_PULLUP);
+  for (uint8_t l = 0; l < 4 && !trouve; l++) {
+    for (uint8_t k = 0; k < 4; k++) pinMode(lignes[k], INPUT_PULLUP);
+    pinMode(lignes[l], OUTPUT);
+    digitalWrite(lignes[l], LOW);
+    delayMicroseconds(10);
+    for (uint8_t c = 0; c < 4; c++) if (digitalRead(colonnes[c]) == LOW) trouve = touches[l][c];
+  }
+  for (uint8_t k = 0; k < 4; k++) pinMode(lignes[k], INPUT_PULLUP);
+  return trouve;
+}`);
+  return `clavierTouche(${m.R1}, ${m.R2}, ${m.R3}, ${m.R4}, ${m.C1}, ${m.C2}, ${m.C3}, ${m.C4})`;
+}
+f['comp_key_is'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  return [`(${useKeypad(g, m)} == '${b.getFieldValue('KEY')}')`, Order.ATOMIC];
+};
+f['comp_key_text'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return [`String("") /* ⚠ ${partName(b)} pas branché */`, Order.ATOMIC];
+  g.definitions.set('clavierTexte', 'String toucheTexte(char k) { return k ? String(k) : String(""); }');
+  return [`toucheTexte(${useKeypad(g, m)})`, Order.POSTFIX];
+};
+f['comp_key_digit'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  g.definitions.set('clavierChiffre', "int toucheChiffre(char k) { return k >= '0' && k <= '9' ? k - '0' : -1; }");
+  return [`toucheChiffre(${useKeypad(g, m)})`, Order.POSTFIX];
+};
+
+/* ---- Joystick ---- */
+f['comp_joy'] = (b) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  return [`((analogRead(${m[b.getFieldValue('AXIS')]}) - 512) / 5.12)`, Order.ATOMIC];
+};
+f['comp_joy_press'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  g.setups.set('pin' + m.SEL, `pinMode(${m.SEL}, INPUT_PULLUP);`);
+  return [`(digitalRead(${m.SEL}) == LOW)`, Order.ATOMIC];
+};
+
+/* ---- Détecteur de mouvement PIR ---- */
+f['comp_pir'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  g.setups.set('pin' + m.OUT, `pinMode(${m.OUT}, INPUT);`);
+  return [`(digitalRead(${m.OUT}) == HIGH)`, Order.ATOMIC];
+};
+
+/* ---- Capteur DHT22 (température et humidité) ---- */
+f['comp_dht'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  g.definitions.set('dht', `// Capteur DHT22 : on le lit au plus toutes les 2 secondes (il ne va pas plus vite)
+float dhtTemperature = 0, dhtHumidite = 0;
+unsigned long dhtDerniereLecture = 0;
+void dhtLire(uint8_t broche) {
+  if (dhtDerniereLecture && millis() - dhtDerniereLecture < 2000) return;
+  dhtDerniereLecture = millis() | 1;
+  uint8_t d[5] = {0, 0, 0, 0, 0};
+  digitalWrite(broche, HIGH);
+  pinMode(broche, OUTPUT);
+  digitalWrite(broche, LOW);   // signal de départ : 0 V pendant 2 ms
+  delay(2);
+  digitalWrite(broche, HIGH);
+  delayMicroseconds(30);
+  pinMode(broche, INPUT_PULLUP);
+  if (pulseIn(broche, HIGH, 300) == 0) return;  // le capteur ne répond pas
+  for (uint8_t i = 0; i < 40; i++) {
+    unsigned long t = pulseIn(broche, HIGH, 200);  // 26 µs = 0, 70 µs = 1
+    if (t == 0) return;
+    d[i / 8] = (d[i / 8] << 1) | (t > 45 ? 1 : 0);
+  }
+  if (((d[0] + d[1] + d[2] + d[3]) & 0xFF) != d[4]) return;  // erreur de transmission
+  dhtHumidite = ((d[0] << 8) | d[1]) / 10.0;
+  dhtTemperature = (((d[2] & 0x7F) << 8) | d[3]) / 10.0 * ((d[2] & 0x80) ? -1 : 1);
+}
+float dhtValeur(uint8_t broche, bool temperature) {
+  dhtLire(broche);
+  return temperature ? dhtTemperature : dhtHumidite;
+}`);
+  return [`dhtValeur(${m.SDA}, ${b.getFieldValue('WHAT') === 'T' ? 'true' : 'false'})`, Order.POSTFIX];
+};
+
+/* ---- Horloge DS1307 (I2C, adresse 0x68) ---- */
+function useRtc(g: Gen) {
+  g.definitions.set('horloge', `// Horloge DS1307 (I2C, adresse 0x68) : les nombres sont rangés en BCD (2 chiffres par octet)
+#include <Wire.h>
+uint8_t horlogeRegistres[7];
+unsigned long horlogeLue = 0;
+void horlogeLire() {
+  if (horlogeLue && millis() - horlogeLue < 200) return;
+  horlogeLue = millis() | 1;
+  Wire.beginTransmission(0x68);
+  Wire.write(0);
+  Wire.endTransmission();
+  Wire.requestFrom(0x68, 7);
+  for (uint8_t i = 0; i < 7; i++) horlogeRegistres[i] = Wire.available() ? Wire.read() : 0;
+}
+int horlogeValeur(uint8_t i) {
+  horlogeLire();
+  uint8_t v = horlogeRegistres[i] & (i == 0 ? 0x7F : i == 2 ? 0x3F : 0xFF);
+  int n = (v >> 4) * 10 + (v & 0x0F);
+  return i == 6 ? 2000 + n : n;
+}
+String deuxChiffres(int n) { return n < 10 ? "0" + String(n) : String(n); }
+String horlogeTexte() {
+  return deuxChiffres(horlogeValeur(2)) + ":" + deuxChiffres(horlogeValeur(1)) + ":" + deuxChiffres(horlogeValeur(0));
+}
+uint8_t versBCD(int n) { return ((n / 10) << 4) | (n % 10); }
+void horlogeRegler(int h, int m, int s) {
+  Wire.beginTransmission(0x68);
+  Wire.write(0);
+  Wire.write(versBCD(constrain(s, 0, 59)));
+  Wire.write(versBCD(constrain(m, 0, 59)));
+  Wire.write(versBCD(constrain(h, 0, 23)));
+  Wire.endTransmission();
+  horlogeLue = 0;
+}`);
+  g.setups.set('wire', 'Wire.begin();');
+}
+f['comp_rtc'] = (b, g) => {
+  if (!mod(b)) return notWiredVal(b);
+  useRtc(g);
+  return [`horlogeValeur(${b.getFieldValue('WHAT')})`, Order.POSTFIX];
+};
+f['comp_rtc_text'] = (b, g) => {
+  if (!mod(b)) return [`String("--:--:--") /* ⚠ ${partName(b)} pas branché */`, Order.ATOMIC];
+  useRtc(g);
+  return ['horlogeTexte()', Order.POSTFIX];
+};
+f['comp_rtc_set'] = (b, g) => {
+  if (!mod(b)) return notWired(b);
+  useRtc(g);
+  return `horlogeRegler(${g.value(b, 'H', Order.NONE, '12')}, ${g.value(b, 'M', Order.NONE, '0')}, ${g.value(b, 'S', Order.NONE, '0')});\n`;
+};
+
+/* ---- Relais ---- */
+f['comp_relay'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  outputPin(g, m.IN);
+  return `digitalWrite(${m.IN}, ${b.getFieldValue('STATE')});\n`;
+};
+
+/* ------------------------------------------------------------------ */
+/* Lot 5: music, serial input, stopwatch and timer                     */
+/* ------------------------------------------------------------------ */
+const NOTE_INDEX: Record<string, number> = { do: 0, re: 2, mi: 4, fa: 5, sol: 7, la: 9, si: 11, c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+/** "do ré mi:2 sol5:8 - fa#" → [frequency, duration in ms][] */
+export function parseMelody(text: string, tempo: number): [number, number][] {
+  const beat = 60000 / Math.max(20, tempo || 120); // a quarter note
+  const out: [number, number][] = [];
+  for (const tok of text.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').split(/[\s,;]+/)) {
+    const m = /^(do|re|mi|fa|sol|la|si|[a-g]|-)(#|b)?(\d)?(?::(\d+))?$/.exec(tok);
+    if (!m) continue;
+    const ms = Math.round((beat * 4) / Number(m[4] || 4));
+    if (m[1] === '-') {
+      out.push([0, ms]);
+      continue;
+    }
+    const semi = NOTE_INDEX[m[1]] + (m[2] === '#' ? 1 : m[2] === 'b' ? -1 : 0);
+    const midi = 12 * (Number(m[3] ?? 4) + 1) + semi;
+    out.push([Math.round(440 * Math.pow(2, (midi - 69) / 12)), ms]);
+  }
+  return out;
+}
+function melodyCode(b: Blockly.Block, g: Gen, notes: [number, number][]) {
+  const c = comp(b, 'buzzers');
+  if (!c) return notWired(b);
+  if (!notes.length) return '// ⚠ mélodie vide\n';
+  g.definitions.set('melodie', `// Mélodies : paires (fréquence en Hz, durée en ms), 0 Hz = silence
+void jouerMelodie(uint8_t broche, const uint16_t *notes, uint16_t nombre) {
+  for (uint16_t i = 0; i < nombre; i++) {
+    uint16_t f = pgm_read_word(notes + 2 * i), d = pgm_read_word(notes + 2 * i + 1);
+    if (f) tone(broche, f, d * 9 / 10);  // un petit blanc entre deux notes
+    delay(d);
+  }
+  noTone(broche);
+}`);
+  const key = notes.map((n) => n.join(',')).join(';');
+  let name = g.melodies.get(key);
+  if (!name) {
+    name = 'melodie' + (g.melodies.size + 1);
+    g.melodies.set(key, name);
+    g.definitions.set('mel:' + name, `const uint16_t ${name}[] PROGMEM = {${notes.map(([f, d]) => `${f}, ${d}`).join(', ')}};`);
+  }
+  return `jouerMelodie(${pinName(c.pin)}, ${name}, ${notes.length});\n`;
+}
+f['music_play'] = (b, g) => {
+  const tempo = Number(g.value(b, 'TEMPO', Order.NONE, '120'));
+  return melodyCode(b, g, parseMelody(b.getFieldValue('NOTES'), isFinite(tempo) ? tempo : 120));
+};
+f['music_preset'] = (b, g) => {
+  const [, notes, tempo] = MELODIES[b.getFieldValue('TUNE')] ?? MELODIES.lune;
+  return melodyCode(b, g, parseMelody(notes, tempo));
+};
+
+function useSerialIn(g: Gen) {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  g.definitions.set('serieLire', `// Moniteur série : on garde les lettres jusqu'à la touche Entrée
+String serieTampon = "", serieMessage = "";
+bool serieRecu() {
+  while (Serial.available()) {
+    char c = Serial.read();
+    if (c == '\\n' || c == '\\r') {
+      if (serieTampon.length()) {
+        serieMessage = serieTampon;
+        serieTampon = "";
+        return true;
+      }
+    } else serieTampon += c;
+  }
+  return false;
+}`);
+}
+f['serial_received'] = (_b, g) => {
+  useSerialIn(g);
+  return ['serieRecu()', Order.POSTFIX];
+};
+f['serial_text'] = (_b, g) => {
+  useSerialIn(g);
+  return ['serieMessage', Order.ATOMIC];
+};
+f['serial_number'] = (_b, g) => {
+  useSerialIn(g);
+  return ['serieMessage.toFloat()', Order.POSTFIX];
+};
+f['event_serial'] = (b, g) => {
+  useSerialIn(g);
+  g.events.push(g.prefixLines(`// quand un message arrive du moniteur série
+if (serieRecu()) {
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+
+function useChrono(g: Gen) {
+  g.definitions.set('chrono', `// Chronos et minuteurs (3 de chaque), en millisecondes
+unsigned long chronoDebut[3] = {0, 0, 0};
+unsigned long minuteurFin[3] = {0, 0, 0};
+float minuteurReste(int n) {
+  long reste = (long)(minuteurFin[n] - millis());
+  return reste > 0 ? reste / 1000.0 : 0;
+}`);
+}
+f['chrono_start'] = (b, g) => (useChrono(g), `chronoDebut[${b.getFieldValue('N')}] = millis();\n`);
+f['chrono_value'] = (b, g) => (useChrono(g), [`((millis() - chronoDebut[${b.getFieldValue('N')}]) / 1000.0)`, Order.ATOMIC]);
+f['timer_start'] = (b, g) => (useChrono(g), `minuteurFin[${b.getFieldValue('N')}] = millis() + (unsigned long)(${g.value(b, 'S', Order.MULTIPLICATIVE, '10')} * 1000);\n`);
+f['timer_done'] = (b, g) => (useChrono(g), [`(minuteurReste(${b.getFieldValue('N')}) == 0)`, Order.ATOMIC]);
+f['timer_left'] = (b, g) => (useChrono(g), [`minuteurReste(${b.getFieldValue('N')})`, Order.POSTFIX]);
+
+/* ---- C++ gardé tel quel ---- */
+f['arduino_raw'] = (b) => String(b.getFieldValue('CODE') ?? '') + '\n';
+f['arduino_raw_def'] = (b, g) => {
+  const code = String(b.data ?? '');
+  if (!code.includes('{')) {
+    g.definitions.set('raw:' + b.id, code); // #include, global objects: at the top
+    return null;
+  }
+  const sig = /^[^{]*/.exec(code)?.[0].trim();
+  if (sig) g.prototypes.set('raw:' + b.id, sig + ';');
+  g.functions.set('raw:' + b.id, code);
+  return null;
+};
+
+/* ---- Textes et listes de textes ---- */
+const textOf = (b: Blockly.Block, g: Gen, input: string) => {
+  useTexte(g);
+  return `texte(${g.value(b, input, Order.NONE, '""')})`;
+};
+f['texte_set'] = (b, g) => `${g.varName(b)} = ${textOf(b, g, 'VALUE')};\n`;
+f['texte_append'] = (b, g) => `${g.varName(b)} += ${textOf(b, g, 'VALUE')};\n`;
+f['texte_get'] = (b, g) => [g.varName(b), Order.ATOMIC];
+f['texte_length'] = (b, g) => [`(float)${textOf(b, g, 'TEXT')}.length()`, Order.PREFIX];
+f['texte_contains'] = (b, g) => [`(${textOf(b, g, 'TEXT')}.indexOf(${textOf(b, g, 'PART')}) >= 0)`, Order.ATOMIC];
+f['texte_upper'] = (b, g) => {
+  g.definitions.set('majuscules', 'String enMajuscules(String s) { s.toUpperCase(); return s; }');
+  return [`enMajuscules(${textOf(b, g, 'TEXT')})`, Order.POSTFIX];
+};
+f['texte_number'] = (b, g) => {
+  g.definitions.set('versNombre', `// "2,5" → 2.5 (virgule ou point)
+float versNombre(String s) { s.replace(',', '.'); s.trim(); return s.toFloat(); }`);
+  return [`versNombre(${textOf(b, g, 'TEXT')})`, Order.POSTFIX];
+};
+const textIndex = (b: Blockly.Block, g: Gen) => `(int)constrain(${g.value(b, 'INDEX', Order.ADDITIVE, '1')} - 1, 0, ${TEXT_LIST_SIZE - 1})`;
+f['liste_texte_remplir'] = (b, g) => {
+  const list = g.varName(b, 'LIST');
+  return String(b.getFieldValue('VALUES')).split(',').map((x) => x.trim()).filter(Boolean).slice(0, TEXT_LIST_SIZE)
+    .map((v, i) => `${list}[${i}] = ${g.quote_(v)};`).join(' ') + '\n';
+};
+f['liste_texte_set'] = (b, g) => `${g.varName(b, 'LIST')}[${textIndex(b, g)}] = ${textOf(b, g, 'VALUE')};\n`;
+f['liste_texte_get'] = (b, g) => [`${g.varName(b, 'LIST')}[${textIndex(b, g)}]`, Order.POSTFIX];
+
+/* ---- Animations pour l'écran LCD (texte, 16 lettres par ligne) ---- */
+/** The code that plays an LCD animation: each image clears the screen, writes its lines, then waits. */
+function lcdAnimCode(anim: LcdAnim, g: Gen): string {
+  return anim.frames
+    .map((fr) => {
+      const line = (x: string) => `String(${glyphExpr(x, g)})` + (16 - visible(x).length > 0 ? ` + String(${g.quote_(' '.repeat(16 - visible(x).length))})` : '');
+      return `lcdEffacer();\nlcdEcrire(${line(fr.l1)}, 1, 1);\nlcdEcrire(${line(fr.l2)}, 1, 2);\ndelay(${Math.max(20, Math.round(fr.ms))});\n`;
+    })
+    .join('');
+}
+/** The animations chosen on the screens of the circuit (Inspector): they run in loop(). */
+function lcdPartsCode(g: Gen): string {
+  let out = '';
+  for (const p of state.circuit.parts) {
+    if (p.type !== 'lcd' || !p.anim) continue;
+    const anim = state.lcdAnims.find((a) => a.id === p.anim);
+    if (!anim || !anim.frames.length) continue;
+    useLcd(g, p.rows === 4 ? 4 : 2);
+    out += `// Animation « ${anim.name.replace(/[\r\n]/g, ' ')} » sur l’écran${p.name ? ' « ' + p.name.replace(/[\r\n]/g, ' ') + ' »' : ''}\n` + lcdAnimCode(anim, g);
+  }
+  return out;
+}
+f['comp_lcd_anim'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  useLcd(g, part?.rows === 4 ? 4 : 2);
+  const anim = state.lcdAnims.find((a) => a.id === b.getFieldValue('DRAWING'));
+  if (!anim || !anim.frames.length) return '// ⚠ choisis une animation LCD\n';
+  return lcdAnimCode(anim, g);
+};
+f['comp_lcd_scroll'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  const rows = part?.rows === 4 ? 4 : 2;
+  useLcd(g, rows);
+  const sens: string = b.getFieldValue('SENS') || 'gauche';
+  const ms = g.value(b, 'MS', Order.NONE, '300');
+  if (sens === 'haut' || sens === 'bas') {
+    // vertical: the text is written on each row in turn, going down (bas) or up (haut)
+    const i = g.nameDB_!.getDistinctName('ligne', Blockly.Names.NameType.VARIABLE);
+    const rang = sens === 'bas' ? `${i} + 1` : `${rows} - ${i}`;
+    return `{\n  String t = ${textOf(b, g, 'TEXT')};\n  for (int ${i} = 0; ${i} < ${rows}; ${i}++) {\n    lcdEffacer();\n    lcdEcrire(t.substring(0, 16), 1, ${rang});\n    delay(${ms});\n  }\n}\n`;
+  }
+  const i = g.nameDB_!.getDistinctName('pas', Blockly.Names.NameType.VARIABLE);
+  const ligne = g.value(b, 'ROW', Order.NONE, '1');
+  const vide = `"${' '.repeat(16)}"`;
+  if (sens === 'droite') {
+    // to the right: the window starts at the end of the text and moves back to its start
+    return `{\n  String vide = ${vide};\n  String t = vide + ${textOf(b, g, 'TEXT')} + vide;\n  for (int ${i} = (int)t.length() - 16; ${i} >= 0; ${i}--) {\n    lcdEffacer();\n    lcdEcrire(t.substring(${i}, ${i} + 16), 1, ${ligne});\n    delay(${ms});\n  }\n}\n`;
+  }
+  return `{\n  String vide = ${vide};\n  String t = vide + ${textOf(b, g, 'TEXT')} + vide;\n  for (unsigned int ${i} = 0; ${i} + 16 <= t.length(); ${i}++) {\n    lcdEffacer();\n    lcdEcrire(t.substring(${i}, ${i} + 16), 1, ${ligne});\n    delay(${ms});\n  }\n}\n`;
+};
+
+/* ---- Unit tests ---- */
+f['test_egal'] = (b, g) => {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  g.definitions.set('tests', `// Tests : chaque ligne du moniteur série commence par TEST OK ou TEST ECHEC
+void testerEgal(const char *nom, float obtenu, float attendu) {
+  Serial.print(abs(obtenu - attendu) < 0.001 ? "TEST OK " : "TEST ECHEC ");
+  Serial.print(nom);
+  Serial.print(" : obtenu ");
+  Serial.println(obtenu);
+}`);
+  g.setups.set('test:' + b.id, `testerEgal(${g.quote_(String(b.getFieldValue('NOM') || 'test'))}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'EXPECTED', Order.NONE, '0')});`);
+  return '';
+};

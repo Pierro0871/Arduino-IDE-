@@ -1,0 +1,2667 @@
+import * as Blockly from 'blockly/core';
+import 'blockly/blocks';
+import * as Fr from 'blockly/msg/fr';
+import * as En from 'blockly/msg/en';
+import { lang, setLang, t, translateDom } from './i18n';
+import '@wokwi/elements';
+import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
+import { state, LcdAnim } from './state';
+import { fontA00 } from '@wokwi/elements';
+import { lcdFontWithGlyphs } from './simulator';
+import { openDrawings } from './drawings';
+import { arduino } from './generator';
+import { EXAMPLES, Project, emptyProject } from './examples';
+import { AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import {
+  CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName,
+  programPinsFromCode, UNO,
+} from './circuit';
+import { toWokwiDiagram } from './wokwi';
+import { blocksPng, circuitPng } from './export';
+import { codeToBlocks } from './importer';
+import { libraryNeeds, LibNeed } from './libraries';
+import { TUTORIALS, startTutorial } from './tutorials';
+import { diagnose } from './troubleshoot';
+import { GUIDED } from './guided';
+import { GLOSSARY, linkTerms } from './glossary';
+import { explainError } from './errors';
+import { analyzeCode } from './analyzer';
+import { installTooltips } from './tips';
+import { ideasFor } from './ideas';
+import { ficheOf, datasheetUrl } from './fiches';
+import { platformioIni, toMicroPython } from './exports';
+import { schematicSvg, billOfMaterials } from './schematic';
+import { ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
+import { A, BOARDS, BoardId, board, boardPins } from './boards';
+import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
+
+Blockly.setLocale((lang === 'en' ? En : Fr) as any);
+
+/* ---------------- VS Code bridge (with a mock for the browser) ---------------- */
+declare function acquireVsCodeApi(): { postMessage(m: any): void };
+const vscode =
+  typeof acquireVsCodeApi === 'function'
+    ? acquireVsCodeApi()
+    : { postMessage: (m: any) => (window as any).__mockHost?.(m) };
+
+/* ---------------- Layout ---------------- */
+const app = document.getElementById('app')!;
+app.innerHTML = `
+<div id="toolbar">
+  <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
+  <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
+  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select>
+  <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
+  <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
+  <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
+  <button id="mode-code" title="Écrire le programme en C++ au lieu d’utiliser les blocs">⌨ Mode code</button>
+  <button id="b-undo" title="Annuler la dernière modification des blocs (Ctrl+Z)">↶</button>
+  <button id="b-redo" title="Refaire (Ctrl+Y)">↷</button>
+  <button id="upload" title="Écrire le sketch et l’envoyer sur la carte branchée en USB">⬆ Téléverser</button>
+  <button id="write" title="Remplacer le code du sketch Arduino par le code des blocs">⬇ Écrire dans le sketch</button>
+  <span class="sep"></span>
+  <button id="wokwi" title="Copier le code et ouvrir un nouveau projet Wokwi">Wokwi ↗</button>
+  <button id="tinkercad" title="Copier le code et ouvrir Tinkercad Circuits">Tinkercad ↗</button>
+  <select id="export" title="Exporter"><option value="">⇩ Exporter…</option><option value="circuit">Montage en image (PNG)</option><option value="blocks">Blocs en image (PNG)</option><option value="pio">Projet PlatformIO (C++)</option><option value="mpy">Programme MicroPython (main.py)</option></select>
+  <button id="present" title="Mode présentation : plein écran, texte agrandi, sans les menus (touche Échap pour quitter)">🎬 Présenter</button>
+  <button id="history" title="Versions précédentes du projet (sauvegarde automatique, 7 jours)">🕘 Historique</button>
+  <button id="prefs" title="Préférences : taille du texte, contraste">⚙</button>
+  <button id="share" title="Partager : fichier de projet, lien, fiche imprimable">⇪ Partager</button>
+  <button id="new-fn" title="Créer une fonction : un nom et ses paramètres, par exemple clignoter(pin, temps)">ƒ Nouvelle fonction</button>
+  <button id="kbd-help" title="Raccourcis clavier (touche ?)">⌨</button>
+  <button id="widen" title="Agrandir ou réduire le panneau de montage">⇔ Agrandir le montage</button>
+  <select id="theme" title="Thème"><option value="auto">🎨 auto</option><option value="light">☀ clair</option><option value="dark">🌙 sombre</option></select>
+  <select id="lang" title="Langue"><option value="fr">FR</option><option value="en">EN</option></select>
+  <span id="status"></span>
+</div>
+<div id="main">
+  <div id="blockly"></div>
+  <textarea id="code-edit" hidden spellcheck="false" aria-label="Code C++ du programme"></textarea>
+  <div id="splitter" title="Glisser pour redimensionner"></div>
+  <div id="side">
+    <div id="tabs">
+      <button data-tab="sim" class="active">Montage et simulation</button>
+      <button data-tab="code">Code C++</button>
+      <button data-tab="schema">Schéma</button>
+      <button data-tab="defis">Défis</button>
+      <button data-tab="aide">Aide</button>
+    </div>
+    <div id="tab-sim" class="tab active">
+      <div id="circuit-bar">
+        <span>Ajouter :</span>
+        <button data-add="led">LED</button>
+        <button data-add="button">Bouton</button>
+        <button data-add="buzzer">Buzzer</button>
+        <button data-add="pot">Potentiomètre</button>
+        <button data-add="display">Afficheur</button>
+        <button data-add="resistor">Résistance</button>
+        <select id="add-more" title="Autres composants"><option value="">+ Autres…</option>
+          <option value="custom">Composant personnalisé…</option>
+          <option value="breadboard">Plaque d’essai</option>
+          <option value="servo">Servomoteur</option><option value="ultrasonic">Capteur ultrason</option>
+          <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
+          <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
+          <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
+          <option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+        </select>
+        <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
+        <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
+        <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
+        <button id="open-library" title="Liste des composants prêts à l’emploi, avec leur brochage">📦 Bibliothèque</button>
+        <button id="measure" title="Cliquer deux points sur le montage pour mesurer la distance en cm (touche M)">📏 Mesurer</button>
+        <label title="Si décoché, tu tires les fils toi-même et la vérification te dit ce qu’il manque"><input type="checkbox" id="autowire" checked> câbler tout seul</label>
+        <select id="wire-style" title="Forme des nouveaux fils"><option value="courbe">fils courbes</option><option value="droit">fils à angles droits</option></select>
+        <span class="mode-btns" role="group" aria-label="Mode d’édition"><button id="m-normal" class="on" aria-pressed="true" title="Cliquer et tirer les fils, comme avant">✋ Normal</button><button id="m-select" aria-pressed="false" title="Glisse un cadre pour prendre plusieurs éléments ; Maj + clic pour en ajouter ; glisse le groupe pour le déplacer ; Suppr efface tout ce qui est sélectionné">▭ Sélection</button><button id="m-pencil" aria-pressed="false" title="Glisse depuis une broche : le fil suit ton crayon jusqu’à une autre broche">✎ Crayon</button></span>
+        <button id="c-tidy" title="Range les composants en lignes à droite de la carte (annulable avec Ctrl+Z)">⊞ Ranger</button>
+        <button id="c-clear" title="Tout supprimer (Ctrl+Z pour revenir)">🗑 Tout effacer</button>
+        <select id="c-fond" title="Couleur du fond du montage (utile si un composant se voit mal sur le noir)"><option value="auto">fond : automatique</option><option value="clair">fond : blanc</option><option value="gris">fond : gris</option><option value="sombre">fond : noir</option></select>
+        <button id="c-undo" title="Annuler (Ctrl+Z)">↶</button><button id="c-redo" title="Refaire (Ctrl+Y)">↷</button>
+      </div>
+      <div id="err-box" hidden></div>
+      <div id="stage-wrap">
+        <div id="stage"></div>
+        <div id="view-ctrl"><button id="zoom-in" title="Zoomer">+</button><button id="zoom-out" title="Dézoomer">−</button><button id="fit" title="Tout voir">⤢</button></div>
+        <div id="hover"></div>
+        <div id="pin-menu" hidden></div>
+        <div id="lock-note" hidden>Simulation en cours : clique sur les boutons du montage. Arrête-la pour modifier les fils.</div>
+      </div>
+      <p class="hint" id="help">Tire un fil d’une broche à une autre (ou clique sur les deux). Double-clique sur une broche de l’Arduino pour choisir quoi y brancher. Clique sur un fil ou un composant pour le modifier ; touche Suppr pour l’enlever.</p>
+      <div id="inspector" hidden></div>
+      <div class="section-head">Vérification du montage <span id="checks-count"></span></div>
+      <ul id="checks"></ul>
+      <details id="livevars"><summary>📊 Variables en direct</summary><table id="lv-table"></table></details>
+      <div id="stepbar" hidden>
+        <div class="insp-row"><b>Pas à pas</b><button id="st-next" class="primary">▶| Bloc suivant</button><button id="st-auto">⏵ Lent</button><button id="st-run">⏩ Continuer</button><button id="st-pause">⏸ Pause</button></div>
+        <table id="st-vars"></table>
+      </div>
+      <div class="section-head">🔋 Consommation
+        <select id="supply" title="Alimentation"><option value="usb">USB de l’ordinateur</option><option value="9v">pile 9 V (500 mAh)</option><option value="aa">4 piles AA (2000 mAh)</option><option value="bank">batterie USB 10 000 mAh</option></select> <label class="weak-label"><input type="checkbox" id="weak"> pile usée</label></div>
+      <div id="power"></div>
+      <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><label><input type="checkbox" id="mute"> muet</label></div>
+      <pre id="serial"></pre>
+      <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button></div>
+      <div id="plot" hidden><canvas id="plot-canvas" height="170"></canvas><div id="plot-legend"></div></div>
+      <div id="scope" hidden>
+        <div class="insp-row" id="scope-ctl"></div>
+        <canvas id="scope-canvas" height="200"></canvas>
+        <div id="scope-info"></div>
+      </div>
+      <form id="serial-send"><input id="serial-in" placeholder="Écrire au programme… (Entrée pour envoyer)" autocomplete="off"><button>Envoyer</button></form>
+      <button id="diagram" title="Copier le schéma au format Wokwi (diagram.json)">⧉ Copier le montage pour Wokwi (diagram.json)</button>
+    </div>
+    <div id="tab-schema" class="tab">
+      <div class="section-head">Schéma électrique <button id="schema-png">⇩ Image</button></div>
+      <p class="hint">Les étiquettes de même nom sont reliées entre elles (par exemple toutes les « GND »).</p>
+      <div id="schema"></div>
+      <div class="section-head">Liste du matériel <button id="bom-copy">Copier</button></div>
+      <table id="bom"></table>
+      <div class="section-head">Calcul de la résistance d’une LED</div>
+      <div id="calc" class="insp-row">
+        <label>LED <select id="calc-color"><option value="red">rouge</option><option value="orange">orange</option><option value="yellow">jaune</option><option value="green">verte</option><option value="blue">bleue</option><option value="white">blanche</option></select></label>
+        <label>Alimentation <select id="calc-v"><option value="5">5 V</option><option value="3.3">3,3 V</option></select></label>
+        <label>Courant voulu <select id="calc-ma"><option>5</option><option>10</option><option selected>15</option><option>20</option></select> mA</label>
+      </div>
+      <p id="calc-out"></p>
+    </div>
+    <div id="tab-aide" class="tab">
+      <div class="section-head">📚 Bibliothèques à installer</div>
+      <p class="hint">Selon les composants de ton montage. Le code généré par les blocs n’en a pas besoin : il a ses propres pilotes. Ces exemples servent si tu écris ton programme avec la bibliothèque.</p>
+      <div id="libs"></div>
+      <div class="section-head">🎓 Tutoriels</div>
+      <div id="tutos" class="insp-row"></div>
+      <div class="section-head">📚 Projets guidés</div>
+      <p class="hint">Un projet complet, pas à pas. Les bulles t’expliquent chaque étape.</p>
+      <div id="guided"></div>
+      <div class="section-head">📖 Glossaire</div>
+      <input id="gloss-search" placeholder="Chercher un mot : PWM, I2C…" style="width:100%">
+      <dl id="gloss"></dl>
+      <div class="section-head">🧪 Résultats des tests <button id="tests-refresh">Actualiser</button></div>
+      <ul id="tests-out"></ul>
+      <div class="section-head">🔍 Analyse du code <button id="analyse">Analyser</button></div>
+      <ul id="analyse-out"></ul>
+      <div class="section-head">🩺 Pourquoi ça ne marche pas ?</div>
+      <div class="insp-row"><button id="diag" class="primary">Analyser le montage</button></div>
+      <ul id="diag-out"></ul>
+    </div>
+    <div id="tab-defis" class="tab">
+      <div class="defi" id="panne"><div class="defi-title">🔧 Pannes à trouver</div>
+        <div>Un montage qui marchait a une panne cachée. Lance la simulation, observe ce qui ne va pas, trouve la panne et répare-la.</div>
+        <div class="insp-row"><button id="pn-new" class="primary">Nouvelle panne</button><button id="pn-hint" disabled>Indice</button><button id="pn-check" disabled>J’ai réparé !</button><button id="pn-give" disabled>Voir la panne</button></div>
+        <div id="pn-msg"></div></div>
+      <p class="hint">Réussis chaque défi : fais le montage et le programme, lance la simulation, puis clique sur « Vérifier ».</p><div id="defis"></div></div>
+    <div id="tab-code" class="tab">
+      <div class="insp-row"><button id="copy">Copier</button><button id="import-open" title="Coller du code Arduino et le transformer en blocs">⇧ Code → blocs</button></div>
+      <div id="import" hidden>
+        <p class="hint">Colle ici un programme Arduino simple. Ce qui ne peut pas devenir un bloc reste en « code C++ ».</p>
+        <textarea id="import-src" spellcheck="false" placeholder="void setup() {&#10;  pinMode(13, OUTPUT);&#10;}&#10;void loop() {&#10;  digitalWrite(13, HIGH);&#10;  delay(500);&#10;  digitalWrite(13, LOW);&#10;  delay(500);&#10;}"></textarea>
+        <div class="insp-row"><button id="import-go" class="primary">Transformer en blocs</button><button id="import-cancel">Annuler</button><span id="import-msg"></span></div>
+      </div>
+      <pre id="code"></pre>
+    </div>
+  </div>
+</div>`;
+
+translateDom(app);
+const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
+$<HTMLSelectElement>('#lang').value = lang;
+$<HTMLSelectElement>('#lang').onchange = (e) => {
+  setLang((e.target as HTMLSelectElement).value as 'fr' | 'en');
+  location.reload();
+};
+const statusEl = $('#status');
+const setStatus = (text: string, kind: '' | 'ok' | 'err' | 'busy' = '') => {
+  statusEl.textContent = t(text);
+  statusEl.className = kind;
+};
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+/* ---------------- Blockly ---------------- */
+const themeChoice = (() => {
+  try {
+    return localStorage.getItem('blocs-theme') ?? 'auto';
+  } catch {
+    return 'auto';
+  }
+})();
+const ideDark = document.body.classList.contains('vscode-dark') || document.body.classList.contains('theia-dark') || document.body.classList.contains('vscode-high-contrast');
+const dark = themeChoice === 'auto' ? ideDark : themeChoice === 'dark';
+if (themeChoice !== 'auto') document.body.classList.add(dark ? 'force-dark' : 'force-light');
+$<HTMLSelectElement>('#theme').value = themeChoice;
+$<HTMLSelectElement>('#theme').onchange = (e) => {
+  try {
+    localStorage.setItem('blocs-theme', (e.target as HTMLSelectElement).value);
+  } catch {
+    /* ignore */
+  }
+  location.reload();
+};
+if (dark) document.body.classList.add('dark');
+const theme = Blockly.Theme.defineTheme('blocsArduino', {
+  name: 'blocsArduino',
+  base: Blockly.Themes.Classic,
+  componentStyles: dark
+    ? {
+        workspaceBackgroundColour: '#1e1e1e', toolboxBackgroundColour: '#252526', toolboxForegroundColour: '#ddd',
+        flyoutBackgroundColour: '#2d2d30', flyoutForegroundColour: '#ccc', scrollbarColour: '#555',
+      }
+    : { workspaceBackgroundColour: '#f7f9fb', toolboxBackgroundColour: '#eef2f5' },
+});
+
+/** A box with ideas of code for the component just added: what to do, which blocks, an example. */
+function showIdeas(part: CPart) {
+  const ideas = ideasFor(part.type);
+  if (!ideas.length) return; // e.g. the resistor added with a LED: the box for the LED stays
+  document.getElementById('ideas')?.remove();
+  const box = document.createElement('div');
+  box.id = 'ideas';
+  box.innerHTML = `<div class="dr-panel ideas-panel"><div class="dr-head"><b>${esc(t('Idées de code pour'))} ${esc(state.label(part))}</b><button id="ideas-close">${esc(t('Fermer'))}</button></div>
+    ${ideas.map((x) => `<details class="idea"><summary><b>${esc(x.titre)}</b> — ${esc(x.quoi)}</summary><p><b>${esc(t('Blocs'))} :</b> ${esc(x.blocs)}</p><pre>${esc(x.code)}</pre></details>`).join('')}</div>`;
+  document.body.appendChild(box);
+  box.querySelector('#ideas-close')!.addEventListener('click', () => box.remove());
+}
+installTooltips(); // before the blocks are shown: each one gets its tooltip
+const ws = Blockly.inject('blockly', {
+  toolbox: toolbox as any,
+  theme,
+  sounds: false,
+  trashcan: true,
+  zoom: { controls: true, wheel: true, startScale: 0.85 },
+  grid: { spacing: 24, length: 2, colour: dark ? '#333' : '#dde', snap: true },
+  move: { scrollbars: true, drag: true, wheel: false },
+});
+registerListCategory(ws);
+registerCircuitCategory(ws, () => openDrawings(drawingsChanged));
+ws.addChangeListener(Blockly.Events.disableOrphans);
+
+function drawingsChanged() {
+  refreshCode();
+  scheduleSave();
+  ws.refreshToolboxSelection();
+}
+
+/* ---------------- Circuit editor ---------------- */
+const ed = new CircuitEditor($('#stage'));
+let loading = false;
+
+state.label = (p) => partLabel(ed.circuit, p);
+/** The C++ code of the blocks. With instrument=true (simulation only), each block also tells the simulator
+ * which block is running, and where the variables are: the shown and uploaded code stay clean. */
+/** In « mode code » the program is the text the user wrote; otherwise it is made from the blocks. */
+let codeOverride: string | null = null;
+function generate(instrument = false): string {
+  if (codeOverride !== null) return codeOverride;
+  return generateBlocks(instrument);
+}
+function generateBlocks(instrument = false): string {
+  state.circuit = ed.circuit;
+  state.sim = analyze(ed.circuit, null).sim; // pins of the named blocks come from the wires
+  arduino.stepping = instrument;
+  const code = arduino.workspaceToCode(ws);
+  arduino.stepping = false;
+  if (instrument) {
+    step.ids = [...arduino.stepIds];
+    step.vars = [...arduino.stepVars];
+  }
+  return code;
+}
+
+let lastCode = '';
+let lastCompileError = '';
+let selectedBlock: string | null = null;
+function refreshCode() {
+  lastCode = generate();
+  const pre = $('#code');
+  pre.innerHTML = lastCode.split('\n').map((l, i) => `<span data-l="${i}">${esc(l) || ' '}</span>`).join('\n');
+  highlightBlock(selectedBlock);
+}
+
+/* Block ↔ code: the selected block's lines are highlighted; a click on a line selects its block */
+function highlightBlock(id: string | null) {
+  selectedBlock = id;
+  const range = id ? arduino.lineMap.get(id) : undefined;
+  let first: HTMLElement | null = null;
+  $('#code').querySelectorAll<HTMLElement>('span[data-l]').forEach((el) => {
+    const l = Number(el.dataset.l);
+    const on = !!range && l >= range[0] && l <= range[1];
+    el.classList.toggle('hl', on);
+    if (on && !first) first = el;
+  });
+  if (first && $('#tab-code').classList.contains('active')) (first as HTMLElement).scrollIntoView({ block: 'nearest' });
+}
+ws.addChangeListener((e: any) => {
+  if (e.type === Blockly.Events.SELECTED) highlightBlock(e.newElementId ?? null);
+});
+$('#code').addEventListener('click', (e) => {
+  const span = (e.target as HTMLElement).closest('span[data-l]') as HTMLElement | null;
+  if (!span) return;
+  const l = Number(span.dataset.l);
+  let best: string | null = null;
+  let size = Infinity;
+  for (const [id, [a, b]] of arduino.lineMap) if (l >= a && l <= b && b - a < size) [best, size] = [id, b - a];
+  const block = best ? ws.getBlockById(best) : null;
+  if (block) {
+    Blockly.common.setSelected(block as Blockly.BlockSvg);
+    ws.centerOnBlock(block.id);
+  }
+});
+
+let saveTimer: number | undefined;
+function scheduleSave() {
+  if (loading) return;
+  clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs };
+    vscode.postMessage({ type: 'save', project });
+  }, 400);
+}
+
+ws.addChangeListener((e) => {
+  if (e.isUiEvent) return;
+  refreshCode();
+  runChecks();
+  scheduleSave();
+});
+
+/* Undo / redo of the circuit: a snapshot after each change */
+const history = { past: [] as string[], future: [] as string[], now: '' };
+function resetHistory() {
+  history.past = [];
+  history.future = [];
+  history.now = JSON.stringify(ed.circuit);
+}
+function restore(json: string) {
+  history.now = json;
+  ed.load(JSON.parse(json));
+  afterCircuitChange();
+}
+$('#c-undo').onclick = () => history.past.length && (history.future.push(history.now), restore(history.past.pop()!));
+$('#c-redo').onclick = () => history.future.length && (history.past.push(history.now), restore(history.future.pop()!));
+const modeBtns = { normal: $('#m-normal'), select: $('#m-select'), pencil: $('#m-pencil') };
+for (const m of ['normal', 'select', 'pencil'] as const) modeBtns[m].onclick = () => ed.setMode(m);
+ed.onMode = (m) => {
+  for (const k of ['normal', 'select', 'pencil'] as const) {
+    modeBtns[k].classList.toggle('on', k === m);
+    modeBtns[k].setAttribute('aria-pressed', String(k === m));
+  }
+};
+const fondSel = $<HTMLSelectElement>('#c-fond');
+function applyFond(v: string) {
+  const wrap = document.querySelector<HTMLElement>('#stage-wrap')!;
+  wrap.classList.remove('fond-clair', 'fond-gris', 'fond-sombre');
+  if (v !== 'auto') wrap.classList.add('fond-' + v);
+}
+let savedFond = 'auto';
+try { savedFond = localStorage.getItem('blocs-fond') ?? 'auto'; } catch { /* no storage: automatic */ }
+fondSel.value = savedFond;
+applyFond(savedFond);
+fondSel.onchange = () => {
+  applyFond(fondSel.value);
+  try { localStorage.setItem('blocs-fond', fondSel.value); } catch { /* no storage */ }
+};
+$('#c-tidy').onclick = () => ed.tidy();
+$('#c-clear').onclick = () => {
+  if (ed.circuit.parts.length || ed.circuit.wires.length) ed.clearAll();
+};
+$('#b-undo').onclick = () => ws.undo(false);
+$('#b-redo').onclick = () => ws.undo(true);
+const codeEdit = $<HTMLTextAreaElement>('#code-edit');
+const modeCodeBtn = $('#mode-code');
+let codeAtStart = '';
+function setCodeMode(on: boolean) {
+  if (on) {
+    codeOverride = generateBlocks();
+    codeAtStart = codeOverride;
+    codeEdit.value = codeOverride;
+    setStatus('Mode code : tes modifications sont reprises dans les blocs au retour.', 'busy');
+  } else {
+    const edited = codeOverride !== null && codeEdit.value !== codeAtStart;
+    codeOverride = null;
+    Blockly.svgResize(ws);
+    if (edited) takeCodeIntoBlocks(codeEdit.value);
+  }
+  codeEdit.hidden = !on;
+  $('#blockly').style.display = on ? 'none' : '';
+  modeCodeBtn.textContent = on ? '🧩 Revenir aux blocs' : '⌨ Mode code';
+  modeCodeBtn.classList.toggle('on', on);
+  refreshCode();
+}
+/** The code written in « mode code » becomes blocks again; what cannot be turned into blocks stays as C++. */
+function takeCodeIntoBlocks(src: string) {
+  try {
+    const { workspace, untranslated } = codeToBlocks(src);
+    loading = true;
+    ws.clear();
+    Blockly.serialization.workspaces.load(workspace, ws);
+    loading = false;
+    refreshCode();
+    runChecks();
+    scheduleSave();
+    setStatus(untranslated ? `Code repris dans les blocs : ${untranslated} morceau(x) gardé(s) en C++` : 'Code repris dans les blocs', untranslated ? 'busy' : 'ok');
+  } catch (e) {
+    loading = false;
+    setStatus('Code non repris dans les blocs : ' + (e as Error).message, 'err');
+  }
+}
+modeCodeBtn.onclick = () => setCodeMode(codeOverride === null);
+codeEdit.addEventListener('input', () => {
+  codeOverride = codeEdit.value;
+  refreshCode();
+});
+$<HTMLSelectElement>('#wire-style').onchange = (e) => (ed.wireStyle = (e.target as HTMLSelectElement).value as any);
+
+function afterCircuitChange() {
+  if (runner) stopSim();
+  refreshCode();
+  runChecks();
+  scheduleSave();
+  ws.refreshToolboxSelection();
+}
+ed.onAdded = (part) => showIdeas(part);
+ed.onChange = () => {
+  const json = JSON.stringify(ed.circuit);
+  if (json !== history.now) {
+    history.past.push(history.now);
+    if (history.past.length > 100) history.past.shift();
+    history.future = [];
+    history.now = json;
+  }
+  afterCircuitChange();
+};
+let probeRef: string | undefined;
+let probeText = '';
+ed.onHover = (t, ref) => {
+  probeRef = ref;
+  probeText = t;
+  const h = $('#hover');
+  h.textContent = t;
+  h.hidden = !t;
+};
+
+
+/* ---------------- Checks ---------------- */
+let analysis = analyze(ed.circuit, ed);
+function runChecks() {
+  queueMicrotask(renderPower);
+  analysis = analyze(ed.circuit, ed, programPinsFromCode(lastCode || generate()));
+  ed.partState = analysis.partState;
+  ed.refresh();
+  const list = $('#checks');
+  list.innerHTML = '';
+  const order = { error: 0, warn: 1, info: 2, ok: 3 };
+  const issues = [...analysis.issues].sort((a, b) => order[a.level] - order[b.level]);
+  if (!issues.length) {
+    list.innerHTML = '<li class="info"><span class="ico">i</span><span>Ajoute un composant ou double-clique sur une broche de l’Arduino.</span></li>';
+  }
+  for (const is of issues) {
+    const li = document.createElement('li');
+    li.className = is.level;
+    const ico = { ok: '✓', info: 'i', warn: '!', error: '✕' }[is.level];
+    li.innerHTML = `<span class="ico">${ico}</span><span class="txt">${linkTerms(esc(is.text))}</span>`;
+    if (is.fixes?.length) {
+      const box = document.createElement('span');
+      box.className = 'fixes';
+      for (const f of is.fixes) {
+        const b = document.createElement('button');
+        b.textContent = f.label;
+        b.onclick = (ev) => {
+          ev.stopPropagation();
+          if (runner) stopSim();
+          f.run();
+        };
+        box.appendChild(b);
+      }
+      li.querySelector('.txt')!.appendChild(box);
+    }
+    if (is.partId) li.onclick = () => ed.select({ part: is.partId });
+    list.appendChild(li);
+  }
+  const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
+  const todo = analysis.issues.filter((i) => i.level === 'info').length;
+  $('#checks-count').textContent = bad ? `· ${bad} ${t('à corriger')}` : todo ? '· ' + t('à compléter') : analysis.issues.length ? '· ' + t('tout est bon') : '';
+  $('#checks-count').className = bad ? 'bad' : todo ? '' : 'good';
+}
+
+/* ---------------- Inspector ---------------- */
+const COLORS: [string, string][] = [['red', 'rouge'], ['green', 'vert'], ['blue', 'bleu'], ['yellow', 'jaune'], ['white', 'blanc'], ['orange', 'orange']];
+const digitalPins = () => boardPins().filter((n) => n >= 2 && !board.analogOnly.includes(n));
+const analogPins = () => boardPins().filter((n) => n >= A);
+
+function select(options: [string, string][], value: string, id: string) {
+  return `<select id="${id}">${options.map(([v, l]) => `<option value="${v}"${v === value ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+}
+const pinOptions = (list: number[]) => list.map((n) => [String(n), pinName(n)] as [string, string]);
+
+/** The pin that suits a component best among the free ones: PWM for a LED, analogue for a sensor, digital for the rest. */
+function suggestPin(p: CPart, used: Set<number>): number | undefined {
+  const free = boardPins().filter((n) => !used.has(n));
+  const digital = free.filter((n) => n >= 2 && n < A);
+  const analog = free.filter((n) => n >= A);
+  switch (p.type) {
+    case 'led': return digital.find((n) => board.pwm.has(n)) ?? digital[0];
+    case 'servo': case 'strip': case 'button': case 'buzzer': case 'relay': case 'pir': case 'dht': return digital[0];
+    case 'pot': case 'light': case 'temp': return analog[0];
+    default: return undefined;
+  }
+}
+
+function currentPin(part: CPart): number | undefined {
+  const s = analysis.sim;
+  const hit =
+    s.leds.find((l) => l.id === part.id)?.pin ??
+    s.buttons.find((b) => b.id === part.id)?.pin ??
+    s.buzzers.find((b) => b.id === part.id)?.pin ??
+    s.servos.find((x) => x.id === part.id)?.pin ??
+    (s.pots.find((p) => p.id === part.id) ? A + s.pots.find((p) => p.id === part.id)!.channel : undefined);
+  return hit ?? undefined;
+}
+
+ed.onSelect = (sel) => {
+  const box = $('#inspector');
+  if (!sel) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  if (sel.wire) {
+    const w = sel.wire as Wire;
+    const colors: [string, string][] = [['#2b2b2b', 'noir'], ['#d9342b', 'rouge'], ['#2e9e4f', 'vert'], ['#1e6fd9', 'bleu'], ['#e07b00', 'orange'], ['#c9a400', 'jaune'], ['#8e44ad', 'violet'], ['#16a2b8', 'cyan'], ['#d63384', 'rose'], ['#f2f2f2', 'blanc']];
+    box.innerHTML = `<div class="insp-title">Fil</div><div>${esc(describePin(ed.circuit, w.a))}<br>↔ ${esc(describePin(ed.circuit, w.b))}</div>
+      <div class="insp-row"><label>Couleur ${select(colors, w.color, 'insp-wcolor')}</label>
+      <label>Forme ${select([['courbe', 'courbe'], ['droit', 'angles droits']], w.style ?? 'courbe', 'insp-wstyle')}</label>
+      ${w.pts?.length ? '<button id="insp-unbend">Enlever les coudes</button>' : ''}
+      <button id="insp-del" class="danger">Supprimer le fil</button></div>
+      <div class="hint">Double-clic sur le fil : ajoute un coude à déplacer.</div>`;
+    const wc = $<HTMLSelectElement>('#insp-wcolor');
+    wc.onchange = () => ((w.color = wc.value), ed.onChange(), ed.select({ wire: w.id }));
+    const wst = $<HTMLSelectElement>('#insp-wstyle');
+    wst.onchange = () => ((w.style = wst.value as any), ed.onChange(), ed.select({ wire: w.id }));
+    const ub = document.getElementById('insp-unbend');
+    if (ub) ub.onclick = () => (delete w.pts, ed.onChange(), ed.select({ wire: w.id }));
+    $('#insp-del').onclick = () => ed.removeWire(w);
+    return;
+  }
+  const p = sel.part!;
+  let html = `<div class="insp-title">${esc(partLabel(ed.circuit, p))}</div><div class="insp-row"><label>Nom <input id="insp-name" maxlength="24" value="${esc(p.name ?? '')}" placeholder="${esc(partLabel({ ...ed.circuit, parts: ed.circuit.parts.map((x) => (x === p ? { ...p, name: undefined } : x)) }, { ...p, name: undefined }))}"></label>`;
+  const fiche = ficheOf(p.type);
+  if (fiche) {
+    html += `<details class="fiche"><summary>${esc(t('Fiche du composant'))}</summary><div><b>${esc(fiche.nom)}</b></div><p>${esc(fiche.role)}</p><p>${esc(t('Tension'))} : ${esc(fiche.tension)}<br>${esc(t('Courant'))} : ${esc(fiche.courant)}</p><button id="insp-datasheet">${esc(t('Chercher la datasheet'))}</button></details>`;
+  }
+  if (p.type === 'led' || p.type === 'button') html += `<label>Couleur ${select(COLORS, p.color ?? 'red', 'insp-color')}</label>`;
+  if (['ultrasonic', 'light', 'temp', 'pot', 'dht'].includes(p.type)) {
+    html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
+  }
+  if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
+  if (p.type === 'lcd') {
+    const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
+    html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
+  }
+  if (p.type === 'oled') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
+  if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
+  if (p.type === 'strip') {
+    html += `<label>LEDs ${select([['8', '8'], ['16', '16'], ['30', '30']], String(p.count ?? 8), 'insp-count')}</label>`;
+  }
+  if (p.type === 'resistor') {
+    html += `<button id="insp-rot" title="Mettre la résistance debout ou à plat">⟳ Tourner</button>`;
+    // standard values (series E12) and any other value typed in ohms, kilohms or megohms
+    const E12 = [1, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2];
+    const serie: number[] = [];
+    for (let d = 1; d <= 100000; d *= 10) for (const v of E12) if (v * d <= 1000000) serie.push(Math.round(v * d));
+    if (p.value && !serie.includes(p.value)) serie.push(p.value);
+    serie.sort((a, b) => a - b);
+    html += `<label>${esc(t('Valeur'))} ${select(serie.map((v) => [String(v), fmtOhms(v)] as [string, string]), String(p.value ?? 220), 'insp-value')}</label>`;
+    html += `<div class="insp-row"><label>${esc(t('Autre valeur'))} <input id="insp-value-custom" type="number" min="0.1" step="any" style="width:80px"> <select id="insp-value-unit"><option value="1">Ω</option><option value="1000">kΩ</option><option value="1000000">MΩ</option></select></label><button id="insp-value-apply">${esc(t('Appliquer'))}</button></div>`;
+  }
+  if (p.type === 'led' || p.type === 'button' || p.type === 'buzzer' || p.type === 'pot' || p.type === 'servo') {
+    const list = p.type === 'pot' ? analogPins() : digitalPins();
+    const cur = currentPin(p) ?? (p.type === 'pot' ? A : undefined);
+    html += `<label>Broche ${select(pinOptions(list), String(cur ?? ''), 'insp-pin')}</label><button id="insp-wire">Câbler sur cette broche</button>`;
+  }
+  if (p.type === 'display') {
+    const d = analysis.sim.displays.find((x) => x.id === p.id) ?? { data: A + 1, clock: A + 2, latch: A + 3 };
+    html += `<label>Données ${select(pinOptions(digitalPins()), String(d.data), 'insp-d')}</label><label>Horloge ${select(pinOptions(digitalPins()), String(d.clock), 'insp-c')}</label><label>Verrou ${select(pinOptions(digitalPins()), String(d.latch), 'insp-l')}</label><button id="insp-wire">Câbler</button>`;
+  }
+  if (!['lcd', 'breadboard', 'resistor'].includes(p.type)) {
+    // « Où brancher ? » : the pins of the board that no part uses yet
+    const used = ed.usedPins(p);
+    const free = boardPins().filter((n) => !used.has(n)).map((n) => pinName(n));
+    html += `<div class="insp-free">${esc(t('Broches libres sur la carte'))} : ${free.length ? esc(free.slice(0, 16).join(', ')) + (free.length > 16 ? '…' : '') : esc(t('aucune'))}</div>`;
+    const suggested = suggestPin(p, used);
+    if (suggested !== undefined) html += `<div class="insp-free">${esc(t('Broche conseillée'))} : <b>${esc(pinName(suggested))}</b> <button id="insp-suggest" data-pin="${suggested}">${esc(t('Brancher là'))}</button></div>`;
+  }
+  html += `<button id="insp-del" class="danger">Supprimer</button></div>`;
+  box.innerHTML = html;
+  document.getElementById('insp-datasheet')?.addEventListener('click', () => {
+    if (fiche) vscode.postMessage({ type: 'openExternal', url: datasheetUrl(fiche) });
+  });
+  document.getElementById('insp-suggest')?.addEventListener('click', (e) => {
+    ed.rewire(p, Number((e.currentTarget as HTMLElement).dataset.pin));
+    ed.select({ part: p.id });
+  });
+  document.getElementById('insp-anim')?.addEventListener('change', (e) => {
+    p.anim = (e.target as HTMLSelectElement).value || undefined;
+    ed.onChange();
+    refreshCode();
+  });
+  document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
+  document.getElementById('insp-oled-rows')?.addEventListener('change', (e) => {
+    p.oledRows = Number((e.target as HTMLSelectElement).value) === 32 ? 32 : 64;
+    ed.onChange();
+    refreshCode();
+  });
+  const nameInput = document.getElementById('insp-name') as HTMLInputElement;
+  nameInput.onchange = () => {
+    p.name = nameInput.value.trim() || undefined;
+    ed.onChange();
+    ed.select({ part: p.id });
+  };
+  const color = document.getElementById('insp-color') as HTMLSelectElement | null;
+  if (color) color.onchange = () => { p.color = color.value; ed.applyAttrs(p); ed.onChange(); ed.select({ part: p.id }); };
+  const noise = document.getElementById('insp-noise') as HTMLSelectElement | null;
+  if (noise) noise.onchange = () => {
+    p.noise = Number(noise.value);
+    ed.onChange();
+    ed.select({ part: p.id });
+  };
+  const bounce = document.getElementById('insp-bounce') as HTMLInputElement | null;
+  if (bounce) bounce.onchange = () => {
+    p.bounce = bounce.checked;
+    ed.onChange();
+    ed.select({ part: p.id });
+  };
+  const cust = document.getElementById('insp-custom');
+  if (cust) cust.onclick = () => customDialog(p);
+  const cnt = document.getElementById('insp-count') as HTMLSelectElement | null;
+  if (cnt) cnt.onchange = () => {
+    p.count = Number(cnt.value);
+    ed.elementFor(p.id).setAttribute('count', cnt.value);
+    ed.onChange();
+    ed.refresh();
+    ed.select({ part: p.id });
+  };
+  const rot = document.getElementById('insp-rot');
+  if (rot) rot.onclick = () => {
+    p.rot = p.rot === 90 ? 0 : 90;
+    const el = ed.elementFor(p.id);
+    if (!p.rot) el.style.transform = '';
+    ed.onChange();
+    ed.refresh();
+    ed.select({ part: p.id });
+  };
+  const value = document.getElementById('insp-value') as HTMLSelectElement | null;
+  const setOhms = (ohms: number) => {
+    if (!(ohms > 0)) return;
+    p.value = Math.max(1, Math.round(ohms));
+    ed.applyAttrs(p);
+    ed.onChange();
+    ed.select({ part: p.id });
+  };
+  if (value) value.onchange = () => setOhms(Number(value.value));
+  document.getElementById('insp-value-apply')?.addEventListener('click', () => {
+    const n = Number((document.getElementById('insp-value-custom') as HTMLInputElement).value);
+    const unit = Number((document.getElementById('insp-value-unit') as HTMLSelectElement).value);
+    setOhms(n * unit);
+  });
+  const wire = document.getElementById('insp-wire');
+  if (wire) {
+    wire.onclick = () => {
+      if (p.type === 'display') {
+        const g = (id: string) => Number((document.getElementById(id) as HTMLSelectElement).value);
+        ed.rewire(p, g('insp-d'), { clock: g('insp-c'), latch: g('insp-l') });
+      } else {
+        const v = (document.getElementById('insp-pin') as HTMLSelectElement).value;
+        ed.rewire(p, v ? Number(v) : undefined);
+      }
+      ed.select({ part: p.id });
+    };
+  }
+  $('#insp-del').onclick = () => ed.removePart(p);
+};
+
+/* ---------------- Adding parts ---------------- */
+const autowire = $<HTMLInputElement>('#autowire');
+autowire.onchange = () => (ed.autoWire = autowire.checked);
+document.querySelectorAll<HTMLButtonElement>('#circuit-bar [data-add]').forEach((btn) => {
+  btn.onclick = () => {
+    if (runner) stopSim();
+    ed.addFunction(btn.dataset.add as PartType);
+  };
+});
+
+/** Make (or change) a module of your own: name, colour, pins. */
+function customDialog(part?: CPart) {
+  const box = document.createElement('div');
+  box.id = 'custom-dlg';
+  const c = part?.custom ?? { label: 'Mon module', color: '#3a6ea5', pins: ['VCC', 'GND', 'OUT'] };
+  box.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>${t(part ? 'Modifier le composant' : 'Nouveau composant')}</b><button id="cd-close">${t('Annuler')}</button></div>
+    <label>${t('Nom')} <input id="cd-name" maxlength="30" value="${esc(c.label)}"></label>
+    <label>${t('Couleur')} <input id="cd-color" type="color" value="${esc(c.color)}"></label>
+    <label>${t('Broches (séparées par des virgules)')} <input id="cd-pins" size="40" value="${esc(c.pins.join(', '))}"></label>
+    <p class="hint">${t('Il apparaîtra dans le montage, le schéma et la liste du matériel. La simulation ne sait pas ce qu’il fait : programme-le avec des blocs « code C++ ».')}</p>
+    <div class="insp-row"><button id="cd-ok" class="primary">${t(part ? 'Enregistrer' : 'Ajouter')}</button></div></div>`;
+  document.body.appendChild(box);
+  const val = (id: string) => (box.querySelector('#' + id) as HTMLInputElement).value;
+  box.querySelector<HTMLButtonElement>('#cd-close')!.onclick = () => box.remove();
+  box.querySelector<HTMLButtonElement>('#cd-ok')!.onclick = () => {
+    const pins = [...new Set(val('cd-pins').split(',').map((x) => x.trim().replace(/[^\w+\-.]/g, '')).filter(Boolean))].slice(0, 16);
+    const custom = { label: val('cd-name').trim() || 'Module', color: val('cd-color'), pins: pins.length ? pins : ['OUT'] };
+    box.remove();
+    if (part) {
+      part.custom = custom;
+      ed.applyAttrs(part);
+      ed.circuit.wires = ed.circuit.wires.filter((w) => ![w.a, w.b].some((r) => r.startsWith(part.id + ':') && !custom.pins.includes(r.split(':')[1])));
+      ed.onChange();
+      ed.refresh();
+      ed.select({ part: part.id });
+    } else ed.addFunction('custom', undefined, undefined, false, { custom });
+  };
+}
+
+const addMore = $<HTMLSelectElement>('#add-more');
+addMore.onchange = () => {
+  const v = addMore.value;
+  addMore.value = '';
+  if (!v) return;
+  if (runner) stopSim();
+  if (v === 'custom') customDialog();
+  else if (v === 'lcd4') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { rows: 4 });
+  else ed.addFunction(v as PartType);
+};
+$('#open-drawings').onclick = () => openDrawings(drawingsChanged);
+
+/* ---------------- Animations for the LCD text screen ---------------- */
+function lcdAnimDialog() {
+  document.getElementById('lcd-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'lcd-dlg';
+  document.body.appendChild(box);
+  let cur: LcdAnim | null = state.lcdAnims[0] ?? null;
+  let timer: number | undefined;
+  let frame = 0;
+  const changed = () => {
+    scheduleSave();
+    refreshCode();
+    ws.refreshToolboxSelection();
+  };
+  const screen = (f: { l1: string; l2: string } | undefined) => {
+    const pad = (x: string) => (x ?? '').padEnd(16).slice(0, 16).replace(/ /g, '&nbsp;');
+    return f ? `<div>${pad(f.l1)}</div><div>${pad(f.l2)}</div>` : '<div>&nbsp;</div><div>&nbsp;</div>';
+  };
+  const paint = () => {
+    const prev = box.querySelector('#lcd-prev');
+    if (prev && cur) prev.innerHTML = screen(cur.frames[frame % Math.max(1, cur.frames.length)]);
+  };
+  const render = () => {
+    const a = cur;
+    box.innerHTML = `<div class="dr-panel lcd-panel">
+      <div class="dr-head"><b>${esc(t('Animations pour l’écran LCD'))}</b><span class="dr-hint">${esc(t('Chaque image affiche 2 lignes de 16 lettres pendant le temps choisi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="insp-row">
+        <select data-a="pick">${state.lcdAnims.map((x) => `<option value="${esc(x.id)}"${a?.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('') || '<option value="">—</option>'}</select>
+        <button data-a="new">+ ${esc(t('Nouvelle animation'))}</button>
+        ${a ? `<input data-a="name" maxlength="30" value="${esc(a.name)}"><button data-a="del" class="danger">${esc(t('Supprimer'))}</button>` : ''}
+      </div>
+      ${a ? `<table class="lcd-frames"><tr><th>#</th><th>${esc(t('Ligne 1'))}</th><th>${esc(t('Ligne 2'))}</th><th>${esc(t('Durée'))}</th><th></th></tr>
+        ${a.frames.map((f, i) => `<tr><td>${i + 1}</td>
+          <td><input data-f="${i}" data-k="l1" maxlength="16" value="${esc(f.l1)}"></td>
+          <td><input data-f="${i}" data-k="l2" maxlength="16" value="${esc(f.l2)}"></td>
+          <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms</td>
+          <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
+        </table>
+        <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button></div>
+        <div class="lcd-screen" id="lcd-prev">${screen(a.frames[0])}</div>
+        <p class="hint">${esc(t('Dans les blocs : « animation … sur l’écran » affiche ces images dans l’ordre. « faire défiler … » fait glisser un texte.'))}</p>`
+        : `<p class="hint">${esc(t('Crée une animation pour commencer.'))}</p>`}
+    </div>`;
+  };
+  const stop = () => {
+    if (timer !== undefined) clearInterval(timer);
+    timer = undefined;
+  };
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (!el) return;
+    const act = el.dataset.a;
+    if (act === 'close') {
+      stop();
+      box.remove();
+      return;
+    }
+    if (act === 'new') {
+      const x: LcdAnim = { id: 'l' + Date.now().toString(36), name: t('Animation') + ' ' + (state.lcdAnims.length + 1), frames: [{ l1: 'Bonjour !', l2: '', ms: 500 }, { l1: '', l2: 'Bonjour !', ms: 500 }] };
+      state.lcdAnims.push(x);
+      cur = x;
+    } else if (act === 'del' && cur) {
+      state.lcdAnims = state.lcdAnims.filter((x) => x !== cur);
+      cur = state.lcdAnims[0] ?? null;
+    } else if (act === 'add' && cur) cur.frames.push({ l1: '', l2: '', ms: 500 });
+    else if (act === 'rm' && cur) cur.frames.splice(Number(el.dataset.f), 1);
+    else if (act === 'play' && cur) {
+      stop();
+      frame = 0;
+      paint();
+      timer = window.setInterval(() => {
+        frame++;
+        paint();
+      }, Math.max(20, cur!.frames[frame % cur!.frames.length]?.ms ?? 500));
+      changed();
+      return;
+    } else return;
+    stop();
+    changed();
+    render();
+  };
+  box.onchange = (e) => {
+    const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.a === 'pick') cur = state.lcdAnims.find((x) => x.id === el.value) ?? null;
+    else if (el.dataset.a === 'name' && cur) cur.name = el.value.trim() || t('Animation');
+    else if (el.dataset.f !== undefined && cur) {
+      const f = cur.frames[Number(el.dataset.f)];
+      if (!f) return;
+      if (el.dataset.k === 'ms') f.ms = Math.max(20, Number(el.value) || 500);
+      else (f as any)[el.dataset.k!] = el.value;
+    } else return;
+    stop();
+    changed();
+    render();
+  };
+  render();
+  const close = () => stop();
+  box.addEventListener('remove', close);
+}
+$('#open-lcd-anims').onclick = lcdAnimDialog;
+
+/* ---------------- New function: a name and its parameters ---------------- */
+$('#new-fn').onclick = () => {
+  const raw = prompt(t('Nom de la fonction et paramètres, séparés par des virgules (ex. clignoter, pin, temps) :'), 'clignoter, pin, temps');
+  if (!raw) return;
+  const [name, ...params] = raw.split(',').map((x) => x.trim().replace(/[^\w]/g, '')).filter(Boolean);
+  if (!name) return;
+  const vars = params.map((pname, i) => ({ name: pname, id: 'fn_' + name + '_' + pname + i }));
+  for (const v of vars) ws.createVariable(v.name, undefined, v.id);
+  const block = Blockly.serialization.blocks.append({
+    type: 'procedures_defnoreturn', x: 40, y: 40,
+    fields: { NAME: name },
+    extraState: { params: vars.map((v) => ({ name: v.name, id: v.id })) },
+  } as any, ws);
+  ws.refreshToolboxSelection();
+  Blockly.common.setSelected(block as any);
+  setStatus(`Fonction « ${name} » créée : remplis son corps, puis appelle-la dans « répéter indéfiniment ».`, 'ok');
+};
+
+/* ---------------- Automatic history ---------------- */
+let historyItems: { id: string; t: number; size: number }[] = [];
+function historyDialog() {
+  document.getElementById('hist-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'hist-dlg';
+  box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Historique du projet'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <p class="hint">${esc(t('Une version est gardée au plus toutes les 10 minutes, pendant 7 jours. Restaurer ne supprime rien : la version actuelle est gardée aussi.'))}</p>
+    <div id="hist-list">${esc(t('Chargement…'))}</div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (!el) return;
+    if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'restore') {
+      vscode.postMessage({ type: 'history', op: 'restore', id: el.dataset.id, current: currentProject() });
+      box.remove();
+    }
+  };
+  vscode.postMessage({ type: 'history', op: 'list' });
+}
+function renderHistory() {
+  const host = document.getElementById('hist-list');
+  if (!host) return;
+  host.innerHTML = historyItems.length
+    ? '<table class="hist-table">' + historyItems.map((h) => `<tr><td>${esc(new Date(h.t).toLocaleString('fr-FR'))}</td><td>${Math.round(h.size / 1024)} Ko</td><td><button data-a="restore" data-id="${esc(h.id)}">${esc(t('Restaurer'))}</button></td></tr>`).join('') + '</table>'
+    : `<p>${esc(t('Pas encore de version : elle sera gardée au fil de tes modifications.'))}</p>`;
+}
+$('#history').onclick = historyDialog;
+
+/* ---------------- Preferences: text size, contrast ---------------- */
+const prefs = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean };
+  } catch {
+    return {};
+  }
+})();
+function applyPrefs() {
+  const size = prefs.size ?? 1;
+  document.body.style.setProperty('--ui-zoom', String(size));
+  document.body.classList.toggle('contrast', !!prefs.contrast);
+  for (const id of ['#toolbar', '#side']) (document.querySelector<HTMLElement>(id)!).style.zoom = String(size);
+}
+function savePrefs() {
+  try {
+    localStorage.setItem('blocs-prefs', JSON.stringify(prefs));
+  } catch {
+    /* storage unavailable */
+  }
+  applyPrefs();
+}
+function prefsDialog() {
+  document.getElementById('prefs-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'prefs-dlg';
+  box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Préférences'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="share-row"><div><b>${esc(t('Taille du texte'))}</b></div><div class="insp-row">
+      ${[[1, t('Normale')], [1.2, t('Grande')], [1.4, t('Très grande')]].map(([v, l]) => `<button data-a="size" data-v="${v}" class="${prefs.size === v || (!prefs.size && v === 1) ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
+    <div class="share-row"><div><b>${esc(t('Contraste renforcé'))}</b><div class="hint">${esc(t('Bordures et textes plus marqués, pour mieux lire.'))}</div></div>
+      <label><input type="checkbox" data-a="contrast"${prefs.contrast ? ' checked' : ''}> ${esc(t('Activer'))}</label></div>
+    <p class="hint">${esc(t('Navigation au clavier : Tab pour passer d’un bouton à l’autre, Entrée pour l’activer. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (!el) return;
+    if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'size') prefs.size = Number(el.dataset.v);
+    if (el.dataset.a === 'size' || el.dataset.a === 'contrast') {
+      if (el.dataset.a === 'size') prefsDialog();
+      savePrefs();
+      if (el.dataset.a === 'size') return;
+    }
+  };
+  box.onchange = (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.a === 'contrast') {
+      prefs.contrast = el.checked;
+      savePrefs();
+    }
+  };
+}
+$('#prefs').onclick = prefsDialog;
+applyPrefs();
+
+/* ---------------- Sharing: project files, links, printable sheet ---------------- */
+function sheetHtml(name: string): string {
+  const { svg } = schematicSvg(ed.circuit);
+  const bom = billOfMaterials(ed.circuit).map(([d, n]) => `<tr><td>${n} ×</td><td>${esc(d)}</td></tr>`).join('');
+  const checks = analysis.issues.map((i) => `<li>${esc(i.text)}</li>`).join('') || '<li>Rien à signaler.</li>';
+  const date = new Date().toLocaleDateString('fr-FR');
+  return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fiche : ${esc(name)}</title>
+<style>body{font:14px/1.45 system-ui,sans-serif;margin:24px;color:#222;max-width:900px}h1{font-size:22px;margin:0}h2{font-size:16px;border-bottom:2px solid #00979d;padding-bottom:3px;margin-top:22px}
+table{border-collapse:collapse}td{padding:3px 10px 3px 0;border-bottom:1px solid #ddd}td:first-child{text-align:right;white-space:nowrap}
+pre{background:#f5f5f5;padding:10px;font-size:12px;white-space:pre-wrap;border-radius:4px}.meta{color:#666}
+@media print{body{margin:10mm}h2{break-after:avoid}}</style></head><body>
+<h1>${esc(name)}</h1><p class="meta">${esc(board.label)} · ${esc(date)}</p>
+<h2>Schéma</h2>${svg}
+<h2>Liste du matériel</h2><table>${bom}</table>
+<h2>Code</h2><pre>${esc(lastCode)}</pre>
+<h2>Vérification du montage</h2><ul>${checks}</ul>
+</body></html>`;
+}
+let sketchName: string | null = null;
+function shareDialog() {
+  document.getElementById('share-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'share-dlg';
+  box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Partager le projet'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="share-row"><div><b>${esc(t('Fichier de projet'))}</b><div class="hint">${esc(t('Un fichier .blocs.json à envoyer par mail ou sur une clé. Le destinataire l’ouvre avec « Ouvrir un fichier ».'))}</div></div>
+      <div class="insp-row"><button data-a="export" class="primary">${esc(t('Enregistrer le fichier'))}</button><button data-a="open">${esc(t('Ouvrir un fichier'))}</button></div></div>
+    <div class="share-row"><div><b>${esc(t('Depuis un lien'))}</b><div class="hint">${esc(t('Colle un lien https vers un fichier de projet (2 Mo maximum).'))}</div></div>
+      <div class="insp-row"><input id="share-url" placeholder="https://…" style="flex:1"><button data-a="url" class="primary">${esc(t('Ouvrir le lien'))}</button></div></div>
+    <div class="share-row"><div><b>${esc(t('Fiche imprimable'))}</b><div class="hint">${esc(t('Schéma, liste du matériel et code, en une page HTML à imprimer (Ctrl+P, puis « Enregistrer en PDF »).'))}</div></div>
+      <div class="insp-row"><button data-a="sheet">${esc(t('Enregistrer la fiche'))}</button></div></div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (!el) return;
+    const name = sketchName ?? 'projet';
+    const act = el.dataset.a;
+    if (act === 'close') return box.remove();
+    if (act === 'export') vscode.postMessage({ type: 'saveFile', name: name + '.blocs.json', content: JSON.stringify(currentProject(), null, 1) });
+    else if (act === 'open') vscode.postMessage({ type: 'openProject' });
+    else if (act === 'url') vscode.postMessage({ type: 'importUrl', url: ($('#share-url') as HTMLInputElement).value.trim() });
+    else if (act === 'sheet') vscode.postMessage({ type: 'saveFile', name: name + '-fiche.html', content: sheetHtml(name) });
+    else return;
+    box.remove();
+  };
+}
+$('#share').onclick = shareDialog;
+
+/* ---------------- Custom characters for the text screen ---------------- */
+/** A picture as one LCD character: 5 columns by 8 rows, black and white (dots on, the rest off). */
+function importGlyph(index: number, done: () => void) {
+  const input = document.createElement('input');
+  input.type = 'file';
+  input.accept = 'image/*';
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    let img: ImageBitmap;
+    try {
+      img = await createImageBitmap(file);
+    } catch {
+      return;
+    }
+    const c = document.createElement('canvas');
+    c.width = 5;
+    c.height = 8;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, 5, 8);
+    const k = Math.min(5 / img.width, 8 / img.height);
+    ctx.drawImage(img, (5 - img.width * k) / 2, (8 - img.height * k) / 2, img.width * k, img.height * k);
+    const px = ctx.getImageData(0, 0, 5, 8).data;
+    const g = state.lcdGlyphs[index];
+    for (let r = 0; r < 8; r++) {
+      let bits = 0;
+      for (let x = 0; x < 5; x++) {
+        const i = (r * 5 + x) * 4;
+        if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] >= 128) bits |= 1 << (4 - x);
+      }
+      g[r] = bits;
+    }
+    done();
+  };
+  input.click();
+}
+
+function glyphDialog() {
+  document.getElementById('glyph-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'glyph-dlg';
+  document.body.appendChild(box);
+  let cur = 0;
+  const render = () => {
+    const g = state.lcdGlyphs[cur];
+    const cell = (r: number, x: number) => {
+      const on = (g[r] >> (4 - x)) & 1;
+      return `<button class="gcell${on ? ' on' : ''}" data-r="${r}" data-x="${x}" aria-label="ligne ${r + 1} colonne ${x + 1}"></button>`;
+    };
+    box.innerHTML = `<div class="dr-panel glyph-panel">
+      <div class="dr-head"><b>${esc(t('Caractères de l’écran LCD'))}</b><span class="dr-hint">${esc(t('Clique sur les cases pour dessiner. Dans un texte ou une animation, écris {0} à {7} pour afficher le caractère.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="insp-row">${state.lcdGlyphs.map((_, i) => `<button data-a="pick" data-i="${i}" class="${i === cur ? 'primary' : ''}">{${i}}</button>`).join('')}
+        <button data-a="import" title="Charger une image et la convertir en caractère 5×8">🖼 ${esc(t('Importer une image'))}</button><button data-a="clear">${esc(t('Effacer'))}</button><button data-a="invert">${esc(t('Inverser'))}</button></div>
+      <div class="glyph-edit">
+        <div class="glyph-grid">${g.map((_, r) => `<div class="grow">${[0, 1, 2, 3, 4].map((x) => cell(r, x)).join('')}</div>`).join('')}</div>
+        <div class="glyph-preview"><div class="lcd-screen" style="width:max-content">${Array.from({ length: 16 }, (_, k) => (k === 0 ? `{${cur}}` : '')).join('').padEnd(16, ' ').slice(0, 16).replace(/ /g, '&nbsp;')}</div>
+          <p class="hint">${esc(t('Aperçu : le caractère {n} tel qu’il sera envoyé à l’écran.'))}</p></div>
+      </div></div>`;
+  };
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a],[data-r]');
+    if (!el) return;
+    const g = state.lcdGlyphs[cur];
+    if (el.dataset.r !== undefined) {
+      const r = Number(el.dataset.r), x = Number(el.dataset.x);
+      g[r] ^= 1 << (4 - x);
+    } else if (el.dataset.a === 'close') {
+      box.remove();
+      scheduleSave();
+      refreshCode();
+      return;
+    } else if (el.dataset.a === 'import') {
+      importGlyph(cur, () => {
+        scheduleSave();
+        refreshCode();
+        render();
+      });
+      return;
+    } else if (el.dataset.a === 'pick') cur = Number(el.dataset.i);
+    else if (el.dataset.a === 'clear') g.fill(0);
+    else if (el.dataset.a === 'invert') for (let r = 0; r < 8; r++) g[r] ^= 0x1f;
+    scheduleSave();
+    refreshCode();
+    render();
+  };
+  render();
+}
+$('#open-glyphs').onclick = glyphDialog;
+
+/* ---------------- Ready-made parts ---------------- */
+const CATALOG: [PartType, string, string][] = [
+  ['led', 'LED', 'Une lumière : patte longue (+) et patte courte (–).'],
+  ['button', 'Bouton', 'Bouton poussoir : relié à une broche et au GND.'],
+  ['buzzer', 'Buzzer', 'Son : patte + sur une broche, patte – sur le GND.'],
+  ['pot', 'Potentiomètre', 'Bouton tournant : sortie analogique A0 à A5.'],
+  ['servo', 'Servomoteur', 'Bras qui tourne de 0 à 180°.'],
+  ['ultrasonic', 'Capteur ultrason', 'Mesure une distance en cm (TRIG et ECHO).'],
+  ['lcd', 'Écran LCD 16×2', 'Texte sur 2 lignes, branché en I2C (SDA A4, SCL A5).'],
+  ['oled', 'Écran OLED 128×64', 'Dessins et texte, branché en I2C.'],
+  ['rgb', 'LED RGB', 'Une LED multicolore : 3 broches PWM.'],
+  ['light', 'Capteur de lumière', 'Mesure la lumière (sortie analogique).'],
+  ['temp', 'Capteur de température', 'Thermistance NTC : sortie analogique.'],
+  ['motor', 'Moteur + L298N', 'Moteur à courant continu : vitesse et sens.'],
+  ['stepper', 'Moteur pas à pas', 'Moteur 28BYJ-48 avec sa carte ULN2003.'],
+  ['relay', 'Relais', 'Interrupteur commandé : allume une lampe.'],
+  ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
+  ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
+  ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['pir', 'Détecteur de mouvement', 'Sortie HAUT quand quelqu’un bouge.'],
+  ['dht', 'DHT22', 'Température et humidité (une seule broche de données).'],
+  ['rtc', 'Horloge DS1307', 'Donne l’heure, branchée en I2C.'],
+  ['display', 'Afficheur 2 chiffres', '2 chiffres 7 segments avec 2 registres 74HC595.'],
+  ['breadboard', 'Plaque d’essai', 'Pour brancher sans soudure : les colonnes sont reliées.'],
+];
+$('#open-library').onclick = () => {
+  document.getElementById('lib-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'lib-dlg';
+  box.innerHTML = `<div class="dr-panel lib-panel"><div class="dr-head"><b>${esc(t('Bibliothèque de composants'))}</b><span class="dr-hint">${esc(t('Clique sur un composant pour l’ajouter au montage.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="lib-grid">${CATALOG.map(([type, name, desc]) => {
+      const pins = type === 'breadboard' ? [] : partPins({ id: 'x', type, x: 0, y: 0 } as CPart);
+      return `<div class="lib-item"><div class="defi-title">${esc(t(name))}</div><div class="hint">${esc(t(desc))}</div>
+        <div class="lib-pins">${pins.length ? pins.map((p) => `<span>${esc(p)}</span>`).join('') : '&nbsp;'}</div>
+        <button data-type="${type}" class="primary">${esc(t('Ajouter'))}</button></div>`;
+    }).join('')}</div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    if (el.dataset.a === 'close' || el === box) return box.remove();
+    const type = el.dataset.type as PartType | undefined;
+    if (!type) return;
+    if (runner) stopSim();
+    if (type === 'lcd') ed.addFunction('lcd');
+    else ed.addFunction(type);
+    box.remove();
+  };
+};
+
+/* ---------------- Measuring distances ---------------- */
+$('#measure').onclick = () => {
+  ed.toggleMeasure();
+  $('#measure').classList.toggle('primary', ed.measuring);
+  setStatus(ed.measuring ? t('Mesure : clique deux points sur le montage') : '', ed.measuring ? 'busy' : '');
+};
+
+ed.onPinMenu = (pin, x, y) => {
+  const menu = $('#pin-menu');
+  const opts: [PartType, string][] = [['led', 'une LED'], ['button', 'un bouton'], ['buzzer', 'un buzzer'], ['servo', 'un servomoteur'], ['ultrasonic', 'un capteur ultrason (TRIG)'], ['rgb', 'une LED RGB']];
+  if (pin >= A) opts.push(['pot', 'un potentiomètre'], ['light', 'un capteur de lumière'], ['temp', 'un capteur de température']);
+  menu.innerHTML = `<div class="pm-title">Brancher sur la broche ${pinName(pin)} :</div>` +
+    opts.map(([t, l]) => `<button data-t="${t}">${l}</button>`).join('') +
+    `<label><input type="checkbox" id="pm-auto"${ed.autoWire ? ' checked' : ''}> avec les fils</label>`;
+  menu.style.left = Math.max(4, x - 20) + 'px';
+  menu.style.top = y + 8 + 'px';
+  menu.hidden = false;
+  menu.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    b.onclick = () => {
+      menu.hidden = true;
+      const auto = ($('#pm-auto') as HTMLInputElement).checked;
+      ed.addFunction(b.dataset.t as PartType, pin, undefined, auto);
+    };
+  });
+};
+document.addEventListener('pointerdown', (e) => {
+  if (!(e.target as Element).closest('#pin-menu')) $('#pin-menu').hidden = true;
+});
+
+$('#kbd-help').onclick = () => toggleShortcuts();
+const SHORTCUTS: [string, string][] = [
+  ['Glisser le rond vert d’une extrémité de fil', 'Le brancher sur une autre broche. Le lâcher dans le vide le décâble (Ctrl+Z pour revenir).'],
+  ['Clic sur un fil, puis <kbd>Suppr</kbd>', 'Supprimer le fil.'],
+  ['Clic sur un composant, puis <kbd>Suppr</kbd>', 'Supprimer le composant.'],
+  ['<kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd>', 'Copier, puis coller un composant (sans ses fils).'],
+  ['<kbd>Ctrl</kbd>+<kbd>D</kbd>', 'Dupliquer le composant sélectionné.'],
+  ['Flèches', 'Déplacer le composant sélectionné. Avec <kbd>Maj</kbd>, plus loin.'],
+  ['<kbd>R</kbd>', 'Coucher ou redresser la résistance sélectionnée.'],
+  ['Double-clic sur un fil', 'Ajouter un coude à déplacer. Double-clic sur le coude pour l’enlever.'],
+  ['Double-clic sur une broche de l’Arduino', 'Choisir ce qu’on y branche.'],
+  ['<kbd>Ctrl</kbd>+<kbd>Z</kbd> / <kbd>Ctrl</kbd>+<kbd>Y</kbd>', 'Annuler / refaire (montage et blocs).'],
+  ['<kbd>+</kbd> / <kbd>−</kbd> / molette', 'Zoomer et dézoomer. <kbd>F</kbd> : tout voir.'],
+  ['<kbd>Échap</kbd>', 'Annuler un déplacement de fil, tout désélectionner.'],
+  ['<kbd>M</kbd>', 'Mesurer une distance : clique deux points sur le montage (1 cm = 40 unités).'],
+  ['<kbd>?</kbd>', 'Afficher ou masquer cette liste.'],
+];
+const shortcutsBox = document.createElement('div');
+shortcutsBox.id = 'shortcuts';
+shortcutsBox.hidden = true;
+shortcutsBox.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>Raccourcis clavier</b><button id="kbd-close">Fermer</button></div>
+  <table>${SHORTCUTS.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('')}</table></div>`;
+document.body.appendChild(shortcutsBox);
+shortcutsBox.onclick = (e) => {
+  if (e.target === shortcutsBox || (e.target as HTMLElement).id === 'kbd-close') toggleShortcuts(false);
+};
+
+$('#zoom-in').onclick = () => ed.zoom(1.2);
+$('#zoom-out').onclick = () => ed.zoom(1 / 1.2);
+$('#fit').onclick = () => ed.fit();
+
+const boardSel = $<HTMLSelectElement>('#board');
+boardSel.onchange = () => {
+  if (runner) stopSim();
+  const removed = ed.changeBoard(boardSel.value as BoardId);
+  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''} · choisis aussi cette carte dans l’Arduino IDE pour téléverser`, removed ? 'busy' : 'ok');
+};
+
+/* ---------------- Project loading ---------------- */
+function loadProject(p: Project | undefined | null) {
+  loading = true;
+  stopSim();
+  const project = p && p.workspace ? p : emptyProject();
+  state.drawings = Array.isArray(project.drawings) ? project.drawings : [];
+  state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
+  state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
+  ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
+  resetHistory();
+  boardSel.value = board.id;
+  state.circuit = ed.circuit;
+  ws.clear();
+  try {
+    Blockly.serialization.workspaces.load(project.workspace, ws);
+  } catch (e) {
+    console.error(e);
+    Blockly.serialization.workspaces.load(emptyProject().workspace, ws);
+  }
+  if (!ws.getBlocksByType('arduino_programme', false).length) {
+    const b = ws.newBlock('arduino_programme');
+    b.initSvg();
+    b.render();
+    b.moveBy(20, 20);
+  }
+  refreshCode();
+  runChecks();
+  requestAnimationFrame(() => {
+    const m = ws.getMetricsManager();
+    const ct = m.getContentMetrics();
+    const v = m.getViewMetrics();
+    ws.scroll(-ct.left + 16 - (v.left - ws.scrollX), -ct.top + 16 - (v.top - ws.scrollY));
+  });
+  loading = false;
+}
+
+const examples = $<HTMLSelectElement>('#examples');
+for (const [key, ex] of Object.entries(EXAMPLES)) {
+  const o = document.createElement('option');
+  o.value = key;
+  o.textContent = t(ex.label);
+  examples.appendChild(o);
+}
+examples.onchange = () => {
+  const ex = EXAMPLES[examples.value];
+  examples.value = '';
+  if (!ex) return;
+  loadProject(ex.make());
+  scheduleSave();
+};
+
+/** A random error on a sensor reading, in fraction (e.g. ±0.1 for 10 %). */
+function noiseOf(part: CPart): number {
+  return part.noise ? ((Math.random() - 0.5) * 2 * part.noise) / 100 : 0;
+}
+
+/* ---------------- Plotter: numbers printed on the serial monitor ---------------- */
+const plot = { series: new Map<string, number[]>(), line: '' };
+const PLOT_COLORS = ['#1e6fd9', '#d9342b', '#2e9e4f', '#e07b00', '#8e44ad', '#16a2b8'];
+function plotLine(line: string) {
+  // "12", "temp:22,5 hum:40", "1 2 3"… (a comma between two digits is a decimal comma)
+  const parts = line.trim().split(/[\s;\t]+|,(?=\s)|,(?=[^\d])/).filter(Boolean);
+  let k = 0;
+  for (const part of parts) {
+    const m = /^(?:([^:=]+)[:=])?\s*(-?\d+(?:[.,]\d+)?)$/.exec(part);
+    if (!m) continue;
+    const name = m[1]?.trim() || 'valeur ' + (k + 1);
+    k++;
+    if (!plot.series.has(name)) {
+      if (plot.series.size >= PLOT_COLORS.length) continue;
+      plot.series.set(name, []);
+    }
+    const arr = plot.series.get(name)!;
+    arr.push(Number(m[2].replace(',', '.')));
+    if (arr.length > 400) arr.shift();
+  }
+}
+function drawPlot() {
+  const c = $<HTMLCanvasElement>('#plot-canvas');
+  if ($('#plot').hidden) return;
+  c.width = c.clientWidth;
+  const g = c.getContext('2d')!;
+  const all = [...plot.series.values()].flat();
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = dark ? '#1e1e1e' : '#fff';
+  g.fillRect(0, 0, c.width, c.height);
+  if (!all.length) {
+    g.fillStyle = '#888';
+    g.font = '12px sans-serif';
+    g.fillText(t('Envoie des nombres avec « afficher dans le moniteur série » pour voir des courbes.'), 10, 20);
+    return;
+  }
+  let lo = Math.min(...all), hi = Math.max(...all);
+  if (hi - lo < 1e-9) (lo -= 1), (hi += 1);
+  const pad = (hi - lo) * 0.08;
+  lo -= pad;
+  hi += pad;
+  const L = 44, W = c.width - L - 6, H = c.height - 10;
+  const y = (v: number) => 5 + H - ((v - lo) / (hi - lo)) * H;
+  g.strokeStyle = dark ? '#333' : '#e5e9ee';
+  g.fillStyle = '#888';
+  g.font = '10px sans-serif';
+  for (let i = 0; i <= 4; i++) {
+    const v = lo + ((hi - lo) * i) / 4;
+    g.beginPath();
+    g.moveTo(L, y(v));
+    g.lineTo(L + W, y(v));
+    g.stroke();
+    g.fillText(String(+v.toPrecision(3)).replace('.', ','), 2, y(v) + 3);
+  }
+  let i = 0;
+  const legend: string[] = [];
+  for (const [name, arr] of plot.series) {
+    const col = PLOT_COLORS[i++];
+    g.strokeStyle = col;
+    g.lineWidth = 2;
+    g.beginPath();
+    arr.forEach((v, k) => (k ? g.lineTo : g.moveTo).call(g, L + (k / 399) * W, y(v)));
+    g.stroke();
+    legend.push(`<span style="color:${col}">■</span> ${esc(name)} : ${String(arr[arr.length - 1]).replace('.', ',')}`);
+  }
+  $('#plot-legend').innerHTML = legend.join(' &nbsp; ');
+}
+$('#plot-toggle').onclick = () => {
+  $('#plot').hidden = !$('#plot').hidden;
+  drawPlot();
+};
+
+/* ---------------- Oscilloscope: pins over time ---------------- */
+const scope = { pins: [9, -1, -1, -1], span: 0.02, traces: new Map<number, [number, number][]>() };
+const SCOPE_COLORS = ['#e0b000', '#16a2b8', '#d63384', '#2e9e4f'];
+function scopeControls() {
+  const opts = ['<option value="-1">—</option>', ...boardPins().map((n) => `<option value="${n}">${n >= A ? 'A' + (n - A) : 'D' + n}</option>`)].join('');
+  $('#scope-ctl').innerHTML = scope.pins.map((p, i) => `<label><span style="color:${SCOPE_COLORS[i]}">■</span> <select data-ch="${i}">${opts}</select></label>`).join('') +
+    `<label>${t('Durée')} <select id="scope-span">${[[0.005, '5 ms'], [0.02, '20 ms'], [0.1, '100 ms'], [0.5, '0,5 s'], [2, '2 s'], [5, '5 s']].map(([v, l]) => `<option value="${v}"${v === scope.span ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
+  $('#scope-ctl').querySelectorAll<HTMLSelectElement>('select[data-ch]').forEach((sel) => {
+    sel.value = String(scope.pins[Number(sel.dataset.ch)]);
+    sel.onchange = () => {
+      scope.pins[Number(sel.dataset.ch)] = Number(sel.value);
+      if (runner) watchScope(runner);
+    };
+  });
+  $<HTMLSelectElement>('#scope-span').onchange = (e) => (scope.span = Number((e.target as HTMLSelectElement).value));
+}
+const scopeWatched = new WeakMap<AVRRunner, Set<number>>();
+function watchScope(r: AVRRunner) {
+  if (!scopeWatched.has(r)) scopeWatched.set(r, new Set());
+  const done = scopeWatched.get(r)!;
+  for (const pin of scope.pins) {
+    if (pin < 0 || done.has(pin)) continue;
+    done.add(pin);
+    scope.traces.set(pin, [[r.cpu.cycles, r.isHigh(pin) ? 5 : 0]]);
+    r.onPin(pin, (high, c) => scope.traces.get(pin)?.push([c, high ? 5 : 0]));
+  }
+}
+/** Each frame: inputs (buttons, analog values) are sampled, then the picture is drawn. */
+function scopeFrame(r: AVRRunner, sim: typeof analysis.sim) {
+  if ($('#scope').hidden) return;
+  const now = r.cpu.cycles;
+  const analog = new Set([...sim.pots.map((p) => p.channel), ...sim.lights.map((p) => p.channel), ...sim.temps.map((p) => p.channel), ...sim.mods.filter((m) => m.type === 'joystick').flatMap((m) => [m.pins.HORZ - A, m.pins.VERT - A])]);
+  for (const pin of scope.pins) {
+    const tr = scope.traces.get(pin);
+    if (pin < 0 || !tr) continue;
+    const v = pin >= A && analog.has(pin - A) ? r.adc.channelValues[pin - A] ?? 0 : r.probe(pin).output ? (r.isHigh(pin) ? 5 : 0) : r.probe(pin).high ? 5 : 0;
+    if (tr[tr.length - 1][1] !== v) tr.push([now, v]);
+    const keep = now - 16e6 * 6;
+    while (tr.length > 2 && tr[1][0] < keep) tr.shift();
+  }
+  const c = $<HTMLCanvasElement>('#scope-canvas');
+  c.width = c.clientWidth;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#0b1a14';
+  g.fillRect(0, 0, c.width, c.height);
+  const spanC = scope.span * 16e6;
+  const t0 = now - spanC;
+  g.strokeStyle = '#1f3d31';
+  g.lineWidth = 1;
+  for (let i = 1; i < 10; i++) {
+    g.beginPath();
+    g.moveTo((c.width * i) / 10, 0);
+    g.lineTo((c.width * i) / 10, c.height);
+    g.stroke();
+  }
+  const active = scope.pins.filter((p) => p >= 0);
+  const laneH = c.height / Math.max(1, active.length);
+  const info: string[] = [];
+  active.forEach((pin, lane) => {
+    const tr = scope.traces.get(pin) ?? [];
+    const col = SCOPE_COLORS[scope.pins.indexOf(pin)];
+    const y = (v: number) => lane * laneH + laneH - 6 - (v / 5) * (laneH - 14);
+    g.strokeStyle = col;
+    g.lineWidth = 1.6;
+    g.beginPath();
+    let level = 0;
+    for (const [cy, v] of tr) if (cy <= t0) level = v;
+    g.moveTo(0, y(level));
+    let rises = 0, high = 0, lastT = t0;
+    for (const [cy, v] of tr) {
+      if (cy <= t0) continue;
+      const x = ((cy - t0) / spanC) * c.width;
+      g.lineTo(x, y(level));
+      g.lineTo(x, y(v));
+      if (level >= 2.5) high += cy - lastT;
+      if (v > level && v >= 2.5) rises++;
+      level = v;
+      lastT = cy;
+    }
+    if (level >= 2.5) high += now - lastT;
+    g.lineTo(c.width, y(level));
+    g.stroke();
+    g.fillStyle = col;
+    g.font = '10px monospace';
+    g.fillText(pin >= A ? 'A' + (pin - A) : 'D' + pin, 4, lane * laneH + 12);
+    const f = rises / scope.span;
+    info.push(`<span style="color:${col}">■</span> ${pin >= A ? 'A' + (pin - A) : 'D' + pin} : ${f >= 1 ? (f >= 1000 ? (f / 1000).toFixed(2) + ' kHz' : f.toFixed(1) + ' Hz') : '—'} · ${t('haut')} ${Math.round((high / spanC) * 100)} %`);
+  });
+  $('#scope-info').innerHTML = `${t('Largeur de l’écran')} : ${scope.span >= 1 ? scope.span + ' s' : scope.span * 1000 + ' ms'} &nbsp; ${info.join(' &nbsp; ')}`;
+}
+$('#scope-toggle').onclick = () => {
+  $('#scope').hidden = !$('#scope').hidden;
+  scopeControls();
+  if (runner) watchScope(runner);
+};
+
+/* ---------------- Step by step ---------------- */
+let lastLit: string | null = null;
+const step = { on: false, ids: [] as string[], vars: [] as { name: string; type: string }[], addr: new Map<number, number>(), auto: 0, mode: 'pause' as 'pause' | 'run' };
+function showVars(r: AVRRunner, target = '#st-vars') {
+  const rows = step.vars.map((v, i) => {
+    const a = step.addr.get(i);
+    if (a === undefined) return '';
+    let val = '';
+    if (v.type === 'Texte') val = '« ' + r.readString(a) + ' »';
+    else if (v.type === 'ListeTexte') val = Array.from({ length: 4 }, (_, k) => '« ' + r.readString(a + k * 6) + ' »').join(', ') + '…';
+    else if (v.type === 'Liste') val = '[' + Array.from({ length: 6 }, (_, k) => +r.readFloat(a + k * 4).toPrecision(6)).join(', ') + ', …]';
+    else val = String(+r.readFloat(a).toPrecision(6));
+    return `<tr><td>${esc(v.name)}</td><td>${esc(val.replace(/(\d)\.(\d)/g, '$1,$2'))}</td></tr>`;
+  });
+  $(target).innerHTML = rows.join('') || `<tr><td>${t('Pas de variable')}</td></tr>`;
+}
+function stepTo(r: AVRRunner, n: number) {
+  const id = step.ids[n];
+  if (id && id !== lastLit) {
+    lastLit = id;
+    ws.highlightBlock(id);
+  }
+  if (step.on && step.mode === 'pause') {
+    r.paused = true;
+    showVars(r);
+    setStatus('En pause : clique sur « Bloc suivant »', 'busy');
+  }
+}
+$('#step').onclick = () => {
+  if (noSimulation()) return;
+  const code = generate(true);
+  refreshCode();
+  step.on = true;
+  step.mode = 'pause';
+  setStatus('Compilation…', 'busy');
+  vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
+};
+const resume = () => {
+  if (runner) runner.paused = false;
+  setStatus('Simulation en cours', 'ok');
+};
+$('#st-next').onclick = () => {
+  clearInterval(step.auto);
+  step.mode = 'pause';
+  resume();
+};
+$('#st-auto').onclick = () => {
+  clearInterval(step.auto);
+  step.mode = 'pause';
+  step.auto = window.setInterval(() => runner?.paused && resume(), 450);
+  resume();
+};
+$('#st-run').onclick = () => {
+  clearInterval(step.auto);
+  step.mode = 'run';
+  resume();
+};
+$('#st-pause').onclick = () => {
+  clearInterval(step.auto);
+  step.mode = 'pause';
+};
+
+/* ---------------- Power: current drawn and battery life ---------------- */
+const SUPPLIES: Record<string, [string, number]> = { usb: ['USB', 0], '9v': ['pile 9 V', 500], aa: ['4 piles AA', 2000], bank: ['batterie USB', 6000] };
+const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75 };
+/** Most current each part can take (mA), for the estimate before simulating. */
+function maxCurrent(p: CPart): number {
+  const s = analysis.sim;
+  switch (p.type) {
+    case 'led': {
+      return Math.min(40, s.leds.find((x) => x.id === p.id)?.mA ?? 0);
+    }
+    case 'rgb': return 39;
+    case 'buzzer': return 30;
+    case 'servo': return 250;
+    case 'ultrasonic': return 15;
+    case 'lcd': return 25;
+    case 'oled': return 20;
+    case 'display': return 60;
+    case 'motor': return 400;
+    case 'stepper': return 240;
+    case 'strip': return (p.count ?? 8) * 60;
+    case 'relay': return 70;
+    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': return 2;
+    default: return 0;
+  }
+}
+const power = { now: 0, sum: 0, n: 0 };
+function renderPower() {
+  const supply = $<HTMLSelectElement>('#supply').value;
+  const max = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + maxCurrent(p), 0);
+  const avg = power.n ? power.sum / power.n : 0;
+  const [name, mAh] = SUPPLIES[supply];
+  const life = (mA: number) => {
+    const h = mAh / Math.max(1, mA);
+    return h >= 48 ? `${Math.round(h / 24)} jours` : `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
+  };
+  const lines = [runner ? `${t('Maintenant')} : <b>${Math.round(power.now)} mA</b> · ${t('moyenne')} : ${Math.round(avg)} mA` : t('Lance la simulation pour mesurer la consommation.'), `${t('Au maximum (tout allumé)')} : ${Math.round(max)} mA`];
+  if (mAh) lines.push(`${t('Autonomie sur')} ${name} : ≈ <b>${life(runner && avg ? avg : max)}</b>${runner && avg ? '' : ' (' + t('au maximum') + ')'}`);
+  else lines.push(t('Sur l’USB, l’ordinateur donne au plus 500 mA.'));
+  // Which power supply the project needs, from what it draws at most (max)
+  const motorised = ed.circuit.parts.some((p) => ['motor', 'servo', 'stepper'].includes(p.type));
+  const big = max > 900 || motorised;
+  const advice = big
+    ? 'une alimentation 5 V 2 A (chargeur USB 2 A), et pour les moteurs et servos une alimentation séparée avec le GND commun à l’Arduino'
+    : max > 400
+      ? 'un chargeur USB de téléphone (5 V, 1 A ou plus) : le port de l’ordinateur (500 mA) ne suffit plus'
+      : 'le port USB de l’ordinateur suffit';
+  lines.push(`${t('Alimentation conseillée')} (${Math.round(max)} mA au maximum) : <b>${esc(t(advice))}</b>`);
+  if (supply === '9v' && max > 100) lines.push(t('Une pile 9 V ne tient pas longtemps à ce régime : prends 4 piles AA ou une batterie USB.'));
+  const warn: string[] = [];
+  // Battery voltage: a fresh pile gives its nominal voltage; a worn one sags (9 V → 7 V, 4 AA → 4,2 V)
+  const weak = $<HTMLInputElement>('#weak').checked;
+  const nominal: Record<string, number> = { usb: 5, '9v': 9, aa: 6, bank: 5 };
+  const sag: Record<string, number> = { '9v': 7, aa: 4.2 };
+  const vin = weak && sag[supply] ? sag[supply] : nominal[supply];
+  if (supply !== 'usb') {
+    const I = runner && avg ? avg : max;
+    // The Uno's regulator turns the extra voltage into heat: P = (Vin − 5 V) × I
+    const watts = Math.max(0, vin - 5) * (I / 1000);
+    const temp = 25 + watts * 30; // rough estimate for a small board, in °C
+    lines.push(`${t('Tension d’alimentation')} : <b>${vin.toFixed(1).replace('.', ',')} V</b> · ${t('régulateur')} : ≈ <b>${Math.round(temp)} °C</b>`);
+    if (vin < 4.8) warn.push(t('Tension trop basse : l’Arduino peut redémarrer tout seul. Change les piles ou prends une alimentation 5 V.'));
+    if (temp > 60) warn.push(t('Le régulateur chauffe beaucoup : une pile 9 V transforme l’excès de tension en chaleur. Préfère 4 piles AA ou une alimentation 5 V.'));
+  }
+  if (max > 500) warn.push(t('Plus de 500 mA : l’USB ne suffit pas, prends une alimentation externe.'));
+  if (ed.circuit.parts.some((p) => ['motor', 'servo', 'stepper'].includes(p.type))) warn.push(t('Les moteurs et les servos tirent beaucoup de courant : en vrai, donne-leur leur propre alimentation (GND commun avec l’Arduino).'));
+  if (ed.circuit.parts.some((p) => p.type === 'strip' && (p.count ?? 8) > 8)) warn.push(t('Un long ruban LED à pleine luminosité tire beaucoup : baisse la luminosité ou alimente-le à part.'));
+  // what draws the most (estimate per part): the first place to save battery
+  const parts = ed.circuit.parts.map((p) => ({ name: partLabel(ed.circuit, p), mA: maxCurrent(p) })).filter((x) => x.mA > 0).sort((a, b) => b.mA - a.mA);
+  const top = parts[0]?.mA ?? 1;
+  const bilan = parts.length ? `<details class="bilan"><summary>${esc(t('Qui consomme le plus ?'))}</summary>${parts.map((x) => `<div class="bar-row"><span>${esc(x.name)}</span><span class="bar"><i style="width:${Math.round((x.mA / top) * 100)}%"></i></span><span>${Math.round(x.mA)} mA</span></div>`).join('')}</details>` : '';
+  $('#power').innerHTML = lines.map((l) => `<div>${l}</div>`).join('') + warn.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('') + bilan;
+}
+$('#supply').onchange = () => renderPower();
+$('#weak').onchange = () => renderPower();
+
+/* ---------------- Simulation ---------------- */
+let runner: AVRRunner | null = null;
+const beeper = new Beeper();
+const serialEl = $('#serial');
+let keyButtons: ((down: boolean) => void)[] = [];
+let cleanups: (() => void)[] = [];
+
+function stopSim() {
+  runner?.stop();
+  runner = null;
+  clearInterval(step.auto);
+  ws.highlightBlock(null);
+  beeper.set(0);
+  keyButtons = [];
+  for (const c of cleanups) c();
+  cleanups = [];
+  ed.locked = false;
+  $('#lock-note').hidden = true;
+  $('#stage-wrap').classList.remove('running');
+  $<HTMLButtonElement>('#stop').disabled = true;
+  const uno = ed.elementFor(UNO);
+  uno.led13 = false;
+  uno.ledTX = false;
+  for (const part of ed.circuit.parts) {
+    const el = ed.elementFor(part.id);
+    if (!el) continue;
+    if (part.type === 'led') el.value = false;
+    if (part.type === 'buzzer') el.hasSignal = false;
+    if (part.type === 'display') el.values = new Array(16).fill(0);
+    if (part.type === 'lcd') el.characters = new Uint8Array(part.rows === 4 ? 80 : 32).fill(32);
+    if (part.type === 'oled') el.show(new Uint8Array(1024));
+    if (part.type === 'rgb') el.ledRed = el.ledGreen = el.ledBlue = 0;
+    if (part.type === 'strip') el.clear();
+    if (part.type === 'relay') el.on = false;
+  }
+}
+
+function startSim(hex: string) {
+  stopSim();
+  runChecks();
+  const r = new AVRRunner(hex);
+  runner = r;
+  ed.locked = true;
+  $('#lock-note').hidden = false;
+  $('#stage-wrap').classList.add('running');
+  serialEl.textContent = '';
+  const uno = ed.elementFor(UNO);
+  const updaters: (() => void)[] = [];
+  const sim = analysis.sim;
+
+  const led13 = new DutyMeter(r, 13);
+  updaters.push(() => (uno.led13 = led13.sample() > 0.05));
+
+  let txFlash = 0;
+  const utf8 = new TextDecoder();
+  rxQueue = [];
+  r.usart.onRxComplete = () => pumpSerial();
+  updaters.push(pumpSerial);
+  r.usart.onByteTransmit = (b) => {
+    const ch = utf8.decode(new Uint8Array([b]), { stream: true });
+    serialEl.textContent += ch;
+    plot.line += ch;
+    if (ch === '\n') {
+      plotLine(plot.line);
+      plot.line = '';
+    }
+    if (serialEl.textContent!.length > 20000) serialEl.textContent = serialEl.textContent!.slice(-15000);
+    serialEl.scrollTop = serialEl.scrollHeight;
+    txFlash = 3;
+  };
+  updaters.push(() => {
+    uno.ledTX = txFlash > 0;
+    if (txFlash > 0) txFlash--;
+  });
+
+  for (const l of sim.leds) {
+    const el = ed.elementFor(l.id);
+    if (l.always) {
+      el.value = true;
+      el.brightness = 0.15 + 0.85 * l.factor;
+      continue;
+    }
+    if (l.pin === null) continue;
+    const m = new DutyMeter(r, l.pin);
+    updaters.push(() => {
+      const d = m.sample() * l.factor;
+      el.value = d > 0.02;
+      el.brightness = Math.min(1, 0.15 + d);
+    });
+  }
+
+  // Buttons, in the order they appear in the circuit, are also on keys 1-9.
+  const ordered = ed.circuit.parts.filter((p) => p.type === 'button');
+  for (const part of ordered) {
+    const b = sim.buttons.find((x) => x.id === part.id);
+    const el = ed.elementFor(part.id);
+    const part0 = part;
+    if (!b) {
+      keyButtons.push((down) => (el.pressed = down));
+      continue;
+    }
+    r.setInput(b.pin, b.activeLow);
+    const press = (down: boolean) => {
+      const target = b.activeLow ? !down : down;
+      const part = ed.circuit.parts.find((x) => x.id === part0.id);
+      if (runner === r && part?.bounce) {
+        // the contact chatters: 5 quick changes before it settles (about 1 ms)
+        for (let k = 0; k < 5; k++) r.cpu.addClockEvent(() => r.setInput(b.pin, k % 2 === 0 ? !target : target), k * 3200);
+        r.cpu.addClockEvent(() => r.setInput(b.pin, target), 5 * 3200);
+      } else if (runner === r) r.setInput(b.pin, target);
+      el.pressed = down;
+    };
+    const onDown = () => press(true);
+    const onUp = () => press(false);
+    el.addEventListener('button-press', onDown);
+    el.addEventListener('button-release', onUp);
+    cleanups.push(() => {
+      el.removeEventListener('button-press', onDown);
+      el.removeEventListener('button-release', onUp);
+    });
+    keyButtons.push(press);
+  }
+
+  const tones: ToneMeter[] = [];
+  for (const bz of sim.buzzers) {
+    const el = ed.elementFor(bz.id);
+    const t = new ToneMeter(r, bz.pin);
+    tones.push(t);
+    updaters.push(() => (el.hasSignal = t.frequency() > 0));
+  }
+  updaters.push(() => {
+    let f = 0;
+    for (const t of tones) f = f || t.frequency();
+    beeper.set(f);
+  });
+
+  for (const pt of sim.pots) {
+    const el = ed.elementFor(pt.id);
+    const apply = () => {
+      const v = Number(el.value) / 1023;
+      r.adc.channelValues[pt.channel] = pt.powered ? (pt.inverted ? 1 - v : v) * 5 : Math.random() * 2;
+    };
+    // the reading of a worn potentiometer wobbles a little each time
+    updaters.push(() => {
+      const part = ed.circuit.parts.find((x) => x.id === pt.id);
+      if (part?.noise && pt.powered) apply();
+      if (part?.noise && pt.powered) r.adc.channelValues[pt.channel] *= 1 + noiseOf(part);
+    });
+    apply();
+    el.addEventListener('input', apply);
+    cleanups.push(() => el.removeEventListener('input', apply));
+  }
+
+  for (const d of sim.displays) {
+    const el = ed.elementFor(d.id);
+    const bits = (v: number) => Array.from({ length: 8 }, (_, i) => (v >> i) & 1);
+    new ShiftRegister16(r, d.data, d.clock, d.latch, (v) => {
+      el.values = [...bits(v & 0xff), ...bits(v >> 8)];
+    });
+  }
+
+  for (const sv of sim.servos) {
+    const el = ed.elementFor(sv.id);
+    const m = new ServoMeter(r, sv.pin);
+    updaters.push(() => (el.angle = m.angle));
+  }
+  for (const us of sim.ultrasonics) {
+    const part = ed.circuit.parts.find((p) => p.id === us.id)!;
+    ultrasonic(r, us.trig, us.echo, () => (part.sensor ?? 100) * (1 + noiseOf(part)));
+  }
+  for (const rgb of sim.rgbs) {
+    const el = ed.elementFor(rgb.id);
+    const meters = [rgb.r, rgb.g, rgb.b].map((pin) => (pin === null ? null : new DutyMeter(r, pin)));
+    updaters.push(() => {
+      [el.ledRed, el.ledGreen, el.ledBlue] = meters.map((m) => (m ? m.sample() : 0));
+    });
+  }
+  for (const l of sim.lights) {
+    const part = ed.circuit.parts.find((p) => p.id === l.id)!;
+    updaters.push(() => (r.adc.channelValues[l.channel] = 5 * (1 - (part.sensor ?? 50) / 100) * (1 + noiseOf(part))));
+  }
+  for (const t of sim.temps) {
+    const part = ed.circuit.parts.find((p) => p.id === t.id)!;
+    updaters.push(() => {
+      const x = Math.exp(3950 * (1 / ((part.sensor ?? 22) * (1 + noiseOf(part) / 5) + 273.15) - 1 / 298.15));
+      r.adc.channelValues[t.channel] = 5 / (1 + 1 / x);
+    });
+  }
+  // I2C screens: only the first of each kind answers (they share an address)
+  if (sim.lcds.length) {
+    const part = ed.circuit.parts.find((p) => p.id === sim.lcds[0].id)!;
+    const el = ed.elementFor(part.id);
+    const lcd = new LcdI2C(part.rows === 4 ? 20 : 16, part.rows === 4 ? 4 : 2);
+    r.i2c.set(0x27, lcd);
+    updaters.push(() => {
+      if (lcd.dirty) {
+        el.characters = lcd.characters();
+        el.font = lcdFontWithGlyphs(fontA00, lcd.cgram);
+        lcd.dirty = false;
+      }
+    });
+  }
+  if (sim.oleds.length) {
+    const el = ed.elementFor(sim.oleds[0].id);
+    const oled = new Oled();
+    r.i2c.set(0x3c, oled);
+    updaters.push(() => {
+      if (oled.dirty) el.show(oled.vram, oled.rows), (oled.dirty = false);
+    });
+  }
+
+  // Lot 4 modules
+  for (const m of sim.mods) {
+    const el = ed.elementFor(m.id);
+    const part = ed.circuit.parts.find((p) => p.id === m.id)!;
+    const P = m.pins;
+    switch (m.type) {
+      case 'motor': {
+        const ena = new DutyMeter(r, P.ENA);
+        let angle = 0;
+        updaters.push(() => {
+          const dir = r.isHigh(P.IN1) === r.isHigh(P.IN2) ? 0 : r.isHigh(P.IN1) ? 1 : -1;
+          angle += dir * ena.sample() * 12; // ~120 tours par minute à fond
+          el.angle = angle;
+        });
+        break;
+      }
+      case 'stepper': {
+        let angle = 0;
+        stepper(r, [P.IN1, P.IN2, P.IN3, P.IN4], (d) => (angle += (d * 360) / 2048));
+        updaters.push(() => (el.angle = angle));
+        break;
+      }
+      case 'strip':
+        ws2812(r, P.DIN, (i, rr, gg, bb) => el.setPixel(i, rr, gg, bb));
+        break;
+      case 'relay':
+        updaters.push(() => (el.on = r.isHigh(P.IN)));
+        break;
+      case 'pir':
+        updaters.push(() => r.setInput(P.OUT, !!part.sensor));
+        break;
+      case 'dht':
+        dht22(r, P.SDA, () => ({ t: part.sensor ?? 22, h: part.sensor2 ?? 50 }));
+        break;
+      case 'rtc':
+        r.i2c.set(0x68, new Ds1307());
+        break;
+      case 'joystick': {
+        const apply = () => {
+          r.adc.channelValues[P.HORZ - A] = 2.5 - 2.5 * Number(el.xValue ?? 0); // xValue = 1 vers la gauche
+          r.adc.channelValues[P.VERT - A] = 2.5 + 2.5 * Number(el.yValue ?? 0);
+        };
+        apply();
+        r.setInput(P.SEL, true);
+        const down = () => r.setInput(P.SEL, false);
+        const up = () => r.setInput(P.SEL, true);
+        el.addEventListener('input', apply);
+        el.addEventListener('button-press', down);
+        el.addEventListener('button-release', up);
+        cleanups.push(() => (el.removeEventListener('input', apply), el.removeEventListener('button-press', down), el.removeEventListener('button-release', up)));
+        break;
+      }
+      case 'keypad': {
+        const rows = [P.R1, P.R2, P.R3, P.R4];
+        const cols = [P.C1, P.C2, P.C3, P.C4];
+        const pressedKeys = new Set<string>();
+        const update = () => {
+          for (let c = 0; c < 4; c++) {
+            let low = false;
+            for (let rr = 0; rr < 4; rr++) {
+              const pr = r.probe(rows[rr]);
+              if (pressedKeys.has(rr + ',' + c) && pr.output && !r.isHigh(rows[rr])) low = true;
+            }
+            r.setInput(cols[c], !low);
+          }
+        };
+        for (const rp of rows) r.onPin(rp, update);
+        const down = (e: any) => (pressedKeys.add(e.detail.row + ',' + e.detail.column), update());
+        const up = (e: any) => (pressedKeys.delete(e.detail.row + ',' + e.detail.column), update());
+        el.addEventListener('button-press', down);
+        el.addEventListener('button-release', up);
+        cleanups.push(() => (el.removeEventListener('button-press', down), el.removeEventListener('button-release', up)));
+        update();
+        break;
+      }
+    }
+  }
+
+  // Recording for the challenges
+  recording.length = 0;
+  const pressed: Record<string, boolean> = {};
+  for (const b of sim.buttons) {
+    const el = ed.elementFor(b.id);
+    const down = () => (pressed[b.id] = true);
+    const up = () => (pressed[b.id] = false);
+    el.addEventListener('button-press', down);
+    el.addEventListener('button-release', up);
+    cleanups.push(() => (el.removeEventListener('button-press', down), el.removeEventListener('button-release', up)));
+  }
+  let recTick = 0;
+  updaters.push(() => {
+    if (recTick++ % 3) return;
+    const s: Sample = { leds: {}, buttons: { ...pressed }, buzz: false, servos: {}, pots: {}, distances: {}, screenText: '', oledPixels: 0 };
+    for (const l of sim.leds) s.leds[l.id] = !!ed.elementFor(l.id).value;
+    s.buzz = sim.buzzers.some((b) => !!ed.elementFor(b.id).hasSignal);
+    for (const sv of sim.servos) s.servos[sv.id] = Number(ed.elementFor(sv.id).angle);
+    for (const pt of sim.pots) s.pots[pt.id] = Number(ed.elementFor(pt.id).value);
+    for (const u of sim.ultrasonics) s.distances[u.id] = ed.circuit.parts.find((p) => p.id === u.id)?.sensor ?? 100;
+    for (const l of sim.lcds) s.screenText += String.fromCharCode(...(ed.elementFor(l.id).characters ?? []));
+    if (sim.oleds.length) {
+      const c = ed.elementFor(sim.oleds[0].id).canvas as HTMLCanvasElement | null;
+      const d = c?.getContext('2d')?.getImageData(0, 0, 128, 64).data;
+      if (d) for (let i = 0; i < d.length; i += 16) if (d[i] > 100) s.oledPixels++;
+    }
+    recording.push(s);
+    if (recording.length > 3000) recording.shift();
+  });
+
+  // Power measurement: sum of what each part draws right now
+  power.now = power.sum = power.n = 0;
+  const ledMeters = sim.leds.filter((l) => l.pin !== null).map((l) => {
+    const part = ed.circuit.parts.find((p) => p.id === l.id)!;
+    const mA = Math.min(40, maxCurrent(part));
+    return { m: new DutyMeter(r, l.pin!), mA };
+  });
+  const relayParts = sim.mods.filter((m) => m.type === 'relay');
+  let powerTick = 0;
+  let lastAngles = new Map<string, number>();
+  updaters.push(() => {
+    let mA = BOARD_MA[board.id];
+    for (const { m, mA: i } of ledMeters) mA += m.sample() * i;
+    for (const b of sim.buzzers) if (ed.elementFor(b.id).hasSignal) mA += 30;
+    for (const sv of sim.servos) {
+      const a = Number(ed.elementFor(sv.id).angle);
+      mA += Math.abs(a - (lastAngles.get(sv.id) ?? a)) > 0.5 ? 200 : 10;
+      lastAngles.set(sv.id, a);
+    }
+    for (const p of ed.circuit.parts) {
+      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
+      if (p.type === 'strip') ed.elementFor(p.id).querySelectorAll('i').forEach((px: HTMLElement) => {
+        const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(px.style.background);
+        if (m) mA += ((Number(m[1]) + Number(m[2]) + Number(m[3]) - 90) / 3 / 255) * 60;
+      });
+    }
+    for (const rl of relayParts) if (ed.elementFor(rl.id).querySelector('.bulb.on')) mA += 70;
+    power.now = mA;
+    power.sum += mA;
+    power.n++;
+    if (powerTick++ % 20 === 0) renderPower();
+  });
+
+  // Plotter, oscilloscope, step by step
+  plot.series.clear();
+  scope.traces.clear();
+  if (!$('#scope').hidden) watchScope(r);
+  let plotTick = 0;
+  updaters.push(() => {
+    if (plotTick++ % 6 === 0) drawPlot();
+    scopeFrame(r, sim);
+  });
+  $('#stepbar').hidden = !step.on;
+  // Live: the running block is highlighted and the variables are shown, in every run
+  step.addr.clear();
+  r.onDebug = (cmd, value) => {
+    if (cmd & 0x80) step.addr.set(cmd & 0x7f, value);
+    else if (cmd === 1) stepTo(r, value);
+  };
+  let varTick = 0;
+  updaters.push(() => {
+    if (varTick++ % 10 === 0) {
+      showVars(r, '#lv-table');
+      if (step.on && step.mode === 'run') showVars(r, '#st-vars');
+    }
+  });
+
+  // Multimeter: hovering a pin shows its voltage
+  const meters = new Map<number, DutyMeter>();
+  let tick = 0;
+  updaters.push(() => {
+    if (!probeRef || tick++ % 6) return;
+    const { sigs, viaResistor } = netSignals(ed.circuit, probeRef);
+    const n = sigs.find((x) => typeof x === 'number') as number | undefined;
+    let v: string;
+    if (sigs.includes('GND')) v = '0 V (GND)';
+    else if (sigs.includes('5V')) v = '5 V';
+    else if (sigs.includes('3.3V')) v = '3,3 V';
+    else if (n === undefined) v = 'pas relié à l’Arduino';
+    else {
+      const pr = r.probe(n);
+      if (!meters.has(n)) meters.set(n, new DutyMeter(r, n));
+      const duty = meters.get(n)!.sample();
+      if (pr.output) {
+        v = duty > 0.98 ? '5 V (sortie HAUT)' : duty < 0.02 ? '0 V (sortie BAS)' : `${(duty * 5).toFixed(1).replace('.', ',')} V en moyenne (PWM ${Math.round(duty * 100)} %)`;
+      } else if (n >= A && sim.pots.concat(sim.lights as any, sim.temps as any).some((x: any) => x.channel === n - A)) {
+        const volts = r.adc.channelValues[n - A] ?? 0;
+        v = `${volts.toFixed(2).replace('.', ',')} V (analogRead ≈ ${Math.round((volts / 5) * 1023)})`;
+      } else v = pr.high ? '5 V (entrée lue HAUT)' : '0 V (entrée lue BAS)';
+    }
+    if (viaResistor && n !== undefined) v = `broche ${pinName(n)} à travers la résistance : ${v}`;
+    $('#hover').textContent = `${probeText} → 🔌 ${v}`;
+  });
+
+  r.start(() => {
+    for (const u of updaters) u();
+  });
+  $<HTMLButtonElement>('#stop').disabled = false;
+  const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
+  setStatus(bad ? `Simulation en cours · ${bad} problème(s) dans le montage` : 'Simulation en cours', bad ? 'busy' : 'ok');
+}
+
+// Number keys 1-9 press the virtual buttons; Delete removes the selected wire or part.
+const keyDown = new Set<string>();
+let clip: CPart | null = null;
+/** No argument: toggle. true: show. false: hide. */
+function toggleShortcuts(show?: boolean) {
+  const box = $('#shortcuts');
+  box.hidden = show === undefined ? !box.hidden : !show;
+}
+window.addEventListener('keydown', (e) => {
+  const target = e.target as HTMLElement;
+  if (e.key === 'Escape') {
+    if (document.body.classList.contains('presenting')) togglePresent(false);
+    ed.cancelGrab();
+    ed.select(null);
+    toggleShortcuts(false);
+    if (ed.measuring) $('#measure').click();
+    return;
+  }
+  if ((e.key === 'm' || e.key === 'M') && !e.ctrlKey && !e.metaKey && !runner && !/INPUT|SELECT|TEXTAREA/.test(target.tagName)) {
+    $('#measure').click();
+    return;
+  }
+  if (/INPUT|SELECT|TEXTAREA/.test(target.tagName) || target.closest?.('#blockly')) return;
+  const mod = e.ctrlKey || e.metaKey;
+  const key = e.key.toLowerCase();
+  if (mod && (key === 'z' || key === 'y') && !runner) {
+    e.preventDefault();
+    $(key === 'z' && !e.shiftKey ? '#c-undo' : '#c-redo').click();
+    return;
+  }
+  if (key === '?' || e.key === 'F1') {
+    e.preventDefault();
+    toggleShortcuts();
+    return;
+  }
+  if (!runner) {
+    const part = ed.selectedPart();
+    if (mod && key === 'c' && part) {
+      clip = JSON.parse(JSON.stringify(part));
+      return;
+    }
+    if (mod && key === 'v' && clip) {
+      e.preventDefault();
+      ed.paste(clip);
+      return;
+    }
+    if (mod && key === 'd' && part) {
+      e.preventDefault();
+      ed.paste(part);
+      return;
+    }
+    if (e.key === 'Delete' || e.key === 'Backspace') {
+      ed.deleteSelected();
+      return;
+    }
+    if (e.key.startsWith('Arrow') && part) {
+      e.preventDefault();
+      const step = e.shiftKey ? 20 : 5;
+      const [dx, dy] = e.key === 'ArrowLeft' ? [-step, 0] : e.key === 'ArrowRight' ? [step, 0] : e.key === 'ArrowUp' ? [0, -step] : [0, step];
+      ed.nudge(part, dx, dy);
+      return;
+    }
+    if (key === 'r' && part?.type === 'resistor') {
+      ed.rotate(part);
+      return;
+    }
+    if (key === 'f' && !mod) {
+      ed.fit();
+      return;
+    }
+    if ((e.key === '+' || e.key === '=') && !mod) ed.zoom(1.2);
+    if (e.key === '-' && !mod) ed.zoom(1 / 1.2);
+  }
+  if (!runner) return;
+  const i = Number(e.key) - 1;
+  if (i >= 0 && i < keyButtons.length && !keyDown.has(e.key)) {
+    keyDown.add(e.key);
+    keyButtons[i](true);
+  }
+});
+window.addEventListener('keyup', (e) => {
+  const i = Number(e.key) - 1;
+  if (keyDown.delete(e.key) && keyButtons[i]) keyButtons[i](false);
+});
+
+/* ---------------- Compile errors in plain words ---------------- */
+let compiledMap = new Map<string, [number, number]>();
+function showCompileError(message: string) {
+  const ex = explainError(message);
+  const box = $('#err-box');
+  box.hidden = false;
+  box.innerHTML = `<b>${esc(t('Le programme ne compile pas'))}</b><p>${linkTerms(esc(ex.text))}</p>${
+    ex.line ? `<p class="hint">${esc(t('Ligne'))} ${ex.line}</p>` : ''}<details><summary>${esc(t('Message du compilateur'))}</summary><pre>${esc(message)}</pre></details>
+    <button id="err-close">${esc(t('Fermer'))}</button>`;
+  $('#err-close').onclick = () => (box.hidden = true);
+  if (ex.line) {
+    // the smallest block that contains the line is the one to look at
+    let best: string | null = null;
+    let size = Infinity;
+    for (const [id, [a, b2]] of compiledMap) {
+      if (ex.line - 1 >= a && ex.line - 1 <= b2 && b2 - a < size) [best, size] = [id, b2 - a];
+    }
+    if (best) {
+      lastLit = best;
+      ws.highlightBlock(best);
+    }
+  }
+  $('#tabs button[data-tab=sim]').click();
+}
+
+/* ---------------- Presentation mode: full screen, large text, no menus ---------------- */
+let scaleBeforePresent = 0.85;
+function togglePresent(on?: boolean) {
+  const active = on ?? !document.body.classList.contains('presenting');
+  document.body.classList.toggle('presenting', active);
+  document.getElementById('present-exit')?.remove();
+  if (active) {
+    scaleBeforePresent = ws.getScale();
+    ws.setScale(1.5);
+    const exit = document.createElement('button');
+    exit.id = 'present-exit';
+    exit.textContent = '✕ Quitter la présentation (Échap)';
+    exit.onclick = () => togglePresent(false);
+    document.body.appendChild(exit);
+    try {
+      document.documentElement.requestFullscreen?.().catch(() => undefined);
+    } catch {
+      /* fullscreen refused in this view */
+    }
+  } else {
+    ws.setScale(scaleBeforePresent);
+    try {
+      if (document.fullscreenElement) void document.exitFullscreen();
+    } catch {
+      /* nothing to leave */
+    }
+  }
+  requestAnimationFrame(() => Blockly.svgResize(ws));
+}
+$('#present').onclick = () => togglePresent();
+
+/** The simulator runs AVR chips only: an ESP32 project is checked and uploaded, not simulated. */
+function noSimulation(): boolean {
+  if (board.id !== 'esp32') return false;
+  setStatus('Simulation indisponible pour l’ESP32 : téléverse le programme sur la carte (⬆).', 'busy');
+  return true;
+}
+$('#run').onclick = () => {
+  if (noSimulation()) return;
+  step.on = false;
+  const code = generate(true);
+  compiledMap = new Map(arduino.lineMap);
+  setStatus('Compilation…', 'busy');
+  $<HTMLButtonElement>('#run').disabled = true;
+  vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
+};
+$('#stop').onclick = () => {
+  stopSim();
+  setStatus('Simulation arrêtée');
+};
+$('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
+$('#upload').onclick = () => vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn });
+$('#wokwi').onclick = () =>
+  vscode.postMessage({ type: 'openExternal', url: 'https://wokwi.com/projects/new/arduino-uno', code: generate() });
+$('#tinkercad').onclick = () =>
+  vscode.postMessage({ type: 'openExternal', url: 'https://www.tinkercad.com/circuits', code: generate() });
+$('#diagram').onclick = async () => {
+  const text = JSON.stringify(toWokwiDiagram(ed.circuit), null, 2);
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus('diagram.json copié : colle-le dans l’onglet diagram.json de Wokwi', 'ok');
+  } catch {
+    $('#code').textContent = text;
+    setStatus('Copie impossible : le diagram.json est affiché dans l’onglet Code', 'err');
+  }
+};
+const exportSel = $<HTMLSelectElement>('#export');
+/** Export the program as a PlatformIO project or as a MicroPython file. */
+function exportCode(what: 'pio' | 'mpy') {
+  const cpp = generate();
+  if (what === 'pio') {
+    vscode.postMessage({ type: 'saveFolder', files: { 'platformio.ini': platformioIni(board.id), 'src/main.cpp': cpp } });
+    setStatus('Choisis le dossier du projet PlatformIO : platformio.ini et src/main.cpp y seront créés', 'ok');
+    return;
+  }
+  const r = toMicroPython(cpp);
+  vscode.postMessage({ type: 'saveFolder', files: { 'main.py': r.py } });
+  if (r.unsupported.length) setStatus(`${r.unsupported.length} ligne(s) à reprendre à la main dans main.py (marquées « NON CONVERTI »)`, 'err');
+  else setStatus('main.py prêt : choisis le dossier où l’enregistrer', 'ok');
+}
+exportSel.onchange = async () => {
+  const what = exportSel.value;
+  exportSel.value = '';
+  if (!what) return;
+  if (what === 'pio' || what === 'mpy') {
+    exportCode(what);
+    return;
+  }
+  setStatus('Création de l’image…', 'busy');
+  try {
+    if (what === 'circuit') $('#tabs button[data-tab=sim]').click();
+    const dataUrl = what === 'blocks' ? await blocksPng(ws) : await circuitPng($('#stage'));
+    vscode.postMessage({ type: 'saveImage', dataUrl, name: what === 'blocks' ? 'blocs.png' : 'montage.png' });
+    setStatus('Image prête : choisis où l’enregistrer', 'ok');
+  } catch (e) {
+    setStatus('Impossible de créer l’image : ' + (e as Error).message, 'err');
+  }
+};
+$('#import-open').onclick = () => ($('#import').hidden = !$('#import').hidden);
+$('#import-cancel').onclick = () => ($('#import').hidden = true);
+$('#import-go').onclick = () => {
+  const src = $<HTMLTextAreaElement>('#import-src').value;
+  try {
+    const { workspace, untranslated } = codeToBlocks(src);
+    loading = true;
+    ws.clear();
+    Blockly.serialization.workspaces.load(workspace, ws);
+    loading = false;
+    refreshCode();
+    runChecks();
+    scheduleSave();
+    $('#import').hidden = true;
+    setStatus(untranslated ? `Code transformé : ${untranslated} morceau(x) gardé(s) en C++` : 'Code transformé en blocs', untranslated ? 'busy' : 'ok');
+  } catch (e) {
+    loading = false;
+    $('#import-msg').textContent = 'Impossible de lire ce code : ' + (e as Error).message;
+  }
+};
+$('#copy').onclick = async () => {
+  try {
+    await navigator.clipboard.writeText(generate());
+    setStatus('Code copié', 'ok');
+  } catch {
+    setStatus('Copie impossible', 'err');
+  }
+};
+$('#serial-clear').onclick = () => (serialEl.textContent = '');
+// Typing in the serial monitor: bytes go to the Arduino one by one (like the real USB link)
+let rxQueue: number[] = [];
+function pumpSerial() {
+  if (!runner || !rxQueue.length) return;
+  if (runner.usart.writeByte(rxQueue[0])) rxQueue.shift();
+}
+$('#serial-send').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const input = $<HTMLInputElement>('#serial-in');
+  if (!runner) {
+    setStatus('Lance la simulation pour envoyer un message', 'busy');
+    return;
+  }
+  rxQueue.push(...new TextEncoder().encode(input.value + '\n'));
+  serialEl.textContent += '› ' + input.value + '\n';
+  input.value = '';
+  pumpSerial();
+});
+$<HTMLInputElement>('#mute').onchange = (e) => {
+  beeper.muted = (e.target as HTMLInputElement).checked;
+};
+
+document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('#tabs button, .tab').forEach((x) => x.classList.remove('active'));
+    b.classList.add('active');
+    $('#tab-' + b.dataset.tab).classList.add('active');
+    if (b.dataset.tab === 'code') refreshCode();
+    else if (b.dataset.tab === 'schema') renderSchema();
+    else if (b.dataset.tab === 'aide') renderAide();
+    else requestAnimationFrame(() => ed.refresh());
+  };
+});
+
+/* ---------------- Help tab: libraries, lessons, troubleshooting ---------------- */
+/** Reads the « TEST OK » / « TEST ECHEC » lines of the serial monitor. */
+function renderTests() {
+  const lines = (serialEl.textContent ?? '').split('\n');
+  const res = lines.map((l) => /^TEST (OK|ECHEC) (.*?) : obtenu (.*)$/.exec(l.trim())).filter(Boolean) as RegExpExecArray[];
+  $('#tests-out').innerHTML = res.length
+    ? res.map((m) => `<li class="${m[1] === 'OK' ? 'ok' : 'ko'}">${m[1] === 'OK' ? '✓' : '✕'} ${esc(m[2])} : ${esc(t('obtenu'))} ${esc(m[3])}</li>`).join('') +
+      `<li><b>${res.filter((m) => m[1] === 'OK').length} / ${res.length} ${esc(t('réussi(s)'))}</b></li>`
+    : `<li class="hint">${esc(t('Aucun test. Ajoute un bloc « tester … doit valoir … » dans la catégorie Tests, puis lance la simulation.'))}</li>`;
+}
+function renderGlossary() {
+  const q = ($('#gloss-search') as HTMLInputElement).value.trim().toLowerCase();
+  $('#gloss').innerHTML = GLOSSARY.filter(([k, v]) => !q || k.toLowerCase().includes(q) || v.toLowerCase().includes(q))
+    .map(([k, v]) => `<dt><b>${esc(k)}</b></dt><dd>${esc(v)}</dd>`).join('') || `<p class="hint">${esc(t('Rien trouvé.'))}</p>`;
+}
+function libHtml(n: LibNeed) {
+  const steps = n.info.builtin
+    ? '<li>Déjà inclus avec l’Arduino IDE : rien à installer.</li>'
+    : `<li>Menu <b>Croquis → Inclure une bibliothèque → Gérer les bibliothèques…</b></li><li>Tape <b>${esc(n.lib)}</b> et clique sur <b>Installer</b>.</li>`;
+  return `<div class="defi lib-card"><div class="defi-title">${esc(n.lib)}</div>
+    <div class="hint">Pour : ${esc(n.parts.join(', '))}</div>
+    <ol>${steps}<li>En haut du programme : <code>${esc(n.info.include)}</code></li></ol>
+    ${n.info.note ? `<p class="hint">⚠ ${esc(n.info.note)}</p>` : ''}
+    <pre class="lib-example">${esc(n.info.example)}</pre></div>`;
+}
+let aideReady = false;
+function renderAide() {
+  if (!aideReady) {
+    aideReady = true;
+    $('#tutos').innerHTML = TUTORIALS.map((t, i) => `<button data-tuto="${i}">${esc(t.title)}</button>`).join('');
+    $('#tutos').querySelectorAll<HTMLButtonElement>('button').forEach((b) => (b.onclick = () => startTutorial(TUTORIALS[Number(b.dataset.tuto)])));
+    $('#guided').innerHTML = GUIDED.map((g, i) => `<div class="defi"><div class="defi-title">${esc(g.title)} <span class="level">${esc(t(g.level))}</span></div>
+      <div>${esc(g.goal)}</div><button data-g="${i}" class="primary">${esc(t('Ouvrir le projet'))}</button></div>`).join('');
+    $('#guided').querySelectorAll<HTMLButtonElement>('button[data-g]').forEach((b) => (b.onclick = () => {
+      const g = GUIDED[Number(b.dataset.g)];
+      if (runner) stopSim();
+      loadProject(g.make());
+      scheduleSave();
+      startTutorial({ title: g.title, steps: g.steps.map((text) => ({ text })) });
+    }));
+    $('#gloss-search').oninput = renderGlossary;
+    $('#tests-refresh').onclick = renderTests;
+    $('#analyse').onclick = () => {
+      const pwm = board.pwm;
+      const found = analyzeCode(lastCode, pwm);
+      $('#analyse-out').innerHTML = found.length
+        ? found.map((f, i) => `<li class="${f.level}" data-i="${i}">${f.level === 'warn' ? '⚠' : 'ℹ'} ${linkTerms(esc(f.text))}${f.line ? ` <span class="hint">(${esc(t('ligne'))} ${f.line})</span>` : ''}</li>`).join('')
+        : `<li class="ok">✓ ${esc(t('Rien à signaler : le programme est propre.'))}</li>`;
+      $('#analyse-out').querySelectorAll<HTMLElement>('li[data-i]').forEach((li) => (li.onclick = () => {
+        const f = found[Number(li.dataset.i)];
+        if (!f.line) return;
+        // the block that holds this line, the smallest one
+        let best: string | null = null;
+        let size = Infinity;
+        for (const [id, [a, b2]] of arduino.lineMap) if (f.line! - 1 >= a && f.line! - 1 <= b2 && b2 - a < size) [best, size] = [id, b2 - a];
+        if (best) {
+          lastLit = best;
+          ws.highlightBlock(best);
+        }
+      }));
+    };
+    $('#diag').onclick = () => {
+      const out = diagnose({
+        circuit: ed.circuit, sim: analysis.sim, issues: analysis.issues, code: lastCode, running: !!runner,
+        rec: recording, serial: serialEl.textContent ?? '', compileError: lastCompileError,
+      });
+      $('#diag-out').innerHTML = out.map((x) => `<li>${esc(x)}</li>`).join('');
+    };
+  }
+  renderGlossary();
+  renderTests();
+  const needs = libraryNeeds(ed.circuit.parts, (p) => partLabel(ed.circuit, p));
+  $('#libs').innerHTML = needs.length ? needs.map(libHtml).join('') : '<p class="hint">Ton montage n’utilise aucune bibliothèque à installer.</p>';
+}
+
+/* ---------------- Schematic, bill of materials, resistor calculator ---------------- */
+function renderSchema() {
+  const { svg } = schematicSvg(ed.circuit);
+  $('#schema').innerHTML = svg;
+  $('#bom').innerHTML = billOfMaterials(ed.circuit).map(([d, n]) => `<tr><td>${n} ×</td><td>${esc(d)}</td></tr>`).join('');
+}
+function renderCalc() {
+  const color = $<HTMLSelectElement>('#calc-color').value;
+  const v = Number($<HTMLSelectElement>('#calc-v').value);
+  const ma = Number($<HTMLSelectElement>('#calc-ma').value);
+  const vf = ({ red: 2.0, orange: 2.1, yellow: 2.1, green: 2.2, blue: 3.0, white: 3.0 } as Record<string, number>)[color];
+  if (v <= vf) {
+    $('#calc-out').textContent = `Impossible : une LED ${$<HTMLSelectElement>('#calc-color').selectedOptions[0].text} a besoin d’environ ${vf} V.`;
+    return;
+  }
+  const r = suggestResistor(color, ma, v);
+  $('#calc-out').innerHTML = `R = (${String(v).replace('.', ',')} V − ${String(vf).replace('.', ',')} V) ÷ ${ma} mA = <b>${Math.round(((v - vf) / ma) * 1000)} Ω</b> → prends la valeur standard <b>${fmtOhms(r)}</b> (courant réel ≈ ${ledCurrent(color, r, v).toFixed(1).replace('.', ',')} mA).`;
+}
+document.querySelectorAll('#calc select').forEach((x) => x.addEventListener('change', renderCalc));
+renderCalc();
+$('#bom-copy').onclick = async () => {
+  const text = billOfMaterials(ed.circuit).map(([d, n]) => `${n} × ${d}`).join('\n');
+  try {
+    await navigator.clipboard.writeText(text);
+    setStatus('Liste du matériel copiée', 'ok');
+  } catch {
+    setStatus('Copie impossible', 'err');
+  }
+};
+$('#schema-png').onclick = async () => {
+  const { svg, width, height } = schematicSvg(ed.circuit);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = width * 2;
+    c.height = height * 2;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(img, 0, 0, c.width, c.height);
+    vscode.postMessage({ type: 'saveImage', dataUrl: c.toDataURL('image/png'), name: 'schema.png' });
+  };
+  img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+};
+
+/* ---------------- Faults to find ---------------- */
+type Fault = { part: string; kind: string; text: string; apply: () => void };
+let panne: { part: string; text: string; tries: number } | null = null;
+let pannesReussies = 0;
+function faultsOf(): Fault[] {
+  const c = ed.circuit;
+  const out: Fault[] = [];
+  const wiresOf = (ref: string) => c.wires.filter((w) => w.a === ref || w.b === ref);
+  const swapRef = (w: Wire, from: string, to: string) => (w.a === from ? (w.a = to) : w.b === from ? (w.b = to) : null);
+  for (const p of c.parts) {
+    const L = partLabel(c, p);
+    if (p.type === 'led') {
+      const k = wiresOf(`${p.id}:C`);
+      if (k.length) out.push({ part: p.id, kind: 'gnd', text: `le fil entre la patte – de ${L} et le GND a été enlevé`, apply: () => (c.wires = c.wires.filter((w) => !k.includes(w))) });
+      out.push({ part: p.id, kind: 'reverse', text: `${L} est branchée à l’envers`, apply: () => {
+        const a = wiresOf(`${p.id}:A`), ca = wiresOf(`${p.id}:C`);
+        a.forEach((w) => swapRef(w, `${p.id}:A`, `${p.id}:C`));
+        ca.forEach((w) => swapRef(w, `${p.id}:C`, `${p.id}:A`));
+      } });
+    }
+    if (p.type === 'resistor') {
+      out.push({ part: p.id, kind: 'value', text: `${L} a été remplacée par une 100 kΩ (beaucoup trop forte)`, apply: () => (p.value = 100000) });
+      const ends = [1, 2].map((n) => wiresOf(`${p.id}:${n}`)[0]).map((w, i) => w && (w.a === `${p.id}:${i + 1}` ? w.b : w.a));
+      if (ends[0] && ends[1]) out.push({ part: ends[0].split(':')[0], kind: 'short', text: `une résistance a disparu : la LED est branchée directement sur la broche`, apply: () => {
+        c.wires = c.wires.filter((w) => !w.a.startsWith(p.id + ':') && !w.b.startsWith(p.id + ':'));
+        c.parts = c.parts.filter((x) => x !== p);
+        c.wires.push({ id: 'pn' + Date.now(), a: ends[0]!, b: ends[1]!, color: '#2e9e4f' });
+      } });
+    }
+    if (p.type === 'button') {
+      const w = wiresOf(`${p.id}:2.r`)[0] ?? wiresOf(`${p.id}:2.l`)[0];
+      if (w) out.push({ part: p.id, kind: 'side', text: `les deux fils de ${L} sont du même côté (patte 1)`, apply: () => (swapRef(w, `${p.id}:2.r`, `${p.id}:1.r`) ?? swapRef(w, `${p.id}:2.l`, `${p.id}:1.r`)) });
+    }
+    if (p.type === 'buzzer') {
+      const m = wiresOf(`${p.id}:1`);
+      if (m.length) out.push({ part: p.id, kind: 'gnd', text: `le fil – de ${L} n’est plus branché au GND`, apply: () => (c.wires = c.wires.filter((w) => !m.includes(w))) });
+    }
+    if (p.type === 'lcd' || p.type === 'oled') {
+      const sda = wiresOf(`${p.id}:SDA`)[0], scl = wiresOf(`${p.id}:SCL`)[0];
+      if (sda && scl) out.push({ part: p.id, kind: 'swap', text: `les fils SDA et SCL de ${L} sont inversés`, apply: () => {
+        swapRef(sda, `${p.id}:SDA`, `${p.id}:SCL`);
+        swapRef(scl, `${p.id}:SCL`, `${p.id}:SDA`);
+      } });
+    }
+    if (p.type === 'servo') {
+      const v = wiresOf(`${p.id}:V+`);
+      if (v.length) out.push({ part: p.id, kind: 'power', text: `le fil rouge (+5V) de ${L} a été enlevé`, apply: () => (c.wires = c.wires.filter((w) => !v.includes(w))) });
+    }
+  }
+  return out;
+}
+function setPanneMode(on: boolean) {
+  document.body.classList.toggle('panne-mode', on);
+  ['#pn-hint', '#pn-check', '#pn-give'].forEach((id) => ($<HTMLButtonElement>(id).disabled = !on));
+}
+$('#pn-new').onclick = () => {
+  if (runner) stopSim();
+  const pool = ['feu', 'simon', 'piano', 'radar', 'chrono', 'musique', 'servopot', 'meteo'];
+  const ex = pool[Math.floor(Math.random() * pool.length)];
+  loadProject(EXAMPLES[ex].make());
+  const faults = faultsOf();
+  const f = faults[Math.floor(Math.random() * faults.length)];
+  f.apply();
+  ed.load(ed.circuit);
+  resetHistory();
+  panne = { part: f.part, text: f.text, tries: 0 };
+  setPanneMode(true);
+  refreshCode();
+  runChecks();
+  scheduleSave();
+  $('#pn-msg').innerHTML = `${t('Exemple')} « ${esc(t(EXAMPLES[ex].label).replace(/^Exemple : /, ''))} » : ${t('une panne est cachée. Simule, cherche, répare, puis clique sur « J’ai réparé ! ».')}`;
+};
+$('#pn-hint').onclick = () => {
+  if (!panne) return;
+  ed.select({ part: panne.part });
+  $('#tabs button[data-tab=sim]').click();
+  $('#pn-msg').textContent = t('Indice : regarde le composant entouré.');
+};
+$('#pn-check').onclick = () => {
+  if (!panne) return;
+  runChecks();
+  panne.tries++;
+  const target = analysis.partState.get(panne.part);
+  const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn');
+  const gone = !ed.circuit.parts.some((p) => p.id === panne!.part);
+  if ((target === 'ok' || (gone && !bad.length)) && !bad.length) {
+    pannesReussies++;
+    $('#pn-msg').innerHTML = `<b>🏅 ${t('Bravo, réparé !')}</b> ${t('La panne')} : ${esc(panne.text)}. (${panne.tries} ${t('essai(s)')}, ${pannesReussies} ${t('panne(s) réparée(s)')})`;
+    panne = null;
+    setPanneMode(false);
+  } else $('#pn-msg').textContent = t('Pas encore : le montage a toujours un problème. Continue à chercher !');
+};
+$('#pn-give').onclick = () => {
+  if (!panne) return;
+  $('#pn-msg').innerHTML = `${t('La panne')} : <b>${esc(panne.text)}</b>. ${t('La vérification du montage est de nouveau visible pour t’aider à réparer.')}`;
+  ed.select({ part: panne.part });
+  panne = null;
+  setPanneMode(false);
+};
+
+/* ---------------- Challenges ---------------- */
+const done = new Set<string>();
+try {
+  for (const id of JSON.parse(localStorage.getItem('blocs-defis') ?? '[]')) done.add(id);
+} catch {
+  /* storage unavailable */
+}
+function renderChallenges() {
+  const host = $('#defis');
+  host.innerHTML = '';
+  for (const ch of CHALLENGES) {
+    const card = document.createElement('div');
+    card.className = 'defi' + (done.has(ch.id) ? ' done' : '');
+    card.innerHTML = `<div class="defi-title">${done.has(ch.id) ? '🏅 ' : ''}${esc(ch.title)}</div><div>${esc(ch.goal)}</div>
+      <ol>${ch.steps.map((x) => `<li>${esc(x)}</li>`).join('')}</ol><button>Vérifier</button><ul class="defi-res"></ul>`;
+    card.querySelector('button')!.onclick = () => {
+      refreshCode();
+      const res = checkChallenge(ch, { circuit: ed.circuit, sim: analysis.sim, code: lastCode });
+      card.querySelector('.defi-res')!.innerHTML = res.map((r) => `<li class="${r.ok ? 'ok' : 'ko'}">${r.ok ? '✓' : '✕'} ${esc(r.label)}</li>`).join('') +
+        (res.every((r) => r.ok) ? '<li class="ok"><b>Bravo, défi réussi !</b></li>' : '');
+      if (res.every((r) => r.ok) && !done.has(ch.id)) {
+        done.add(ch.id);
+        try {
+          localStorage.setItem('blocs-defis', JSON.stringify([...done]));
+        } catch {
+          /* ignore */
+        }
+        card.classList.add('done');
+        card.querySelector('.defi-title')!.textContent = '🏅 ' + ch.title;
+      }
+    };
+    host.appendChild(card);
+  }
+}
+renderChallenges();
+
+/* ---------------- Side panel size ---------------- */
+const side = $('#side');
+const setSide = (w: number) => {
+  const max = window.innerWidth * 0.8;
+  side.style.width = Math.max(320, Math.min(max, w)) + 'px';
+  Blockly.svgResize(ws);
+};
+try {
+  const saved = Number(localStorage.getItem('blocs-side'));
+  if (saved) setSide(saved);
+} catch {
+  /* storage unavailable */
+}
+let splitDrag: number | null = null;
+$('#splitter').addEventListener('pointerdown', (e) => {
+  splitDrag = e.clientX + side.offsetWidth;
+  $('#splitter').setPointerCapture(e.pointerId);
+});
+$('#splitter').addEventListener('pointermove', (e) => {
+  if (splitDrag !== null) setSide(splitDrag - e.clientX);
+});
+$('#splitter').addEventListener('pointerup', () => {
+  splitDrag = null;
+  try {
+    localStorage.setItem('blocs-side', String(side.offsetWidth));
+  } catch {
+    /* ignore */
+  }
+  ed.fit();
+});
+$('#widen').onclick = () => {
+  const wide = side.offsetWidth > window.innerWidth * 0.5;
+  setSide(wide ? 420 : window.innerWidth * 0.68);
+  $('#widen').textContent = t(wide ? '⇔ Agrandir le montage' : '⇔ Réduire le montage');
+  requestAnimationFrame(() => ed.fit());
+};
+
+/* ---------------- Gallery of projects ---------------- */
+function currentProject(): Project {
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs };
+}
+async function thumbnail(): Promise<string> {
+  try {
+    const big = new Image();
+    big.src = await circuitPng($('#stage'));
+    await big.decode();
+    const c = document.createElement('canvas');
+    const k = Math.min(240 / big.width, 180 / big.height); // the whole circuit fits in 240 × 180
+    c.width = 240;
+    c.height = 180;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, c.width, c.height);
+    g.drawImage(big, (240 - big.width * k) / 2, (180 - big.height * k) / 2, big.width * k, big.height * k);
+    return c.toDataURL('image/jpeg', 0.7);
+  } catch {
+    return '';
+  }
+}
+function showGallery(items: any[]) {
+  let box = document.getElementById('gallery');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'gallery';
+    document.body.appendChild(box);
+  }
+  box.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>Mes projets</b><button id="g-close">Fermer</button></div>
+    <div class="insp-row"><input id="g-name" placeholder="Nom du projet" maxlength="60"><button id="g-save" class="primary">Enregistrer le projet actuel</button></div>
+    <div class="g-grid">${items.length ? '' : '<p class="hint">Aucun projet enregistré pour l’instant.</p>'}${items
+      .map((it) => `<div class="g-card" data-id="${esc(it.id)}">${it.thumb ? `<img src="${it.thumb}" alt="">` : '<div class="g-noimg"></div>'}
+        <div class="g-title">${esc(it.name)}</div><div class="g-date">${new Date(it.date).toLocaleString('fr-FR')}</div>
+        <div class="g-actions"><button data-op="open" class="primary">Ouvrir</button><button data-op="duplicate">Dupliquer</button><button data-op="rename">Renommer</button><button data-op="delete" class="danger">Supprimer</button></div></div>`)
+      .join('')}</div></div>`;
+  box.querySelector<HTMLButtonElement>('#g-close')!.onclick = () => box!.remove();
+  box.querySelector<HTMLButtonElement>('#g-save')!.onclick = async () => {
+    const name = (box!.querySelector('#g-name') as HTMLInputElement).value.trim() || 'Projet du ' + new Date().toLocaleDateString('fr-FR');
+    $('#tabs button[data-tab=sim]').click();
+    vscode.postMessage({ type: 'gallery', op: 'save', name, project: currentProject(), thumb: await thumbnail() });
+  };
+  box.querySelectorAll<HTMLElement>('.g-card').forEach((card) => {
+    card.querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+      b.onclick = () => {
+        const id = card.dataset.id;
+        const op = b.dataset.op!;
+        if (op === 'delete' && b.textContent !== 'Confirmer ?') {
+          b.textContent = 'Confirmer ?';
+          return;
+        }
+        if (op === 'rename') {
+          const title = card.querySelector('.g-title') as HTMLElement;
+          title.innerHTML = `<input value="${esc(title.textContent ?? '')}" maxlength="60">`;
+          const input = title.querySelector('input')!;
+          input.focus();
+          input.onkeydown = (e) => e.key === 'Enter' && vscode.postMessage({ type: 'gallery', op: 'rename', id, name: input.value.trim() || 'Projet' });
+          b.textContent = 'OK';
+          b.onclick = () => vscode.postMessage({ type: 'gallery', op: 'rename', id, name: input.value.trim() || 'Projet' });
+          return;
+        }
+        vscode.postMessage({ type: 'gallery', op, id });
+        if (op === 'open') box!.remove();
+      };
+    });
+  });
+}
+$('#gallery-open').onclick = () => vscode.postMessage({ type: 'gallery', op: 'list' });
+
+/* ---------------- Messages from the extension ---------------- */
+window.addEventListener('message', (event) => {
+  const msg = event.data;
+  switch (msg?.type) {
+    case 'load':
+      loadProject(msg.project);
+      if (msg.from) scheduleSave(); // opened from the gallery: it becomes the sketch's project
+      if (msg.sketch) sketchName = msg.sketch;
+      setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
+      break;
+    case 'gallery':
+      showGallery(msg.items);
+      break;
+    case 'history':
+      historyItems = msg.items ?? [];
+      renderHistory();
+      break;
+    case 'compiled':
+      $<HTMLButtonElement>('#run').disabled = false;
+      lastCompileError = '';
+      startSim(msg.hex);
+      break;
+    case 'compileError':
+      $<HTMLButtonElement>('#run').disabled = false;
+      lastCompileError = msg.message;
+      setStatus('Erreur de compilation (voir le moniteur)', 'err');
+      serialEl.textContent = msg.message;
+      showCompileError(msg.message);
+      break;
+  }
+});
+
+new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
+vscode.postMessage({ type: 'ready' });

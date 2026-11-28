@@ -1,0 +1,7 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><link rel="stylesheet" href="../dist/webview.css"></head>
+<body class="vscode-light"><div id="app"></div>
+<script>
+window.__msgs=[]; window.__gal=[]; window.__mockHost=(m)=>{window.__msgs.push(m);
+ if(m.type==='gallery'){ const G=window.__gal; if(m.op==='save') G.unshift({id:String(Date.now()),name:m.name,date:Date.now(),thumb:m.thumb,project:m.project}); if(m.op==='delete') G.splice(G.findIndex(x=>x.id===m.id),1); if(m.op==='duplicate'){const s=G.find(x=>x.id===m.id); G.unshift({...s,id:s.id+'c',name:s.name+' (copie)'});} if(m.op==='rename') G.find(x=>x.id===m.id).name=m.name; if(m.op==='open'){ setTimeout(()=>postMessage({type:'load',project:G.find(x=>x.id===m.id).project,from:G.find(x=>x.id===m.id).name}),0); return;} setTimeout(()=>postMessage({type:'gallery',items:G.map(({project,...r})=>r)}),0); } if(m.type==='ready') setTimeout(()=>postMessage({type:'load',project:null,sketch:'test'}),0); if(m.type==='compile' && window.__hex) setTimeout(()=>postMessage({type:'compiled',hex:window.__hex}),10);};
+</script>
+<script src="../dist/webview.js"></script></body></html>

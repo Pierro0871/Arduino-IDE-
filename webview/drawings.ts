@@ -1,0 +1,411 @@
+import { fontA00 } from '@wokwi/elements';
+import { state, Drawing } from './state';
+import { makeEffect, EffectKind, Direction } from './effects';
+
+/* Pixel editor for the OLED screen: drawings made of frames (animation), text stamping. */
+
+const W = 128;
+let H = 64; // rows of the drawing being edited: 64, or 32 for a 128×32 screen
+const toB64 = (a: Uint8Array) => btoa(String.fromCharCode(...a));
+const fromB64 = (s: string, h = H) => {
+  const n = (W * h) / 8;
+  const out = new Uint8Array(n);
+  out.set(Uint8Array.from(atob(s), (c) => c.charCodeAt(0)).subarray(0, n));
+  return out;
+};
+const getPx = (f: Uint8Array, x: number, y: number) => (f[(y >> 3) * W + x] >> (y & 7)) & 1;
+const setPx = (f: Uint8Array, x: number, y: number, on: boolean) => {
+  if (x < 0 || y < 0 || x >= W || y >= (f.length * 8) / W) return;
+  const i = (y >> 3) * W + x;
+  f[i] = on ? f[i] | (1 << (y & 7)) : f[i] & ~(1 << (y & 7));
+};
+
+function stampText(f: Uint8Array, text: string, x0: number, y0: number, size: number) {
+  let x = x0;
+  for (const ch of text.normalize('NFD').replace(/[̀-ͯ]/g, '')) {
+    let code = ch === '°' ? 0xdf : ch.charCodeAt(0);
+    if (code < 32 || (code > 126 && code !== 0xdf)) code = 63;
+    for (let cx = 0; cx < 5; cx++)
+      for (let cy = 0; cy < 8; cy++)
+        if (fontA00[code * 8 + cy] & (1 << cx))
+          for (let dx = 0; dx < size; dx++) for (let dy = 0; dy < size; dy++) setPx(f, x + cx * size + dx, y0 + cy * size + dy, true);
+    x += 6 * size;
+  }
+}
+
+/* Ready-made pictures for the screen: 8×8, « # » is a lit pixel. They are stamped at 3× in the middle. */
+const ICONES: [string, string[]][] = [
+  ['Soleil', ['...##...', '.#.##.#.', '..####..', '##.##.##', '##.##.##', '..####..', '.#.##.#.', '...##...']],
+  ['Cœur', ['........', '.##..##.', '########', '########', '.######.', '..####..', '...##...', '........']],
+  ['Flèche haut', ['...##...', '..####..', '.######.', '########', '...##...', '...##...', '...##...', '...##...']],
+  ['Flèche bas', ['...##...', '...##...', '...##...', '...##...', '########', '.######.', '..####..', '...##...']],
+  ['Flèche gauche', ['...#....', '..##....', '.###....', '########', '.###....', '..##....', '...#....', '........']],
+  ['Flèche droite', ['....#...', '....##..', '....###.', '########', '....###.', '....##..', '....#...', '........']],
+  ['Pluie', ['..####..', '.######.', '########', '........', '.#..#..#', '#..#..#.', '.#..#..#', '........']],
+  ['Coche', ['........', '......#.', '.....##.', '#...##..', '##.##...', '.###....', '..#.....', '........']],
+  ['Croix', ['........', '##....##', '.##..##.', '..####..', '..####..', '.##..##.', '##....##', '........']],
+  ['Alerte', ['...##...', '...##...', '...##...', '...##...', '...##...', '........', '...##...', '........']],
+];
+
+export function openDrawings(onChange: () => void) {
+  if (document.getElementById('drawings')) return;
+  if (!state.drawings.length) state.drawings.push({ id: 'd' + Date.now().toString(36), name: 'smiley', frames: [toB64(smiley())] });
+  let drawing: Drawing = state.drawings[0];
+  H = drawing.h ?? 64;
+  let frame = 0;
+  let tool: 'pen' | 'eraser' | 'text' = 'pen';
+  let playing: number | null = null;
+
+  const box = document.createElement('div');
+  box.id = 'drawings';
+  box.innerHTML = `
+  <div class="dr-panel">
+    <div class="dr-head"><b>Dessins pour l’écran OLED</b><span class="dr-hint" id="dr-hint">Clic gauche : dessiner · clic droit : effacer · écran 128×64</span><button id="dr-close">Fermer</button></div>
+    <div class="dr-body">
+      <div class="dr-list"><div id="dr-items"></div><select id="dr-new-size" title="Taille de l’écran pour ce dessin"><option value="64">128×64</option><option value="32">128×32</option></select><button id="dr-new">+ Nouveau dessin</button></div>
+      <div class="dr-main">
+        <div class="dr-tools">
+          <label>Nom <input id="dr-name" maxlength="20"></label>
+          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="text">T Texte</button>
+          <input id="dr-text" value="Bonjour" maxlength="21" hidden><select id="dr-size" hidden><option value="1">petit</option><option value="2">grand</option></select>
+          <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*" hidden>
+          <select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button>
+          <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-del" class="danger">Supprimer le dessin</button>
+        </div>
+        <canvas id="dr-canvas" width="512" height="256"></canvas>
+        <div class="dr-frames-head">Images de l’animation <button id="dr-add">+ Image vide</button><button id="dr-dup">⧉ Dupliquer</button><button id="dr-fx-toggle" title="Créer des images d’animation à partir de celle-ci : glissement, clignotement, rideau…">✨ Effets</button><button id="dr-rmf">Supprimer l’image</button>
+          <button id="dr-play">▶ Aperçu</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label></div>
+        <div class="dr-fx" id="dr-fx-panel" hidden>
+          <label>Effet <select id="dr-fx-kind"><option value="glisser">Glisser</option><option value="clignoter">Clignoter (image et négatif)</option><option value="rideau">Rideau qui se lève</option><option value="dissolution">Apparition pixel par pixel</option></select></label>
+          <label id="dr-fx-dirlab">Sens <select id="dr-fx-dir"><option value="gauche">← gauche</option><option value="droite">→ droite</option><option value="haut">↑ haut</option><option value="bas">↓ bas</option><option value="haut-gauche">↖ haut-gauche</option><option value="haut-droite">↗ haut-droite</option><option value="bas-gauche">↙ bas-gauche</option><option value="bas-droite">↘ bas-droite</option></select></label>
+          <label>Images <input id="dr-fx-n" type="number" value="12" min="2" max="64"></label>
+          <label id="dr-fx-looplab"><input id="dr-fx-loop" type="checkbox" checked> boucle sans trou</label>
+          <label>Où <select id="dr-fx-mode"><option value="ajouter">après cette image</option><option value="remplacer">remplacer toutes les images</option></select></label>
+          <button id="dr-fx-go" class="primary">Créer l’effet</button>
+        </div>
+        <div id="dr-frames"></div>
+      </div>
+    </div>
+  </div>`;
+  document.body.appendChild(box);
+  const $ = <T extends HTMLElement>(id: string) => box.querySelector('#' + id) as T;
+  const canvas = $<HTMLCanvasElement>('dr-canvas');
+  canvas.height = H * 4;
+  const ctx = canvas.getContext('2d')!;
+  let pixels = fromB64(drawing.frames[0]);
+
+  const save = () => {
+    drawing.frames[frame] = toB64(pixels);
+    onChange();
+  };
+
+  function draw(f = pixels) {
+    ctx.fillStyle = '#060a14';
+    ctx.fillRect(0, 0, 512, H * 4);
+    ctx.fillStyle = '#8cdcff';
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (getPx(f, x, y)) ctx.fillRect(x * 4, y * 4, 4, 4);
+    ctx.strokeStyle = 'rgba(255,255,255,.06)';
+    ctx.beginPath();
+    for (let x = 0; x <= W; x += 8) (ctx.moveTo(x * 4 + 0.5, 0), ctx.lineTo(x * 4 + 0.5, H * 4));
+    for (let y = 0; y <= H; y += 8) (ctx.moveTo(0, y * 4 + 0.5), ctx.lineTo(512, y * 4 + 0.5));
+    ctx.stroke();
+  }
+
+  function thumbs() {
+    const host = $('dr-frames');
+    host.innerHTML = '';
+    drawing.frames.forEach((f64, i) => {
+      const c = document.createElement('canvas');
+      c.width = W;
+      c.height = H;
+      c.className = i === frame ? 'on' : '';
+      c.title = `Image n° ${i + 1}`;
+      const g = c.getContext('2d')!;
+      const f = i === frame ? pixels : fromB64(f64);
+      g.fillStyle = '#060a14';
+      g.fillRect(0, 0, W, H);
+      g.fillStyle = '#8cdcff';
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (getPx(f, x, y)) g.fillRect(x, y, 1, 1);
+      c.onclick = () => selectFrame(i);
+      const wrap = document.createElement('div');
+      wrap.className = 'dr-thumb';
+      wrap.append(c, Object.assign(document.createElement('span'), { textContent: String(i + 1) }));
+      host.appendChild(wrap);
+    });
+  }
+
+  function list() {
+    const host = $('dr-items');
+    host.innerHTML = '';
+    for (const d of state.drawings) {
+      const b = document.createElement('button');
+      b.textContent = `${d.name} (${d.frames.length}) · 128×${d.h ?? 64}`;
+      b.className = d === drawing ? 'on' : '';
+      b.onclick = () => selectDrawing(d);
+      host.appendChild(b);
+    }
+    $<HTMLInputElement>('dr-name').value = drawing.name;
+  }
+
+  function selectFrame(i: number) {
+    drawing.frames[frame] = toB64(pixels);
+    frame = i;
+    pixels = fromB64(drawing.frames[i]);
+    draw();
+    thumbs();
+  }
+  function selectDrawing(d: Drawing) {
+    drawing.frames[frame] = toB64(pixels);
+    drawing = d;
+    H = d.h ?? 64;
+    canvas.height = H * 4;
+    frame = 0;
+    pixels = fromB64(d.frames[0]);
+    draw();
+    thumbs();
+    list();
+  }
+
+  // Drawing with the mouse
+  let painting: boolean | null = null;
+  let last = [0, 0];
+  const at = (e: PointerEvent) => {
+    const r = canvas.getBoundingClientRect();
+    return [Math.floor(((e.clientX - r.left) / r.width) * W), Math.floor(((e.clientY - r.top) / r.height) * H)];
+  };
+  canvas.oncontextmenu = (e) => e.preventDefault();
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    const [x, y] = at(e);
+    if (tool === 'text') {
+      stampText(pixels, $<HTMLInputElement>('dr-text').value, x, y, Number($<HTMLSelectElement>('dr-size').value));
+      draw();
+      save();
+      thumbs();
+      return;
+    }
+    painting = e.button !== 2 && tool === 'pen';
+    canvas.setPointerCapture(e.pointerId);
+    last = [x, y];
+    setPx(pixels, x, y, painting);
+    draw();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (painting === null) return;
+    const [x, y] = at(e);
+    // join with the previous point so fast strokes have no gaps
+    const steps = Math.max(Math.abs(x - last[0]), Math.abs(y - last[1]), 1);
+    for (let i = 1; i <= steps; i++) setPx(pixels, Math.round(last[0] + ((x - last[0]) * i) / steps), Math.round(last[1] + ((y - last[1]) * i) / steps), painting);
+    last = [x, y];
+    draw();
+  });
+  canvas.addEventListener('pointerup', () => {
+    if (painting === null) return;
+    painting = null;
+    save();
+    thumbs();
+  });
+
+  box.querySelectorAll<HTMLButtonElement>('[data-tool]').forEach((b) => {
+    b.onclick = () => {
+      tool = b.dataset.tool as typeof tool;
+      box.querySelectorAll('[data-tool]').forEach((x) => x.classList.toggle('on', x === b));
+      $('dr-text').hidden = $('dr-size').hidden = tool !== 'text';
+    };
+  });
+  $('dr-name').oninput = () => {
+    drawing.name = $<HTMLInputElement>('dr-name').value.trim() || 'dessin';
+    onChange();
+    list();
+  };
+  $('dr-import').onclick = () => $<HTMLInputElement>('dr-file').click();
+  $<HTMLInputElement>('dr-file').onchange = async (e) => {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = '';
+    if (!file) return;
+    let img: ImageBitmap;
+    try {
+      img = await createImageBitmap(file);
+    } catch {
+      $('dr-hint').textContent = 'Cette image ne peut pas être lue. Essaie un PNG ou un JPG.';
+      return;
+    }
+    pixels.set(monochrome(img, $<HTMLSelectElement>('dr-dither').value === '1'));
+    draw();
+    save();
+    thumbs();
+    $('dr-hint').textContent = `Image importée sur l’image n° ${frame + 1} (écran 128×64).`;
+  };
+  $('dr-stamp').onclick = () => {
+    const [, rows] = ICONES[Number($<HTMLSelectElement>('dr-icon').value) || 0];
+    const k = 3;
+    const x0 = Math.round((W - 8 * k) / 2);
+    const y0 = Math.round((H - 8 * k) / 2);
+    rows.forEach((row, y) => [...row].forEach((c, x) => {
+      if (c !== '#') return;
+      for (let dy = 0; dy < k; dy++) for (let dx = 0; dx < k; dx++) setPx(pixels, x0 + x * k + dx, y0 + y * k + dy, true);
+    }));
+    draw();
+    save();
+    thumbs();
+  };
+  $('dr-clear').onclick = () => {
+    pixels.fill(0);
+    draw();
+    save();
+    thumbs();
+  };
+  $('dr-invert').onclick = () => {
+    for (let i = 0; i < pixels.length; i++) pixels[i] ^= 0xff;
+    draw();
+    save();
+    thumbs();
+  };
+  $('dr-new').onclick = () => {
+    const h = Number($<HTMLSelectElement>('dr-new-size').value) === 32 ? 32 : 64;
+    const d: Drawing = { id: 'd' + Date.now().toString(36), name: 'dessin ' + (state.drawings.length + 1), frames: [toB64(new Uint8Array((W * h) / 8))], h };
+    state.drawings.push(d);
+    onChange();
+    selectDrawing(d);
+  };
+  $('dr-del').onclick = () => {
+    if (state.drawings.length < 2) {
+      pixels.fill(0);
+      drawing.frames = [toB64(pixels)];
+      frame = 0;
+    } else {
+      state.drawings.splice(state.drawings.indexOf(drawing), 1);
+      drawing = state.drawings[0];
+      frame = 0;
+      pixels = fromB64(drawing.frames[0]);
+    }
+    onChange();
+    draw();
+    thumbs();
+    list();
+  };
+  $('dr-add').onclick = () => {
+    drawing.frames.splice(frame + 1, 0, toB64(new Uint8Array((W * H) / 8)));
+    onChange();
+    selectFrame(frame + 1);
+    list();
+  };
+  $('dr-dup').onclick = () => {
+    drawing.frames[frame] = toB64(pixels);
+    drawing.frames.splice(frame + 1, 0, drawing.frames[frame]);
+    onChange();
+    selectFrame(frame + 1);
+    list();
+  };
+  $('dr-rmf').onclick = () => {
+    if (drawing.frames.length < 2) return;
+    drawing.frames.splice(frame, 1);
+    frame = Math.min(frame, drawing.frames.length - 1);
+    pixels = fromB64(drawing.frames[frame]);
+    onChange();
+    draw();
+    thumbs();
+    list();
+  };
+  $('dr-play').onclick = () => {
+    if (playing !== null) {
+      clearInterval(playing);
+      playing = null;
+      $('dr-play').textContent = '▶ Aperçu';
+      draw();
+      return;
+    }
+    drawing.frames[frame] = toB64(pixels);
+    let k = 0;
+    $('dr-play').textContent = '■ Stop';
+    playing = window.setInterval(() => draw(fromB64(drawing.frames[k++ % drawing.frames.length])), Math.max(20, Number($<HTMLInputElement>('dr-ms').value) || 150));
+  };
+  // Effects: frames made from the picture shown now
+  const fxKind = () => $<HTMLSelectElement>('dr-fx-kind').value as EffectKind;
+  const syncFx = () => {
+    const k = fxKind();
+    $('dr-fx-dirlab').hidden = k !== 'glisser' && k !== 'rideau';
+    $('dr-fx-looplab').hidden = k !== 'glisser';
+  };
+  $('dr-fx-kind').onchange = syncFx;
+  syncFx();
+  $('dr-fx-toggle').onclick = () => {
+    $('dr-fx-panel').hidden = !$('dr-fx-panel').hidden;
+  };
+  $('dr-fx-go').onclick = () => {
+    drawing.frames[frame] = toB64(pixels);
+    const made = makeEffect(fromB64(drawing.frames[frame]), {
+      kind: fxKind(),
+      frames: Number($<HTMLInputElement>('dr-fx-n').value) || 12,
+      direction: $<HTMLSelectElement>('dr-fx-dir').value as Direction,
+      loop: $<HTMLInputElement>('dr-fx-loop').checked,
+    }).map(toB64);
+    if ($<HTMLSelectElement>('dr-fx-mode').value === 'remplacer') {
+      drawing.frames = made;
+      frame = 0;
+    } else {
+      drawing.frames.splice(frame + 1, 0, ...made);
+      frame = frame + 1;
+    }
+    pixels = fromB64(drawing.frames[frame]);
+    onChange();
+    draw();
+    thumbs();
+    list();
+  };
+  $('dr-close').onclick = () => {
+    if (playing !== null) clearInterval(playing);
+    drawing.frames[frame] = toB64(pixels);
+    onChange();
+    box.remove();
+  };
+
+  draw();
+  thumbs();
+  list();
+}
+
+/** An image as the screen shows it: 128×64, black and white. Dithering spreads the grey between the dots. */
+function monochrome(img: ImageBitmap, dither: boolean): Uint8Array {
+  const c = document.createElement('canvas');
+  c.width = W;
+  c.height = H;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#000';
+  g.fillRect(0, 0, W, H);
+  const k = Math.min(W / img.width, H / img.height); // proportions kept, centred
+  g.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
+  const data = g.getImageData(0, 0, W, H).data;
+  const lum = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) lum[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  const out = new Uint8Array((W * H) / 8);
+  for (let y = 0; y < H; y++)
+    for (let x = 0; x < W; x++) {
+      const old = lum[y * W + x];
+      const on = old >= 128;
+      if (on) setPx(out, x, y, true);
+      if (dither) {
+        const err = old - (on ? 255 : 0);
+        const spread = (xx: number, yy: number, f: number) => {
+          if (xx >= 0 && xx < W && yy < H) lum[yy * W + xx] += err * f;
+        };
+        spread(x + 1, y, 7 / 16);
+        spread(x - 1, y + 1, 3 / 16);
+        spread(x, y + 1, 5 / 16);
+        spread(x + 1, y + 1, 1 / 16);
+      }
+    }
+  return out;
+}
+
+function smiley(): Uint8Array {
+  const f = new Uint8Array(1024);
+  for (let a = 0; a < 360; a += 1) {
+    const r = (a * Math.PI) / 180;
+    setPx(f, Math.round(64 + 28 * Math.cos(r)), Math.round(32 + 28 * Math.sin(r)), true);
+    if (a > 20 && a < 160) setPx(f, Math.round(64 + 17 * Math.cos(r)), Math.round(34 + 14 * Math.sin(r)), true);
+  }
+  for (const [x, y] of [[54, 22], [74, 22]]) for (let dx = -2; dx <= 2; dx++) for (let dy = -3; dy <= 3; dy++) setPx(f, x + dx, y + dy, true);
+  return f;
+}

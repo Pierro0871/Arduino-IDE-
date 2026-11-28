@@ -1,0 +1,454 @@
+import * as vscode from 'vscode';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { execFile } from 'child_process';
+
+const PROJECT_FILE = 'blocs.json';
+const STATE_KEY = 'blocsArduino.project';
+const SIM_SKETCH = 'blocs_sim';
+
+let panel: vscode.WebviewPanel | undefined;
+
+export function activate(context: vscode.ExtensionContext) {
+  context.subscriptions.push(
+    vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
+  );
+  const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  item.text = '$(extensions) Blocs';
+  item.tooltip = 'Ouvrir l’éditeur de blocs Arduino';
+  item.command = 'blocsArduino.open';
+  item.show();
+  context.subscriptions.push(item);
+}
+
+export function deactivate() {}
+
+/* ------------------------------------------------------------------ */
+/* Sketch helpers                                                      */
+/* ------------------------------------------------------------------ */
+
+function sketchFolder(): string | undefined {
+  // The Arduino IDE opens the current sketch folder as the workspace.
+  const f = vscode.workspace.workspaceFolders?.[0];
+  return f?.uri.scheme === 'file' ? f.uri.fsPath : undefined;
+}
+
+function mainInoUri(): vscode.Uri | undefined {
+  const folder = sketchFolder();
+  if (!folder) return undefined;
+  const ino = path.join(folder, path.basename(folder) + '.ino');
+  return fs.existsSync(ino) ? vscode.Uri.file(ino) : undefined;
+}
+
+function loadProject(context: vscode.ExtensionContext): unknown {
+  const folder = sketchFolder();
+  if (folder) {
+    const file = path.join(folder, PROJECT_FILE);
+    if (fs.existsSync(file)) {
+      try {
+        return JSON.parse(fs.readFileSync(file, 'utf8'));
+      } catch {
+        /* ignore and fall through */
+      }
+    }
+    return undefined;
+  }
+  return context.globalState.get(STATE_KEY);
+}
+
+function saveProject(context: vscode.ExtensionContext, data: unknown) {
+  const folder = sketchFolder();
+  if (folder) {
+    fs.writeFileSync(path.join(folder, PROJECT_FILE), JSON.stringify(data, null, 1));
+  } else {
+    void context.globalState.update(STATE_KEY, data);
+  }
+  recordHistory(context, folder ?? 'sans-sketch', data);
+}
+
+/* Automatic history: a snapshot at most every 10 minutes, kept 7 days, 80 per project. */
+const HISTORY_KEY = 'blocsArduino.history';
+const HISTORY_EVERY_MS = 10 * 60 * 1000;
+const HISTORY_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
+const HISTORY_MAX = 80;
+type HistoryEntry = { id: string; t: number; project: unknown };
+function historyOf(context: vscode.ExtensionContext, key: string): HistoryEntry[] {
+  const all = context.globalState.get<Record<string, HistoryEntry[]>>(HISTORY_KEY) ?? {};
+  return all[key] ?? [];
+}
+function recordHistory(context: vscode.ExtensionContext, key: string, project: unknown) {
+  const all = context.globalState.get<Record<string, HistoryEntry[]>>(HISTORY_KEY) ?? {};
+  const list = (all[key] ?? []).filter((h) => Date.now() - h.t < HISTORY_KEEP_MS);
+  const last = list[0];
+  if (last && Date.now() - last.t < HISTORY_EVERY_MS) return;
+  if (last && JSON.stringify(last.project) === JSON.stringify(project)) return; // nothing changed
+  list.unshift({ id: Date.now().toString(36), t: Date.now(), project });
+  all[key] = list.slice(0, HISTORY_MAX);
+  void context.globalState.update(HISTORY_KEY, all);
+}
+
+async function writeSketch(code: string, forUpload = false): Promise<boolean> {
+  const uri = mainInoUri();
+  if (!uri) {
+    const doc = await vscode.workspace.openTextDocument({ language: 'cpp', content: code });
+    await vscode.window.showTextDocument(doc);
+    vscode.window.showInformationMessage(
+      forUpload
+        ? 'Aucun sketch ouvert : enregistre d’abord un sketch (Fichier → Enregistrer), puis rouvre les blocs.'
+        : 'Aucun sketch ouvert : le code a été placé dans un nouvel onglet.',
+    );
+    return false;
+  }
+  const answer = await vscode.window.showWarningMessage(
+    `Remplacer le contenu de ${path.basename(uri.fsPath)} par le code généré à partir des blocs ?`,
+    { modal: true },
+    'Remplacer',
+  );
+  if (answer !== 'Remplacer') return false;
+  const doc = await vscode.workspace.openTextDocument(uri);
+  const edit = new vscode.WorkspaceEdit();
+  edit.replace(uri, new vscode.Range(0, 0, doc.lineCount, 0), code);
+  await vscode.workspace.applyEdit(edit);
+  await doc.save();
+  if (!forUpload) {
+    vscode.window.showInformationMessage(`${path.basename(uri.fsPath)} mis à jour. Tu peux maintenant téléverser sur ta carte.`);
+  }
+  return true;
+}
+
+/** Writes the sketch, then uploads it: with the IDE's own command when it exists, else with arduino-cli. */
+let output: vscode.OutputChannel | undefined;
+async function upload(code: string, fqbn: string) {
+  if (!(await writeSketch(code, true))) return;
+  const commands = await vscode.commands.getCommands(true);
+  if (commands.includes('arduino-upload-sketch')) {
+    // the IDE uses the board and port chosen in its toolbar
+    await vscode.commands.executeCommand('arduino-upload-sketch');
+    return;
+  }
+  const cli = findCli();
+  const folder = sketchFolder();
+  if (!cli || !folder) {
+    vscode.window.showWarningMessage('Le sketch est à jour : clique sur la flèche → de l’Arduino IDE pour téléverser.');
+    return;
+  }
+  const ports = await new Promise<{ label: string; description: string }[]>((resolve) =>
+    execFile(cli, ['board', 'list', '--format', 'json', ...cliConfig()], (err, stdout) => {
+      try {
+        const data = JSON.parse(stdout);
+        const list = (Array.isArray(data) ? data : data.detected_ports ?? []).map((d: any) => {
+          const port = d.port ?? d;
+          const name = (d.matching_boards ?? d.boards ?? [])[0]?.name ?? port.protocol_label ?? '';
+          return { label: port.address, description: name };
+        });
+        resolve(err ? [] : list);
+      } catch {
+        resolve([]);
+      }
+    }),
+  );
+  if (!ports.length) {
+    vscode.window.showWarningMessage('Aucune carte trouvée : branche l’Arduino en USB, puis réessaie.');
+    return;
+  }
+  const pick = ports.length === 1 ? ports[0] : await vscode.window.showQuickPick(ports, { placeHolder: 'Sur quel port est branchée la carte ?' });
+  if (!pick) return;
+  output ??= vscode.window.createOutputChannel('Blocs Arduino');
+  output.clear();
+  output.show(true);
+  output.appendLine(`Téléversement sur ${pick.label} (${fqbn})…`);
+  execFile(cli, ['compile', '--upload', '-p', pick.label, '--fqbn', fqbn, ...cliConfig(), folder], { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    output!.append(stdout + stderr);
+    if (err) vscode.window.showErrorMessage('Le téléversement a échoué : regarde la fenêtre « Blocs Arduino » en bas.');
+    else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
+  });
+}
+
+/** A project file must be a Blocs project: a version, a workspace and a circuit. */
+function parseProject(text: string): unknown {
+  if (text.length > 2 * 1024 * 1024) throw new Error('fichier trop gros (2 Mo maximum)');
+  const obj = JSON.parse(text);
+  if (!obj || obj.version !== 1 || typeof obj.workspace !== 'object' || typeof obj.circuit !== 'object') {
+    throw new Error('format inconnu');
+  }
+  return obj;
+}
+
+/** Downloads a project from an https link (2 Mo maximum, no redirection). */
+function fetchText(url: string): Promise<string> {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const https = require('https') as typeof import('https');
+  return new Promise((resolve, reject) => {
+    if (!/^https:\/\//.test(url)) return reject(new Error('le lien doit commencer par https://'));
+    const req = https.get(url, { timeout: 10000, headers: { 'User-Agent': 'BlocsArduino' } }, (res) => {
+      if (res.statusCode !== 200) return reject(new Error(`le serveur répond ${res.statusCode}`));
+      let size = 0;
+      const chunks: Buffer[] = [];
+      res.on('data', (c: Buffer) => {
+        size += c.length;
+        if (size > 2 * 1024 * 1024) {
+          req.destroy();
+          reject(new Error('fichier trop gros'));
+          return;
+        }
+        chunks.push(c);
+      });
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+    });
+    req.on('timeout', () => req.destroy(new Error('délai dépassé')));
+    req.on('error', reject);
+  });
+}
+
+function cliConfig(): string[] {
+  const ideConfig = path.join(os.homedir(), '.arduinoIDE', 'arduino-cli.yaml');
+  return fs.existsSync(ideConfig) ? ['--config-file', ideConfig] : [];
+}
+
+/* ------------------------------------------------------------------ */
+/* arduino-cli                                                         */
+/* ------------------------------------------------------------------ */
+
+function findCli(): string | undefined {
+  const exe = process.platform === 'win32' ? 'arduino-cli.exe' : 'arduino-cli';
+  const configured = vscode.workspace.getConfiguration('blocsArduino').get<string>('cliPath');
+  if (configured && fs.existsSync(configured)) return configured;
+
+  // The Arduino IDE 2 ships arduino-cli in <app>/lib/backend/resources/.
+  const starts = new Set<string>();
+  for (const p of [vscode.env.appRoot, process.execPath, require.main?.filename, process.argv[1], __dirname]) {
+    if (p) starts.add(p);
+  }
+  const rel = [
+    ['lib', 'backend', 'resources', exe],
+    ['resources', 'app', 'lib', 'backend', 'resources', exe],
+    ['Resources', 'app', 'lib', 'backend', 'resources', exe],
+    ['backend', 'resources', exe],
+    ['resources', exe],
+  ];
+  for (const start of starts) {
+    let dir = start;
+    for (let i = 0; i < 8; i++) {
+      for (const r of rel) {
+        const candidate = path.join(dir, ...r);
+        if (fs.existsSync(candidate)) return candidate;
+      }
+      const parent = path.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+    }
+  }
+  // Fallback: arduino-cli installed on the PATH.
+  for (const dir of (process.env.PATH || '').split(path.delimiter)) {
+    const candidate = path.join(dir, exe);
+    if (dir && fs.existsSync(candidate)) return candidate;
+  }
+  return undefined;
+}
+
+function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const cli = findCli();
+    if (!cli) {
+      reject(
+        new Error(
+          'arduino-cli introuvable. Indique son chemin dans les paramètres (blocsArduino.cliPath).',
+        ),
+      );
+      return;
+    }
+    const base = path.join(os.tmpdir(), 'blocs-arduino');
+    const sketchDir = path.join(base, SIM_SKETCH);
+    const buildDir = path.join(base, 'build');
+    fs.mkdirSync(sketchDir, { recursive: true });
+    fs.writeFileSync(path.join(sketchDir, SIM_SKETCH + '.ino'), code);
+
+    if (!/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(fqbn)) fqbn = 'arduino:avr:uno';
+    const args = ['compile', '--fqbn', fqbn, '--build-path', buildDir + '-' + fqbn.split(':')[2]];
+    const ideConfig = path.join(os.homedir(), '.arduinoIDE', 'arduino-cli.yaml');
+    if (fs.existsSync(ideConfig)) args.push('--config-file', ideConfig);
+    args.push(sketchDir);
+
+    execFile(cli, args, { maxBuffer: 10 * 1024 * 1024, timeout: 180000 }, (err, stdout, stderr) => {
+      if (err) {
+        const msg = (stderr || stdout || err.message)
+          .split(sketchDir + path.sep)
+          .join('')
+          .trim();
+        reject(new Error(msg));
+        return;
+      }
+      const hex = path.join(buildDir + '-' + fqbn.split(':')[2], SIM_SKETCH + '.ino.hex');
+      if (!fs.existsSync(hex)) {
+        reject(new Error('Compilation terminée mais fichier .hex introuvable.'));
+        return;
+      }
+      resolve(fs.readFileSync(hex, 'utf8'));
+    });
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Webview                                                             */
+/* ------------------------------------------------------------------ */
+
+function openPanel(context: vscode.ExtensionContext) {
+  if (panel) {
+    panel.reveal();
+    return;
+  }
+  const media = vscode.Uri.joinPath(context.extensionUri, 'dist');
+  panel = vscode.window.createWebviewPanel('blocsArduino', 'Blocs Arduino', vscode.ViewColumn.Active, {
+    enableScripts: true,
+    retainContextWhenHidden: true,
+    localResourceRoots: [media],
+  });
+  const webview = panel.webview;
+  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const js = webview.asWebviewUri(vscode.Uri.joinPath(media, 'webview.js'));
+  const css = webview.asWebviewUri(vscode.Uri.joinPath(media, 'webview.css'));
+  webview.html = `<!DOCTYPE html>
+<html lang="fr"><head><meta charset="UTF-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; media-src ${webview.cspSource} data: blob:; script-src 'nonce-${nonce}';">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="${css}">
+<title>Blocs Arduino</title></head>
+<body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
+
+  webview.onDidReceiveMessage(async (msg) => {
+    switch (msg.type) {
+      case 'ready':
+        webview.postMessage({
+          type: 'load',
+          project: loadProject(context),
+          sketch: sketchFolder() ? path.basename(sketchFolder()!) : null,
+        });
+        break;
+      case 'save':
+        saveProject(context, msg.project);
+        break;
+      case 'history': {
+        const key = sketchFolder() ?? 'sans-sketch';
+        const list = historyOf(context, key);
+        if (msg.op === 'list') {
+          webview.postMessage({ type: 'history', items: list.map((h) => ({ id: h.id, t: h.t, size: JSON.stringify(h.project).length })) });
+        } else if (msg.op === 'restore') {
+          const entry = list.find((h) => h.id === msg.id);
+          if (!entry) break;
+          // restoring keeps the current state too, so the restore can itself be undone
+          recordHistory(context, key, msg.current);
+          webview.postMessage({ type: 'load', project: entry.project, from: 'version du ' + new Date(entry.t).toLocaleString('fr-FR') });
+        }
+        break;
+      }
+      case 'compile':
+        try {
+          const hex = await compile(msg.code, msg.fqbn);
+          webview.postMessage({ type: 'compiled', hex });
+        } catch (e) {
+          webview.postMessage({ type: 'compileError', message: (e as Error).message });
+        }
+        break;
+      case 'writeSketch':
+        await writeSketch(msg.code);
+        break;
+      case 'gallery': {
+        // Projects saved in the extension's storage: { id, name, date, thumb, project }
+        const KEY = 'blocsArduino.gallery';
+        let items: any[] = context.globalState.get(KEY) ?? [];
+        const find = (id: string) => items.find((x) => x.id === id);
+        if (msg.op === 'save') {
+          items.unshift({ id: Date.now().toString(36), name: String(msg.name || 'Projet').slice(0, 60), date: Date.now(), thumb: msg.thumb, project: msg.project });
+        } else if (msg.op === 'delete') items = items.filter((x) => x.id !== msg.id);
+        else if (msg.op === 'rename' && find(msg.id)) find(msg.id).name = String(msg.name).slice(0, 60);
+        else if (msg.op === 'duplicate' && find(msg.id)) {
+          const src = find(msg.id);
+          items.unshift({ ...src, id: Date.now().toString(36), name: src.name + ' (copie)', date: Date.now() });
+        } else if (msg.op === 'open' && find(msg.id)) {
+          webview.postMessage({ type: 'load', project: find(msg.id).project, sketch: sketchFolder() ? path.basename(sketchFolder()!) : null, from: find(msg.id).name });
+          break;
+        }
+        if (msg.op !== 'list') await context.globalState.update(KEY, items);
+        webview.postMessage({ type: 'gallery', items: items.map(({ project, ...rest }) => rest) });
+        break;
+      }
+      case 'saveFolder': {
+        // several files at once (a PlatformIO project, a MicroPython program): the user picks the folder
+        const picked = await vscode.window.showOpenDialog({
+          canSelectFolders: true,
+          canSelectFiles: false,
+          canSelectMany: false,
+          defaultUri: vscode.Uri.file(sketchFolder() ?? os.homedir()),
+          openLabel: 'Enregistrer ici',
+        });
+        if (!picked?.[0]) break;
+        const written: string[] = [];
+        for (const [name, content] of Object.entries((msg.files ?? {}) as Record<string, string>)) {
+          // sub-folders allowed (src/main.cpp), but never « .. » or an absolute path
+          const parts = String(name).split('/').map((seg) => (seg === '.' || seg === '..' || !seg ? '_' : seg.replace(/[^\w.\-]/g, '_')));
+          const dest = path.join(picked[0].fsPath, ...parts);
+          fs.mkdirSync(path.dirname(dest), { recursive: true });
+          fs.writeFileSync(dest, String(content), 'utf8');
+          written.push(dest);
+        }
+        vscode.window.showInformationMessage(`Enregistré : ${written.join(', ')}`);
+        break;
+      }
+      case 'saveFile': {
+        // a project file, or the printable sheet (HTML): the user picks where to save it
+        const name = String(msg.name || 'projet.blocs.json').replace(/[^\w.\-]/g, '_');
+        const target = await vscode.window.showSaveDialog({
+          defaultUri: vscode.Uri.file(path.join(sketchFolder() ?? os.homedir(), name)),
+          filters: name.endsWith('.html') ? { 'Page web': ['html'] } : { 'Projet Blocs': ['json'] },
+        });
+        if (!target) break;
+        fs.writeFileSync(target.fsPath, String(msg.content), 'utf8');
+        vscode.window.showInformationMessage(`Enregistré : ${target.fsPath}`);
+        break;
+      }
+      case 'openProject': {
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Projet Blocs': ['json'] } });
+        if (!picked?.[0]) break;
+        try {
+          webview.postMessage({ type: 'load', project: parseProject(fs.readFileSync(picked[0].fsPath, 'utf8')), from: path.basename(picked[0].fsPath) });
+        } catch (e) {
+          vscode.window.showErrorMessage('Ce fichier n’est pas un projet Blocs : ' + (e as Error).message);
+        }
+        break;
+      }
+      case 'importUrl': {
+        try {
+          const text = await fetchText(String(msg.url));
+          webview.postMessage({ type: 'load', project: parseProject(text), from: 'lien' });
+        } catch (e) {
+          vscode.window.showErrorMessage('Import impossible : ' + (e as Error).message);
+        }
+        break;
+      }
+      case 'upload':
+        await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno');
+        break;
+      case 'saveImage': {
+        const folder = sketchFolder() ?? os.homedir();
+        const target = await vscode.window.showSaveDialog({
+          defaultUri: vscode.Uri.file(path.join(folder, String(msg.name || 'image.png').replace(/[^\w.-]/g, '_'))),
+          filters: { 'Image PNG': ['png'] },
+        });
+        if (!target) break;
+        const b64 = String(msg.dataUrl).split(',')[1] ?? '';
+        fs.writeFileSync(target.fsPath, Buffer.from(b64, 'base64'));
+        vscode.window.showInformationMessage(`Image enregistrée : ${target.fsPath}`);
+        break;
+      }
+      case 'openExternal':
+        if (typeof msg.code === 'string') await vscode.env.clipboard.writeText(msg.code);
+        await vscode.env.openExternal(vscode.Uri.parse(msg.url));
+        vscode.window.showInformationMessage(
+          'Code copié dans le presse-papiers : colle-le (Ctrl+V) dans l’éditeur de code du site.',
+        );
+        break;
+    }
+  });
+  panel.onDidDispose(() => (panel = undefined));
+}

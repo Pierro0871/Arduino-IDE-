@@ -1,0 +1,2008 @@
+/* Circuit editor: parts placed around the Arduino, wires drawn pin to pin,
+ * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
+
+import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
+
+export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'custom';
+
+export interface CPart {
+  id: string;
+  type: PartType;
+  x: number;
+  y: number;
+  rot?: 0 | 90;
+  color?: string;
+  value?: number; // resistor, in ohms
+  want?: number; // pin chosen when the part was added (for « Câbler pour moi »)
+  name?: string; // name chosen by the user
+  oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
+  anim?: string; // LCD: id of the animation (state.lcdAnims) played on this screen, written into loop()
+  rows?: 2 | 4; // LCD
+  sensor?: number; // simulated reading: distance (cm), light (%), temperature (°C), motion (0/1)
+  sensor2?: number; // second reading: humidity (%)
+  count?: number; // LED strip length
+  noise?: number; // measurement noise in % (sensors)
+  bounce?: boolean; // the button's contact bounces when pressed
+  custom?: { label: string; color: string; pins: string[] }; // a part made by the user
+}
+export interface Wire {
+  id: string;
+  a: string; // "partId:pinName"
+  b: string;
+  color: string;
+  style?: 'courbe' | 'droit' | 'libre'; // libre: drawn by hand with the pencil, the points are followed as they are
+  pts?: [number, number][]; // bend points (world coordinates)
+}
+export interface Circuit {
+  version: 2;
+  board?: BoardId;
+  links?: [string, string][]; // part pins pushed into breadboard holes (computed from positions)
+  parts: CPart[];
+  wires: Wire[];
+}
+
+export interface SimMap {
+  servos: { id: string; pin: number }[];
+  ultrasonics: { id: string; trig: number; echo: number }[];
+  lcds: { id: string }[];
+  oleds: { id: string }[];
+  rgbs: { id: string; r: number | null; g: number | null; b: number | null }[];
+  lights: { id: string; channel: number }[];
+  temps: { id: string; channel: number }[];
+  /** Newer modules: the Arduino pin of each module pin. */
+  mods: { id: string; type: PartType; pins: Record<string, number> }[];
+  leds: { id: string; pin: number | null; always: boolean; factor: number; mA?: number }[];
+  buttons: { id: string; pin: number; activeLow: boolean }[];
+  buzzers: { id: string; pin: number }[];
+  pots: { id: string; channel: number; powered: boolean; inverted: boolean }[];
+  displays: { id: string; data: number; clock: number; latch: number }[];
+}
+export interface Issue {
+  level: 'ok' | 'info' | 'warn' | 'error';
+  partId?: string;
+  text: string;
+  fixes?: { label: string; run: () => void }[];
+}
+
+export const UNO = 'uno';
+
+const COLOR_F: Record<string, string> = {
+  red: 'rouge', green: 'verte', blue: 'bleue', yellow: 'jaune', white: 'blanche', orange: 'orange',
+};
+const COLOR_M: Record<string, string> = {
+  red: 'rouge', green: 'vert', blue: 'bleu', yellow: 'jaune', white: 'blanc', orange: 'orange',
+};
+const TYPE_NAMES: Record<PartType, string> = {
+  led: 'LED', resistor: 'Résistance', button: 'Bouton', buzzer: 'Buzzer', pot: 'Potentiomètre', display: 'Afficheur',
+  servo: 'Servo', ultrasonic: 'Capteur ultrason', lcd: 'Écran LCD', oled: 'Écran OLED', rgb: 'LED RGB',
+  light: 'Capteur de lumière', temp: 'Capteur de température', breadboard: 'Plaque d’essai',
+  motor: 'Moteur', stepper: 'Moteur pas à pas', strip: 'Ruban LED', keypad: 'Clavier', joystick: 'Joystick',
+  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', custom: 'Module',
+};
+const SIZES: Record<PartType, [number, number]> = {
+  led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
+  servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
+  motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120],
+  dht: [57, 160], rtc: [98, 88], relay: [110, 80], custom: [120, 70],
+};
+const sizeOf = (p: CPart): [number, number] =>
+  p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
+
+/** Pins of the modules and what each must reach on the Arduino. */
+type Need = 'GND' | '5V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl';
+const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
+  servo: { PWM: 'digital', 'V+': '5V', GND: 'GND' },
+  ultrasonic: { VCC: '5V', TRIG: 'digital', ECHO: 'digital', GND: 'GND' },
+  lcd: { GND: 'GND', VCC: '5V', SDA: 'sda', SCL: 'scl' },
+  oled: { GND: 'GND', VCC: '5V', SCL: 'scl', SDA: 'sda' },
+  light: { VCC: '5V', GND: 'GND', AO: 'analog' },
+  temp: { GND: 'GND', VCC: '5V', OUT: 'analog' },
+  motor: { ENA: 'pwm', IN1: 'digital', IN2: 'digital', '5V': '5V', GND: 'GND' },
+  stepper: { IN1: 'digital', IN2: 'digital', IN3: 'digital', IN4: 'digital', VCC: '5V', GND: 'GND' },
+  strip: { DIN: 'digital', '5V': '5V', GND: 'GND' },
+  keypad: { R1: 'digital', R2: 'digital', R3: 'digital', R4: 'digital', C1: 'digital', C2: 'digital', C3: 'digital', C4: 'digital' },
+  joystick: { VCC: '5V', VERT: 'analog', HORZ: 'analog', SEL: 'digital', GND: 'GND' },
+  pir: { VCC: '5V', OUT: 'digital', GND: 'GND' },
+  dht: { VCC: '5V', SDA: 'digital', GND: 'GND' },
+  rtc: { GND: 'GND', '5V': '5V', SDA: 'sda', SCL: 'scl' },
+  relay: { IN: 'digital', VCC: '5V', GND: 'GND' },
+};
+const NEED_TEXT: Record<Need, string> = {
+  GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL',
+};
+export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
+
+export { pinName, pinNumber };
+
+/* ---------- Display module (2 digits + two 74HC595) as a custom element ---------- */
+const DM_PINS = ['VCC', 'GND', 'DATA', 'CLK', 'LATCH'];
+class DisplayModule extends HTMLElement {
+  private seg: any = null;
+  connectedCallback() {
+    if (this.seg) return;
+    this.innerHTML = `<div class="dm-body"><wokwi-7segment digits="2" color="red"></wokwi-7segment>
+      <div class="dm-chip">2 × 74HC595</div>
+      <div class="dm-pins">${DM_PINS.map((n) => `<span>${n}</span>`).join('')}</div></div>`;
+    this.seg = this.querySelector('wokwi-7segment');
+  }
+  set values(v: number[]) {
+    if (this.seg) this.seg.values = v;
+  }
+  get pinInfo() {
+    return DM_PINS.map((name, i) => ({ name, x: 16 + i * 24, y: 106, signals: [] }));
+  }
+}
+if (!customElements.get('ba-afficheur')) customElements.define('ba-afficheur', DisplayModule);
+
+/* ---------- OLED 128×64 I2C (SSD1306) ---------- */
+const OLED_PINS = ['GND', 'VCC', 'SCL', 'SDA'];
+class OledModule extends HTMLElement {
+  canvas: HTMLCanvasElement | null = null;
+  connectedCallback() {
+    if (this.canvas) return;
+    this.innerHTML = `<div class="oled-body"><div class="oled-pins">${OLED_PINS.map((n) => `<span>${n}</span>`).join('')}</div><canvas width="128" height="64"></canvas></div>`;
+    this.canvas = this.querySelector('canvas');
+    this.show(new Uint8Array(1024));
+  }
+  /** vram: 8 pages × 128 columns, bit 0 = top pixel of the page. */
+  show(vram: Uint8Array, rows = 64) {
+    const ctx = this.canvas?.getContext('2d');
+    if (!ctx || !this.canvas) return;
+    // a 128×32 screen shows only its 32 rows (changing the height clears the canvas)
+    if (this.canvas.height !== rows) this.canvas.height = rows;
+    const img = ctx.createImageData(128, rows);
+    for (let y = 0; y < rows; y++) {
+      for (let x = 0; x < 128; x++) {
+        const on = (vram[(y >> 3) * 128 + x] >> (y & 7)) & 1;
+        const i = (y * 128 + x) * 4;
+        img.data[i] = on ? 140 : 8;
+        img.data[i + 1] = on ? 220 : 12;
+        img.data[i + 2] = on ? 255 : 24;
+        img.data[i + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  get pinInfo() {
+    return OLED_PINS.map((name, i) => ({ name, x: 46 + i * 16, y: 4, signals: [] }));
+  }
+}
+if (!customElements.get('ba-oled')) customElements.define('ba-oled', OledModule);
+
+/* ---------- Modules drawn here: motor + L298N, stepper + ULN2003, LED strip, relay ---------- */
+function headerPins(el: HTMLElement, names: string[], x0: number, y: number, step = 10) {
+  return names.map((name, i) => ({ name, x: x0 + i * step, y, signals: [] }));
+}
+class MotorModule extends HTMLElement {
+  private rotor: HTMLElement | null = null;
+  static PINS = ['ENA', 'IN1', 'IN2', '5V', 'GND'];
+  connectedCallback() {
+    if (this.rotor) return;
+    this.innerHTML = `<div class="mod" style="width:150px;height:110px">
+      <div class="mod-board" style="left:0;top:40px;width:70px;height:70px;background:#b3262b">L298N</div>
+      <div class="motor-can"><div class="motor-rotor"></div></div>
+      <div class="mod-pins" style="left:5px;top:96px">${MotorModule.PINS.map((n) => `<span>${n}</span>`).join('')}</div></div>`;
+    this.rotor = this.querySelector('.motor-rotor');
+  }
+  set angle(a: number) {
+    if (this.rotor) this.rotor.style.transform = `rotate(${a}deg)`;
+  }
+  get pinInfo() {
+    return headerPins(this, MotorModule.PINS, 10, 106, 13);
+  }
+}
+class StepperModule extends HTMLElement {
+  private motor: any = null;
+  static PINS = ['IN1', 'IN2', 'IN3', 'IN4', 'VCC', 'GND'];
+  connectedCallback() {
+    if (this.motor) return;
+    this.innerHTML = `<div class="mod" style="width:150px;height:150px">
+      <div class="stepper-wrap"><wokwi-stepper-motor arrow="red"></wokwi-stepper-motor></div>
+      <div class="mod-board" style="left:20px;top:100px;width:110px;height:50px;background:#2a7ac0">ULN2003</div>
+      <div class="mod-pins" style="left:20px;top:136px">${StepperModule.PINS.map((n) => `<span>${n}</span>`).join('')}</div></div>`;
+    this.motor = this.querySelector('wokwi-stepper-motor');
+  }
+  set angle(a: number) {
+    if (this.motor) this.motor.angle = ((a % 360) + 360) % 360;
+  }
+  get pinInfo() {
+    return headerPins(this, StepperModule.PINS, 30, 146, 18);
+  }
+}
+class StripModule extends HTMLElement {
+  static observedAttributes = ['count'];
+  attributeChangedCallback() {
+    this.render();
+  }
+  connectedCallback() {
+    if (!this.firstChild) this.render();
+  }
+  private render() {
+    const n = Number(this.getAttribute('count') ?? 8);
+    this.innerHTML = `<div class="strip" style="width:${Math.max(60, 30 + n * 20)}px">${'<i></i>'.repeat(n)}<div class="mod-pins strip-pins"><span>DIN</span><span>5V</span><span>GND</span></div></div>`;
+  }
+  setPixel(i: number, r: number, g: number, b: number) {
+    const px = this.querySelectorAll('i')[i] as HTMLElement | undefined;
+    if (px) px.style.background = r + g + b ? `rgb(${Math.min(255, r * 1.5 + 30)},${Math.min(255, g * 1.5 + 30)},${Math.min(255, b * 1.5 + 30)})` : '';
+  }
+  clear() {
+    this.querySelectorAll('i').forEach((x) => ((x as HTMLElement).style.background = ''));
+  }
+  get pinInfo() {
+    return headerPins(this, ['DIN', '5V', 'GND'], 6, 36, 10);
+  }
+}
+class RelayModule extends HTMLElement {
+  private bulb: HTMLElement | null = null;
+  connectedCallback() {
+    if (this.bulb) return;
+    this.innerHTML = `<div class="mod" style="width:110px;height:80px">
+      <div class="mod-board" style="left:0;top:0;width:60px;height:80px;background:#1f5fae">RELAIS</div>
+      <div class="bulb">💡</div><div class="mod-pins" style="left:4px;top:66px"><span>IN</span><span>VCC</span><span>GND</span></div></div>`;
+    this.bulb = this.querySelector('.bulb');
+  }
+  set on(v: boolean) {
+    this.bulb?.classList.toggle('on', v);
+  }
+  get pinInfo() {
+    return headerPins(this, ['IN', 'VCC', 'GND'], 10, 76, 16);
+  }
+}
+/** A module made by the user: a board of its colour with its name and pins along the bottom. */
+class CustomModule extends HTMLElement {
+  static observedAttributes = ['label', 'color', 'pins'];
+  attributeChangedCallback() {
+    this.render();
+  }
+  connectedCallback() {
+    if (!this.firstChild) this.render();
+  }
+  private names() {
+    return (this.getAttribute('pins') ?? '').split(',').map((x) => x.trim()).filter(Boolean);
+  }
+  private render() {
+    const pins = this.names();
+    const w = Math.max(90, pins.length * 12 + 20);
+    const esc = (x: string) => x.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+    this.innerHTML = `<div class="mod custom-mod" style="width:${w}px;height:70px;background:${esc(this.getAttribute('color') ?? '#3a6ea5')}">
+      <div class="custom-label">${esc(this.getAttribute('label') ?? 'Module')}</div>
+      <div class="custom-pins">${pins.map((n, i) => `<span style="left:${10 + i * 12}px">${esc(n)}</span>`).join('')}</div></div>`;
+    this.style.width = w + 'px';
+  }
+  get pinInfo() {
+    return this.names().map((name, i) => ({ name, x: 14 + i * 12, y: 66, signals: [] }));
+  }
+}
+for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule]] as const) {
+  if (!customElements.get(tag)) customElements.define(tag, cls as any);
+}
+
+/* ---------- Breadboard (30 columns, 2 × 5 rows, 2 power rails top and bottom) ---------- */
+const BB_ROWS: [string, number][] = [['tn', 10], ['tp', 20], ['a', 40], ['b', 50], ['c', 60], ['d', 70], ['e', 80], ['f', 100], ['g', 110], ['h', 120], ['i', 130], ['j', 140], ['bp', 162], ['bn', 172]];
+const BB_PINS = BB_ROWS.flatMap(([r, y]) => Array.from({ length: 30 }, (_, i) => ({ name: r + (i + 1), x: 15 + i * 10, y, signals: [] })));
+class Breadboard extends HTMLElement {
+  connectedCallback() {
+    if (this.firstChild) return;
+    const holes = BB_PINS.map((p) => `<rect x="${p.x - 2}" y="${p.y - 2}" width="4" height="4" rx="1"/>`).join('');
+    this.innerHTML = `<svg width="320" height="182" viewBox="0 0 320 182"><rect width="320" height="182" rx="6" fill="#f3f1ea" stroke="#cfcab8"/>
+      <rect x="0" y="86" width="320" height="8" fill="#e2dfd3"/>
+      <line x1="8" y1="5" x2="312" y2="5" stroke="#3a6fd8"/><line x1="8" y1="25" x2="312" y2="25" stroke="#d8443a"/>
+      <line x1="8" y1="157" x2="312" y2="157" stroke="#d8443a"/><line x1="8" y1="177" x2="312" y2="177" stroke="#3a6fd8"/>
+      <text x="3" y="13" font-size="8" fill="#3a6fd8">–</text><text x="3" y="23" font-size="8" fill="#d8443a">+</text>
+      <text x="3" y="165" font-size="8" fill="#d8443a">+</text><text x="3" y="175" font-size="8" fill="#3a6fd8">–</text>
+      <g fill="#555">${holes}</g></svg>`;
+  }
+  get pinInfo() {
+    return BB_PINS;
+  }
+}
+if (!customElements.get('ba-breadboard')) customElements.define('ba-breadboard', Breadboard);
+const bbGroup = (name: string) => {
+  const m = /^(tn|tp|bp|bn|[a-j])(\d+)$/.exec(name)!;
+  if (m[1].length === 2) return m[1]; // a whole rail is one strip
+  return (m[1] <= 'e' ? 'L' : 'H') + m[2]; // a-e or f-j of a column
+};
+
+/* ---------- Friendly pin descriptions ---------- */
+export function describePin(circuit: Circuit, ref: string): string {
+  const [id, pin] = splitRef(ref);
+  if (id === UNO) {
+    if (pin.startsWith('GND')) return 'Arduino : GND (–)';
+    if (pin === '5V') return 'Arduino : 5V (+)';
+    if (pin === '3.3V') return 'Arduino : 3,3V';
+    if (pin === board.sdaPin && pin !== pinName(board.sda)) return `Arduino : SDA (= ${pinName(board.sda)}, pour les écrans I2C)`;
+    if (pin === board.sclPin && pin !== pinName(board.scl)) return `Arduino : SCL (= ${pinName(board.scl)}, pour les écrans I2C)`;
+    if (pin.startsWith('5V')) return 'Arduino : 5V (+)';
+    const n = pinNumber(pin.replace(/\.2$/, ''));
+    if (n !== null) {
+      const extra = n === board.sda ? ' = SDA' : n === board.scl ? ' = SCL' : board.analogOnly.includes(n) ? ' (analogique seulement)' : n >= A ? ' (analogique)' : board.pwm.has(n) ? ' (PWM ~)' : '';
+      return `Arduino : broche ${pinName(n)}${extra}`;
+    }
+    return 'Arduino : ' + pin;
+  }
+  const part = circuit.parts.find((p) => p.id === id);
+  if (part?.type === 'breadboard') {
+    const g = bbGroup(pin);
+    const col = pin.replace(/^\D+/, '');
+    if (g.length === 2) return `Plaque d’essai : rail ${g[1] === 'p' ? '+' : '–'} du ${g[0] === 't' ? 'haut' : 'bas'} (toute la ligne est reliée)`;
+    return `Plaque d’essai : trou ${pin} (relié à ${g[0] === 'L' ? 'a' : 'f'}${col}…${g[0] === 'L' ? 'e' : 'j'}${col})`;
+  }
+  const who = part ? partLabel(circuit, part) : id;
+  const d: Record<string, string> = {
+    'led:A': 'anode + (patte longue)', 'led:C': 'cathode – (patte courte)',
+    'resistor:1': 'patte 1', 'resistor:2': 'patte 2',
+    'button:1.l': 'patte 1 (gauche)', 'button:1.r': 'patte 1 (droite)', 'button:2.l': 'patte 2 (gauche)', 'button:2.r': 'patte 2 (droite)',
+    'buzzer:1': '– (moins)', 'buzzer:2': '+ (plus)',
+    'pot:GND': 'GND (–)', 'pot:SIG': 'curseur (signal)', 'pot:VCC': 'VCC (+5V)',
+    'servo:PWM': 'signal (fil orange)', 'servo:V+': '+5V (fil rouge)', 'servo:GND': 'GND (fil marron)',
+    'ultrasonic:TRIG': 'TRIG (déclencheur)', 'ultrasonic:ECHO': 'ECHO (retour)',
+    'rgb:R': 'rouge', 'rgb:G': 'vert', 'rgb:B': 'bleu', 'rgb:COM': 'commune (–, vers GND)',
+    'motor:ENA': 'ENA (vitesse, broche ~)', 'motor:IN1': 'IN1 (sens)', 'motor:IN2': 'IN2 (sens)',
+    'strip:DIN': 'DIN (données)', 'pir:OUT': 'OUT (mouvement)', 'dht:SDA': 'DATA (données)', 'dht:NC': 'non utilisée',
+    'joystick:VERT': 'VERT (haut/bas)', 'joystick:HORZ': 'HORZ (gauche/droite)', 'joystick:SEL': 'SEL (appui)',
+    'relay:IN': 'IN (commande)', 'rtc:SQW': 'SQW (non utilisée)',
+    'light:AO': 'AO (sortie analogique)', 'light:DO': 'DO (non utilisée)', 'temp:OUT': 'OUT (sortie analogique)',
+  };
+  return `${who} : ${d[(part?.type ?? '') + ':' + pin] ?? pin}`;
+}
+
+export function partLabel(circuit: Circuit, part: CPart): string {
+  if (part.name) return part.name;
+  if (part.custom) return part.custom.label;
+  let base = TYPE_NAMES[part.type];
+  if (part.type === 'led' || part.type === 'button') {
+    const c = (part.type === 'led' ? COLOR_F : COLOR_M)[part.color ?? ''] ?? '';
+    if (c) base += ' ' + c;
+  }
+  if (part.type === 'resistor') base += ' ' + formatOhms(part.value ?? 220);
+  const same = circuit.parts.filter((p) => p.type === part.type && partLabelBase(p) === partLabelBase(part));
+  if (same.length > 1 && part.type !== 'resistor') base += ' ' + (same.indexOf(part) + 1);
+  return base;
+}
+const partLabelBase = (p: CPart) => p.type + ':' + (p.color ?? '') + ':' + (p.value ?? '');
+/** Forward voltage of a LED by colour (V). */
+export const ledVoltage = (color?: string) => ({ red: 2.0, orange: 2.1, yellow: 2.1, green: 2.2, blue: 3.0, white: 3.0 } as Record<string, number>)[color ?? 'red'] ?? 2.0;
+export const ledCurrent = (color: string | undefined, ohms: number, supply = 5) => (Math.max(0, supply - ledVoltage(color)) / ohms) * 1000;
+const E12 = [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82];
+/** Smallest standard (E12) resistor giving at most the wanted current. */
+export function suggestResistor(color?: string, mA = 15, supply = 5): number {
+  const exact = (supply - ledVoltage(color)) / (mA / 1000);
+  for (let dec = 1; dec <= 1e6; dec *= 10) for (const v of E12) if (v * dec >= exact) return v * dec;
+  return 1e6;
+}
+export const formatOhms = (v: number) => (v >= 1000 ? `${v / 1000} kΩ`.replace('.', ',') : `${v} Ω`);
+
+const splitRef = (ref: string): [string, string] => {
+  const i = ref.indexOf(':');
+  return [ref.slice(0, i), ref.slice(i + 1)];
+};
+
+/* ---------- Netlist ---------- */
+class Nets {
+  private parent = new Map<string, string>();
+  find(a: string): string {
+    let p = this.parent.get(a) ?? a;
+    if (p !== a) {
+      p = this.find(p);
+      this.parent.set(a, p);
+    }
+    return p;
+  }
+  union(a: string, b: string) {
+    const ra = this.find(a);
+    const rb = this.find(b);
+    if (ra !== rb) this.parent.set(ra, rb);
+  }
+}
+
+type Signal = number | 'GND' | '5V' | '3.3V';
+
+/** What the Arduino puts on the net of a pin: GND, 5V, a pin number… (for the multimeter). */
+export function netSignals(c: Circuit, ref: string): { sigs: (number | 'GND' | '5V' | '3.3V')[]; viaResistor: boolean } {
+  const { nets, sigOf } = buildNets(c);
+  const direct = sigOf(ref);
+  if (direct.length) return { sigs: direct, viaResistor: false };
+  // Nothing direct: look on the other side of a resistor (LED → 220 Ω → pin)
+  const root = nets.find(ref);
+  for (const r of c.parts.filter((p) => p.type === 'resistor')) {
+    for (const [x, y] of [['1', '2'], ['2', '1']]) {
+      if (nets.find(`${r.id}:${x}`) === root) {
+        const other = sigOf(`${r.id}:${y}`);
+        if (other.length) return { sigs: other, viaResistor: true };
+      }
+    }
+  }
+  return { sigs: [], viaResistor: false };
+}
+
+function buildNets(c: Circuit) {
+  const nets = new Nets();
+  for (const g of board.gnd) nets.union(`${UNO}:GND.1`, `${UNO}:${g}`);
+  for (const v of board.v5) nets.union(`${UNO}:5V`, `${UNO}:${v}`);
+  for (const [x, y] of board.aliases) nets.union(`${UNO}:${x}`, `${UNO}:${y}`);
+  for (const p of c.parts) {
+    if (p.type === 'button') {
+      nets.union(`${p.id}:1.l`, `${p.id}:1.r`);
+      nets.union(`${p.id}:2.l`, `${p.id}:2.r`);
+    }
+  }
+  for (const p of c.parts) {
+    if (p.type !== 'breadboard') continue;
+    const first = new Map<string, string>();
+    for (const h of BB_PINS) {
+      const g = bbGroup(h.name);
+      if (!first.has(g)) first.set(g, h.name);
+      else nets.union(`${p.id}:${first.get(g)}`, `${p.id}:${h.name}`);
+    }
+  }
+  for (const [x, y] of c.links ?? []) nets.union(x, y);
+  for (const w of c.wires) nets.union(w.a, w.b);
+  // Signals present on each net (from Arduino pins)
+  const unoPins = ['GND.1', '5V', '3.3V', ...boardPins().map(pinName)];
+  const signals = new Map<string, Signal[]>();
+  for (const pin of unoPins) {
+    const root = nets.find(`${UNO}:${pin}`);
+    const sig: Signal = pin === 'GND.1' ? 'GND' : pin === '5V' ? '5V' : pin === '3.3V' ? '3.3V' : pinNumber(pin)!;
+    if (!signals.has(root)) signals.set(root, []);
+    signals.get(root)!.push(sig);
+  }
+  // Only nets that actually have a wire count as "connected" (an Arduino pin is its own net otherwise).
+  const wired = new Set<string>();
+  for (const w of c.wires) {
+    wired.add(nets.find(w.a));
+  }
+  const sigOf = (ref: string): Signal[] => signals.get(nets.find(ref)) ?? [];
+  return { nets, sigOf, wired };
+}
+
+/** A name for each net, for the schematic: D9, A0, 5V, GND, or N1, N2… between parts. */
+export function netLabels(c: Circuit, refs: string[]): Map<string, string> {
+  const { nets, sigOf } = buildNets(c);
+  const members = new Map<string, number>();
+  for (const r of refs) members.set(nets.find(r), (members.get(nets.find(r)) ?? 0) + 1);
+  const names = new Map<string, string>();
+  let n = 0;
+  const out = new Map<string, string>();
+  for (const r of refs) {
+    const root = nets.find(r);
+    if (!names.has(root)) {
+      const sig = sigOf(r);
+      const d = sig.find((x) => typeof x === 'number') as number | undefined;
+      names.set(root, sig.includes('GND') ? 'GND' : sig.includes('5V') ? '5V' : sig.includes('3.3V') ? '3,3V' : d !== undefined ? (d >= A ? pinName(d) : 'D' + d) : (members.get(root) ?? 0) > 1 ? 'N' + ++n : '');
+    }
+    out.set(r, names.get(root)!);
+  }
+  return out;
+}
+
+/** Pins of a part, in drawing order (without needing its element). */
+export function partPins(p: CPart): string[] {
+  const fixed: Partial<Record<PartType, string[]>> = {
+    led: ['A', 'C'], resistor: ['1', '2'], button: ['1.l', '2.l'], buzzer: ['2', '1'], pot: ['VCC', 'SIG', 'GND'],
+    display: DM_PINS, oled: OLED_PINS, rgb: ['R', 'G', 'B', 'COM'],
+  };
+  if (p.type === 'custom') return p.custom?.pins ?? [];
+  return fixed[p.type] ?? Object.keys(MODULES[p.type] ?? {});
+}
+
+/* ---------- Analysis ---------- */
+export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: ProgramPins): { sim: SimMap; issues: Issue[]; partState: Map<string, Issue['level']> } {
+  const { nets, sigOf } = buildNets(c);
+  const sim: SimMap = { leds: [], buttons: [], buzzers: [], pots: [], displays: [], servos: [], ultrasonics: [], lcds: [], oleds: [], rgbs: [], lights: [], temps: [], mods: [] };
+  const issues: Issue[] = [];
+  const state = new Map<string, Issue['level']>();
+  const resistors = c.parts.filter((p) => p.type === 'resistor');
+  const used = new Set<number>();
+  const label = (p: CPart) => partLabel(c, p);
+  const push = (level: Issue['level'], part: CPart | undefined, text: string, fixes?: Issue['fixes']) => {
+    issues.push({ level, partId: part?.id, text, fixes });
+    if (part) {
+      const order = { ok: 0, info: 1, warn: 2, error: 3 };
+      const prev = state.get(part.id);
+      if (!prev || order[level] > order[prev]) state.set(part.id, level);
+    }
+  };
+  const fixWire = (part: CPart, pin?: number) =>
+    ed ? [{ label: 'Câbler pour moi', run: () => ed.rewire(part, pin ?? part.want) }] : undefined;
+  // sets the resistor of a LED to the value that suits its colour
+  const fixRes = (led: CPart, r: CPart | undefined) => {
+    if (!ed || !r) return undefined;
+    const v = suggestResistor(led.color);
+    return [{ label: `Mettre ${formatOhms(v)}`, run: () => { r.value = v; ed.applyAttrs(r); ed.onChange(); } }];
+  };
+  const on = (p: CPart) => (p.want !== undefined ? ` sur la broche ${pinName(p.want)}` : '');
+
+  /** Signals reachable from a net: directly, or through exactly one resistor. */
+  const hop = (ref: string) => {
+    const root = nets.find(ref);
+    const out: { sig: Signal; via: CPart | null }[] = sigOf(ref).map((sig) => ({ sig, via: null }));
+    for (const r of resistors) {
+      const r1 = nets.find(`${r.id}:1`);
+      const r2 = nets.find(`${r.id}:2`);
+      if (r1 === root && r2 !== root) for (const sig of sigOf(`${r.id}:2`)) out.push({ sig, via: r });
+      if (r2 === root && r1 !== root) for (const sig of sigOf(`${r.id}:1`)) out.push({ sig, via: r });
+    }
+    return out;
+  };
+  const digital = (list: { sig: Signal; via: CPart | null }[]) => list.find((s) => typeof s.sig === 'number') as { sig: number; via: CPart | null } | undefined;
+  const has = (list: { sig: Signal; via: CPart | null }[], s: Signal) => list.find((x) => x.sig === s);
+  const isWired = (ref: string) => c.wires.some((w) => w.a === ref || w.b === ref) || (c.links ?? []).some(([r]) => r === ref) ||
+    (ref.endsWith('.l') || ref.endsWith('.r')) && c.wires.some((w) => w.a.startsWith(ref.slice(0, -1)) || w.b.startsWith(ref.slice(0, -1)));
+
+  // Short circuit (live: this check runs on every change)
+  const isWiredNet = (ref: string) => c.wires.some((w) => nets.find(w.a) === nets.find(ref));
+  for (const [name, pin] of [['5V', '5V'], ['3,3V', '3.3V']] as const) {
+    if (board.v5.length || pin === '3.3V') {
+      if (nets.find(`${UNO}:${pin}`) === nets.find(`${UNO}:GND.1`) && isWiredNet(`${UNO}:${pin}`)) {
+        push('error', undefined, `Court-circuit : le ${name} est relié directement au GND ! Retire ce fil, ça pourrait abîmer la carte.`);
+      }
+    }
+  }
+
+  for (const p of c.parts) {
+    switch (p.type) {
+      case 'led': {
+        const a = hop(`${p.id}:A`);
+        const k = hop(`${p.id}:C`);
+        const pinA = digital(a);
+        const gndK = has(k, 'GND');
+        const pinK = digital(k);
+        const gndA = has(a, 'GND');
+        const vccA = has(a, '5V') || has(a, '3.3V');
+        const res = [pinA?.via ?? vccA?.via, gndK?.via].filter(Boolean) as CPart[];
+        // Ohm's law: I = (5 V − tension de la LED) / R
+        const ohms = res.reduce((s, r) => s + (r.value ?? 220), 0);
+        const mA = ohms ? ledCurrent(p.color, ohms) : 0;
+        const factorOf = () => (res.length ? Math.min(1, mA / 12) : 1);
+        const resText = () => (res.length ? ` (résistance ${formatOhms(ohms)}, ≈ ${mA.toFixed(0)} mA)` : '');
+        if (nets.find(`${p.id}:A`) === nets.find(`${p.id}:C`) && isWired(`${p.id}:A`)) {
+          push('error', p, `${label(p)} : ses deux pattes sont reliées ensemble, elle ne peut pas s’allumer.`, fixWire(p));
+        } else if (pinA && gndK) {
+          used.add(pinA.sig);
+          sim.leds.push({ id: p.id, pin: pinA.sig, always: false, factor: factorOf(), mA: res.length ? mA : 40 });
+          if (!res.length) {
+            push('warn', p, `${label(p)} sur la broche ${pinName(pinA.sig)} sans résistance : il manque une résistance de 220 Ω entre la broche et la LED, sinon la LED et la broche risquent de griller.`, fixWire(p, pinA.sig));
+          } else if (mA > 25) {
+            push('warn', p, `${label(p)} sur la broche ${pinName(pinA.sig)}${resText()} : trop de courant (une broche donne au plus 20 mA). Prends une résistance plus forte, par exemple ${formatOhms(suggestResistor(p.color))}.`, fixRes(p, res[0]));
+          } else if (mA < 4) {
+            push('warn', p, `${label(p)} sur la broche ${pinName(pinA.sig)}${resText()} : résistance trop forte, la LED sera très faible. Prends ${formatOhms(suggestResistor(p.color))}.`, fixRes(p, res[0]));
+          } else {
+            push('ok', p, `${label(p)} branchée sur la broche ${pinName(pinA.sig)}${resText()}.`);
+          }
+        } else if (pinK && gndA) {
+          used.add(pinK.sig);
+          sim.leds.push({ id: p.id, pin: null, always: false, factor: 0 });
+          push('error', p, `${label(p)} à l’envers : la patte longue (+) doit aller vers la broche ${pinName(pinK.sig)} et la patte courte (–) vers GND.`, fixWire(p, pinK.sig));
+        } else if (vccA && gndK) {
+          sim.leds.push({ id: p.id, pin: null, always: true, factor: factorOf() });
+          push(res.length ? 'info' : 'warn', p, `${label(p)} branchée sur le 5V : elle sera toujours allumée, le programme ne peut pas la commander.${res.length ? '' : ' Il manque aussi une résistance de 220 Ω.'}`, fixWire(p));
+        } else if (pinA) {
+          used.add(pinA.sig);
+          push('warn', p, `${label(p)} : il manque le fil entre la patte courte (–, cathode) et le GND de l’Arduino.`, fixWire(p, pinA.sig));
+        } else if (gndK) {
+          push('warn', p, `${label(p)} : il manque le fil entre la patte longue (+, anode) et une broche de l’Arduino, en passant par une résistance de 220 Ω.`, fixWire(p));
+        } else {
+          push('info', p, `${label(p)} pas encore branchée${on(p)} : relie la patte longue (+) à ${p.want !== undefined ? 'la broche ' + pinName(p.want) : 'une broche'} via une résistance de 220 Ω, et la patte courte (–) au GND.`, fixWire(p));
+        }
+        break;
+      }
+      case 'button': {
+        const s1 = sigOf(`${p.id}:1.l`);
+        const s2 = sigOf(`${p.id}:2.l`);
+        const n1 = nets.find(`${p.id}:1.l`);
+        const n2 = nets.find(`${p.id}:2.l`);
+        const d1 = s1.find((s) => typeof s === 'number') as number | undefined;
+        const d2 = s2.find((s) => typeof s === 'number') as number | undefined;
+        const pin = d1 ?? d2;
+        const other = d1 !== undefined ? s2 : s1;
+        const pinSide = d1 !== undefined ? `${p.id}:1.l` : `${p.id}:2.l`;
+        if (n1 === n2) {
+          push('error', p, `${label(p)} : les deux fils sont branchés sur des pattes déjà reliées entre elles. Branche-les de part et d’autre du bouton (patte 1 et patte 2).`, fixWire(p, pin));
+        } else if (pin !== undefined && other.includes('GND')) {
+          used.add(pin);
+          sim.buttons.push({ id: p.id, pin, activeLow: true });
+          const mode = programPins?.modes.get(pin);
+          if (mode && mode !== 'INPUT_PULLUP') {
+            push('warn', p, `${label(p)} relié au GND sur la broche ${pinName(pin)} : dans le programme, configure cette broche en « entrée (bouton) » pour activer la résistance interne.`);
+          } else {
+            push('ok', p, `${label(p)} branché sur la broche ${pinName(pin)} et le GND.`);
+          }
+        } else if (pin !== undefined && (other.includes('5V') || other.includes('3.3V'))) {
+          used.add(pin);
+          const pulldown = hop(pinSide).some((s) => s.sig === 'GND' && s.via);
+          sim.buttons.push({ id: p.id, pin, activeLow: false });
+          if (pulldown) push('ok', p, `${label(p)} branché sur la broche ${pinName(pin)} et le 5V, avec résistance vers GND.`);
+          else push('warn', p, `${label(p)} relié au 5V : sans résistance de 10 kΩ entre la broche ${pinName(pin)} et le GND, la broche « flotte ». Le plus simple : relie le bouton au GND au lieu du 5V.`, fixWire(p, pin));
+        } else if (pin !== undefined) {
+          used.add(pin);
+          push('warn', p, `${label(p)} : il manque un fil entre l’autre côté du bouton et le GND.`, fixWire(p, pin));
+        } else {
+          push('info', p, `${label(p)} pas encore branché${on(p)} : relie une patte à ${p.want !== undefined ? 'la broche ' + pinName(p.want) : 'une broche'}, et la patte d’en face au GND.`, fixWire(p));
+        }
+        break;
+      }
+      case 'buzzer': {
+        const plus = sigOf(`${p.id}:2`);
+        const minus = sigOf(`${p.id}:1`);
+        const dp = plus.find((s) => typeof s === 'number') as number | undefined;
+        const dm = minus.find((s) => typeof s === 'number') as number | undefined;
+        if (dp !== undefined && minus.includes('GND')) {
+          used.add(dp);
+          sim.buzzers.push({ id: p.id, pin: dp });
+          push('ok', p, `${label(p)} branché sur la broche ${pinName(dp)}.`);
+        } else if (dm !== undefined && plus.includes('GND')) {
+          used.add(dm);
+          sim.buzzers.push({ id: p.id, pin: dm });
+          push('info', p, `${label(p)} branché à l’envers (+ au GND) : il sonne quand même, mais le + va normalement vers la broche ${pinName(dm)}.`);
+        } else if (dp !== undefined || dm !== undefined) {
+          used.add((dp ?? dm)!);
+          push('warn', p, `${label(p)} : il manque le fil entre la patte – du buzzer et le GND.`, fixWire(p, dp ?? dm));
+        } else {
+          push('info', p, `${label(p)} pas encore branché${on(p)} : patte + vers ${p.want !== undefined ? 'la broche ' + pinName(p.want) : 'une broche (ex. 8)'}, patte – vers GND.`, fixWire(p));
+        }
+        break;
+      }
+      case 'pot': {
+        const sig = sigOf(`${p.id}:SIG`);
+        const vcc = sigOf(`${p.id}:VCC`);
+        const gnd = sigOf(`${p.id}:GND`);
+        const d = sig.find((s) => typeof s === 'number') as number | undefined;
+        const powered = vcc.includes('5V') && gnd.includes('GND');
+        const inverted = vcc.includes('GND') && gnd.includes('5V');
+        if (d !== undefined && d < A) {
+          used.add(d);
+          push('error', p, `${label(p)} : le curseur est sur la broche ${d}, qui ne lit pas les valeurs analogiques. Utilise A0 à A5.`, fixWire(p));
+        } else if (d !== undefined) {
+          used.add(d);
+          sim.pots.push({ id: p.id, channel: d - A, powered: powered || inverted, inverted });
+          if (powered) push('ok', p, `${label(p)} branché sur ${pinName(d)}.`);
+          else if (inverted) push('info', p, `${label(p)} sur ${pinName(d)} : 5V et GND sont inversés, les valeurs iront à l’envers.`);
+          else push('warn', p, `${label(p)} sur ${pinName(d)} : il manque ${!vcc.includes('5V') ? 'VCC → 5V' : ''}${!vcc.includes('5V') && !gnd.includes('GND') ? ' et ' : ''}${!gnd.includes('GND') ? 'GND → GND' : ''}.`, fixWire(p, d));
+        } else {
+          push('info', p, `${label(p)} pas encore branché : VCC au 5V, GND au GND, et le curseur (SIG) sur A0.`, fixWire(p));
+        }
+        break;
+      }
+      case 'display': {
+        const get = (n: string) => sigOf(`${p.id}:${n}`).find((s) => typeof s === 'number') as number | undefined;
+        const [data, clock, latch] = [get('DATA'), get('CLK'), get('LATCH')];
+        const vcc = sigOf(`${p.id}:VCC`).includes('5V');
+        const gnd = sigOf(`${p.id}:GND`).includes('GND');
+        [data, clock, latch].forEach((x) => x !== undefined && used.add(x));
+        const missing: string[] = [];
+        if (data === undefined) missing.push('DATA → une broche');
+        if (clock === undefined) missing.push('CLK → une broche');
+        if (latch === undefined) missing.push('LATCH → une broche');
+        if (!vcc) missing.push('VCC → 5V');
+        if (!gnd) missing.push('GND → GND');
+        if (data !== undefined && clock !== undefined && latch !== undefined) {
+          sim.displays.push({ id: p.id, data, clock, latch });
+        }
+        if (!missing.length) push('ok', p, `${label(p)} branché (données ${pinName(data!)}, horloge ${pinName(clock!)}, verrou ${pinName(latch!)}).`);
+        else push(missing.length === 5 ? 'info' : 'warn', p, `${label(p)} : il manque ${missing.join(', ')}.`, fixWire(p));
+        break;
+      }
+      case 'rgb': {
+        const com = sigOf(`${p.id}:COM`).includes('GND');
+        const legs = (['R', 'G', 'B'] as const).map((c) => {
+          const d = digital(hop(`${p.id}:${c}`));
+          if (d) used.add(d.sig);
+          return d;
+        });
+        const names = { R: 'rouge', G: 'vert', B: 'bleu' };
+        const missing: string[] = [];
+        (['R', 'G', 'B'] as const).forEach((c, i) => !legs[i] && missing.push(`patte ${names[c]} → une broche (via 220 Ω)`));
+        if (!com) missing.push('patte commune (la plus longue) → GND');
+        if (com) sim.rgbs.push({ id: p.id, r: legs[0]?.sig ?? null, g: legs[1]?.sig ?? null, b: legs[2]?.sig ?? null });
+        if (missing.length) push(missing.length === 4 ? 'info' : 'warn', p, `${label(p)} : il manque ${missing.join(', ')}.`, fixWire(p));
+        else {
+          const noRes = legs.filter((l) => !l!.via).length;
+          const noPwm = legs.filter((l) => !board.pwm.has(l!.sig)).length;
+          if (noRes) push('warn', p, `${label(p)} : ${noRes} patte(s) sans résistance de 220 Ω.`, fixWire(p));
+          else push(noPwm ? 'info' : 'ok', p, `${label(p)} branchée (rouge ${pinName(legs[0]!.sig)}, vert ${pinName(legs[1]!.sig)}, bleu ${pinName(legs[2]!.sig)}).${noPwm ? ' Des broches sans ~ (PWM) ne font que allumé/éteint : préfère 3, 5, 6, 9, 10, 11.' : ''}`);
+        }
+        break;
+      }
+      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': {
+        const spec = MODULES[p.type]!;
+        const got: Record<string, number> = {};
+        const missing: string[] = [];
+        const wrong: string[] = [];
+        for (const [pin, need] of Object.entries(spec)) {
+          const sigs = sigOf(`${p.id}:${pin}`);
+          const d = sigs.find((x) => typeof x === 'number') as number | undefined;
+          const ok =
+            need === 'GND' ? sigs.includes('GND') :
+            need === '5V' ? sigs.includes('5V') || (p.type === 'oled' && sigs.includes('3.3V')) :
+            need === 'digital' ? d !== undefined && !board.analogOnly.includes(d) :
+            need === 'pwm' ? d !== undefined && board.pwm.has(d) :
+            need === 'analog' ? d !== undefined && d >= A :
+            need === 'sda' ? d === board.sda : d === board.scl;
+          if (d !== undefined) used.add(d);
+          if (ok) {
+            if (d !== undefined) got[pin] = d;
+          } else if (d !== undefined || sigs.length) {
+            wrong.push(`${pin} doit aller sur ${NEED_TEXT[need]}`);
+          } else missing.push(`${pin} → ${NEED_TEXT[need]}`);
+        }
+        const sigPins = Object.entries(got).filter(([k]) => ['digital', 'pwm', 'analog'].includes(spec[k]));
+        const dup = sigPins.find(([k, v]) => sigPins.some(([k2, v2]) => k2 !== k && v2 === v));
+        if (dup) wrong.push(`${sigPins.filter(([, v]) => v === dup[1]).map(([k]) => k).join(' et ')} sont sur la même broche ${pinName(dup[1])}`);
+        const complete = !missing.length && !wrong.length;
+        if (complete) {
+          if (p.type === 'servo') sim.servos.push({ id: p.id, pin: got.PWM });
+          if (p.type === 'ultrasonic') sim.ultrasonics.push({ id: p.id, trig: got.TRIG, echo: got.ECHO });
+          if (p.type === 'lcd') sim.lcds.push({ id: p.id });
+          if (p.type === 'oled') sim.oleds.push({ id: p.id });
+          if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
+          if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
+          push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
+        } else {
+          const parts = [...wrong, ...(missing.length ? ['il manque ' + missing.join(', ')] : [])];
+          push(wrong.length ? 'error' : missing.length === Object.keys(spec).length ? 'info' : 'warn', p, `${label(p)} : ${parts.join(' ; ')}.`, fixWire(p));
+        }
+        break;
+      }
+      case 'custom': {
+        const pins = p.custom?.pins ?? [];
+        const desc = pins.map((pin) => {
+          const sig = hop(`${p.id}:${pin}`)[0]?.sig;
+          return `${pin} → ${sig === undefined ? '—' : typeof sig === 'number' ? pinName(sig) : sig}`;
+        });
+        pins.forEach((pin) => {
+          const d = digital(hop(`${p.id}:${pin}`));
+          if (d) used.add(d.sig);
+        });
+        push('info', p, `${label(p)} (composant personnalisé, pas simulé) : ${desc.join(', ')}. Programme-le avec des blocs « code C++ ».`);
+        break;
+      }
+      case 'resistor': {
+        const w1 = isWired(`${p.id}:1`);
+        const w2 = isWired(`${p.id}:2`);
+        const s1 = sigOf(`${p.id}:1`);
+        const s2 = sigOf(`${p.id}:2`);
+        if ((s1.includes('5V') && s2.includes('GND')) || (s2.includes('5V') && s1.includes('GND'))) {
+          push('warn', p, `${label(p)} branchée directement entre 5V et GND : elle chauffe pour rien.`);
+        } else if (!w1 && !w2) {
+          push('info', p, `${label(p)} pas encore utilisée : place-la entre une broche et l’anode (+) d’une LED.`);
+        } else if (!w1 || !w2) {
+          push('warn', p, `${label(p)} : une seule patte est branchée.`);
+        }
+        break;
+      }
+    }
+  }
+
+  // Nets joining two Arduino pins
+  const seen = new Set<string>();
+  for (const w of c.wires) {
+    for (const ref of [w.a, w.b]) {
+      const root = nets.find(ref);
+      if (seen.has(root)) continue;
+      seen.add(root);
+      const d = sigOf(ref).filter((s) => typeof s === 'number') as number[];
+      const uniq = [...new Set(d.map(pinName))];
+      if (uniq.length > 1) push('warn', undefined, `Les broches ${uniq.join(' et ')} sont reliées ensemble par un fil : ce n’est sûrement pas voulu.`, ed ? [{ label: 'Retirer ce fil', run: () => ed.removeWire(w) }] : undefined);
+    }
+  }
+  if (used.has(0) || used.has(1)) {
+    push('warn', undefined, 'Les broches 0 et 1 servent au moniteur série et au téléversement : évite de les utiliser.');
+  }
+
+  // Pins used by the program but not connected
+  if (programPins && ed) {
+    for (const [pin, mode] of programPins.modes) {
+      if (used.has(pin) || pin === 13) continue;
+      const tone = programPins.tone.has(pin);
+      const fixes: Issue['fixes'] = [];
+      if (mode === 'OUTPUT' || mode === 'PWM') {
+        if (tone) fixes.push({ label: 'Ajouter un buzzer', run: () => ed.addFunction('buzzer', pin) });
+        fixes.push({ label: 'Ajouter une LED', run: () => ed.addFunction('led', pin) });
+        if (!tone) fixes.push({ label: 'Ajouter un buzzer', run: () => ed.addFunction('buzzer', pin) });
+      } else if (mode === 'ANALOG') {
+        fixes.push({ label: 'Ajouter un potentiomètre', run: () => ed.addFunction('pot', pin) });
+      } else {
+        fixes.push({ label: 'Ajouter un bouton', run: () => ed.addFunction('button', pin) });
+      }
+      const what = mode === 'ANALOG' ? 'lit la valeur analogique' : mode === 'OUTPUT' || mode === 'PWM' ? 'commande' : 'lit';
+      push('info', undefined, `Ton programme ${what} la broche ${pinName(pin)}, mais rien n’y est branché.`, fixes);
+    }
+  }
+
+  return { sim, issues, partState: state };
+}
+
+/* ---------- Pins used by the generated program ---------- */
+export interface ProgramPins {
+  modes: Map<number, 'OUTPUT' | 'INPUT' | 'INPUT_PULLUP' | 'PWM' | 'ANALOG'>;
+  tone: Set<number>;
+}
+export function programPinsFromCode(code: string): ProgramPins {
+  const modes: ProgramPins['modes'] = new Map();
+  const tone = new Set<number>();
+  const lit = (s: string) => pinNumber(s.trim());
+  for (const m of code.matchAll(/pinMode\(([^,()]+),\s*(\w+)\)/g)) {
+    const n = lit(m[1]);
+    if (n !== null) modes.set(n, m[2] as any);
+  }
+  for (const m of code.matchAll(/analogWrite\(([^,()]+),/g)) {
+    const n = lit(m[1]);
+    if (n !== null) modes.set(n, 'PWM');
+  }
+  for (const m of code.matchAll(/(?:no)?[tT]one\(([^,()]+)[,)]/g)) {
+    const n = lit(m[1]);
+    if (n !== null) {
+      tone.add(n);
+      if (!modes.has(n)) modes.set(n, 'OUTPUT');
+    }
+  }
+  for (const m of code.matchAll(/analogRead\((A\d)\)/g)) {
+    if (code.includes(`randomSeed(analogRead(${m[1]})`) && code.split(`analogRead(${m[1]})`).length === 2) continue;
+    const n = lit(m[1]);
+    if (n !== null && !modes.has(n)) modes.set(n, 'ANALOG');
+  }
+  return { modes, tone };
+}
+
+/* ---------- Editor ---------- */
+const WIRE_COLORS = ['#2e9e4f', '#1e6fd9', '#e07b00', '#c9a400', '#8e44ad', '#16a2b8', '#d63384'];
+const uid = (p: string) => p + '_' + Math.random().toString(36).slice(2, 7);
+
+export class CircuitEditor {
+  circuit: Circuit = { version: 2, parts: [], wires: [] };
+  locked = false;
+  autoWire = true;
+  onChange: () => void = () => {};
+  onSelect: (sel: { part?: CPart; wire?: Wire } | null) => void = () => {};
+  onHover: (text: string, ref?: string) => void = () => {};
+  wireStyle: 'courbe' | 'droit' = 'courbe';
+  onPinMenu: (pin: number, x: number, y: number) => void = () => {};
+  /** A component was added to the circuit (the ideas of code are shown then). */
+  onAdded: (part: CPart) => void = () => {};
+  /** Editing mode: normal (click and drag as before), select (a frame selects several things), pencil (draw a cable). */
+  mode: 'normal' | 'select' | 'pencil' = 'normal';
+  onMode: (m: 'normal' | 'select' | 'pencil') => void = () => {};
+  partState = new Map<string, Issue['level']>();
+
+  private stage: HTMLElement;
+  private world: HTMLElement;
+  private svg: SVGSVGElement;
+  private pinLayer: HTMLElement;
+  private els = new Map<string, { wrap: HTMLElement; el: any }>();
+  private view = { x: 40, y: 40, s: 0.9 };
+  private draft: { from: string; x: number; y: number } | null = null;
+  private selected: { part?: string; wire?: string } | null = null;
+  /** A wire end being carried by the mouse: the wire, and which end (a or b). */
+  private grab: { wire: Wire; end: 'a' | 'b' } | null = null;
+  private pasteCount = 0;
+  /** Measuring: two points clicked on the circuit (world coordinates). */
+  measuring = false;
+  measure: { a?: { x: number; y: number }; b?: { x: number; y: number } } = {};
+  /** Several selected things: « p:<part id> » and « w:<wire id> ». */
+  private multi = new Set<string>();
+  /** The selection frame being dragged, in world coordinates. */
+  private band: { x0: number; y0: number; x1: number; y1: number; extend: boolean } | null = null;
+  /** A cable being drawn with the pencil: from a pin, the points followed by the mouse. */
+  private pencil: { from: string; pts: [number, number][]; x: number; y: number; last: [number, number] } | null = null;
+
+  toggleMeasure() {
+    this.measuring = !this.measuring;
+    this.measure = {};
+    this.refresh();
+  }
+  /** Pixels per centimetre: the Uno is 6.86 cm long and drawn 274 px wide. */
+  static PX_PER_CM = 40;
+
+  selectedPart(): CPart | undefined {
+    return this.selected?.part ? this.circuit.parts.find((p) => p.id === this.selected!.part) : undefined;
+  }
+  selectedWire(): Wire | undefined {
+    return this.selected?.wire ? this.circuit.wires.find((w) => w.id === this.selected!.wire) : undefined;
+  }
+
+  /** Moves a part by a few grid steps (arrow keys). Wires follow their pins. */
+  nudge(part: CPart, dx: number, dy: number) {
+    part.x += dx;
+    part.y += dy;
+    this.changed();
+  }
+
+  /** Turns a resistor flat or upright. */
+  rotate(part: CPart) {
+    if (part.type !== 'resistor') return;
+    part.rot = part.rot === 90 ? 0 : 90;
+    const el = this.els.get(part.id)?.el;
+    if (el && !part.rot) el.style.transform = '';
+    this.changed();
+  }
+
+  /** A copy of a part, a bit to the side (Ctrl+D, Ctrl+V). Wires are not copied. */
+  paste(src: CPart): CPart {
+    const { id: _id, x, y, ...rest } = src;
+    this.pasteCount++;
+    const copy = this.addPart(src.type, { ...JSON.parse(JSON.stringify(rest)), x: x + 30 * this.pasteCount, y: y + 30 * this.pasteCount });
+    this.select({ part: copy.id });
+    this.changed();
+    return copy;
+  }
+
+  /** Stops carrying a wire end and goes back to the state before the grab. */
+  cancelGrab() {
+    if (!this.grab && !this.draft) return;
+    this.grab = null;
+    this.draft = null;
+    this.refresh();
+  }
+  private wireColorIndex = 0;
+
+  constructor(stage: HTMLElement) {
+    this.stage = stage;
+    stage.innerHTML = `<div class="world"><div class="part-layer"></div><svg class="wires" width="1" height="1"></svg><div class="pin-layer"></div></div>`;
+    this.world = stage.querySelector('.world')!;
+    this.svg = stage.querySelector('svg')!;
+    this.pinLayer = stage.querySelector('.pin-layer')!;
+    this.addElement(UNO, document.createElement(board.tag), 0, 0);
+    this.bindStage();
+  }
+
+  elementFor(id: string): any {
+    return this.els.get(id)?.el;
+  }
+
+  /* ----- model ----- */
+  /** Shows the board of the circuit (Uno, Nano, Mega). */
+  private showBoard() {
+    setBoard(this.circuit.board);
+    const cur = this.els.get(UNO);
+    if (cur && cur.el.tagName.toLowerCase() === board.tag) return;
+    cur?.wrap.remove();
+    this.els.delete(UNO);
+    this.addElement(UNO, document.createElement(board.tag), 0, 0);
+  }
+
+  /** Changes the board; wires to pins the new board does not have are removed. Returns how many. */
+  changeBoard(id: BoardId): number {
+    // What each Arduino pin is used for, on the old board
+    const meaning = (name: string): string | number | null => {
+      if (board.gnd.includes(name)) return 'GND';
+      if (board.v5.includes(name)) return '5V';
+      for (const [x, y] of board.aliases) if (name === y) name = x;
+      if (name === 'SDA') return 'sda';
+      if (name === 'SCL') return 'scl';
+      const n = pinNumber(name.replace(/\.2$/, ''));
+      return n === board.sda ? 'sda' : n === board.scl ? 'scl' : n ?? name;
+    };
+    const old = this.circuit.wires.map((w) => [w, [w.a, w.b].map((r) => (r.startsWith(UNO + ':') ? meaning(splitRef(r)[1]) : null))] as const);
+    this.circuit.board = id;
+    this.showBoard();
+    const names = new Set((this.els.get(UNO)!.el.pinInfo ?? []).map((p: any) => p.name));
+    const target = (m: string | number): string | null => {
+      const n = m === 'GND' ? 'GND.1' : m === '5V' ? '5V' : m === 'sda' ? board.sdaPin : m === 'scl' ? board.sclPin : typeof m === 'number' ? pinName(m) : m;
+      return names.has(n) ? n : null;
+    };
+    const before = this.circuit.wires.length;
+    this.circuit.wires = [];
+    for (const [w, ms] of old) {
+      const ends = [w.a, w.b].map((r, i) => (ms[i] === null ? r : target(ms[i]!) && `${UNO}:${target(ms[i]!)}`));
+      if (ends.every(Boolean)) this.circuit.wires.push({ ...w, a: ends[0] as string, b: ends[1] as string });
+    }
+    this.changed();
+    requestAnimationFrame(() => this.fit());
+    return before - this.circuit.wires.length;
+  }
+
+  load(c: Circuit) {
+    for (const [id, { wrap }] of this.els) {
+      if (id !== UNO) {
+        wrap.remove();
+        this.els.delete(id);
+      }
+    }
+    this.circuit = c;
+    this.showBoard();
+    this.selected = null;
+    this.onSelect(null);
+    for (const p of c.parts) this.createPartElement(p);
+    this.computeLinks();
+    this.refresh();
+    requestAnimationFrame(() => this.fit());
+  }
+
+  private changed() {
+    this.computeLinks();
+    this.refresh();
+    this.onChange();
+  }
+
+  /** Part pins that sit on a breadboard hole are connected to it. */
+  computeLinks() {
+    const holes: { ref: string; x: number; y: number }[] = [];
+    for (const p of this.circuit.parts) {
+      if (p.type !== 'breadboard') continue;
+      for (const h of BB_PINS) holes.push({ ref: `${p.id}:${h.name}`, x: p.x + h.x, y: p.y + h.y });
+    }
+    const links: [string, string][] = [];
+    if (holes.length) {
+      for (const p of this.circuit.parts) {
+        if (p.type === 'breadboard') continue;
+        for (const name of this.pinsOf(p)) {
+          const pos = this.pinPos(`${p.id}:${name}`);
+          const hole = pos && holes.find((h) => Math.abs(h.x - pos.x) <= 4 && Math.abs(h.y - pos.y) <= 4);
+          if (hole) links.push([`${p.id}:${name}`, hole.ref]);
+        }
+      }
+    }
+    if (links.length) this.circuit.links = links;
+    else delete this.circuit.links;
+  }
+
+  /** After a drag: if a pin is close to a hole, move the part so it fits exactly. */
+  private snapToBreadboard(part: CPart) {
+    if (part.type === 'breadboard') return;
+    let best: [number, number] | null = null;
+    for (const bb of this.circuit.parts.filter((p) => p.type === 'breadboard')) {
+      for (const name of this.pinsOf(part)) {
+        const pos = this.pinPos(`${part.id}:${name}`);
+        if (!pos) continue;
+        for (const h of BB_PINS) {
+          const dx = bb.x + h.x - pos.x;
+          const dy = bb.y + h.y - pos.y;
+          if (Math.abs(dx) <= 6 && Math.abs(dy) <= 6 && (!best || Math.hypot(dx, dy) < Math.hypot(...best))) best = [dx, dy];
+        }
+      }
+    }
+    if (best) {
+      part.x += best[0];
+      part.y += best[1];
+    }
+  }
+
+  addPart(type: PartType, opts: Partial<CPart> = {}): CPart {
+    const [w, h] = type === 'lcd' && opts.rows === 4 ? [355, 184] : SIZES[type];
+    const pos = opts.x !== undefined ? { x: opts.x, y: opts.y! } : this.freeSpot(type, w, h);
+    const part: CPart = {
+      id: uid(type), type, x: pos.x, y: pos.y,
+      ...(type === 'resistor' ? { rot: 90 as const, value: 220 } : {}),
+      ...(type === 'led' ? { color: 'red' } : {}),
+      ...(type === 'button' ? { color: 'blue' } : {}),
+      ...(SENSOR_DEFAULT[type] !== undefined ? { sensor: SENSOR_DEFAULT[type] } : {}),
+      ...opts,
+    };
+    this.circuit.parts.push(part);
+    this.createPartElement(part);
+    this.onAdded(part);
+    return part;
+  }
+
+  removePart(part: CPart) {
+    this.circuit.parts = this.circuit.parts.filter((p) => p !== part);
+    this.circuit.wires = this.circuit.wires.filter((w) => !w.a.startsWith(part.id + ':') && !w.b.startsWith(part.id + ':'));
+    this.els.get(part.id)?.wrap.remove();
+    this.els.delete(part.id);
+    this.select(null);
+    this.changed();
+  }
+
+  addWire(a: string, b: string, color?: string) {
+    if (a === b) return;
+    if (this.circuit.wires.some((w) => (w.a === a && w.b === b) || (w.a === b && w.b === a))) return;
+    const ends = [a, b].map((r) => splitRef(r)[1]);
+    const isGnd = ends.some((e) => e.startsWith('GND')) && [a, b].some((r) => r.startsWith(UNO + ':GND'));
+    const is5v = [a, b].some((r) => r === `${UNO}:5V`);
+    const c = color ?? (isGnd ? '#2b2b2b' : is5v ? '#d9342b' : WIRE_COLORS[this.wireColorIndex++ % WIRE_COLORS.length]);
+    this.circuit.wires.push({ id: uid('w'), a, b, color: c, ...(this.wireStyle === 'droit' ? { style: 'droit' as const } : {}) });
+  }
+
+  removeWire(w: Wire) {
+    this.circuit.wires = this.circuit.wires.filter((x) => x !== w);
+    this.select(null);
+    this.changed();
+  }
+
+  /** Adds a part for a function ("I want an LED on pin 9"), wired automatically if requested. */
+  addFunction(type: PartType, pin?: number, color?: string, wire = this.autoWire, extra: Partial<CPart> = {}): CPart {
+    const part = this.addPart(type, { ...(color ? { color } : {}), ...(pin !== undefined ? { want: pin } : {}), ...extra });
+    if (wire && type !== 'resistor') this.wirePart(part, pin);
+    this.select({ part: part.id });
+    this.changed();
+    if (!this.isVisible(part)) this.fit();
+    return part;
+  }
+
+  /** Removes the wires of a part (and its series resistor) and wires it the standard way. */
+  /** Puts the parts in tidy rows to the right of the board. Parts pushed into a breadboard stay where they are. */
+  tidy() {
+    const onBoard = new Set<string>();
+    for (const [a, b] of this.circuit.links ?? []) {
+      onBoard.add(splitRef(a)[0]);
+      onBoard.add(splitRef(b)[0]);
+    }
+    const x0 = board.w + 60;
+    const cols = 4;
+    let x = x0, y = 40, col = 0, rowH = 0;
+    for (const p of this.circuit.parts) {
+      if (onBoard.has(p.id)) continue;
+      const [w, h] = sizeOf(p);
+      if (col === cols) {
+        x = x0;
+        y += rowH + 30;
+        col = 0;
+        rowH = 0;
+      }
+      p.x = x;
+      p.y = y;
+      x += w + 30;
+      rowH = Math.max(rowH, h);
+      col++;
+    }
+    this.changed();
+  }
+
+  rewire(part: CPart, pin?: number, extra?: { clock?: number; latch?: number }) {
+    const pins = new Set(this.pinsOf(part).map((n) => `${part.id}:${n}`));
+    if (part.type === 'led' || part.type === 'rgb') {
+      for (const w of this.circuit.wires) {
+        for (const [x, y] of [[w.a, w.b], [w.b, w.a]]) {
+          if (pins.has(x) && y.split(':')[0] !== UNO) {
+            const other = this.circuit.parts.find((p) => p.id === splitRef(y)[0]);
+            if (other?.type === 'resistor') {
+              this.circuit.wires = this.circuit.wires.filter((ww) => !ww.a.startsWith(other.id + ':') && !ww.b.startsWith(other.id + ':'));
+              this.circuit.parts = this.circuit.parts.filter((p) => p !== other);
+              this.els.get(other.id)?.wrap.remove();
+              this.els.delete(other.id);
+            }
+          }
+        }
+      }
+    }
+    this.circuit.wires = this.circuit.wires.filter((w) => !pins.has(w.a) && !pins.has(w.b));
+    this.wirePart(part, pin, extra);
+    this.changed();
+  }
+
+  usedPins(except?: CPart): Set<number> {
+    const used = new Set<number>();
+    for (const w of this.circuit.wires) {
+      if (except && (w.a.startsWith(except.id + ':') || w.b.startsWith(except.id + ':'))) continue;
+      for (const r of [w.a, w.b]) {
+        const [id, pin] = splitRef(r);
+        const n = id === UNO ? pinNumber(pin.replace(/\.2$/, '')) : null;
+        if (n !== null) used.add(n);
+      }
+    }
+    return used;
+  }
+
+  private freePin(prefs: number[], except?: CPart) {
+    const used = this.usedPins(except);
+    return prefs.find((p) => !used.has(p)) ?? prefs[0];
+  }
+
+  private wirePart(part: CPart, pin?: number, extra?: { clock?: number; latch?: number }) {
+    const U = (p: string) => `${UNO}:${p}`;
+    const P = (p: string) => `${part.id}:${p}`;
+    switch (part.type) {
+      case 'led': {
+        const n = pin ?? this.freePin([9, 10, 11, 6, 5, 3, 12, 7, 4, 2, 8, 13], part);
+        const r = this.addPart('resistor', { x: part.x + 19, y: part.y + 62 });
+        this.addWire(P('A'), `${r.id}:1`);
+        this.addWire(`${r.id}:2`, U(pinName(n)));
+        this.addWire(P('C'), U('GND.1'));
+        break;
+      }
+      case 'button': {
+        const n = pin ?? this.freePin([2, 3, 4, 5, 6, 7, 8, 12], part);
+        this.addWire(P('1.l'), U(pinName(n)));
+        this.addWire(P('2.r'), U('GND.1'));
+        break;
+      }
+      case 'buzzer': {
+        const n = pin ?? this.freePin([8, 7, 6, 5, 4, 3, 2, 12], part);
+        this.addWire(P('2'), U(pinName(n)));
+        this.addWire(P('1'), U('GND.1'));
+        break;
+      }
+      case 'pot': {
+        const n = pin ?? this.freePin([A, A + 1, A + 2, A + 3, A + 4, A + 5], part);
+        this.addWire(P('VCC'), U('5V'));
+        this.addWire(P('GND'), U('GND.2'));
+        this.addWire(P('SIG'), U(pinName(n)));
+        break;
+      }
+      case 'rgb': {
+        const used = this.usedPins(part);
+        const pwm = [9, 10, 11, 6, 5, 3].filter((n) => !used.has(n));
+        (['R', 'G', 'B'] as const).forEach((c, i) => {
+          const r = this.addPart('resistor', { x: part.x - 8 + i * 22, y: part.y + 100 });
+          this.addWire(P(c), `${r.id}:1`);
+          this.addWire(`${r.id}:2`, U(pinName(pwm[i] ?? [9, 10, 11][i])));
+        });
+        this.addWire(P('COM'), U('GND.1'));
+        break;
+      }
+      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': {
+        const used = this.usedPins(part);
+        const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
+        // usual pins first, then any other free pin of the board (analog pins work as digital too)
+        const freeD = [7, 6, 5, 4, 3, 2, 8, 12, 13, ...boardPins().filter((n) => n >= 2)]
+          .filter((n, i, all) => all.indexOf(n) === i && !used.has(n) && !board.analogOnly.includes(n) && !freePwm.slice(0, 1).includes(n));
+        const freeA = [A, A + 1, A + 2, A + 3].filter((n) => !used.has(n));
+        let chosen = pin ?? part.want; // the pin picked by the user goes to the first signal pin
+        for (const [name, need] of Object.entries(MODULES[part.type]!)) {
+          let target: string;
+          if (need === 'pwm') {
+            target = pinName(chosen !== undefined && board.pwm.has(chosen) ? chosen : freePwm.shift() ?? 9);
+            chosen = undefined;
+          } else if (need === 'digital' || need === 'analog') {
+            const ok = chosen !== undefined && (need === 'analog') === chosen >= A;
+            target = pinName(ok ? chosen! : (need === 'analog' ? freeA : freeD).shift() ?? (need === 'analog' ? A : 7));
+            chosen = undefined;
+          } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === 'sda' ? board.sdaPin : board.sclPin;
+          const n = pinNumber(target);
+          if (n !== null) for (const list of [freeD, freeA, freePwm]) if (list.includes(n)) list.splice(list.indexOf(n), 1); // taken now
+          this.addWire(P(name), U(target));
+        }
+        break;
+      }
+      case 'display': {
+        const used = this.usedPins(part);
+        const triplets: [number, number, number][] = [[A + 1, A + 2, A + 3], [5, 6, 7], [10, 11, 12], [2, 3, 4]];
+        const t: [number, number, number] =
+          pin !== undefined ? [pin, extra?.clock ?? pin + 1, extra?.latch ?? pin + 2] : triplets.find((tr) => tr.every((x) => !used.has(x))) ?? triplets[0];
+        this.addWire(P('VCC'), U('5V'));
+        this.addWire(P('GND'), U('GND.3'));
+        this.addWire(P('DATA'), U(pinName(t[0])));
+        this.addWire(P('CLK'), U(pinName(t[1])));
+        this.addWire(P('LATCH'), U(pinName(t[2])));
+        break;
+      }
+    }
+  }
+
+  private freeSpot(type: PartType, w: number, h: number) {
+    if (type === 'breadboard') {
+      const n = this.circuit.parts.filter((p) => p.type === 'breadboard').length;
+      return { x: -360, y: -40 + n * 200 };
+    }
+    const bottom = ['pot', 'display', 'lcd', 'oled', 'light', 'temp', 'joystick', 'rtc'].includes(type);
+    const extraH = type === 'led' || type === 'rgb' ? 80 : 0; // room for the series resistor
+    const firstRow = type === 'button' ? 1 : 0;
+    const rowY = (row: number) => (bottom ? board.h + 70 + row * 150 : -70 - row * 210 - h - extraH);
+    const boxes = this.circuit.parts.map((p) => {
+      const [pw, ph] = sizeOf(p);
+      return { x: p.x, y: p.y, w: pw, h: ph + (p.type === 'led' || p.type === 'rgb' ? 80 : 0) };
+    });
+    for (let row = firstRow; row < 8; row++) {
+      const y = rowY(row);
+      for (let x = -60; x < 700; x += 10) {
+        const hit = boxes.some((b) => x < b.x + b.w + 34 && x + w + 34 > b.x && y < b.y + b.h + 30 && y + h + extraH + 30 > b.y);
+        if (!hit) return { x, y };
+      }
+    }
+    return { x: 0, y: rowY(firstRow) };
+  }
+
+  pinsOf(part: CPart): string[] {
+    const el = this.els.get(part.id)?.el;
+    return (el?.pinInfo ?? []).map((p: any) => p.name);
+  }
+
+  /* ----- DOM ----- */
+  private addElement(id: string, el: HTMLElement, x: number, y: number) {
+    const wrap = document.createElement('div');
+    wrap.className = 'cpart';
+    wrap.dataset.id = id;
+    wrap.style.left = x + 'px';
+    wrap.style.top = y + 'px';
+    wrap.appendChild(el);
+    const badge = document.createElement('span');
+    badge.className = 'badge';
+    wrap.appendChild(badge);
+    const layer = this.world.querySelector('.part-layer')!;
+    if (el.tagName === 'BA-BREADBOARD') layer.prepend(wrap);
+    else layer.appendChild(wrap);
+    this.els.set(id, { wrap, el });
+    this.bindPart(wrap, id);
+    const done = (el as any).updateComplete;
+    if (done?.then) done.then(() => this.refresh());
+  }
+
+  private createPartElement(p: CPart) {
+    const tag: Record<PartType, string> = {
+      led: 'wokwi-led', resistor: 'wokwi-resistor', button: 'wokwi-pushbutton', buzzer: 'wokwi-buzzer', pot: 'wokwi-potentiometer', display: 'ba-afficheur',
+      servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
+      light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
+      motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', custom: 'ba-module',
+    };
+    const el = document.createElement(tag[p.type]) as any;
+    if (p.type === 'lcd') el.setAttribute('pins', 'i2c');
+    if (p.type === 'strip') el.setAttribute('count', String(p.count ?? 8));
+    if (p.type === 'custom' && p.custom) {
+      el.setAttribute('label', p.custom.label);
+      el.setAttribute('color', p.custom.color);
+      el.setAttribute('pins', p.custom.pins.join(','));
+    }
+    this.addElement(p.id, el, p.x, p.y);
+    this.applyAttrs(p);
+    if (p.sensor !== undefined) this.addSensorControl(p);
+  }
+
+  applyAttrs(p: CPart) {
+    const el = this.els.get(p.id)?.el;
+    if (!el) return;
+    if (p.color) el.setAttribute('color', p.color);
+    if (p.type === 'resistor') el.setAttribute('value', String(p.value ?? 220));
+    if (p.type === 'pot') {
+      el.min = 0;
+      el.max = 1023;
+      if (el.value === undefined || el.value === null || el.value === '') el.value = 512;
+    }
+  }
+
+  /** Slider under a sensor to choose what it measures in the simulation. */
+  private addSensorControl(p: CPart) {
+    const wrap = this.els.get(p.id)!.wrap;
+    if (p.type === 'pir') {
+      const box = document.createElement('label');
+      box.className = 'sensor-ctl';
+      box.innerHTML = `<input type="checkbox"${p.sensor ? ' checked' : ''}> quelqu’un bouge`;
+      const cb = box.querySelector('input')!;
+      cb.addEventListener('change', () => ((p.sensor = cb.checked ? 1 : 0), this.onChange()));
+      wrap.appendChild(box);
+      return;
+    }
+    if (p.type === 'dht') {
+      p.sensor2 ??= 50;
+      for (const [key, min, max, unit] of [['sensor', -20, 60, '°C'], ['sensor2', 0, 100, '% d’humidité']] as const) {
+        const box = document.createElement('label');
+        box.className = 'sensor-ctl';
+        box.innerHTML = `<input type="range" min="${min}" max="${max}" value="${p[key]}"><span></span>`;
+        const input = box.querySelector('input')!;
+        const out = box.querySelector('span')!;
+        const show = () => (out.textContent = `${p[key]} ${unit}`);
+        show();
+        input.addEventListener('input', () => ((p[key] = Number(input.value)), show()));
+        input.addEventListener('change', () => this.onChange());
+        wrap.appendChild(box);
+      }
+      return;
+    }
+    const [min, max, unit] = p.type === 'ultrasonic' ? [2, 400, 'cm'] : p.type === 'temp' ? [-20, 60, '°C'] : [0, 100, '% de lumière'];
+    const box = document.createElement('label');
+    box.className = 'sensor-ctl';
+    box.innerHTML = `<input type="range" min="${min}" max="${max}" value="${p.sensor}"><span></span>`;
+    const input = box.querySelector('input')!;
+    const out = box.querySelector('span')!;
+    const show = () => (out.textContent = `${p.sensor} ${unit}`);
+    show();
+    input.addEventListener('input', () => {
+      p.sensor = Number(input.value);
+      show();
+    });
+    input.addEventListener('change', () => this.onChange());
+    wrap.appendChild(box);
+  }
+
+  private pinPos(ref: string): { x: number; y: number; dir: [number, number] } | null {
+    const [id, name] = splitRef(ref);
+    const entry = this.els.get(id);
+    if (!entry) return null;
+    const info = (entry.el.pinInfo ?? []).find((p: any) => p.name === name);
+    if (!info) return null;
+    const part = this.circuit.parts.find((p) => p.id === id);
+    const ox = id === UNO ? 0 : part!.x;
+    const oy = id === UNO ? 0 : part!.y;
+    let lx = info.x;
+    let ly = info.y;
+    let w = entry.el.offsetWidth || SIZES[part?.type ?? 'led'][0];
+    let h = entry.el.offsetHeight || SIZES[part?.type ?? 'led'][1];
+    if (id === UNO) {
+      w = board.w;
+      h = board.h;
+    }
+    if (part?.rot === 90) {
+      const eh = entry.el.offsetHeight || 11.33;
+      [lx, ly] = [eh - info.y, info.x];
+      [w, h] = [eh, entry.el.offsetWidth || 59];
+    }
+    // Direction in which a wire leaves the pin (outwards from the part's centre)
+    const dx = lx - w / 2;
+    const dy = ly - h / 2;
+    const dir: [number, number] = Math.abs(dy) / h >= Math.abs(dx) / w ? [0, Math.sign(dy) || 1] : [Math.sign(dx) || 1, 0];
+    return { x: ox + lx, y: oy + ly, dir };
+  }
+
+  refresh() {
+    // Part positions & rotation
+    for (const p of this.circuit.parts) {
+      const entry = this.els.get(p.id);
+      if (!entry) continue;
+      entry.wrap.style.left = p.x + 'px';
+      entry.wrap.style.top = p.y + 'px';
+      if (p.rot === 90) {
+        const eh = entry.el.offsetHeight || 11.33;
+        entry.el.style.transformOrigin = '0 0';
+        entry.el.style.transform = `translate(${eh}px, 0) rotate(90deg)`;
+      }
+      entry.wrap.classList.toggle('selected', this.selected?.part === p.id || this.multi.has('p:' + p.id));
+      const badge = entry.wrap.querySelector('.badge') as HTMLElement;
+      const st = this.partState.get(p.id);
+      badge.className = 'badge ' + (st ?? '');
+      badge.textContent = st === 'error' ? '!' : st === 'warn' ? '!' : st === 'ok' ? '✓' : '';
+    }
+    // Wires
+    const connected = new Set<string>();
+    let paths = '';
+    for (const w of this.circuit.wires) {
+      const a = this.pinPos(w.a);
+      const b = this.pinPos(w.b);
+      if (!a || !b) continue;
+      connected.add(w.a);
+      connected.add(w.b);
+      if (this.grab?.wire === w) continue; // the end being carried is drawn as the draft
+      const d = w.style === 'libre' ? this.freehand(a, b, w.pts ?? []) : w.style === 'droit' || w.pts?.length ? this.elbow(a, b, w.pts ?? []) : this.curve(a, b);
+      const sel = this.selected?.wire === w.id || this.multi.has('w:' + w.id) ? ' selected' : '';
+      paths += `<g class="wire${sel}" data-id="${w.id}"><path class="halo" d="${d}"/><path class="core" d="${d}" stroke="${w.color}"/><path class="hit" d="${d}"/></g>`;
+    }
+    if (this.draft) {
+      const a = this.pinPos(this.draft.from);
+      if (a) paths += `<path class="draft" d="M${a.x},${a.y} L${this.draft.x},${this.draft.y}"/>`;
+    }
+    if (this.band) {
+      const b = this.band;
+      paths += `<rect class="band" x="${Math.min(b.x0, b.x1)}" y="${Math.min(b.y0, b.y1)}" width="${Math.abs(b.x1 - b.x0)}" height="${Math.abs(b.y1 - b.y0)}"/>`;
+    }
+    if (this.pencil) {
+      const a = this.pinPos(this.pencil.from);
+      if (a) paths += `<path class="pencil" d="${this.freehand(a, { x: this.pencil.x, y: this.pencil.y }, this.pencil.pts)}"/>`;
+    }
+    const m = this.measure;
+    if (m.a) {
+      paths += `<circle cx="${m.a.x}" cy="${m.a.y}" r="3" class="mes-dot"/>`;
+      if (m.b) {
+        const cm = Math.hypot(m.b.x - m.a.x, m.b.y - m.a.y) / CircuitEditor.PX_PER_CM;
+        const mx = (m.a.x + m.b.x) / 2, my = (m.a.y + m.b.y) / 2;
+        paths += `<line x1="${m.a.x}" y1="${m.a.y}" x2="${m.b.x}" y2="${m.b.y}" class="mes-line"/><circle cx="${m.b.x}" cy="${m.b.y}" r="3" class="mes-dot"/>
+          <text x="${mx}" y="${my - 6}" class="mes-label" text-anchor="middle">${cm.toFixed(1).replace('.', ',')} cm</text>`;
+      }
+    }
+    this.svg.innerHTML = paths;
+    // Pins
+    const linked = new Set((this.circuit.links ?? []).flat());
+    this.pinLayer.innerHTML = '';
+    const all: string[] = [];
+    for (const [id, { el }] of this.els) for (const p of el.pinInfo ?? []) all.push(`${id}:${p.name}`);
+    for (const ref of all) {
+      const pos = this.pinPos(ref);
+      if (!pos) continue;
+      const [id, name] = splitRef(ref);
+      if (id === UNO && board.hide.test(name)) continue;
+      const dot = document.createElement('div');
+      const bb = this.circuit.parts.find((p) => p.id === id)?.type === 'breadboard';
+      dot.className = 'pin' + (bb ? ' bb' : '') + (connected.has(ref) || linked.has(ref) ? ' on' : '') + (this.draft?.from === ref ? ' from' : '');
+      dot.style.left = pos.x + 'px';
+      dot.style.top = pos.y + 'px';
+      dot.dataset.ref = ref;
+      dot.title = describePin(this.circuit, ref);
+      this.pinLayer.appendChild(dot);
+    }
+    // Grip on each wire end: drag it to another pin, or into the void to unplug it
+    if (!this.locked) {
+      for (const w of this.circuit.wires) {
+        for (const end of ['a', 'b'] as const) {
+          const pos = this.pinPos(w[end]);
+          if (!pos) continue;
+          const g = document.createElement('div');
+          g.className = 'wend';
+          g.style.left = pos.x + 'px';
+          g.style.top = pos.y + 'px';
+          g.style.borderColor = w.color;
+          g.dataset.wire = w.id;
+          g.dataset.end = end;
+          g.title = 'Glisser pour changer de broche · lâcher dans le vide pour décâbler';
+          this.pinLayer.appendChild(g);
+        }
+      }
+    }
+    // Bend handles of the selected wire
+    const selWire = this.circuit.wires.find((w) => w.id === this.selected?.wire);
+    if (selWire && !this.locked && selWire.style !== 'libre') {
+      (selWire.pts ?? []).forEach(([x, y], i) => {
+        const h = document.createElement('div');
+        h.className = 'bend';
+        h.style.left = x + 'px';
+        h.style.top = y + 'px';
+        h.dataset.wire = selWire.id;
+        h.dataset.i = String(i);
+        h.title = 'Glisser pour déplacer · double-clic pour enlever ce coude';
+        this.pinLayer.appendChild(h);
+      });
+    }
+  }
+
+  /** Right-angle wire: leaves each pin straight, then goes through the bend points. */
+  private elbow(a: { x: number; y: number; dir: [number, number] }, b: { x: number; y: number; dir: [number, number] }, pts: [number, number][]) {
+    const out: [number, number][] = [[a.x, a.y], [a.x + a.dir[0] * 14, a.y + a.dir[1] * 14], ...pts, [b.x + b.dir[0] * 14, b.y + b.dir[1] * 14], [b.x, b.y]];
+    let d = `M${out[0][0]},${out[0][1]} L${out[1][0]},${out[1][1]}`;
+    for (let i = 2; i < out.length; i++) {
+      const [px, py] = out[i - 1];
+      const [qx, qy] = out[i];
+      const vertical = i === 2 ? a.dir[1] !== 0 : out[i - 2][0] === px; // keep going the same way first
+      d += vertical ? ` L${px},${qy} L${qx},${qy}` : ` L${qx},${py} L${qx},${qy}`;
+    }
+    return d;
+  }
+
+  /** Adds a bend point where the user double-clicked on a wire. */
+  private addBend(w: Wire, x: number, y: number) {
+    const pts = (w.pts ??= []);
+    const a = this.pinPos(w.a);
+    const b = this.pinPos(w.b);
+    if (!a || !b) return;
+    const all: [number, number][] = [[a.x, a.y], ...pts, [b.x, b.y]];
+    let best = 0;
+    let bestCost = Infinity;
+    for (let i = 0; i < all.length - 1; i++) {
+      const cost = Math.hypot(all[i][0] - x, all[i][1] - y) + Math.hypot(all[i + 1][0] - x, all[i + 1][1] - y) - Math.hypot(all[i + 1][0] - all[i][0], all[i + 1][1] - all[i][1]);
+      if (cost < bestCost) [best, bestCost] = [i, cost];
+    }
+    pts.splice(best, 0, [Math.round(x / 5) * 5, Math.round(y / 5) * 5]);
+  }
+
+  private curve(a: { x: number; y: number; dir: [number, number] }, b: { x: number; y: number; dir: [number, number] }) {
+    const dist = Math.hypot(b.x - a.x, b.y - a.y);
+    const k = Math.min(70, dist / 2.2) + 8;
+    return `M${a.x},${a.y} C${a.x + a.dir[0] * k},${a.y + a.dir[1] * k} ${b.x + b.dir[0] * k},${b.y + b.dir[1] * k} ${b.x},${b.y}`;
+  }
+
+  select(sel: { part?: string; wire?: string } | null) {
+    this.selected = sel;
+    this.refresh();
+    const part = sel?.part ? this.circuit.parts.find((p) => p.id === sel.part) : undefined;
+    const wire = sel?.wire ? this.circuit.wires.find((w) => w.id === sel.wire) : undefined;
+    this.onSelect(part || wire ? { part, wire } : null);
+  }
+
+  setMode(m: 'normal' | 'select' | 'pencil') {
+    this.mode = m;
+    this.draft = null;
+    this.pencil = null;
+    this.band = null;
+    if (m !== 'select') this.multi.clear();
+    this.refresh();
+    this.onMode(m);
+  }
+
+  /** Empties the circuit (the board stays). One change, so Ctrl+Z brings everything back. */
+  clearAll() {
+    this.multi.clear();
+    this.load({ version: 2, board: this.circuit.board, parts: [], wires: [] });
+    this.changed();
+  }
+
+  private toggleMulti(key: string, extend: boolean) {
+    if (!extend && !this.multi.has(key)) this.multi.clear();
+    if (extend && this.multi.has(key)) this.multi.delete(key);
+    else this.multi.add(key);
+    this.refresh();
+  }
+
+  /** Selects the parts and wires whose box (or middle, for a wire) is inside the frame. */
+  private selectInRect(b: { x0: number; y0: number; x1: number; y1: number; extend: boolean }) {
+    const x0 = Math.min(b.x0, b.x1), x1 = Math.max(b.x0, b.x1), y0 = Math.min(b.y0, b.y1), y1 = Math.max(b.y0, b.y1);
+    if (!b.extend) this.multi.clear();
+    for (const p of this.circuit.parts) {
+      const wrap = this.els.get(p.id)?.wrap;
+      if (!wrap) continue;
+      const r = wrap.getBoundingClientRect();
+      const a = this.toWorld({ clientX: r.left, clientY: r.top });
+      const c = this.toWorld({ clientX: r.right, clientY: r.bottom });
+      if (c.x >= x0 && a.x <= x1 && c.y >= y0 && a.y <= y1) this.multi.add('p:' + p.id);
+    }
+    for (const w of this.circuit.wires) {
+      const a = this.pinPos(w.a);
+      const c = this.pinPos(w.b);
+      if (!a || !c) continue;
+      const mx = (a.x + c.x) / 2, my = (a.y + c.y) / 2;
+      if (mx >= x0 && mx <= x1 && my >= y0 && my <= y1) this.multi.add('w:' + w.id);
+    }
+  }
+
+  /** The path of a hand-drawn cable: through each point, in order. */
+  private freehand(a: { x: number; y: number }, b: { x: number; y: number }, pts: [number, number][]): string {
+    return `M${a.x},${a.y}` + pts.map(([x, y]) => ` L${x},${y}`).join('') + ` L${b.x},${b.y}`;
+  }
+
+  deleteSelected() {
+    if (this.locked) return;
+    if (this.multi.size) {
+      const parts = new Set([...this.multi].filter((k) => k.startsWith('p:')).map((k) => k.slice(2)));
+      const wires = new Set([...this.multi].filter((k) => k.startsWith('w:')).map((k) => k.slice(2)));
+      this.multi.clear();
+      this.circuit.parts = this.circuit.parts.filter((p) => !parts.has(p.id));
+      for (const id of parts) {
+        this.els.get(id)?.wrap.remove();
+        this.els.delete(id);
+      }
+      this.circuit.wires = this.circuit.wires.filter((w) => !wires.has(w.id) && ![...parts].some((id) => w.a.startsWith(id + ':') || w.b.startsWith(id + ':')));
+      this.selected = null;
+      this.onSelect(null);
+      this.changed();
+      return;
+    }
+    if (!this.selected) return;
+    const part = this.circuit.parts.find((p) => p.id === this.selected!.part);
+    const wire = this.circuit.wires.find((w) => w.id === this.selected!.wire);
+    if (part) this.removePart(part);
+    else if (wire) this.removeWire(wire);
+  }
+
+  /* ----- view ----- */
+  private applyView() {
+    this.world.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.s})`;
+  }
+
+  fit() {
+    const xs = [0, board.w];
+    const ys = [0, board.h];
+    for (const p of this.circuit.parts) {
+      const [w, h] = sizeOf(p);
+      xs.push(p.x, p.x + w);
+      ys.push(p.y, p.y + h);
+    }
+    const minX = Math.min(...xs) - 30, maxX = Math.max(...xs) + 30;
+    const minY = Math.min(...ys) - 30, maxY = Math.max(...ys) + 30;
+    const W = this.stage.clientWidth || 360;
+    const H = this.stage.clientHeight || 360;
+    const s = Math.min(1.15, W / (maxX - minX), H / (maxY - minY));
+    this.view = { s, x: (W - (maxX - minX) * s) / 2 - minX * s, y: (H - (maxY - minY) * s) / 2 - minY * s };
+    this.applyView();
+  }
+
+  private isVisible(p: CPart) {
+    const [w, h] = sizeOf(p);
+    const x = p.x * this.view.s + this.view.x;
+    const y = p.y * this.view.s + this.view.y;
+    return x >= 0 && y >= 0 && x + w * this.view.s <= this.stage.clientWidth && y + h * this.view.s <= this.stage.clientHeight;
+  }
+
+  zoom(f: number, cx?: number, cy?: number) {
+    const W = this.stage.clientWidth;
+    const H = this.stage.clientHeight;
+    cx ??= W / 2;
+    cy ??= H / 2;
+    const s = Math.max(0.25, Math.min(3, this.view.s * f));
+    this.view.x = cx - ((cx - this.view.x) * s) / this.view.s;
+    this.view.y = cy - ((cy - this.view.y) * s) / this.view.s;
+    this.view.s = s;
+    this.applyView();
+  }
+
+  private toWorld(e: { clientX: number; clientY: number }) {
+    const r = this.stage.getBoundingClientRect();
+    return { x: (e.clientX - r.left - this.view.x) / this.view.s, y: (e.clientY - r.top - this.view.y) / this.view.s };
+  }
+
+  /* ----- interactions ----- */
+  private bindStage() {
+    let pan: { x: number; y: number; vx: number; vy: number } | null = null;
+    let lastPin = { ref: '', t: 0 };
+    let lastWire = { id: '', t: 0 };
+    let lastBend = { id: '', t: 0 };
+    let bendDrag: { w: Wire; i: number } | null = null;
+    this.stage.addEventListener('pointerdown', (e) => {
+      const t = e.target as Element;
+      if (this.measuring) {
+        const p = this.toWorld(e);
+        if (!this.measure.a || this.measure.b) this.measure = { a: { x: p.x, y: p.y } };
+        else this.measure.b = { x: p.x, y: p.y };
+        this.refresh();
+        return;
+      }
+      const grip = t.closest('.wend') as HTMLElement | null;
+      if (grip && !this.locked) {
+        e.preventDefault();
+        e.stopPropagation();
+        const w = this.circuit.wires.find((x) => x.id === grip.dataset.wire);
+        if (w) {
+          const end = grip.dataset.end as 'a' | 'b';
+          const other = end === 'a' ? w.b : w.a;
+          const p = this.toWorld(e);
+          this.grab = { wire: w, end };
+          this.draft = { from: other, x: p.x, y: p.y };
+          try {
+            this.stage.setPointerCapture(e.pointerId);
+          } catch {
+            /* no real pointer (tests) */
+          }
+          this.refresh();
+        }
+        return;
+      }
+      const pin = t.closest('.pin') as HTMLElement | null;
+      if (pin) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (this.locked) return;
+        const ref = pin.dataset.ref!;
+        if (this.mode === 'pencil') {
+          const w = this.toWorld(e);
+          this.pencil = { from: ref, pts: [], x: w.x, y: w.y, last: [w.x, w.y] };
+          try { this.stage.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
+          this.refresh();
+          return;
+        }
+        // Double click on an Arduino pin: "what do you want to connect here?"
+        const now = performance.now();
+        const dbl = lastPin.ref === ref && now - lastPin.t < 400;
+        lastPin = { ref, t: now };
+        if (dbl) {
+          const [id, name] = splitRef(ref);
+          const n = id === UNO ? pinNumber(name.replace(/\.2$/, '')) : null;
+          this.draft = null;
+          this.refresh();
+          if (n !== null) {
+            const r = this.stage.getBoundingClientRect();
+            this.onPinMenu(n, e.clientX - r.left, e.clientY - r.top);
+          }
+          return;
+        }
+        if (this.draft && this.draft.from !== ref) {
+          this.finishWire(ref);
+        } else {
+          const w = this.toWorld(e);
+          this.draft = { from: ref, x: w.x, y: w.y };
+          this.refresh();
+        }
+        return;
+      }
+      const bend = t.closest('.bend') as HTMLElement | null;
+      if (bend) {
+        e.stopPropagation();
+        const w = this.circuit.wires.find((x) => x.id === bend.dataset.wire)!;
+        const i = Number(bend.dataset.i);
+        const now = performance.now();
+        if (lastBend.id === w.id + i && now - lastBend.t < 400) {
+          w.pts!.splice(i, 1);
+          lastBend = { id: '', t: 0 };
+          this.changed();
+          return;
+        }
+        lastBend = { id: w.id + i, t: now };
+        bendDrag = { w, i };
+        try { this.stage.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
+        return;
+      }
+      const wire = t.closest('.wire') as SVGGElement | null;
+      if (wire) {
+        if (this.locked) return;
+        const w = this.circuit.wires.find((x) => x.id === wire.dataset.id);
+        const now = performance.now();
+        if (w && lastWire.id === w.id && now - lastWire.t < 400) {
+          const p = this.toWorld(e);
+          this.addBend(w, p.x, p.y);
+          lastWire = { id: '', t: 0 };
+          this.changed();
+        } else lastWire = { id: w?.id ?? '', t: now };
+        if (this.mode === 'select') {
+          this.toggleMulti('w:' + wire.dataset.id, e.shiftKey);
+          return;
+        }
+        this.select({ wire: wire.dataset.id });
+        return;
+      }
+      if (t.closest('.cpart')) return;
+      if (this.draft) {
+        this.draft = null;
+        this.refresh();
+      }
+      if (this.mode === 'select') {
+        const w = this.toWorld(e);
+        this.band = { x0: w.x, y0: w.y, x1: w.x, y1: w.y, extend: e.shiftKey };
+        if (!e.shiftKey) this.multi.clear();
+        try { this.stage.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
+        this.refresh();
+        return;
+      }
+      this.select(null);
+      pan = { x: e.clientX, y: e.clientY, vx: this.view.x, vy: this.view.y };
+      try { this.stage.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
+    });
+    this.stage.addEventListener('pointermove', (e) => {
+      if (this.band) {
+        const w = this.toWorld(e);
+        this.band.x1 = w.x;
+        this.band.y1 = w.y;
+        this.refresh();
+        return;
+      }
+      if (this.pencil) {
+        const w = this.toWorld(e);
+        this.pencil.x = w.x;
+        this.pencil.y = w.y;
+        const [lx, ly] = this.pencil.last;
+        if (Math.hypot(w.x - lx, w.y - ly) > 12 && this.pencil.pts.length < 40) {
+          this.pencil.pts.push([Math.round(w.x / 5) * 5, Math.round(w.y / 5) * 5]);
+          this.pencil.last = [w.x, w.y];
+        }
+        this.refresh();
+        return;
+      }
+      if (bendDrag) {
+        const p = this.toWorld(e);
+        bendDrag.w.pts![bendDrag.i] = [Math.round(p.x / 5) * 5, Math.round(p.y / 5) * 5];
+        this.refresh();
+        return;
+      }
+      if (pan) {
+        this.view.x = pan.vx + e.clientX - pan.x;
+        this.view.y = pan.vy + e.clientY - pan.y;
+        this.applyView();
+      }
+      if (this.draft) {
+        const w = this.toWorld(e);
+        this.draft.x = w.x;
+        this.draft.y = w.y;
+        const a = this.pinPos(this.draft.from);
+        const p = this.svg.querySelector('.draft');
+        if (a && p) p.setAttribute('d', `M${a.x},${a.y} L${w.x},${w.y}`);
+      }
+      const pin = (e.target as Element).closest?.('.pin') as HTMLElement | null;
+      this.onHover(pin ? describePin(this.circuit, pin.dataset.ref!) : '', pin?.dataset.ref);
+    });
+    this.stage.addEventListener('pointerup', (e) => {
+      pan = null;
+      if (this.band) {
+        const b = this.band;
+        this.band = null;
+        if (Math.abs(b.x1 - b.x0) + Math.abs(b.y1 - b.y0) > 4) this.selectInRect(b);
+        else if (!b.extend) this.multi.clear();
+        this.refresh();
+        return;
+      }
+      if (this.pencil) {
+        const p = this.pencil;
+        this.pencil = null;
+        const ref = (document.elementFromPoint(e.clientX, e.clientY)?.closest('.pin') as HTMLElement | null)?.dataset.ref;
+        if (ref && ref !== p.from) {
+          const before = this.circuit.wires.length;
+          this.addWire(p.from, ref);
+          const w = this.circuit.wires[this.circuit.wires.length - 1];
+          if (this.circuit.wires.length > before && p.pts.length) {
+            w.style = 'libre';
+            w.pts = p.pts;
+          }
+        }
+        this.changed();
+        return;
+      }
+      if (this.grab) {
+        const g = this.grab;
+        const from = this.draft?.from;
+        this.grab = null;
+        this.draft = null;
+        const ref = (document.elementFromPoint(e.clientX, e.clientY)?.closest('.pin') as HTMLElement | null)?.dataset.ref;
+        const taken = this.circuit.wires.some((w) => w !== g.wire && ((w.a === ref && w.b === from) || (w.b === ref && w.a === from)));
+        if (ref && ref !== from && !taken) g.wire[g.end] = ref; // plugged on another pin
+        else if (!ref) {
+          // released in the void: unplugged, the wire goes away (Ctrl+Z brings it back)
+          this.circuit.wires = this.circuit.wires.filter((w) => w !== g.wire);
+          this.selected = null;
+          this.onSelect(null);
+        }
+        this.changed();
+        return;
+      }
+      if (bendDrag) {
+        bendDrag = null;
+        this.onChange();
+      }
+      if (this.draft) {
+        const under = document.elementFromPoint(e.clientX, e.clientY)?.closest('.pin') as HTMLElement | null;
+        if (under && under.dataset.ref !== this.draft.from) this.finishWire(under.dataset.ref!);
+      }
+    });
+    this.stage.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const r = this.stage.getBoundingClientRect();
+      this.zoom(e.deltaY < 0 ? 1.12 : 1 / 1.12, e.clientX - r.left, e.clientY - r.top);
+    }, { passive: false });
+  }
+
+  private finishWire(to: string) {
+    const from = this.draft!.from;
+    this.draft = null;
+    this.addWire(from, to);
+    this.changed();
+  }
+
+  private bindPart(wrap: HTMLElement, id: string) {
+    let drag: { x: number; y: number; px: number; py: number; moved: boolean; carried: { p: CPart; x: number; y: number }[] } | null = null;
+    wrap.addEventListener('pointerdown', (e) => {
+      if (this.locked || this.measuring || (e.target as Element).closest('.pin, .sensor-ctl')) return; // measuring: the click goes to the board
+      e.stopPropagation(); // keep the knob / button from reacting while editing
+      if (this.draft) {
+        this.draft = null;
+        this.refresh();
+      }
+      if (id === UNO) {
+        this.select(null);
+        return;
+      }
+      const part = this.circuit.parts.find((p) => p.id === id)!;
+      // A breadboard carries the parts pushed into it
+      const onIt = new Set((this.circuit.links ?? []).filter(([, h]) => h.startsWith(id + ':')).map(([r]) => splitRef(r)[0]));
+      if (this.mode === 'select') {
+        const key = 'p:' + id;
+        if (e.shiftKey && this.multi.has(key)) this.multi.delete(key);
+        else {
+          if (!e.shiftKey && !this.multi.has(key)) this.multi.clear();
+          this.multi.add(key);
+        }
+        this.refresh();
+      }
+      // the parts pushed into a breadboard go with it, and so does the rest of the selection
+      const group = this.mode === 'select' ? this.circuit.parts.filter((p) => p.id !== id && this.multi.has('p:' + p.id)) : [];
+      const carried = [...new Set([...this.circuit.parts.filter((p) => onIt.has(p.id)), ...group])].map((p) => ({ p, x: p.x, y: p.y }));
+      drag = { x: e.clientX, y: e.clientY, px: part.x, py: part.y, moved: false, carried };
+      try { wrap.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
+    }, { capture: true });
+    wrap.addEventListener('pointermove', (e) => {
+      if (!drag) return;
+      const part = this.circuit.parts.find((p) => p.id === id);
+      if (!part) return;
+      const dx = (e.clientX - drag.x) / this.view.s;
+      const dy = (e.clientY - drag.y) / this.view.s;
+      if (Math.abs(dx) + Math.abs(dy) > 3) drag.moved = true;
+      part.x = Math.round((drag.px + dx) / 5) * 5;
+      part.y = Math.round((drag.py + dy) / 5) * 5;
+      for (const c of drag.carried) {
+        c.p.x = c.x + part.x - drag.px;
+        c.p.y = c.y + part.y - drag.py;
+      }
+      this.refresh();
+    });
+    wrap.addEventListener('pointerup', () => {
+      if (!drag) return;
+      const moved = drag.moved;
+      drag = null;
+      if (moved) {
+        const part = this.circuit.parts.find((p) => p.id === id);
+        if (part) this.snapToBreadboard(part);
+        this.changed();
+      }
+      else if (this.mode !== 'select') this.select({ part: id });
+      else if (this.multi.size <= 1) this.select({ part: id });
+      else this.refresh();
+    });
+  }
+}
+
+/* ---------- Migration from the first format (parts with pin numbers) ---------- */
+export function migrateCircuit(raw: any, ed: CircuitEditor): Circuit {
+  if (raw && raw.version === 2) return raw as Circuit;
+  ed.load({ version: 2, parts: [], wires: [] });
+  if (Array.isArray(raw)) {
+    // The first format numbered A0…A5 as 14…19
+    const conv = (n: any) => (typeof n === 'number' && n >= 14 && n < 20 ? A + n - 14 : n);
+    for (const o of raw) {
+      const old = { ...o, pin: conv(o.pin), data: conv(o.data), clock: conv(o.clock), latch: conv(o.latch) };
+      if (old.type === 'display') {
+        const part = ed.addPart('display', old.id ? { id: old.id } : {});
+        ed.rewire(part, old.data, { clock: old.clock, latch: old.latch });
+      } else {
+        const opts: Partial<CPart> = {};
+        for (const k of ['id', 'color', 'rows', 'name', 'sensor'] as const) if (old[k] !== undefined) (opts as any)[k] = old[k];
+        const part = ed.addPart(old.type, opts);
+        if (old.type !== 'resistor') ed.rewire(part, old.pin);
+      }
+    }
+  }
+  return ed.circuit;
+}

@@ -1,0 +1,636 @@
+import * as Blockly from 'blockly/core';
+import { t, translateBlockJson } from './i18n';
+const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
+
+export const LIST_TYPE = 'Liste';
+export const TEXT_TYPE = 'Texte';
+export const TEXT_LIST_TYPE = 'ListeTexte';
+export const TEXT_LIST_SIZE = 16;
+export const LIST_SIZE = 32;
+
+const DIGITAL_PINS: [string, string][] = [];
+/** The pins for an LED, each with the name of the LED wired on it (« 9 · Alarme »), so the LED is found by its name. */
+function ledPinOptions(): [string, string][] {
+  const leds = (state.sim?.leds ?? []) as { id: string; pin: number | null }[];
+  const base: [string, string][] = [['13 (intégrée)', '13'], ...DIGITAL_PINS.filter((p) => p[0] !== '13')];
+  return base.map(([label, value]) => {
+    const led = leds.find((l) => l.pin !== null && pinNameOf(l.pin) === value);
+    const part = led && state.circuit.parts.find((p) => p.id === led.id);
+    return part ? [`${label} · ${state.label(part)}`, value] : [label, value];
+  });
+}
+const pinNameOf = (n: number) => (n >= 100 ? 'A' + (n - 100) : String(n));
+for (let i = 2; i <= 13; i++) DIGITAL_PINS.push([String(i), String(i)]);
+for (let i = 0; i <= 5; i++) DIGITAL_PINS.push(['A' + i, 'A' + i]);
+const ANALOG_PINS: [string, string][] = [0, 1, 2, 3, 4, 5].map((i) => ['A' + i, 'A' + i]);
+const PWM_PINS: [string, string][] = ['3', '5', '6', '9', '10', '11'].map((p) => [p, p]);
+
+const C_ARDUINO = 180;
+const C_OUT = 20;
+const C_IN = 260;
+const C_TIME = 120;
+const C_SERIAL = 160;
+const C_SOUND = 300;
+const C_DISPLAY = 40;
+const C_LIST = 330;
+
+defineBlocks([
+  {
+    type: 'arduino_programme',
+    message0: 'au démarrage %1 %2',
+    args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'SETUP' }],
+    message1: 'répéter indéfiniment %1 %2',
+    args1: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'LOOP' }],
+    colour: C_ARDUINO,
+    tooltip: 'Le programme principal : « au démarrage » s’exécute une fois, puis « répéter indéfiniment » tourne en boucle.',
+    deletable: false,
+  },
+  // ---- Sorties
+  {
+    type: 'arduino_led',
+    message0: '%1 la LED broche %2',
+    args0: [
+      { type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] },
+      { type: 'field_dropdown', name: 'PIN', options: ledPinOptions },
+    ],
+    previousStatement: null, nextStatement: null, colour: C_OUT,
+    tooltip: 'Allume ou éteint une LED (la broche est configurée en sortie automatiquement). Si la LED a un nom dans le montage, il s’affiche à côté de la broche.',
+  },
+  {
+    type: 'arduino_digital_write',
+    message0: 'mettre la broche %1 à %2',
+    args0: [
+      { type: 'input_value', name: 'PIN', check: 'Number' },
+      { type: 'field_dropdown', name: 'STATE', options: [['HAUT', 'HIGH'], ['BAS', 'LOW']] },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_OUT,
+    tooltip: 'digitalWrite : la broche doit d’abord être configurée en sortie.',
+  },
+  {
+    type: 'arduino_pin_mode',
+    message0: 'configurer la broche %1 en %2',
+    args0: [
+      { type: 'input_value', name: 'PIN', check: 'Number' },
+      { type: 'field_dropdown', name: 'MODE', options: [['sortie', 'OUTPUT'], ['entrée (bouton)', 'INPUT_PULLUP'], ['entrée simple', 'INPUT']] },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_OUT,
+    tooltip: 'pinMode. « entrée (bouton) » active la résistance de tirage : un bouton relié au GND se lit BAS quand il est appuyé.',
+  },
+  {
+    type: 'arduino_analog_write',
+    message0: 'intensité broche %1 à %2 (0-255)',
+    args0: [
+      { type: 'field_dropdown', name: 'PIN', options: PWM_PINS },
+      { type: 'input_value', name: 'VALUE', check: 'Number' },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_OUT,
+    tooltip: 'analogWrite (PWM) : fait varier la luminosité d’une LED ou la vitesse d’un moteur.',
+  },
+  {
+    type: 'arduino_pin_number',
+    message0: 'broche %1',
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    output: 'Number', colour: C_OUT,
+  },
+  // ---- Entrées
+  {
+    type: 'arduino_button',
+    message0: 'bouton broche %1 appuyé ?',
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    output: 'Boolean', colour: C_IN,
+    tooltip: 'Vrai quand le bouton (relié entre la broche et GND) est appuyé.',
+  },
+  {
+    type: 'arduino_button_var',
+    message0: 'bouton sur la broche %1 appuyé ?',
+    args0: [{ type: 'input_value', name: 'PIN', check: 'Number' }],
+    inputsInline: true, output: 'Boolean', colour: C_IN,
+    tooltip: 'Comme « bouton appuyé », mais la broche peut venir d’une variable (configure-la en entrée (bouton)).',
+  },
+  {
+    type: 'arduino_digital_read',
+    message0: 'lire la broche %1',
+    args0: [{ type: 'input_value', name: 'PIN', check: 'Number' }],
+    inputsInline: true, output: 'Boolean', colour: C_IN,
+    tooltip: 'digitalRead : vrai si la broche est à l’état HAUT.',
+  },
+  {
+    type: 'arduino_analog_read',
+    message0: 'valeur analogique %1 (0-1023)',
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: ANALOG_PINS }],
+    output: 'Number', colour: C_IN,
+    tooltip: 'analogRead : lit une tension (potentiomètre, capteur de lumière…).',
+  },
+  // ---- Temps
+  {
+    type: 'arduino_delay',
+    message0: 'attendre %1 ms',
+    args0: [{ type: 'input_value', name: 'MS', check: 'Number' }],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: '1000 ms = 1 seconde.',
+  },
+  {
+    type: 'arduino_millis',
+    message0: 'temps écoulé (ms)',
+    output: 'Number', colour: C_TIME,
+    tooltip: 'millis() : millisecondes depuis le démarrage.',
+  },
+  {
+    type: 'arduino_random_seed',
+    message0: 'mélanger le hasard',
+    previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: 'À mettre au démarrage pour que les nombres aléatoires changent à chaque partie.',
+  },
+  // ---- Son
+  {
+    type: 'arduino_tone',
+    message0: 'jouer note %1 Hz sur broche %2',
+    args0: [
+      { type: 'input_value', name: 'FREQ', check: 'Number' },
+      { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SOUND,
+    tooltip: 'tone : joue un son continu sur un buzzer jusqu’à « arrêter le son ».',
+  },
+  {
+    type: 'arduino_tone_duration',
+    message0: 'jouer note %1 Hz pendant %2 ms sur broche %3',
+    args0: [
+      { type: 'input_value', name: 'FREQ', check: 'Number' },
+      { type: 'input_value', name: 'DURATION', check: 'Number' },
+      { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SOUND,
+    tooltip: 'Joue un son puis attend la fin de la note.',
+  },
+  {
+    type: 'arduino_no_tone',
+    message0: 'arrêter le son broche %1',
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    previousStatement: null, nextStatement: null, colour: C_SOUND,
+  },
+  {
+    type: 'arduino_note',
+    message0: 'note %1',
+    args0: [{
+      type: 'field_dropdown', name: 'NOTE', options: [
+        ['Do', '262'], ['Ré', '294'], ['Mi', '330'], ['Fa', '349'], ['Sol', '392'], ['La', '440'], ['Si', '494'], ['Do aigu', '523'],
+      ],
+    }],
+    output: 'Number', colour: C_SOUND,
+  },
+  // ---- Série
+  {
+    type: 'arduino_serial_print',
+    message0: 'afficher dans le moniteur série %1',
+    args0: [{ type: 'input_value', name: 'TEXT' }],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SERIAL,
+    tooltip: 'Serial.println (9600 bauds).',
+  },
+  // ---- Afficheur
+  {
+    type: 'arduino_display_setup',
+    message0: 'afficheur 2 chiffres (74HC595) : données %1 horloge %2 verrou %3',
+    args0: [
+      { type: 'field_dropdown', name: 'DATA', options: DIGITAL_PINS },
+      { type: 'field_dropdown', name: 'CLOCK', options: DIGITAL_PINS },
+      { type: 'field_dropdown', name: 'LATCH', options: DIGITAL_PINS },
+    ],
+    previousStatement: null, nextStatement: null, colour: C_DISPLAY,
+    tooltip: 'Déclare un afficheur 7 segments à 2 chiffres piloté par deux registres 74HC595 chaînés. À mettre au démarrage.',
+  },
+  {
+    type: 'arduino_display_number',
+    message0: 'afficher le nombre %1 sur l’afficheur',
+    args0: [{ type: 'input_value', name: 'NUM', check: 'Number' }],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_DISPLAY,
+    tooltip: 'Affiche un nombre de 0 à 99.',
+  },
+  {
+    type: 'arduino_display_text',
+    message0: 'afficher « -- » sur l’afficheur',
+    previousStatement: null, nextStatement: null, colour: C_DISPLAY,
+  },
+  // ---- Listes
+  {
+    type: 'liste_remplir',
+    message0: 'remplir la liste %1 avec %2',
+    args0: [
+      { type: 'field_variable', name: 'LIST', variable: 'maListe', variableTypes: [LIST_TYPE], defaultType: LIST_TYPE },
+      { type: 'field_input', name: 'VALUES', text: '1, 2, 3' },
+    ],
+    previousStatement: null, nextStatement: null, colour: C_LIST,
+    tooltip: 'Met des nombres séparés par des virgules dans la liste (à partir de l’élément n°1).',
+  },
+  {
+    type: 'liste_set',
+    message0: 'mettre l’élément n° %1 de %2 à %3',
+    args0: [
+      { type: 'input_value', name: 'INDEX', check: 'Number' },
+      { type: 'field_variable', name: 'LIST', variable: 'maListe', variableTypes: [LIST_TYPE], defaultType: LIST_TYPE },
+      { type: 'input_value', name: 'VALUE', check: 'Number' },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_LIST,
+    tooltip: `Les éléments vont de 1 à ${LIST_SIZE}.`,
+  },
+  {
+    type: 'liste_get',
+    message0: 'élément n° %1 de %2',
+    args0: [
+      { type: 'input_value', name: 'INDEX', check: 'Number' },
+      { type: 'field_variable', name: 'LIST', variable: 'maListe', variableTypes: [LIST_TYPE], defaultType: LIST_TYPE },
+    ],
+    inputsInline: true, output: 'Number', colour: C_LIST,
+  },
+]);
+
+/* Toolbox ------------------------------------------------------------ */
+
+const num = (n: number) => ({ shadow: { type: 'math_number', fields: { NUM: n } } });
+
+export const toolbox = translateBlockJson({
+  kind: 'categoryToolbox',
+  contents: [
+    { kind: 'category', name: 'Mon montage', colour: 200, custom: 'MONTAGE' },
+    { kind: 'sep' },
+    {
+      kind: 'category', name: 'Sorties', colour: C_OUT, contents: [
+        { kind: 'block', type: 'arduino_led' },
+        { kind: 'block', type: 'arduino_analog_write', inputs: { VALUE: num(128) } },
+        { kind: 'block', type: 'arduino_pin_mode', inputs: { PIN: num(9) } },
+        { kind: 'block', type: 'arduino_digital_write', inputs: { PIN: num(9) } },
+        { kind: 'block', type: 'arduino_pin_number' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Entrées', colour: C_IN, contents: [
+        { kind: 'block', type: 'arduino_button' },
+        { kind: 'block', type: 'arduino_button_var', inputs: { PIN: num(2) } },
+        { kind: 'block', type: 'arduino_analog_read' },
+        { kind: 'block', type: 'arduino_digital_read', inputs: { PIN: num(2) } },
+      ],
+    },
+    {
+      kind: 'category', name: 'Temps', colour: C_TIME, contents: [
+        { kind: 'block', type: 'event_every', inputs: { MS: num(500) } },
+        { kind: 'block', type: 'chrono_start' },
+        { kind: 'block', type: 'chrono_value' },
+        { kind: 'block', type: 'timer_start', inputs: { S: num(10) } },
+        { kind: 'block', type: 'timer_done' },
+        { kind: 'block', type: 'timer_left' },
+        { kind: 'block', type: 'arduino_delay', inputs: { MS: num(1000) } },
+        { kind: 'block', type: 'arduino_millis' },
+        { kind: 'block', type: 'arduino_random_seed' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Son', colour: C_SOUND, contents: [
+        { kind: 'block', type: 'arduino_tone_duration', inputs: { FREQ: { shadow: { type: 'arduino_note' } }, DURATION: num(300) }, fields: { PIN: '8' } },
+        { kind: 'block', type: 'arduino_tone', inputs: { FREQ: num(440) }, fields: { PIN: '8' } },
+        { kind: 'block', type: 'arduino_no_tone', fields: { PIN: '8' } },
+        { kind: 'block', type: 'arduino_note' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Afficheur', colour: C_DISPLAY, contents: [
+        { kind: 'block', type: 'arduino_display_setup', fields: { DATA: 'A1', CLOCK: 'A2', LATCH: 'A3' } },
+        { kind: 'block', type: 'arduino_display_number', inputs: { NUM: num(42) } },
+        { kind: 'block', type: 'arduino_display_text' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Moniteur série', colour: C_SERIAL, contents: [
+        { kind: 'block', type: 'arduino_serial_print', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Bonjour !' } } } } },
+        { kind: 'block', type: 'event_serial' },
+        { kind: 'block', type: 'serial_received' },
+        { kind: 'block', type: 'serial_text' },
+        { kind: 'block', type: 'serial_number' },
+      ],
+    },
+    { kind: 'sep' },
+    {
+      kind: 'category', name: 'Logique', categorystyle: 'logic_category', contents: [
+        { kind: 'block', type: 'controls_if' },
+        { kind: 'block', type: 'controls_if', extraState: { hasElse: true } },
+        { kind: 'block', type: 'logic_compare' },
+        { kind: 'block', type: 'logic_operation' },
+        { kind: 'block', type: 'logic_negate' },
+        { kind: 'block', type: 'logic_boolean' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Boucles', categorystyle: 'loop_category', contents: [
+        { kind: 'block', type: 'controls_repeat_ext', inputs: { TIMES: num(10) } },
+        { kind: 'block', type: 'controls_whileUntil' },
+        { kind: 'block', type: 'controls_for', inputs: { FROM: num(1), TO: num(10), BY: num(1) } },
+        { kind: 'block', type: 'controls_flow_statements' },
+      ],
+    },
+    {
+      kind: 'category', name: 'Maths', categorystyle: 'math_category', contents: [
+        { kind: 'block', type: 'math_number' },
+        { kind: 'block', type: 'math_arithmetic', inputs: { A: num(1), B: num(1) } },
+        { kind: 'block', type: 'math_random_int', inputs: { FROM: num(1), TO: num(6) } },
+        { kind: 'block', type: 'math_modulo', inputs: { DIVIDEND: num(10), DIVISOR: num(3) } },
+        { kind: 'block', type: 'math_round', inputs: { NUM: num(3.6) } },
+        { kind: 'block', type: 'math_single', inputs: { NUM: num(9) } },
+        { kind: 'block', type: 'math_constrain', inputs: { VALUE: num(50), LOW: num(0), HIGH: num(100) } },
+        { kind: 'block', type: 'math_trig', inputs: { NUM: num(45) } },
+        { kind: 'block', type: 'math_map', inputs: { VALUE: num(512), FROM_LOW: num(0), FROM_HIGH: num(1023), TO_LOW: num(0), TO_HIGH: num(255) } },
+      ],
+    },
+    {
+      kind: 'category', name: 'Texte', categorystyle: 'text_category', custom: 'TEXTES',
+    },
+    { kind: 'category', name: 'Variables', categorystyle: 'variable_category', custom: 'VARIABLE' },
+    { kind: 'category', name: 'Listes', colour: C_LIST, custom: 'LISTES' },
+    { kind: 'category', name: 'Fonctions', categorystyle: 'procedure_category', custom: 'PROCEDURE' },
+    { kind: 'category', name: 'Tests', colour: 290, contents: [
+      { kind: 'block', type: 'test_egal', inputs: { VALUE: num(0), EXPECTED: num(0) } },
+    ] },
+  ],
+});
+
+export function registerListCategory(ws: Blockly.WorkspaceSvg) {
+  ws.registerButtonCallback('CREER_LISTE', (button) => {
+    Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace(), undefined, LIST_TYPE);
+  });
+  ws.registerToolboxCategoryCallback('LISTES', (workspace) => {
+    const items: any[] = [{ kind: 'button', text: t('Créer une liste…'), callbackKey: 'CREER_LISTE' }];
+    const lists = workspace.getVariablesOfType(LIST_TYPE);
+    if (lists.length) {
+      const v = { LIST: { id: lists[lists.length - 1].getId() } };
+      items.push(
+        { kind: 'block', type: 'liste_remplir', fields: v },
+        { kind: 'block', type: 'liste_set', fields: v, inputs: { INDEX: num(1), VALUE: num(0) } },
+        { kind: 'block', type: 'liste_get', fields: v, inputs: { INDEX: num(1) } },
+      );
+    }
+    return items;
+  });
+  // Text: values, text variables and lists of texts
+  ws.registerButtonCallback('CREER_TEXTE', (button) => Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace(), undefined, TEXT_TYPE));
+  ws.registerButtonCallback('CREER_LISTE_TEXTE', (button) => Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace(), undefined, TEXT_LIST_TYPE));
+  ws.registerToolboxCategoryCallback('TEXTES', (workspace) => {
+    const txt = (v: string) => ({ shadow: { type: 'text', fields: { TEXT: v } } });
+    const items: any[] = [
+      { kind: 'block', type: 'text' },
+      { kind: 'block', type: 'text_join' },
+      { kind: 'block', type: 'texte_length', inputs: { TEXT: txt('Bonjour') } },
+      { kind: 'block', type: 'texte_contains', inputs: { TEXT: txt('Bonjour'), PART: txt('jour') } },
+      { kind: 'block', type: 'texte_upper', inputs: { TEXT: txt('Bonjour') } },
+      { kind: 'block', type: 'texte_number', inputs: { TEXT: txt('42') } },
+      { kind: 'button', text: t('Créer une variable texte…'), callbackKey: 'CREER_TEXTE' },
+    ];
+    const vars = workspace.getVariablesOfType(TEXT_TYPE);
+    if (vars.length) {
+      const v = { VAR: { id: vars[vars.length - 1].getId() } };
+      items.push(
+        { kind: 'block', type: 'texte_set', fields: v, inputs: { VALUE: txt('Bonjour') } },
+        { kind: 'block', type: 'texte_append', fields: v, inputs: { VALUE: txt(' !') } },
+        { kind: 'block', type: 'texte_get', fields: v },
+      );
+    }
+    items.push({ kind: 'button', text: t('Créer une liste de textes…'), callbackKey: 'CREER_LISTE_TEXTE' });
+    const lists = workspace.getVariablesOfType(TEXT_LIST_TYPE);
+    if (lists.length) {
+      const v = { LIST: { id: lists[lists.length - 1].getId() } };
+      items.push(
+        { kind: 'block', type: 'liste_texte_remplir', fields: v },
+        { kind: 'block', type: 'liste_texte_set', fields: v, inputs: { INDEX: num(1), VALUE: txt('rouge') } },
+        { kind: 'block', type: 'liste_texte_get', fields: v, inputs: { INDEX: num(1) } },
+      );
+    }
+    items.push({ kind: 'block', type: 'arduino_raw', fields: { CODE: 'Serial.println(millis());' } });
+    return items;
+  });
+}
+
+const C_TEXT = 160;
+defineBlocks([
+  { type: 'texte_set', message0: 'mettre le texte %1 à %2', args0: [{ type: 'field_variable', name: 'VAR', variable: 'monTexte', variableTypes: [TEXT_TYPE], defaultType: TEXT_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },
+  { type: 'texte_append', message0: 'ajouter %2 à la fin de %1', args0: [{ type: 'field_variable', name: 'VAR', variable: 'monTexte', variableTypes: [TEXT_TYPE], defaultType: TEXT_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },
+  { type: 'texte_get', message0: '%1', args0: [{ type: 'field_variable', name: 'VAR', variable: 'monTexte', variableTypes: [TEXT_TYPE], defaultType: TEXT_TYPE }], output: 'String', colour: C_TEXT },
+  { type: 'texte_length', message0: 'longueur de %1', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'Number', colour: C_TEXT, tooltip: 'Le nombre de lettres.' },
+  { type: 'texte_contains', message0: '%1 contient %2 ?', args0: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'PART' }], inputsInline: true, output: 'Boolean', colour: C_TEXT },
+  { type: 'texte_upper', message0: '%1 en majuscules', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'String', colour: C_TEXT },
+  { type: 'texte_number', message0: 'nombre dans le texte %1', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'Number', colour: C_TEXT, tooltip: '« 42 » → 42, « 2,5 » → 2,5. 0 si ce n’est pas un nombre.' },
+  { type: 'liste_texte_remplir', message0: 'remplir la liste %1 avec %2', args0: [{ type: 'field_variable', name: 'LIST', variable: 'mesTextes', variableTypes: [TEXT_LIST_TYPE], defaultType: TEXT_LIST_TYPE }, { type: 'field_input', name: 'VALUES', text: 'rouge, vert, bleu' }], previousStatement: null, nextStatement: null, colour: C_TEXT, tooltip: `Textes séparés par des virgules (${TEXT_LIST_SIZE} au plus).` },
+  { type: 'liste_texte_set', message0: 'mettre l’élément n° %1 de %2 à %3', args0: [{ type: 'input_value', name: 'INDEX', check: 'Number' }, { type: 'field_variable', name: 'LIST', variable: 'mesTextes', variableTypes: [TEXT_LIST_TYPE], defaultType: TEXT_LIST_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },
+  { type: 'liste_texte_get', message0: 'élément n° %1 de %2', args0: [{ type: 'input_value', name: 'INDEX', check: 'Number' }, { type: 'field_variable', name: 'LIST', variable: 'mesTextes', variableTypes: [TEXT_LIST_TYPE], defaultType: TEXT_LIST_TYPE }], inputsInline: true, output: 'String', colour: C_TEXT },
+]);
+
+/* ------------------------------------------------------------------ */
+/* Blocks that use a component of the circuit by its name             */
+/* ------------------------------------------------------------------ */
+import { state } from './state';
+import type { PartType } from './circuit';
+
+const C_COMP = 200;
+
+function partOptions(...types: PartType[]): () => [string, string][] {
+  return () => {
+    const list = state.circuit.parts.filter((p) => types.includes(p.type)).map((p) => [state.label(p), p.id] as [string, string]);
+    return list.length ? list : [[t('(ajoute-le au montage)'), '']];
+  };
+}
+function lcdAnimOptions(): [string, string][] {
+  return state.lcdAnims.length ? state.lcdAnims.map((a) => [a.name, a.id] as [string, string]) : [['(crée une animation LCD)', '']];
+}
+function drawingOptions(): [string, string][] {
+  return state.drawings.length ? state.drawings.map((d) => [d.name, d.id] as [string, string]) : [[t('(crée un dessin)'), '']];
+}
+const RGB_COLORS: [string, string][] = [
+  ['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255'], ['jaune', '255,180,0'], ['violet', '160,0,255'],
+  ['cyan', '0,255,255'], ['orange', '255,60,0'], ['rose', '255,0,120'], ['blanc', '255,255,255'], ['éteint', '0,0,0'],
+];
+
+interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
+const COMP_BLOCKS: CompDef[] = [
+  { type: 'comp_led', msg: '%2 %1', part: ['led'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
+  { type: 'comp_led_pwm', msg: 'intensité de %1 à %2 %', part: ['led'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }], tooltip: 'De 0 (éteinte) à 100 % (à fond). Marche sur les broches ~ (3, 5, 6, 9, 10, 11).' },
+  { type: 'comp_button', msg: '%1 appuyé ?', part: ['button'], output: 'Boolean' },
+  { type: 'comp_tone', msg: 'jouer note %2 Hz pendant %3 ms sur %1', part: ['buzzer'], args: [{ type: 'input_value', name: 'FREQ', check: 'Number' }, { type: 'input_value', name: 'DURATION', check: 'Number' }] },
+  { type: 'comp_no_tone', msg: 'arrêter le son de %1', part: ['buzzer'] },
+  { type: 'comp_pot', msg: 'valeur de %1 (0-1023)', part: ['pot'], output: 'Number' },
+  { type: 'comp_servo', msg: 'tourner %1 à %2 °', part: ['servo'], args: [{ type: 'input_value', name: 'ANGLE', check: 'Number' }], tooltip: 'De 0 à 180 degrés.' },
+  { type: 'comp_distance', msg: 'distance mesurée par %1 (cm)', part: ['ultrasonic'], output: 'Number' },
+  { type: 'comp_light', msg: 'lumière mesurée par %1 (%)', part: ['light'], output: 'Number', tooltip: '0 = noir complet, 100 = plein soleil.' },
+  { type: 'comp_temp', msg: 'température mesurée par %1 (°C)', part: ['temp'], output: 'Number' },
+  { type: 'comp_rgb', msg: 'mettre %1 en %2', part: ['rgb'], args: [{ type: 'field_dropdown', name: 'COLOR', options: RGB_COLORS }] },
+  { type: 'comp_rgb_mix', msg: '%1 rouge %2 vert %3 bleu %4 (0-255)', part: ['rgb'], args: [{ type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }] },
+  { type: 'comp_display', msg: 'afficher le nombre %2 sur %1', part: ['display'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }] },
+  { type: 'comp_screen_clear', msg: 'effacer %1', part: ['lcd', 'oled'] },
+  { type: 'comp_lcd_print', msg: 'écrire %2 sur %1 ligne %3 colonne %4', part: ['lcd'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }] },
+  { type: 'comp_oled_print', msg: 'écrire %2 sur %1 ligne %3 colonne %4 %5', part: ['oled'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }, { type: 'field_dropdown', name: 'SIZE', options: [['petit', '1'], ['grand', '2']] }], tooltip: 'Petit : 8 lignes de 21 lettres. Grand : 4 lignes de 10 lettres.' },
+  { type: 'comp_oled_draw', msg: 'afficher le dessin %2 image n° %3 sur %1', part: ['oled'], args: [{ type: 'field_dropdown', name: 'DRAWING', options: drawingOptions }, { type: 'input_value', name: 'FRAME', check: 'Number' }] },
+  { type: 'comp_motor', msg: 'faire tourner %1 à %2 % vers %3', part: ['motor'], args: [{ type: 'input_value', name: 'SPEED', check: 'Number' }, { type: 'field_dropdown', name: 'DIR', options: [['l’avant', '1'], ['l’arrière', '-1']] }], tooltip: 'Vitesse de 0 à 100 %.' },
+  { type: 'comp_motor_stop', msg: 'arrêter %1', part: ['motor'] },
+  { type: 'comp_stepper', msg: 'tourner %1 de %2 degrés %3', part: ['stepper'], args: [{ type: 'input_value', name: 'DEG', check: 'Number' }, { type: 'field_dropdown', name: 'DIR', options: [['dans le sens des aiguilles', '1'], ['dans l’autre sens', '-1']] }], tooltip: 'Le programme attend que le moteur ait fini de tourner (environ 6 s par tour).' },
+  { type: 'comp_strip_pixel', msg: 'colorier la LED n° %2 de %1 en %3', part: ['strip'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'field_dropdown', name: 'COLOR', options: RGB_COLORS }] },
+  { type: 'comp_strip_rgb', msg: 'LED n° %2 de %1 : rouge %3 vert %4 bleu %5', part: ['strip'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }] },
+  { type: 'comp_strip_fill', msg: 'colorier tout %1 en %2', part: ['strip'], args: [{ type: 'field_dropdown', name: 'COLOR', options: RGB_COLORS }] },
+  { type: 'comp_key_is', msg: 'touche %2 appuyée sur %1 ?', part: ['keypad'], output: 'Boolean', args: [{ type: 'field_dropdown', name: 'KEY', options: '1 2 3 A 4 5 6 B 7 8 9 C * 0 # D'.split(' ').map((k) => [k, k]) }] },
+  { type: 'comp_key_text', msg: 'touche appuyée sur %1', part: ['keypad'], output: null as any, tooltip: 'Le texte de la touche (« 5 », « A », « # »…), ou rien si aucune touche.' },
+  { type: 'comp_key_digit', msg: 'chiffre appuyé sur %1', part: ['keypad'], output: 'Number', tooltip: 'Le chiffre 0 à 9, ou -1 si aucune touche chiffre.' },
+  { type: 'comp_joy', msg: 'position %2 de %1 (-100 à 100)', part: ['joystick'], output: 'Number', args: [{ type: 'field_dropdown', name: 'AXIS', options: [['gauche/droite', 'HORZ'], ['haut/bas', 'VERT']] }] },
+  { type: 'comp_joy_press', msg: '%1 appuyé ?', part: ['joystick'], output: 'Boolean' },
+  { type: 'comp_pir', msg: 'mouvement détecté par %1 ?', part: ['pir'], output: 'Boolean' },
+  { type: 'comp_dht', msg: '%2 mesurée par %1', part: ['dht'], output: 'Number', args: [{ type: 'field_dropdown', name: 'WHAT', options: [['température (°C)', 'T'], ['humidité (%)', 'H']] }] },
+  { type: 'comp_rtc', msg: '%2 de %1', part: ['rtc'], output: 'Number', args: [{ type: 'field_dropdown', name: 'WHAT', options: [['heures', '2'], ['minutes', '1'], ['secondes', '0'], ['jour', '4'], ['mois', '5'], ['année', '6']] }] },
+  { type: 'comp_rtc_text', msg: 'heure de %1 en texte', part: ['rtc'], output: null as any, tooltip: 'Par exemple « 14:05:09 ».' },
+  { type: 'comp_rtc_set', msg: 'régler %1 à %2 h %3 min %4 s', part: ['rtc'], args: [{ type: 'input_value', name: 'H', check: 'Number' }, { type: 'input_value', name: 'M', check: 'Number' }, { type: 'input_value', name: 'S', check: 'Number' }] },
+  { type: 'comp_relay', msg: '%2 %1', part: ['relay'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
+  { type: 'comp_lcd_anim', msg: 'animation %2 sur %1', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'DRAWING', options: lcdAnimOptions }], tooltip: 'Affiche les images de l’animation créée avec « 🔤 Animations LCD », l’une après l’autre.' },
+  { type: 'comp_lcd_scroll', msg: 'faire défiler %2 sur %1 ligne %3 (%4 ms par pas) vers %5', part: ['lcd'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'MS', check: 'Number' }, { type: 'field_dropdown', name: 'SENS', options: [['← gauche', 'gauche'], ['→ droite', 'droite'], ['↓ bas', 'bas'], ['↑ haut', 'haut']] }], tooltip: 'Fait défiler un texte dans le sens choisi. Vers le haut ou le bas, le texte passe d’une ligne à l’autre.' },
+  { type: 'comp_oled_anim', msg: 'jouer le dessin animé %2 sur %1, %3 ms par image', part: ['oled'], args: [{ type: 'field_dropdown', name: 'DRAWING', options: drawingOptions }, { type: 'input_value', name: 'MS', check: 'Number' }] },
+];
+
+for (const d of COMP_BLOCKS) {
+  Blockly.Blocks[d.type] = {
+    init(this: Blockly.Block) {
+      this.jsonInit(translateBlockJson({
+        message0: d.msg,
+        args0: [{ type: 'field_dropdown', name: 'PART', options: partOptions(...d.part) }, ...(d.args ?? [])],
+        inputsInline: true,
+        colour: C_COMP,
+        tooltip: d.tooltip ?? '',
+        ...(d.output !== undefined ? { output: d.output } : { previousStatement: null, nextStatement: null }),
+      }));
+    },
+  };
+}
+
+const NUM_DEFAULTS: Record<string, Record<string, number>> = {
+  comp_led_pwm: { VALUE: 50 }, comp_tone: { FREQ: 440, DURATION: 300 }, comp_servo: { ANGLE: 90 },
+  comp_rgb_mix: { R: 255, G: 0, B: 128 }, comp_display: { NUM: 42 }, comp_lcd_print: { ROW: 1, COL: 1 },
+  comp_oled_print: { ROW: 1, COL: 1 }, comp_oled_draw: { FRAME: 1 }, comp_oled_anim: { MS: 150 },
+  comp_motor: { SPEED: 50 }, comp_stepper: { DEG: 90 }, comp_strip_pixel: { N: 1 }, comp_strip_rgb: { N: 1, R: 0, G: 100, B: 255 },
+  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+};
+
+/** "Mon montage" category: blocks for the components that are in the circuit. */
+export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: () => void) {
+  ws.registerButtonCallback('DESSINS', () => openDrawings());
+  ws.registerToolboxCategoryCallback('MONTAGE', () => {
+    const items: any[] = [];
+    const types = new Set(state.circuit.parts.map((p) => p.type));
+    for (const d of COMP_BLOCKS) {
+      const part = state.circuit.parts.find((p) => d.part.includes(p.type));
+      if (!part) continue;
+      const inputs: any = {};
+      for (const [k, v] of Object.entries(NUM_DEFAULTS[d.type] ?? {})) inputs[k] = num(v);
+      if (d.type === 'comp_lcd_print' || d.type === 'comp_oled_print') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour !' } } };
+      if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
+
+      const fields: any = { PART: part.id };
+      if (d.type === 'comp_lcd_anim') {
+        if (!state.lcdAnims.length) continue;
+        fields.DRAWING = state.lcdAnims[0].id;
+      }
+      if (d.type.startsWith('comp_oled_d') || d.type === 'comp_oled_anim') {
+        if (!state.drawings.length) continue;
+        fields.DRAWING = state.drawings[0].id;
+      }
+      items.push({ kind: 'block', type: d.type, fields, inputs });
+    }
+    const bz = state.circuit.parts.find((p) => p.type === 'buzzer');
+    if (bz) items.push({ kind: 'block', type: 'music_preset', fields: { PART: bz.id } }, { kind: 'block', type: 'music_play', fields: { PART: bz.id }, inputs: { TEMPO: num(120) } });
+    const btn = state.circuit.parts.find((p) => p.type === 'button');
+    if (btn) items.unshift({ kind: 'block', type: 'event_button', fields: { PART: btn.id } });
+    if (types.has('oled')) items.push({ kind: 'button', text: t('🎨 Dessiner pour l’écran OLED…'), callbackKey: 'DESSINS' });
+    if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
+    return items;
+  });
+}
+
+/* ---- Événements ---- */
+Blockly.Blocks['event_button'] = {
+  init(this: Blockly.Block) {
+    this.jsonInit(translateBlockJson({
+      message0: 'quand %1 est appuyé %2 %3',
+      args0: [{ type: 'field_dropdown', name: 'PART', options: partOptions('button') }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
+      colour: 60,
+      tooltip: 'S’exécute une fois à chaque appui, même pendant un « attendre ».',
+    }));
+  },
+};
+defineBlocks([{
+  type: 'event_every',
+  message0: 'toutes les %1 ms %2 %3',
+  args0: [{ type: 'input_value', name: 'MS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
+  colour: 60,
+  tooltip: 'S’exécute régulièrement, en même temps que le reste du programme.',
+}]);
+
+/* ---- Lot 5: music, serial input, stopwatch and timer ---- */
+export const MELODIES: Record<string, [string, string, number]> = {
+  lune: ['Au clair de la lune', 'do do do ré mi:2 ré:2 do mi ré ré do:1', 120],
+  jacques: ['Frère Jacques', 'do ré mi do do ré mi do mi fa sol:2 mi fa sol:2', 120],
+  anniv: ['Joyeux anniversaire', 'sol:8 sol:8 la sol do5 si:2 sol:8 sol:8 la sol ré5 do5:2', 110],
+  joie: ['Ode à la joie', 'mi mi fa sol sol fa mi ré do do ré mi mi ré:8 ré:2', 120],
+  victoire: ['Victoire', 'do:8 mi:8 sol:8 do5:4 sol:8 do5:2', 140],
+};
+const CHRONOS: [string, string][] = [['n° 1', '0'], ['n° 2', '1'], ['n° 3', '2']];
+defineBlocks([
+  {
+    type: 'music_play', message0: 'jouer la mélodie %1 tempo %2 sur %3',
+    args0: [{ type: 'field_input', name: 'NOTES', text: 'do ré mi fa sol:2' }, { type: 'input_value', name: 'TEMPO', check: 'Number' },
+      { type: 'field_dropdown', name: 'PART', options: partOptions('buzzer') }],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SOUND,
+    tooltip: 'Notes : do ré mi fa sol la si (+ chiffre d’octave : do5 = do aigu, # pour dièse : fa#). Durée après « : » : 1 ronde, 2 blanche, 4 noire (par défaut), 8 croche, 16 double croche. « - » = silence.',
+  },
+  {
+    type: 'music_preset', message0: 'jouer %1 sur %2',
+    args0: [{ type: 'field_dropdown', name: 'TUNE', options: Object.entries(MELODIES).map(([k, v]) => [v[0], k]) },
+      { type: 'field_dropdown', name: 'PART', options: partOptions('buzzer') }],
+    previousStatement: null, nextStatement: null, colour: C_SOUND,
+  },
+  { type: 'serial_received', message0: 'un message est arrivé du moniteur série ?', output: 'Boolean', colour: C_SERIAL, tooltip: 'Vrai quand une ligne complète a été tapée dans le moniteur série (touche Entrée).' },
+  { type: 'serial_text', message0: 'message reçu (texte)', output: null, colour: C_SERIAL },
+  { type: 'serial_number', message0: 'message reçu (nombre)', output: 'Number', colour: C_SERIAL },
+  {
+    type: 'event_serial', message0: 'quand un message arrive du moniteur série %1 %2',
+    args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60,
+  },
+  { type: 'chrono_start', message0: 'démarrer le chrono %1', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], previousStatement: null, nextStatement: null, colour: C_TIME, tooltip: 'Remet le chrono à zéro et le lance.' },
+  { type: 'chrono_value', message0: 'temps du chrono %1 (secondes)', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], output: 'Number', colour: C_TIME },
+  { type: 'timer_start', message0: 'lancer le minuteur %1 pour %2 secondes', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }, { type: 'input_value', name: 'S', check: 'Number' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TIME },
+  { type: 'timer_done', message0: 'minuteur %1 terminé ?', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], output: 'Boolean', colour: C_TIME },
+  { type: 'timer_left', message0: 'temps restant du minuteur %1 (secondes)', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], output: 'Number', colour: C_TIME },
+]);
+
+/* ---- C++ code kept as it is (from « code → blocs ») ---- */
+defineBlocks([
+  {
+    type: 'arduino_raw', message0: 'code C++ %1', args0: [{ type: 'field_input', name: 'CODE', text: '' }],
+    previousStatement: null, nextStatement: null, colour: 0, tooltip: 'Une ligne de C++ écrite telle quelle dans le programme.',
+  },
+  {
+    type: 'arduino_raw_def', message0: 'fonction C++ %1 (gardée telle quelle)', args0: [{ type: 'field_label_serializable', name: 'TITLE', text: '' }],
+    colour: 0, tooltip: 'Une fonction recopiée telle quelle depuis le code importé.',
+  },
+]);
+
+/* ---- Unit tests: a block checks that a value is the expected one, shown green or red ---- */
+defineBlocks([{
+  type: 'test_egal', message0: 'tester %1 : %2 doit valoir %3', args0: [
+    { type: 'field_input', name: 'NOM', text: 'calcul' }, { type: 'input_value', name: 'VALUE' }, { type: 'input_value', name: 'EXPECTED' }],
+  inputsInline: true, previousStatement: null, nextStatement: null, colour: 290,
+  tooltip: 'Vérifie qu’une valeur est celle attendue. Le résultat (vert ou rouge) s’affiche dans l’onglet Aide, « Résultats des tests ».',
+}]);
+
+/* Maths with several choices and a scale change */
+Blockly.Blocks['math_map'] = {
+  init(this: Blockly.Block) {
+    const v = (name: string) => ({ type: 'input_value', name, check: 'Number' });
+    this.jsonInit(translateBlockJson({
+      message0: 'convertir %1 de %2 à %3 vers %4 à %5',
+      args0: [v('VALUE'), v('FROM_LOW'), v('FROM_HIGH'), v('TO_LOW'), v('TO_HIGH')],
+      inputsInline: true,
+      output: 'Number',
+      colour: 230,
+      tooltip: 'Remet une valeur à l’échelle : 512 entre 0 et 1023 devient 128 entre 0 et 255. Utile pour un capteur ou un servo.',
+    }));
+  },
+};

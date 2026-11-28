@@ -1,0 +1,46 @@
+import type { PartType } from './circuit';
+
+/* Component cards: role, working voltage and typical current, and a search for the datasheet.
+ * Values are typical figures from common datasheets: check the exact model you bought. */
+
+export interface Fiche {
+  nom: string;
+  role: string;
+  tension: string;
+  courant: string;
+  datasheet: string; // search words for the manufacturer's datasheet
+}
+
+export const FICHES: Partial<Record<PartType, Fiche>> = {
+  led: { nom: 'LED 5 mm', role: 'Une lumière. Elle ne se branche jamais sans résistance.', tension: 'environ 2 V (rouge) à 3,2 V (bleue)', courant: '10 à 20 mA maximum', datasheet: 'LED 5mm datasheet' },
+  rgb: { nom: 'LED RGB 5 mm', role: 'Trois LEDs (rouge, vert, bleu) dans un même boîtier.', tension: '2 à 3,2 V par couleur', courant: '20 mA maximum par couleur', datasheet: 'RGB LED common cathode datasheet' },
+  resistor: { nom: 'Résistance', role: 'Limite le courant. 220 Ω pour une LED sur 5 V.', tension: '—', courant: 'dépend de la valeur (U = R × I)', datasheet: 'resistor color code' },
+  button: { nom: 'Bouton poussoir 6×6 mm', role: 'Ferme le circuit quand on appuie.', tension: 'logique 5 V ou 3,3 V', courant: 'négligeable', datasheet: 'tactile push button 6x6 datasheet' },
+  buzzer: { nom: 'Buzzer passif', role: 'Produit un son quand on lui envoie une fréquence.', tension: '3 à 5 V', courant: 'environ 30 mA', datasheet: 'passive buzzer 5V datasheet' },
+  pot: { nom: 'Potentiomètre 10 kΩ', role: 'Une résistance réglable : donne une tension de 0 à 5 V.', tension: '5 V maximum', courant: 'quelques µA', datasheet: 'potentiometer 10k linear datasheet' },
+  display: { nom: 'Afficheur 7 segments 2 chiffres', role: 'Deux chiffres, pilotés par deux registres 74HC595.', tension: '5 V', courant: 'environ 60 mA allumé', datasheet: '74HC595 datasheet' },
+  servo: { nom: 'Servomoteur SG90', role: 'Tourne à un angle précis, de 0 à 180°.', tension: '4,8 à 6 V', courant: '100 à 250 mA en mouvement, 650 mA bloqué', datasheet: 'SG90 servo datasheet' },
+  ultrasonic: { nom: 'Capteur ultrason HC-SR04', role: 'Mesure une distance de 2 à 400 cm avec un écho.', tension: '5 V', courant: 'environ 15 mA', datasheet: 'HC-SR04 datasheet' },
+  lcd: { nom: 'Écran LCD 16×2 avec module I2C', role: 'Deux lignes de 16 lettres, branché sur 4 fils (SDA, SCL, VCC, GND).', tension: '5 V', courant: 'environ 20 mA avec rétroéclairage', datasheet: 'LCD1602 I2C PCF8574 datasheet' },
+  oled: { nom: 'Écran OLED 128×64', role: 'Écran à pixels lumineux, dessins et texte.', tension: '3,3 à 5 V', courant: 'environ 20 mA', datasheet: 'SSD1306 128x64 OLED datasheet' },
+  light: { nom: 'Capteur de lumière (photorésistance)', role: 'Sa résistance baisse quand il fait clair.', tension: '3,3 à 5 V', courant: 'environ 1 à 2 mA', datasheet: 'photoresistor LDR module datasheet' },
+  temp: { nom: 'Thermistance NTC 10 kΩ', role: 'Sa résistance dépend de la température.', tension: '3,3 à 5 V', courant: 'moins de 1 mA', datasheet: 'NTC 10k 3950 thermistor datasheet' },
+  motor: { nom: 'Moteur à courant continu + pont L298N', role: 'Le moteur tourne ; le pont L298N le pilote dans les deux sens.', tension: 'moteur 4,5 à 12 V (logique 5 V)', courant: '200 à 500 mA en charge', datasheet: 'L298N datasheet' },
+  stepper: { nom: 'Moteur pas à pas 28BYJ-48 + ULN2003', role: 'Tourne pas à pas : 2048 pas par tour.', tension: '5 V (5 à 12 V)', courant: 'environ 240 mA', datasheet: '28BYJ-48 stepper ULN2003 datasheet' },
+  strip: { nom: 'Ruban LED NeoPixel (WS2812)', role: 'Chaque LED a sa couleur, commandée par un seul fil.', tension: '5 V', courant: 'jusqu’à 60 mA par LED en plein blanc', datasheet: 'WS2812B datasheet' },
+  keypad: { nom: 'Clavier 4×4', role: 'Seize touches reliées en lignes et colonnes.', tension: 'aucune : ce sont des interrupteurs', courant: 'négligeable', datasheet: '4x4 membrane keypad datasheet' },
+  joystick: { nom: 'Joystick 2 axes', role: 'Deux potentiomètres et un bouton.', tension: '5 V', courant: 'quelques mA', datasheet: 'KY-023 joystick module datasheet' },
+  pir: { nom: 'Détecteur de mouvement PIR HC-SR501', role: 'Détecte la chaleur d’un corps qui bouge.', tension: '4,5 à 20 V (5 V courant)', courant: 'environ 50 µA', datasheet: 'HC-SR501 PIR datasheet' },
+  dht: { nom: 'Capteur DHT22', role: 'Température et humidité, sur un seul fil de données.', tension: '3,3 à 6 V', courant: 'environ 1 à 1,5 mA', datasheet: 'DHT22 AM2302 datasheet' },
+  rtc: { nom: 'Horloge DS1307', role: 'Garde l’heure, même quand l’Arduino est éteint (grâce à sa pile).', tension: '5 V ; pile 3 V pour l’heure', courant: 'environ 1,5 mA', datasheet: 'DS1307 datasheet' },
+  relay: { nom: 'Module relais 5 V', role: 'Un interrupteur commandé : allume une lampe sur une autre tension.', tension: 'bobine 5 V', courant: 'environ 70 mA pour la bobine', datasheet: '5V relay module datasheet' },
+  breadboard: { nom: 'Plaque d’essai', role: 'Des colonnes de trous reliés entre eux, pour brancher sans soudure.', tension: '—', courant: '—', datasheet: 'breadboard 830 points' },
+};
+
+export function ficheOf(type: PartType): Fiche | undefined {
+  return FICHES[type];
+}
+
+export function datasheetUrl(f: Fiche): string {
+  return 'https://duckduckgo.com/?q=' + encodeURIComponent(f.datasheet);
+}

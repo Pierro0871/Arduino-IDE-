@@ -1,0 +1,166 @@
+# Blocs Arduino
+
+Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **blocs puzzle** (Blockly), voir le code C++ généré, et **simuler le montage** (LEDs, boutons, buzzer, potentiomètre, afficheur 7 segments) directement dans l’IDE, sans carte.
+
+## Installation
+
+1. Ferme l’Arduino IDE.
+2. Copie `blocs-arduino-0.1.0.vsix` dans le dossier `plugins` (crée-le s’il n’existe pas) :
+   - Windows : `C:\Users\<toi>\.arduinoIDE\plugins\`
+   - macOS / Linux : `~/.arduinoIDE/plugins/`
+3. Relance l’Arduino IDE. Un bouton **Blocs** apparaît dans la barre d’état en bas à gauche
+   (ou `Ctrl+Maj+P` → « Blocs Arduino : ouvrir l’éditeur de blocs »).
+
+## Utilisation
+
+- **📂 Exemples** : clignotement, jeu Simon (4 LEDs, 4 boutons, buzzer, afficheur de score).
+- **▶ Simuler** : compile le programme avec l’arduino-cli intégré à l’IDE puis lance la simulation. Clique sur les boutons virtuels (ou touches 1 à 9).
+- **⬇ Écrire dans le sketch** : remplace le `.ino` du sketch ouvert par le code des blocs, puis téléverse normalement (→).
+- **Wokwi ↗ / Tinkercad ↗** : copie le code et ouvre le site ; colle-le dans l’éditeur de code. « ⧉ diagram.json » copie le schéma du circuit au format Wokwi.
+- Les blocs sont enregistrés dans `blocs.json`, dans le dossier du sketch.
+
+## Bon à savoir
+
+- Les variables sont des nombres entiers (`long`). Les listes contiennent 32 éléments (numérotés de 1 à 32).
+- Le bouton virtuel relie la broche au GND : utilise « entrée (bouton) » (INPUT_PULLUP).
+- L’afficheur utilise deux 74HC595 chaînés : le premier (relié à l’Arduino) pilote les dizaines.
+- La simulation fonctionne pour l’Arduino Uno (ATmega328P).
+- Si la compilation échoue avec « arduino-cli introuvable », renseigne le paramètre `blocsArduino.cliPath`.
+
+## Hors ligne
+
+Tout fonctionne **sans connexion Internet** : les blocs, le montage, la simulation, les défis, les exemples, le téléversement et la sauvegarde. Deux fonctions ont besoin du réseau :
+- **Importer un projet depuis un lien** (menu ⇪ Partager) ;
+- **Wokwi ↗ / Tinkercad ↗** : ce sont des sites web, qui s'ouvrent dans ton navigateur.
+
+## Historique
+
+Une version du projet est gardée au plus toutes les 10 minutes, pendant 7 jours (80 versions au maximum par projet). Le bouton 🕘 Historique permet de restaurer une version. Restaurer ne supprime rien : la version actuelle est gardée aussi.
+
+## Accessibilité
+
+- ⚙ Préférences : taille du texte (normale, grande, très grande) et contraste renforcé.
+- Navigation au clavier : Tab pour passer d'un bouton à l'autre, Entrée pour l'activer. La liste des raccourcis est affichée avec la touche ?.
+
+## Projets guidés et glossaire
+
+L'onglet Aide propose 11 projets complets, du débutant à l'avancé (clignotement, compte à rebours, serrure à code, robot simple…). Chacun se lance avec des bulles qui expliquent les étapes. Le glossaire explique les mots techniques (PWM, I2C, pull-up…).
+
+## Erreurs de compilation
+
+Quand le programme ne compile pas, l'extension explique l'erreur en français simple, indique la ligne, et surligne le bloc fautif. Le message original du compilateur reste disponible.
+
+## Tests unitaires
+
+La catégorie « Tests » contient le bloc « tester … doit valoir … ». Le résultat s'affiche en vert ou en rouge dans l'onglet Aide (« Résultats des tests »).
+
+## Simulation réaliste
+
+- **Bruit de mesure :** un capteur (ultrason, lumière, température, potentiomètre, DHT22) peut donner des mesures légèrement fausses (0 à 20 %).
+- **Rebond :** un bouton peut rebondir à l'appui, comme un vrai contact mécanique.
+- **Qui consomme le plus ?** : le bilan énergétique classe les composants par consommation.
+
+## ESP32
+
+L'ESP32 DevKit peut être choisi comme carte : les blocs se traduisent, et le téléversement utilise le cœur ESP32 d'Arduino IDE (à installer dans le gestionnaire de cartes). **La simulation n'existe que pour les cartes AVR (Uno, Nano, Mega).** Les broches analogiques A0 à A5 sont mappées sur les broches ADC de l'ESP32, et les modules qui demandent du 5 V ne se câblent pas automatiquement sur cette carte.
+
+## Mode présentation
+
+Le bouton **Présenter** (en haut) passe en plein écran : le texte et les blocs sont agrandis, les menus disparaissent. Pour revenir, appuie sur **Échap** ou sur le bouton « Quitter ». Pratique pour projeter le cours à un groupe.
+
+## Analyse du code
+
+Dans l'onglet Aide, **🔍 Analyse du code** relit le programme généré et signale les habitudes à corriger, en français simple :
+
+- une variable créée mais jamais utilisée ;
+- un `delay` d'une seconde ou plus dans `boucle` (le programme est figé pendant ce temps) ;
+- une broche utilisée sans avoir été configurée (`pinMode`) ;
+- une sortie `analogWrite` sur une broche sans PWM (~) ;
+- un `Serial.print` sans `Serial.begin`.
+
+Clique sur un résultat : le bloc concerné est surligné.
+
+## Fiches des composants et alimentation
+
+Quand tu cliques sur un composant, sa **fiche** indique son rôle, sa tension, son courant typique et un bouton pour chercher sa datasheet. Les valeurs sont des ordres de grandeur : vérifie celles de ton modèle exact.
+
+Dans l'onglet de consommation, l'extension estime la **tension d'alimentation** et la **température du régulateur** de l'Arduino. Une pile 9 V chauffe, car le régulateur transforme l'excès de tension en chaleur. Coche **pile usée** pour voir une pile qui faiblit : une alerte apparaît si la tension devient trop basse. Ce sont des estimations pour comprendre, pas une mesure.
+
+## Exporter le programme
+
+Le menu **⇩ Exporter…** propose, en plus des images :
+
+- **Projet PlatformIO (C++)** : crée `platformio.ini` et `src/main.cpp` dans le dossier que tu choisis. Le programme est le même qu'avec l'IDE ; PlatformIO te permet de travailler dans VS Code ou en ligne de commande.
+- **Programme MicroPython (main.py)** : pour un ESP32 ou une Raspberry Pi Pico. La conversion couvre les broches, `delay`, les boucles, les tests et `Serial.print`. Ce qui n'a pas d'équivalent direct (son, PWM, lecture analogique, écran, `map`…) reste en commentaire, marqué « NON CONVERTI », et la liste s'affiche dans la barre d'état. Vérifie ces lignes avant de téléverser.
+
+## Modes d'édition du montage
+
+La barre du montage propose trois modes :
+
+- **✋ Normal** : comme avant. Clique ou tire depuis une broche pour brancher un fil, déplace un composant en le glissant.
+- **▭ Sélection** : glisse un cadre sur le montage pour prendre plusieurs composants et fils à la fois. Maj + clic ajoute ou retire un élément. Glisse un élément sélectionné pour déplacer tout le groupe, et Suppr efface tout ce qui est sélectionné.
+- **✎ Crayon** : glisse depuis une broche, trace le fil à main levée, et relâche sur une autre broche. Le fil garde la forme de ton tracé.
+
+Le menu **fond** (à côté) change la couleur du fond du montage : blanc, gris ou noir. Utile quand un composant noir se voit mal sur le fond sombre.
+
+**🗑 Tout effacer** vide le montage (la carte reste). Ctrl+Z revient en arrière, et ↶ ↷ annulent et refont les modifications.
+
+## Effets sur les dessins OLED
+
+Dans l'éditeur de dessins (🎨 Dessins), le bouton **✨ Effets** crée des images d'animation à partir de l'image affichée :
+
+- **Glisser** : l'image glisse dans l'un des 8 sens (gauche, droite, haut, bas et les diagonales). En mode « boucle sans trou », elle revient à sa place à la fin, sans à-coup.
+- **Clignoter** : l'image alterne avec son négatif.
+- **Rideau** : l'image se révèle derrière un rideau qui se déplace dans le sens choisi.
+- **Apparition pixel par pixel** : les pixels s'allument un à un, toujours dans le même ordre.
+
+Les images créées s'ajoutent après l'image courante, ou remplacent toutes les images. Tu peux ensuite les retoucher au crayon.
+
+## Animations sur l'afficheur LCD et import d'images OLED
+
+- **Animation par afficheur** : clique sur un afficheur LCD dans le montage, puis choisis une animation dans le champ « Animation ». Elle tourne dans `loop()` du programme généré. « Créer ou modifier les animations… » ouvre l'éditeur d'animations.
+- **Mode code** : le bouton ⌨ Mode code (au-dessus des blocs) ouvre le programme en C++ et le rend modifiable. Ton texte remplace alors le programme : la compilation et le téléversement l'utilisent. Il ne revient pas dans les blocs. Pour revenir aux blocs, clique sur « Revenir aux blocs ».
+- **Images pour l'écran OLED** : dans 🎨 Dessins, « Importer une image » charge un PNG ou un JPG et le convertit en noir et blanc pour l'écran 128×64, à l'image courante. « dégradés (tramé) » répartit les gris en points ; « net (seuil) » donne un noir et blanc franc.
+
+## Écrans et composants
+
+- **Écran OLED 128×32** : l'inspecteur de l'écran propose 128×64 ou 128×32. Le simulateur affiche l'écran avec sa vraie hauteur (32 lignes). Chaque dessin a sa taille (choisie à la création) ; le code signale un dessin qui ne correspond pas à l'écran.
+- **Icônes** : 🎨 Dessins → « Insérer l’icône » ajoute au centre de l'image un dessin prêt à l'emploi (soleil, cœur, flèches, pluie, coche, croix, alerte).
+- **Caractères LCD importés** : dans 🔣 Caractères LCD, « Importer une image » convertit une image en caractère 5×8.
+- **Défilement LCD dans tous les sens** : le bloc « faire défiler… » a un champ « vers » (gauche, droite, haut, bas). Vers le haut ou le bas, le texte passe d'une ligne à l'autre.
+- **Broches libres** : l'inspecteur d'un composant liste les broches de la carte qu'aucun composant n'utilise.
+- **Composants sur fond noir** : un halo clair garde visibles les composants noirs.
+
+## Valeur des résistances
+
+Clique sur une résistance : le menu **Valeur** propose la série standard (de 10 Ω à 1 MΩ, par exemple 4,7 kΩ ou 330 Ω). Pour une valeur exacte, écris-la dans **Autre valeur** et choisis l'unité (Ω, kΩ ou MΩ), puis clique sur **Appliquer**. L'étiquette du composant et l'analyse du montage (courant des LEDs) se mettent à jour.
+
+## Choisir l'alimentation
+
+Le panneau de consommation (onglet Montage, « Alimentation ») indique l'alimentation conseillée selon le courant maximum du projet : le port USB de l'ordinateur jusqu'à 400 mA, un chargeur USB de 1 A ou plus jusqu'à 900 mA, sinon une alimentation 5 V 2 A. Les moteurs et les servos demandent toujours une alimentation séparée, avec le GND commun à l'Arduino. Avec une pile 9 V, un avertissement indique quand elle ne tiendra pas longtemps.
+
+## Idées de code et infobulles
+
+- **Idées de code** : quand tu ajoutes un composant, une boîte propose des idées pour s'en servir (clignoter, compter les appuis, balayage d'un servo…), avec les blocs à utiliser et un court exemple de code. Clique sur une idée pour la lire.
+- **Infobulles** : laisse la souris sur un bloc pour lire ce qu'il fait.
+- **Menu des broches** : « allumer la LED broche » affiche le nom de la LED branchée sur chaque broche (par exemple « 9 · Alarme »), pour la retrouver dans la liste.
+- **Nouveaux blocs de maths** : « fonction trigonométrique » (sin, cos, tan, et leurs inverses asin, acos, atan, en degrés) et « convertir à l'échelle » (remet une valeur d'une plage dans une autre, comme un capteur de 0 à 1023 vers 0 à 255).
+
+## Ranger et câbler
+
+- **⊞ Ranger** (barre du montage) : place les composants en colonnes à droite de la carte. Ceux qui sont enfoncés dans la plaque d'essai restent en place. Ctrl+Z annule.
+- **Broche conseillée** : l'inspecteur d'un composant propose la broche libre la mieux adaptée (PWM pour une LED, analogique pour un capteur, numérique pour les autres), avec le bouton « Brancher là ».
+- **Mode code → blocs** : en revenant des blocs au mode code, le code modifié est repris dans les blocs. Ce qui ne se traduit pas reste en C++ et le message l'indique.
+
+## Corrections en un clic
+
+La liste « Vérification du montage » propose des corrections en un clic quand c'est possible :
+- LED avec une résistance qui ne convient pas : **Mettre 220 Ω** (ou la valeur conseillée pour la couleur) règle la résistance.
+- Deux broches reliées par un fil : **Retirer ce fil** enlève le fil fautif.
+
+## Développement
+
+```
+npm install
+npm run package
+```
