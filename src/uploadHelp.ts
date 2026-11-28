@@ -17,6 +17,8 @@ export function parsePorts(stdout: string): Port[] {
 }
 
 const RULES: [RegExp, string][] = [
+  [/\{build\.mcu\}|\{build\.[\w.]+\}|esp32_family/i,
+    'Le modèle de carte choisi est générique (par exemple « ESP32 Family Device ») : il ne dit pas quelle puce utiliser. Dans Outils > Carte, choisis le vrai modèle, par exemple « ESP32 Dev Module » pour une carte ESP32 classique (DevKit, WROOM).'],
   [/not in sync|stk500_recv|stk500_getsync|programmer is not responding/i,
     'La carte ne répond pas au téléversement. Vérifie le modèle choisi (Uno, Nano, Mega). Pour un Nano, essaie « ATmega328P (Old Bootloader) » dans Outils > Processeur. Débranche aussi ce qui est relié aux broches 0 et 1.'],
   [/access is denied|resource busy|permission denied|can't open device|could not open port|ser_open/i,

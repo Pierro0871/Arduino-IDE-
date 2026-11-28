@@ -30,6 +30,7 @@ assert.deepStrictEqual(h.parsePorts(JSON.stringify({ detected_ports: [{ port: { 
   [{ address: 'COM3', name: 'Arduino Uno', fqbn: 'arduino:avr:uno' }]);
 assert.match(h.explainUpload('avrdude: stk500_recv(): programmer is not responding'), /ne répond pas/);
 assert.match(h.explainUpload('can\'t open device "\\\\.\\COM3": Access is denied.'), /occupé/);
+assert.match(h.explainUpload("Invalid value for '--chip' / '-c': '{build.mcu}' is not one of 'auto', 'esp32'"), /ESP32 Dev Module/);
 assert.strictEqual(h.explainUpload('tout va bien'), null);
 
 // Libraries: arduino-cli answers, names passed as arguments
