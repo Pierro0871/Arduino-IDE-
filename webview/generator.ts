@@ -1409,6 +1409,7 @@ void tftCercle(int cx, int cy, int r, uint16_t c, bool plein) {
   }
 }
 void tftCar(uint8_t ch, int x, int y, int t, uint16_t fg, uint16_t bg) {
+  if (ch == 0xDF) ch = 127;  // le degré
   if (ch < 32 || ch > 127) ch = '?';
   if (x < 0 || y < 0 || x + 6 * t > 240 || y + 8 * t > 320) return;
   tftFenetre(x, y, x + 6 * t - 1, y + 8 * t - 1);
@@ -1484,6 +1485,7 @@ void matTexte(uint8_t *buf, int cols, int nombre, bool zigzag, String s, int dec
     int pos = x + decalage, c = pos / 6, col = pos % 6;
     if (pos < 0 || c >= (int)t.length() || col == 5) continue;
     uint8_t ch = t[c];
+    if (ch == 0xDF) ch = 127;
     if (ch < 32 || ch > 127) ch = '?';
     uint8_t colonne = pgm_read_byte(&POLICE_MX[ch - 32][col]);
     for (int y = 0; y < 8 && y < lignes; y++) if (colonne & (1 << y)) matPixel(buf, cols, nombre, zigzag, x + 1, y + 1, r, v, b);
@@ -2168,12 +2170,16 @@ const ECR_ICONES: [string, string][] = [
   ['note', '0x01,0x03,0x05,0x09,0x0B,0x1B,0x18,0x00'], ['sablier', '0x1F,0x11,0x0A,0x04,0x0A,0x11,0x1F,0x00'], ['coche', '0x00,0x01,0x03,0x16,0x1C,0x08,0x00,0x00'], ['sourire', '0x00,0x0A,0x0A,0x00,0x11,0x0E,0x00,0x00'],
 ];
 const iconsUsed = new WeakMap<Gen, number[]>();
-function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled'; rows: number } | null {
+function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: number } | null {
   const l = comp(b, 'lcds');
-  const kind = l ? 'lcd' : comp(b, 'oleds') ? 'oled' : null;
+  const isTft = !l && state.sim?.mods.some((x) => x.id === b.getFieldValue('PART') && x.type === 'tft');
+  const kind = l ? 'lcd' : comp(b, 'oleds') ? 'oled' : isTft ? 'tft' : null;
   if (!kind) return null;
   let rows: number;
-  if (l) {
+  if (kind === 'tft') {
+    rows = 20; // text size 2 : 20 columns of 12 pixels, 20 lines of 16 pixels
+    useTft(b, g);
+  } else if (l) {
     rows = state.circuit.parts.find((p) => p.id === l.id)?.rows === 4 ? 4 : 2;
     useLcd(g, rows);
   } else {
@@ -2185,10 +2191,10 @@ function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled'; rows: number }
   g.definitions.delete('ecr'); // last, after what it uses
   const lcdPose = `uint8_t pos[4] = {0x00, 0x40, 0x14, 0x54}; lcdCmd(0x80 | (pos[constrain(l, 1, LCD_LIGNES) - 1] + constrain(c, 1, LCD_COLONNES) - 1 + lcdDecal));`;
   g.definitions.set('ecr', `// Aides communes aux écrans : texte aligné, valeur, clignotement, pages
-const uint8_t ECR_COL = ${kind === 'lcd' ? 'LCD_COLONNES' : 21};
+const uint8_t ECR_COL = ${kind === 'lcd' ? 'LCD_COLONNES' : kind === 'tft' ? 20 : 21};
 const uint8_t ECR_LIG = ${rows};
-void ecrEcrire(String s, int c, int l) { ${kind === 'lcd' ? 'lcdEcrire(s, c, l);' : 'oledEcrire(s, c, l, 1);'} }
-void ecrEffacer() { ${kind === 'lcd' ? 'lcdEffacer();' : 'oledEffacer();'} }
+void ecrEcrire(String s, int c, int l) { ${kind === 'lcd' ? 'lcdEcrire(s, c, l);' : kind === 'tft' ? 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' : 'oledEcrire(s, c, l, 1);'} }
+void ecrEffacer() { ${kind === 'lcd' ? 'lcdEffacer();' : kind === 'tft' ? 'tftRempli(0, 0, 240, 320, 0x0000);' : 'oledEffacer();'} }
 int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
   int n = 0;
   for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
@@ -2236,8 +2242,8 @@ void ecrVeille(unsigned long secondes, bool activite) {
   static bool dort = false;
   if (activite) {
     dernier = millis();
-    if (dort) { dort = false; ${kind === 'lcd' ? 'lcdCmd(0x0C);' : 'oledCmd(0xAF);'} }
-  } else if (!dort && millis() - dernier > secondes * 1000UL) { dort = true; ${kind === 'lcd' ? 'lcdCmd(0x08);' : 'oledCmd(0xAE);'} }
+    if (dort) { dort = false; ${kind === 'lcd' ? 'lcdCmd(0x0C);' : kind === 'tft' ? 'tftCmd(0x29);' : 'oledCmd(0xAF);'} }
+  } else if (!dort && millis() - dernier > secondes * 1000UL) { dort = true; ${kind === 'lcd' ? 'lcdCmd(0x08);' : kind === 'tft' ? 'tftCmd(0x28);' : 'oledCmd(0xAE);'} }
 }
 const uint8_t ECR_ICONES[${ECR_ICONES.length}][8] PROGMEM = {
 ${ECR_ICONES.map(([n, v]) => `  {${v}},  // ${n}`).join('\n')}
@@ -2253,6 +2259,9 @@ void ecrIcones() {
 void ecrIcone(int i, int c, int l) {
   ${lcdPose}
   for (uint8_t p = 0; p < ${used.length}; p++) if (ECR_UTILISES[p] == i) lcdSend(7 - p, 1);
+}` : kind === 'tft' ? `void ecrIcone(int i, int c, int l) {
+  for (uint8_t y = 0; y < 8; y++)
+    for (uint8_t x = 0; x < 5; x++) tftRempli((c - 1) * 12 + x * 2, (l - 1) * 16 + y * 2, 2, 2, (pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x))) ? 0xFFFF : 0x0000);
 }` : used.length ? `void ecrIcone(int i, int c, int l) {
   for (uint8_t y = 0; y < 8; y++)
     for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
@@ -2277,7 +2286,7 @@ f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')
 f['comp_scr_value'] = (b, g) => (ecrOf(b, g) ? `ecrValeur(${textOf(b, g, 'LABEL')}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${textOf(b, g, 'UNIT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 f['comp_scr_blink'] = (b, g) => (ecrOf(b, g) ? `ecrClignote(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'COND', Order.NONE, 'false')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_icon'] = (b, g) => {
-  if (!comp(b, 'lcds') && !comp(b, 'oleds')) return notWired(b);
+  if (!ecrOf(b, g)) return notWired(b);
   const i = Number(b.getFieldValue('ICON')) || 0;
   ecrUseIcon(b, g, i);
   return `ecrIcone(${i}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
