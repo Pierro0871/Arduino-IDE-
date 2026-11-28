@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'custom';
 
 export interface CPart {
   id: string;
@@ -85,12 +85,12 @@ const TYPE_NAMES: Record<PartType, string> = {
   servo: 'Servo', ultrasonic: 'Capteur ultrason', lcd: 'Écran LCD', oled: 'Écran OLED', rgb: 'LED RGB',
   light: 'Capteur de lumière', temp: 'Capteur de température', breadboard: 'Plaque d’essai',
   motor: 'Moteur', stepper: 'Moteur pas à pas', strip: 'Ruban LED', keypad: 'Clavier', joystick: 'Joystick',
-  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', custom: 'Module',
+  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
-  motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105],
+  motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
@@ -111,6 +111,9 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   keypad: { R1: 'digital', R2: 'digital', R3: 'digital', R4: 'digital', C1: 'digital', C2: 'digital', C3: 'digital', C4: 'digital' },
   joystick: { VCC: '5V', VERT: 'analog', HORZ: 'analog', SEL: 'digital', GND: 'GND' },
   pir: { VCC: '5V', OUT: 'digital', GND: 'GND' },
+  sound: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
+  gas: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
+  flame: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   encoder: { CLK: 'digital', DT: 'digital', SW: 'digital', VCC: '5V', GND: 'GND' },
   dht: { VCC: '5V', SDA: 'digital', GND: 'GND' },
   rtc: { GND: 'GND', '5V': '5V', SDA: 'sda', SCL: 'scl' },
@@ -120,7 +123,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
 const NEED_TEXT: Record<Need, string> = {
   GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL',
 };
-export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
+export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { sound: 10, gas: 5, flame: 0, ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
 
 export { pinName, pinNumber };
 
@@ -385,7 +388,7 @@ export function describePin(circuit: Circuit, ref: string): string {
     'strip:DIN': 'DIN (données)', 'pir:OUT': 'OUT (mouvement)', 'encoder:CLK': 'CLK (rotation A)', 'encoder:DT': 'DT (rotation B)', 'encoder:SW': 'SW (appui)', 'dht:SDA': 'DATA (données)', 'dht:NC': 'non utilisée',
     'joystick:VERT': 'VERT (haut/bas)', 'joystick:HORZ': 'HORZ (gauche/droite)', 'joystick:SEL': 'SEL (appui)',
     'relay:IN': 'IN (commande)', 'rtc:SQW': 'SQW (non utilisée)',
-    'light:AO': 'AO (sortie analogique)', 'light:DO': 'DO (non utilisée)', 'temp:OUT': 'OUT (sortie analogique)',
+    'light:AO': 'AO (sortie analogique)', 'sound:AOUT': 'AOUT (niveau analogique)', 'gas:AOUT': 'AOUT (niveau analogique)', 'flame:AOUT': 'AOUT (niveau analogique)', 'light:DO': 'DO (non utilisée)', 'temp:OUT': 'OUT (sortie analogique)',
   };
   return `${who} : ${d[(part?.type ?? '') + ':' + pin] ?? pin}`;
 }
@@ -787,7 +790,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         }
         break;
       }
-      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
+      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame':
       case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
@@ -820,6 +823,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'lcd') sim.lcds.push({ id: p.id, ...(p.lcdBus === 'parallele' ? { pins: got } : {}) });
           if (p.type === 'oled') sim.oleds.push({ id: p.id });
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
+          if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
           if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
@@ -1308,7 +1312,7 @@ export class CircuitEditor {
         this.addWire(P('COM'), U('GND.1'));
         break;
       }
-      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp':
+      case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame':
       case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
@@ -1353,7 +1357,7 @@ export class CircuitEditor {
       const n = this.circuit.parts.filter((p) => p.type === 'breadboard').length;
       return { x: -360, y: -40 + n * 200 };
     }
-    const bottom = ['pot', 'display', 'lcd', 'oled', 'light', 'temp', 'joystick', 'rtc'].includes(type);
+    const bottom = ['pot', 'display', 'lcd', 'oled', 'light', 'temp', 'sound', 'gas', 'flame', 'joystick', 'rtc'].includes(type);
     const extraH = type === 'led' || type === 'rgb' ? 80 : 0; // room for the series resistor
     const firstRow = type === 'button' ? 1 : 0;
     const rowY = (row: number) => (bottom ? board.h + 70 + row * 150 : -70 - row * 210 - h - extraH);
@@ -1402,7 +1406,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');
@@ -1461,7 +1465,7 @@ export class CircuitEditor {
       }
       return;
     }
-    const [min, max, unit] = p.type === 'ultrasonic' ? [2, 400, 'cm'] : p.type === 'temp' ? [-20, 60, '°C'] : [0, 100, '% de lumière'];
+    const [min, max, unit] = p.type === 'ultrasonic' ? [2, 400, 'cm'] : p.type === 'temp' ? [-20, 60, '°C'] : p.type === 'sound' ? [0, 100, '% de bruit'] : p.type === 'gas' ? [0, 100, '% de gaz'] : p.type === 'flame' ? [0, 100, '% de flamme'] : [0, 100, '% de lumière'];
     const box = document.createElement('label');
     box.className = 'sensor-ctl';
     box.innerHTML = `<input type="range" min="${min}" max="${max}" value="${p.sensor}"><span></span>`;

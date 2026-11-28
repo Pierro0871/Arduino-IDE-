@@ -519,6 +519,13 @@ f['comp_light'] = (b) => {
   // The module's output voltage goes down when there is more light.
   return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
+for (const k of ['comp_sound', 'comp_gas', 'comp_flame']) {
+  // these modules' output voltage goes up with the level
+  f[k] = (b) => {
+    const c = comp(b, 'lights');
+    return c ? [`(analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+  };
+}
 f['comp_temp'] = (b, g) => {
   const c = comp(b, 'temps');
   if (!c) return notWiredVal(b);

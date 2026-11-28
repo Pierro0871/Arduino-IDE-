@@ -104,7 +104,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -651,7 +651,7 @@ function suggestPin(p: CPart, used: Set<number>): number | undefined {
   switch (p.type) {
     case 'led': return digital.find((n) => board.pwm.has(n)) ?? digital[0];
     case 'servo': case 'strip': case 'button': case 'buzzer': case 'relay': case 'pir': case 'dht': return digital[0];
-    case 'pot': case 'light': case 'temp': return analog[0];
+    case 'pot': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': return analog[0];
     default: return undefined;
   }
 }
@@ -704,7 +704,7 @@ ed.onSelect = (sel) => {
     html += `<details class="fiche"><summary>${esc(t('Fiche du composant'))}</summary><div><b>${esc(fiche.nom)}</b></div><p>${esc(fiche.role)}</p><p>${esc(t('Tension'))} : ${esc(fiche.tension)}<br>${esc(t('Courant'))} : ${esc(fiche.courant)}</p><button id="insp-datasheet">${esc(t('Chercher la datasheet'))}</button></details>`;
   }
   if (p.type === 'led' || p.type === 'button') html += `<label>Couleur ${select(COLORS, p.color ?? 'red', 'insp-color')}</label>`;
-  if (['ultrasonic', 'light', 'temp', 'pot', 'dht'].includes(p.type)) {
+  if (['ultrasonic', 'light', 'temp', 'pot', 'dht', 'sound', 'gas', 'flame'].includes(p.type)) {
     html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
   }
   if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
@@ -1415,6 +1415,9 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['sound', 'Capteur de son', 'Niveau de bruit (sortie analogique).'],
+  ['gas', 'Capteur de gaz', 'Niveau de gaz ou de fumée (sortie analogique).'],
+  ['flame', 'Capteur de flamme', 'Détecte une flamme (sortie analogique).'],
   ['encoder', 'Encodeur rotatif', 'Bouton qu’on tourne (KY-040) : parfait pour choisir dans un menu.'],
   ['pir', 'Détecteur de mouvement', 'Sortie HAUT quand quelqu’un bouge.'],
   ['dht', 'DHT22', 'Température et humidité (une seule broche de données).'],
@@ -1820,7 +1823,7 @@ function maxCurrent(p: CPart): number {
     case 'stepper': return 240;
     case 'strip': return (p.count ?? 8) * 60;
     case 'relay': return 70;
-    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': return 2;
+    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'gas': case 'flame': return 2;
     default: return 0;
   }
 }
@@ -2065,14 +2068,19 @@ function startSim(hex: string) {
   }
   for (const l of sim.lights) {
     const part = ed.circuit.parts.find((p) => p.id === l.id)!;
-    updaters.push(() => (r.adc.channelValues[l.channel] = 5 * (1 - (part.sensor ?? 50) / 100) * (1 + noiseOf(part))));
+    // light: the voltage goes down with the light ; sound, gas, flame: it goes up with the level
+    const apply = () => (r.adc.channelValues[l.channel] = (part.type === 'light' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
+    apply(); // already right for the first reading in setup()
+    updaters.push(apply);
   }
   for (const t of sim.temps) {
     const part = ed.circuit.parts.find((p) => p.id === t.id)!;
-    updaters.push(() => {
+    const apply = () => {
       const x = Math.exp(3950 * (1 / ((part.sensor ?? 22) * (1 + noiseOf(part) / 5) + 273.15) - 1 / 298.15));
       r.adc.channelValues[t.channel] = 5 / (1 + 1 / x);
-    });
+    };
+    apply();
+    updaters.push(apply);
   }
   // I2C screens: only the first of each kind answers (they share an address)
   if (sim.lcds.length) {
@@ -2269,7 +2277,7 @@ function startSim(hex: string) {
       lastAngles.set(sv.id, a);
     }
     for (const p of ed.circuit.parts) {
-      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display', 'encoder'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
+      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display', 'encoder', 'sound', 'gas', 'flame'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
       if (p.type === 'strip') ed.elementFor(p.id).querySelectorAll('i').forEach((px: HTMLElement) => {
         const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(px.style.background);
         if (m) mA += ((Number(m[1]) + Number(m[2]) + Number(m[3]) - 90) / 3 / 255) * 60;

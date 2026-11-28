@@ -68,6 +68,15 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  sound: [
+    { titre: 'Interrupteur à claquement', quoi: 'La LED change d’état quand le niveau de bruit dépasse 60 %.', blocs: 'si niveau de bruit > 60 · allumer la LED', code: 'if (analogRead(A0) > 600) digitalWrite(13, HIGH);' },
+  ],
+  gas: [
+    { titre: 'Alarme fumée', quoi: 'Le buzzer sonne quand le taux de gaz dépasse 40 %.', blocs: 'si taux de gaz > 40 · jouer une note', code: 'if (analogRead(A0) > 400) tone(8, 1000);' },
+  ],
+  flame: [
+    { titre: 'Détecteur de flamme', quoi: 'Une alerte s’affiche dès qu’une flamme est vue.', blocs: 'si flamme > 30 · écrire « FEU ! »', code: 'if (analogRead(A0) > 300) Serial.println("FEU !");' },
+  ],
   encoder: [
     { titre: 'Choisir dans un menu', quoi: 'Tourner change de choix, appuyer valide.', blocs: 'menu sur l’écran : suivant = encodeur tourné vers la droite · valider = bouton de l’encodeur', code: 'if (encCran(encDroite)) choix++;' },
     { titre: 'Régler un nombre', quoi: 'La position monte et descend quand on tourne.', blocs: 'position de l’encodeur · afficher', code: 'Serial.println(encPosition);' },

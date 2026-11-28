@@ -224,3 +224,4 @@ Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur
 - Moniteur série : heure devant chaque ligne, bouton copier. Barre d’outils : boutons rares rangés dans « ⋯ Plus ».
 - **Matrice de LEDs 8×8 / 16×8** (ruban WS2812 en grille, zigzag possible) : pixel, lettre, texte qui défile, icônes. Correction : pause entre deux envois au ruban.
 - Bouton en mode **interrupteur** (reste appuyé) dans l’inspecteur.
+- Capteurs de **son, gaz, flamme**. Correction : le capteur de lumière/température donne la bonne valeur dès la première lecture dans setup().
