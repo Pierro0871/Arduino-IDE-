@@ -70,7 +70,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   <div class="dr-panel">
     <div class="dr-head"><b>Dessins pour l’écran OLED</b><span class="dr-hint" id="dr-hint">Clic gauche : dessiner · clic droit : effacer · écran 128×64</span><button id="dr-close">Fermer</button></div>
     <div class="dr-body">
-      <div class="dr-list"><div id="dr-items"></div><select id="dr-new-size" title="Taille de l’écran pour ce dessin"><option value="64">128×64</option><option value="32">128×32</option></select><button id="dr-new">+ Nouveau dessin</button></div>
+      <div class="dr-list"><div id="dr-items"></div><select id="dr-new-size" title="Taille de l’écran pour ce dessin"><option value="64">128×64</option><option value="32">128×32</option></select><button id="dr-new">+ Nouveau dessin</button><button id="dr-dupdraw" title="Une copie de ce dessin (ou de cette animation), pour la modifier sans toucher à l’original">⧉ Dupliquer</button></div>
       <div class="dr-main">
         <div class="dr-tools">
           <label>Nom <input id="dr-name" maxlength="20"></label>
@@ -332,6 +332,13 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     draw();
     save();
     thumbs();
+  };
+  $('dr-dupdraw').onclick = () => {
+    drawing.frames[frame] = toB64(pixels);
+    const d: Drawing = { ...JSON.parse(JSON.stringify(drawing)), id: 'd' + Date.now().toString(36), name: (drawing.name + ' copie').slice(0, 20) };
+    state.drawings.push(d);
+    onChange();
+    selectDrawing(d);
   };
   $('dr-new').onclick = () => {
     const h = Number($<HTMLSelectElement>('dr-new-size').value) === 32 ? 32 : 64;

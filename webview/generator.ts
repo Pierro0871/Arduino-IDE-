@@ -1283,8 +1283,8 @@ f['comp_screen_clear'] = (b, g) => {
 };
 
 /** Puts a drawing's frames in flash memory and returns the name of its table. */
-function useDrawing(b: Blockly.Block, g: Gen): { name: string; count: number; h: number } | null {
-  const d = state.drawings.find((x) => x.id === b.getFieldValue('DRAWING'));
+function useDrawing(b: Blockly.Block, g: Gen, id?: string): { name: string; count: number; h: number } | null {
+  const d = state.drawings.find((x) => x.id === (id ?? b.getFieldValue('DRAWING')));
   if (!d) return null;
   const name = 'dessin_' + (d.name.normalize('NFD').replace(/[^\w]/g, '_').replace(/^(\d)/, '_$1') || d.id);
   const n = 16 * (d.h ?? 64); // bytes of a frame: 128 columns, 8 rows per byte
@@ -3228,6 +3228,24 @@ f['comp_sd_ready'] = (b, g) => {
 f['comp_scr_anim'] = (b, g) => {
   const e = ecrOf(b, g);
   if (!e) return notWired(b);
+  const pick = String(b.getFieldValue('ANIM') ?? '0');
+  const ms = g.value(b, 'MS', Order.NONE, '3000');
+  if (pick.startsWith('lcd:')) {
+    // the user's own LCD animation, played again and again for the time asked
+    const anim = state.lcdAnims.find((a) => a.id === pick.slice(4));
+    if (!anim || !anim.frames.length) return '// ⚠ cette animation LCD n’existe plus\n';
+    if (e.kind !== 'lcd') return '// ⚠ une animation LCD ne se joue que sur un écran LCD\n';
+    const v = g.nameDB_!.getDistinctName('debut', Blockly.Names.NameType.VARIABLE);
+    return `{  // animation « ${anim.name.replace(/[\r\n]/g, ' ')} »\n  unsigned long ${v} = millis();\n  do {\n${g.prefixLines(lcdAnimCode(anim, g), '    ')}  } while (millis() - ${v} < (unsigned long)(${ms}));\n}\n`;
+  }
+  if (pick.startsWith('oled:')) {
+    if (e.kind !== 'oled') return '// ⚠ un dessin animé ne se joue que sur un écran OLED\n';
+    const d = useDrawing(b, g, pick.slice(5));
+    if (!d) return '// ⚠ ce dessin n’existe plus\n';
+    const v = g.nameDB_!.getDistinctName('debut', Blockly.Names.NameType.VARIABLE);
+    const i = g.nameDB_!.getDistinctName('image', Blockly.Names.NameType.VARIABLE);
+    return `{\n  unsigned long ${v} = millis();\n  do {\n    for (int ${i} = 0; ${i} < ${d.count}; ${i}++) {\n      oledImage((const uint8_t *)pgm_read_ptr(&${d.name}[${i}]));\n      delay(120);\n    }\n  } while (millis() - ${v} < (unsigned long)(${ms}));\n}\n`;
+  }
   if (e.kind === 'oled') {
     useOledTampon(g);
     ecrOf(b, g); // the screen helpers after the drawing helpers
@@ -3294,7 +3312,7 @@ void ecrAnimation(int type, String texte, unsigned long duree) {
     if (ECR_LIG > 1) ecrBarreLigne(100, l + 1);
   }
 }`);
-  return `ecrAnimation(${Number(b.getFieldValue('ANIM')) || 0}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
+  return `ecrAnimation(${Number(pick) || 0}, ${textOf(b, g, 'TEXT')}, ${ms});\n`;
 };
 f['comp_tm_anim'] = (b, g) => {
   const m = mod(b);

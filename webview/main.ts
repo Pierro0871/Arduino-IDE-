@@ -1205,6 +1205,32 @@ addMore.onchange = () => {
 $('#open-drawings').onclick = () => openDrawings(drawingsChanged, insertDrawing);
 
 /* ---------------- Animations for the LCD text screen ---------------- */
+const LCD_ANIM_TEMPLATES: [string, string][] = [['chargement', 'Barre de chargement'], ['points', 'Chargement…'], ['roue', 'Roue qui tourne'], ['vaet', 'Va-et-vient'], ['compte', 'Compte à rebours 3-2-1']];
+/** A ready-made animation, as frames the user can then change (text and drawn cells). */
+function lcdAnimTemplate(id: string): LcdAnim | null {
+  const full = () => Array(8).fill(0x1f);
+  const name = LCD_ANIM_TEMPLATES.find(([x]) => x === id)?.[1];
+  if (!name) return null;
+  const frames: LcdAnim['frames'] = [];
+  const center = (s: string) => (' '.repeat(Math.max(0, Math.floor((16 - s.length) / 2))) + s).slice(0, 16);
+  if (id === 'chargement')
+    for (let i = 0; i <= 16; i++) {
+      const px: Record<number, number[]> = {};
+      for (let c = 0; c < i; c++) px[16 + c] = full();
+      frames.push({ l1: center(`Chargement ${Math.round((i * 100) / 16)}%`), l2: '', ms: 150, px });
+    }
+  else if (id === 'points') for (let i = 0; i < 4; i++) frames.push({ l1: center('Chargement') + '', l2: center('.'.repeat(i).padEnd(3)), ms: 300 });
+  else if (id === 'roue') for (let i = 0; i < 8; i++) frames.push({ l1: center('Patiente ' + '|/-*'[i % 4]), l2: '', ms: 150 });
+  else if (id === 'vaet')
+    for (let i = 0; i < 26; i++) {
+      const k = i < 13 ? i : 26 - i;
+      const px: Record<number, number[]> = {};
+      for (let c = k; c < k + 3 && c < 16; c++) px[16 + c] = full();
+      frames.push({ l1: center('Chargement'), l2: '', ms: 80, px });
+    }
+  else for (const s of ['3', '2', '1', 'GO !']) frames.push({ l1: center(s), l2: '', ms: 700 });
+  return { id: 'l' + Date.now().toString(36), name: t(name), frames };
+}
 function lcdAnimDialog() {
   document.getElementById('lcd-dlg')?.remove();
   const box = document.createElement('div');
@@ -1235,6 +1261,8 @@ function lcdAnimDialog() {
       <div class="insp-row">
         <select data-a="pick">${state.lcdAnims.map((x) => `<option value="${esc(x.id)}"${a?.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('') || '<option value="">—</option>'}</select>
         <button data-a="new">+ ${esc(t('Nouvelle animation'))}</button>
+        <select data-a="tplanim" title="${esc(t('Une animation toute prête, à modifier ensuite'))}"><option value="">✨ ${esc(t('Depuis un modèle…'))}</option>${LCD_ANIM_TEMPLATES.map(([id, name]) => `<option value="${id}">${esc(t(name))}</option>`).join('')}</select>
+        ${a ? `<button data-a="dup" title="${esc(t('Une copie de cette animation, pour la modifier sans toucher à l’originale'))}">⧉ ${esc(t('Dupliquer'))}</button>` : ''}
         ${a ? `<input data-a="name" maxlength="30" value="${esc(a.name)}"><button data-a="del" class="danger">${esc(t('Supprimer'))}</button>` : ''}
       </div>
       ${a ? `<table class="lcd-frames"><tr><th>#</th><th>${esc(t('Ligne 1'))}</th><th>${esc(t('Ligne 2'))}</th><th>${esc(t('Durée'))}</th><th></th></tr>
@@ -1343,6 +1371,13 @@ function lcdAnimDialog() {
       const x: LcdAnim = { id: 'l' + Date.now().toString(36), name: t('Animation') + ' ' + (state.lcdAnims.length + 1), frames: [{ l1: 'Bonjour !', l2: '', ms: 500 }, { l1: '', l2: 'Bonjour !', ms: 500 }] };
       state.lcdAnims.push(x);
       cur = x;
+    } else if (act === 'dup' && cur) {
+      const x: LcdAnim = JSON.parse(JSON.stringify(cur));
+      x.id = 'l' + Date.now().toString(36);
+      x.name = (cur.name + ' ' + t('(copie)')).slice(0, 30);
+      state.lcdAnims.push(x);
+      cur = x;
+      sel = 0;
     } else if (act === 'del' && cur) {
       state.lcdAnims = state.lcdAnims.filter((x) => x !== cur);
       cur = state.lcdAnims[0] ?? null;
@@ -1369,7 +1404,14 @@ function lcdAnimDialog() {
   };
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
-    if (el.dataset.a === 'tpl') {
+    if (el.dataset.a === 'tplanim') {
+      const made = lcdAnimTemplate(el.value);
+      if (made) {
+        state.lcdAnims.push(made);
+        cur = made;
+        sel = 0;
+      }
+    } else if (el.dataset.a === 'tpl') {
       const f = cur?.frames[sel];
       if (f && el.value) {
         const T: Record<string, [string, string]> = { menu: ['> Jouer', '  Réglages'], title: ['    Bonjour !', '  ' + t('Appuie sur OK')], bar: [t('Chargement'), '████████'], heart: ['', ''], arrow: ['← →  ↑ ↓', ''] };
