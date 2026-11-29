@@ -1,6 +1,7 @@
 import { state } from './state';
 import type { Sprite, SpritePart } from './state';
 import { fontA00 } from '@wokwi/elements';
+import { decodeFile, decodeText, toIndices, hexToRgb, Bitmap } from './imageimport';
 
 /* Sprites: drawings made of named parts the user redraws (a gauge = a dial + a needle, a bar = empty + full…).
  * The same rules draw them here (preview) and on the board (generated code). */
@@ -209,6 +210,9 @@ export function openSpriteEditor(changed: () => void) {
   let tool: 'pen' | 'fill' | 'line' | 'rect' = 'pen';
   let test = 50;
   let sharing = false;
+  let importing = false;
+  let imported: Bitmap | null = null;
+  const imo = { fit: true, dither: false, invert: false, vertical: false, w: 0, h: 0 };
   let newScreen: SpriteScreen = (state.circuit.parts.find((p) => p.type === 'tft') ? 'tft' : state.circuit.parts.find((p) => p.type === 'oled') ? 'oled' : state.circuit.parts.find((p) => p.type === 'lcd') ? 'lcd' : state.circuit.parts.find((p) => p.type === 'strip' && p.cols) ? 'matrix' : 'oled') as SpriteScreen;
   const box = document.createElement('div');
   box.id = 'sprite-dlg';
@@ -242,9 +246,26 @@ export function openSpriteEditor(changed: () => void) {
             ${['states', 'game'].includes(s.kind) ? '<button data-a="addpart">+ image</button>' : ''}${['states', 'game'].includes(s.kind) && s.parts.length > 1 ? '<button data-a="rmpart">− image</button>' : ''}</div>
           <div class="insp-row">
             ${(['pen', 'fill', 'line', 'rect'] as const).map((tl) => `<button class="${tool === tl ? 'on' : ''}" data-tool="${tl}">${{ pen: '✏ crayon', fill: '🪣 remplir', line: '╱ trait', rect: '▭ rectangle' }[tl]}</button>`).join('')}
+            <button data-a="importimg" class="${importing ? 'on' : ''}">📥 Importer une image…</button>
             <button data-a="clear">effacer</button><button data-a="invert">inverser</button><button data-a="mirror">⇋ miroir</button>${partIdx > 0 ? '<button data-a="copyprev">copier l’image d’avant</button>' : ''}
           </div>
           <div class="sp-pal">${pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
+          ${importing ? `<div class="sp-import">
+            <div class="insp-row"><button data-a="pickfile">📂 Choisir un fichier…</button><input type="file" id="sp-file" hidden accept="image/*,.xbm,.pbm,.h,.c,.txt,.bmp"><span class="hint">PNG, JPG, BMP, GIF, XBM, PBM ou tableau C</span></div>
+            <textarea id="sp-paste" rows="3" spellcheck="false" placeholder="… ou colle ici un tableau C (0x00, 0x3C…), un XBM ou un PBM, puis « Importer le texte »"></textarea>
+            <div class="insp-row">
+              <button data-a="pastetext">Importer le texte</button>
+              <label title="Pour un tableau C sans taille écrite">Largeur <input data-k="imw" type="number" min="0" max="320" value="${imo.w || ''}" placeholder="auto" style="width:55px"></label>
+              <label>Hauteur <input data-k="imh" type="number" min="0" max="320" value="${imo.h || ''}" placeholder="auto" style="width:55px"></label>
+              <label title="Octets de 8 pixels verticaux, comme la mémoire de l’écran SSD1306"><input type="checkbox" data-k="imvert"${imo.vertical ? ' checked' : ''}> octets verticaux</label>
+            </div>
+            <div class="insp-row">
+              <label><input type="checkbox" data-k="imfit"${imo.fit ? ' checked' : ''}> la pièce prend la taille de l’image</label>
+              ${s.screen === 'oled' || s.screen === 'lcd' ? `<label><input type="checkbox" data-k="imdither"${imo.dither ? ' checked' : ''}> tramé (dégradés)</label>` : ''}
+              <label><input type="checkbox" data-k="iminv"${imo.invert ? ' checked' : ''}> inverser</label>
+              <span class="hint" id="sp-imsg"></span>
+            </div>
+          </div>` : ''}
           <canvas id="sp-cv"></canvas>
           ${s.kind === 'gauge' && partIdx === 1 ? '<p class="hint">L’aiguille se dessine couchée, pointe vers la droite : son pixel du milieu à gauche est l’axe, au milieu du bas du fond.</p>' : ''}
         </div>
@@ -401,6 +422,17 @@ export function openSpriteEditor(changed: () => void) {
     }
     const a = d('a');
     if (a === 'close') return box.remove();
+    if (a === 'importimg') {
+      importing = !importing;
+      return render();
+    }
+    if (a === 'pickfile') return (box.querySelector('#sp-file') as HTMLInputElement).click();
+    if (a === 'pastetext') {
+      const bm = decodeText((box.querySelector('#sp-paste') as HTMLTextAreaElement).value, { w: imo.w, h: imo.h, vertical: imo.vertical });
+      if (!bm) return msg('Aucune image trouvée dans ce texte (il faut des 0x.., un XBM ou un PBM).');
+      imported = bm;
+      return applyImport();
+    }
     if (a === 'share') {
       sharing = !sharing;
       return render();
@@ -448,6 +480,66 @@ export function openSpriteEditor(changed: () => void) {
     save();
     render();
   });
+  const msg = (t: string) => {
+    const el = box.querySelector('#sp-imsg');
+    if (el) el.textContent = t;
+  };
+  /** The imported picture into the part shown (all the parts of a set keep the same size). */
+  function applyImport() {
+    const s = cur;
+    const p = P();
+    if (!s || !p || !imported) return;
+    let w = p.w, h = p.h;
+    if (imo.fit) {
+      const max = s.screen === 'matrix' ? [8, 8] : s.screen === 'lcd' ? [40, 16] : s.screen === 'tft' ? [160, 160] : [128, 64];
+      const k = Math.min(1, max[0] / imported.w, max[1] / imported.h);
+      w = Math.max(1, Math.round(imported.w * k));
+      h = Math.max(1, Math.round(imported.h * k));
+      if (s.screen === 'lcd') {
+        w = Math.max(5, Math.round(w / 5) * 5);
+        h = Math.max(8, Math.round(h / 8) * 8);
+      }
+    }
+    const rgb = pal().map(([css]) => hexToRgb(css));
+    const px = toIndices(imported, w, h, s.screen === 'oled' || s.screen === 'lcd' ? rgb.slice(0, 2) : rgb, imo.dither, imo.invert, s.screen === 'oled' || s.screen === 'lcd' ? 1 : Math.max(1, color));
+    if (w !== p.w || h !== p.h) {
+      for (const q of s.kind === 'gauge' ? [p] : s.parts) {
+        const nq = new Array(w * h).fill(0);
+        for (let y = 0; y < Math.min(h, q.h); y++) for (let x = 0; x < Math.min(w, q.w); x++) nq[y * w + x] = q.px[y * q.w + x];
+        Object.assign(q, { w, h, px: nq });
+      }
+    }
+    p.px = px;
+    save();
+    render();
+    msg(`Importée : ${imported.w}×${imported.h} → ${w}×${h}`);
+  }
+  box.addEventListener('change', async (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.id === 'sp-file') {
+      const file = t.files?.[0];
+      t.value = '';
+      if (!file) return;
+      try {
+        imported = await decodeFile(file, { w: imo.w, h: imo.h, vertical: imo.vertical });
+        applyImport();
+      } catch {
+        msg('Ce fichier ne peut pas être lu (PNG, JPG, BMP, GIF, XBM, PBM ou tableau C).');
+      }
+      return;
+    }
+    const k = t.dataset.k;
+    if (!k?.startsWith('im')) return;
+    if (k === 'imfit') imo.fit = t.checked;
+    else if (k === 'imdither') imo.dither = t.checked;
+    else if (k === 'iminv') imo.invert = t.checked;
+    else if (k === 'imvert') imo.vertical = t.checked;
+    else if (k === 'imw') imo.w = Number(t.value) || 0;
+    else if (k === 'imh') imo.h = Number(t.value) || 0;
+    e.stopImmediatePropagation();
+    // the options apply again to the last picture
+    if (imported && (k === 'imfit' || k === 'imdither' || k === 'iminv')) applyImport();
+  }, true);
   box.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
     if (t.dataset.k === 'test') {

@@ -1,6 +1,7 @@
 import { fontA00 } from '@wokwi/elements';
 import { state, Drawing } from './state';
 import { makeEffect, EffectKind, Direction } from './effects';
+import { decodeFile, toIndices } from './imageimport';
 
 /* Pixel editor for the OLED screen: drawings made of frames (animation), text stamping. */
 
@@ -76,7 +77,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
           <label>Nom <input id="dr-name" maxlength="20"></label>
           <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="line" title="Glisse pour tracer un trait droit">╱ Trait</button><button data-tool="rect" title="Glisse pour tracer un rectangle">▭ Rectangle</button><button data-tool="circle" title="Glisse depuis le centre pour tracer un cercle">◯ Cercle</button><button data-tool="fill" title="Clique dans une zone fermée pour la remplir">🪣 Remplir</button><button data-tool="text">T Texte</button><label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label><button id="dr-undo" title="Annuler (Ctrl+Z)">↶</button><button id="dr-redo" title="Refaire (Ctrl+Y)">↷</button><button id="dr-help" title="Comment ça marche ?">? Aide</button>
           <input id="dr-text" value="Bonjour" maxlength="21" hidden><select id="dr-size" hidden><option value="1">petit</option><option value="2">grand</option></select>
-          <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*" hidden>
+          <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*,.xbm,.pbm,.h,.c,.txt" hidden>
           <select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button>
           <select id="dr-tpl" title="Animation toute prête, à modifier ensuite">${MODELES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-tpl-go" title="Crée un nouveau dessin avec cette animation">✨ Animation toute prête</button><span class="dr-move" title="Décaler tout le dessin d’un pixel (ou flèches du clavier)"><button data-move="-1,0">←</button><button data-move="1,0">→</button><button data-move="0,-1">↑</button><button data-move="0,1">↓</button></span>
           <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-del" class="danger">Supprimer le dessin</button>
@@ -291,15 +292,29 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    let img: ImageBitmap;
-    try {
-      img = await createImageBitmap(file);
-    } catch {
-      $('dr-hint').textContent = 'Cette image ne peut pas être lue. Essaie un PNG ou un JPG.';
-      return;
+    if (/\.(xbm|pbm|h|c|txt)$/i.test(file.name)) {
+      // monochrome formats written as text (XBM, PBM, C array): read as they are, stretched to the screen
+      try {
+        const bm = await decodeFile(file, { w: 128, h: H });
+        const idx = toIndices(bm, W, H, [[0, 0, 0], [255, 255, 255]], false, false);
+        remember();
+        pixels.fill(0);
+        idx.forEach((v, k) => v && setPx(pixels, k % W, Math.floor(k / W), true));
+      } catch {
+        $('dr-hint').textContent = 'Ce fichier ne contient pas d’image reconnue (XBM, PBM ou tableau 0x…).';
+        return;
+      }
+    } else {
+      let img: ImageBitmap;
+      try {
+        img = await createImageBitmap(file);
+      } catch {
+        $('dr-hint').textContent = 'Cette image ne peut pas être lue. Essaie un PNG, un JPG ou un BMP.';
+        return;
+      }
+      remember();
+      pixels.set(monochrome(img, $<HTMLSelectElement>('dr-dither').value === '1'));
     }
-    remember();
-    pixels.set(monochrome(img, $<HTMLSelectElement>('dr-dither').value === '1'));
     draw();
     save();
     thumbs();
