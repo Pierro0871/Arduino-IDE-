@@ -59,7 +59,9 @@ async function newSketchAtStart(context: vscode.ExtensionContext) {
   await context.globalState.update('blocsArduino.newSketch', { run, at: Date.now() });
   const commands = await vscode.commands.getCommands(true);
   const create = ['arduino-new-sketch', 'arduino.newSketch'].find((c) => commands.includes(c));
-  const close = ['close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
+  // The Arduino IDE removes Theia's « close.window »: its own « arduino-close » (Ctrl+W) closes the open tabs one by one,
+  // then the window. The other names are for other IDEs built on the same base.
+  const close = ['arduino-close', 'close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
   if (!create) return;
   const started = Date.now();
   const mine = sketchFolder();
@@ -72,7 +74,11 @@ async function newSketchAtStart(context: vscode.ExtensionContext) {
     try {
       const m = JSON.parse(fs.readFileSync(windowMarker(), 'utf8'));
       if (m.at > started && m.folder && m.folder !== mine) {
-        await vscode.commands.executeCommand(close);
+        // each call closes one tab (blocks, other files…), the last one closes the window: this extension stops with it
+        for (let k = 0; k < 20; k++) {
+          await Promise.resolve(vscode.commands.executeCommand(close)).catch(() => undefined);
+          await new Promise((r) => setTimeout(r, 300));
+        }
         return;
       }
     } catch {
