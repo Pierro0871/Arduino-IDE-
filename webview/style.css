@@ -528,3 +528,71 @@ body.dark .var-badge, body.force-dark .var-badge { background: #3d3200; color: #
 .tst-bad { border-color: #e03131; background: color-mix(in srgb, #e03131 8%, transparent); }
 .tst-fix { width: 100%; font-size: 12px; padding: 4px 2px 0; }
 .tst-sum { margin-top: 8px; font-weight: 700; }
+
+/* ================= Adobe dark grey theme (Spectrum-like) ================= */
+body.adobe {
+  --bg: #1e1e1e; --fg: #e3e3e3; --panel: #2c2c2c; --panel-2: #323232; --border: #3e3e3e; --btn: #3a3a3a; --btn-fg: #e6e6e6;
+  --primary: #378ef0; --primary-fg: #fff; --accent-soft: rgba(55,142,240,.18); --muted: #9a9a9a;
+  --grid: rgba(255,255,255,.05); --wire-halo: rgba(0,0,0,.6); color-scheme: dark;
+  font: 12px/1.4 "Adobe Clean", "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+}
+body.adobe button, body.adobe select { border-radius: 4px; border-color: transparent; background: var(--btn); padding: 4px 9px; }
+body.adobe button:not(:disabled):hover, body.adobe select:hover { background: #4a4a4a; filter: none; border-color: transparent; }
+body.adobe button.primary, body.adobe #toolbar #run { background: var(--primary); color: #fff; }
+body.adobe button.primary:not(:disabled):hover, body.adobe #toolbar #run:not(:disabled):hover { background: #4b9cf5; }
+body.adobe input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), body.adobe textarea { background: #1b1b1b; border: 1px solid var(--border); color: var(--fg); border-radius: 4px; }
+body.adobe .ic { flex-shrink: 0; vertical-align: -3px; }
+body.adobe .has-ic { display: inline-flex; align-items: center; gap: 6px; }
+/* menu bar */
+#menubar { display: flex; align-items: center; gap: 0; height: 28px; padding: 0 6px; background: #252525; border-bottom: 1px solid #191919; flex-shrink: 0; user-select: none; }
+#menubar .mb-logo { display: inline-flex; color: var(--primary); padding: 0 8px 0 4px; }
+#menubar .mb-top { background: transparent; border: 0; border-radius: 3px; padding: 3px 9px; color: #d6d6d6; font-size: 12px; }
+#menubar .mb-top:hover, #menubar .mb-top.open { background: #3d3d3d; color: #fff; }
+#menubar .mb-fill { flex: 1; }
+.mb-drop { position: fixed; z-index: 400; min-width: 230px; padding: 4px 0; background: #2f2f2f; border: 1px solid #1a1a1a; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.55); display: flex; flex-direction: column; color: #e3e3e3; font-size: 12px; }
+body:not(.adobe) .mb-drop { background: var(--panel); color: var(--fg); border-color: var(--border); }
+.mb-item { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 4px; width: 100%; text-align: left; background: transparent !important; border: 0 !important; border-radius: 0 !important; padding: 5px 14px 5px 8px !important; color: inherit; }
+.mb-item:not(:disabled):hover { background: var(--primary) !important; color: #fff; }
+.mb-item.off { opacity: .4; }
+.mb-chk { text-align: center; font-size: 11px; }
+.mb-key { opacity: .6; font-size: 11px; padding-left: 24px; }
+.mb-sep { height: 1px; background: #444; margin: 4px 0; }
+/* main bar */
+body.adobe #toolbar { background: var(--panel); border-bottom: 1px solid #191919; padding: 5px 10px; }
+body.adobe .tb-seg > button { margin-left: 1px; }
+body.adobe #toolbar #upload { background: #2d6a3f; color: #fff; }
+body.adobe #toolbar #upload:not(:disabled):hover { background: #357a49; }
+/* status bar */
+#statusbar { display: flex; align-items: center; gap: 2px; height: 24px; padding: 0 8px; background: #252525; border-top: 1px solid #191919; color: #b8b8b8; font-size: 11px; flex-shrink: 0; overflow: hidden; }
+body:not(.adobe) #statusbar { background: var(--panel); color: var(--fg); border-color: var(--border); }
+#statusbar .sb-msg { min-width: 0; overflow: hidden; }
+#statusbar #status { margin: 0; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; display: block; max-width: none; opacity: 1; }
+#statusbar .sb-fill { flex: 1; }
+#statusbar .sb-it { display: inline-flex; align-items: center; gap: 5px; padding: 0 10px; border-left: 1px solid #3a3a3a; white-space: nowrap; height: 100%; }
+#statusbar button.sb-it { background: transparent; border: 0; border-left: 1px solid #3a3a3a; border-radius: 0; color: inherit; font-size: 11px; padding: 0 10px; }
+#statusbar button.sb-it.bad { color: #f29423; }
+#statusbar .sb-dot { width: 7px; height: 7px; border-radius: 50%; background: #2d9d78; box-shadow: 0 0 6px #2d9d78; display: inline-block; }
+/* side panel and tabs */
+body.adobe #side { background: var(--panel); border-left: 1px solid #191919; }
+body.adobe #splitter { background: #191919; width: 4px; }
+body.adobe #tabs { background: #252525; border-bottom: 1px solid #191919; }
+body.adobe #tabs button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; color: #b0b0b0; opacity: 1; padding: 7px 2px; font-size: 11.5px; background: transparent; border-bottom: 2px solid transparent; }
+body.adobe #tabs button.active { color: #fff; background: var(--panel); border-bottom-color: var(--primary); }
+body.adobe #tabs button:hover { color: #fff; }
+body.adobe .section-head { text-transform: uppercase; font-size: 10.5px; letter-spacing: .05em; color: var(--muted); font-weight: 700; }
+body.adobe #inspector, body.adobe .wc-part, body.adobe .wc-line { background: var(--panel-2); border-color: var(--border); }
+body.adobe .dr-panel, body.adobe .tb-menu { background: #2f2f2f; border-color: #1a1a1a; border-radius: 6px; }
+body.adobe .tb-menu > button, body.adobe .pal-grid button { background: transparent; }
+body.adobe .tb-menu > button:hover, body.adobe .pal-grid button:hover { background: var(--primary) !important; color: #fff; }
+body.adobe #circuit-bar { border-bottom-color: #191919; }
+body.adobe .mode-btns button.on { background: var(--primary); color: #fff; }
+body.adobe #stage-wrap { background-color: #232323; }
+body.adobe #block-search { background: #1b1b1b; border-color: #3e3e3e; }
+body.adobe .blocklyToolboxDiv { border-right: 1px solid #191919; }
+body.adobe ::-webkit-scrollbar-thumb { background-color: #555; }
+body.adobe #toolbar #board { width: 170px; }
+body.adobe .tb-menu-btn { display: inline-flex; align-items: center; gap: 6px; }
+body.adobe .blocklyTreeLabel, body.adobe .blocklyToolboxCategoryLabel { font-size: 13px !important; color: #d8d8d8; }
+body.adobe .blocklyTreeRow, body.adobe .blocklyToolboxCategory { height: 26px !important; line-height: 26px !important; }
+body.adobe .blocklyTreeRow:hover, body.adobe .blocklyToolboxCategory:hover { background: #383838 !important; }
+body.adobe .blocklyTreeSeparator, body.adobe .blocklyToolboxSeparator { border-bottom-color: #3e3e3e !important; }

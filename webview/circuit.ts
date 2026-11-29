@@ -1893,6 +1893,10 @@ export class CircuitEditor {
     return x >= 0 && y >= 0 && x + w * this.view.s <= this.stage.clientWidth && y + h * this.view.s <= this.stage.clientHeight;
   }
 
+  get zoomLevel() {
+    return this.view.s;
+  }
+
   zoom(f: number, cx?: number, cy?: number) {
     const W = this.stage.clientWidth;
     const H = this.stage.clientHeight;

@@ -1,3 +1,4 @@
+import { icon, setIcon } from './icons';
 import { diagnosticProgramme } from './diagnostic';
 import { LCD_ANIM_GROUPS, LCD_ANIM_TEMPLATES, lcdTemplateFrames } from './lcdanims';
 import * as Blockly from 'blockly/core';
@@ -85,7 +86,7 @@ app.innerHTML = `
   <button id="new-fn" title="Créer une fonction : un nom et ses paramètres, par exemple clignoter(pin, temps)">ƒ Nouvelle fonction</button>
   <button id="kbd-help" title="Raccourcis clavier (touche ?)">⌨</button>
   <button id="widen" title="Agrandir ou réduire le panneau de montage">⇔ Agrandir le montage</button>
-  <select id="theme" title="Thème"><option value="auto">🎨 auto</option><option value="light">☀ clair</option><option value="dark">🌙 sombre</option></select>
+  <select id="theme" title="Thème"><option value="adobe">Gris Adobe</option><option value="auto">🎨 auto</option><option value="light">☀ clair</option><option value="dark">🌙 sombre</option></select>
   <select id="lang" title="Langue"><option value="fr">FR</option><option value="en">EN</option></select>
   <span id="status"></span>
 </div>
@@ -241,13 +242,14 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 /* ---------------- Blockly ---------------- */
 const themeChoice = (() => {
   try {
-    return localStorage.getItem('blocs-theme') ?? 'auto';
+    return localStorage.getItem('blocs-theme') ?? 'adobe';
   } catch {
-    return 'auto';
+    return 'adobe';
   }
 })();
 const ideDark = document.body.classList.contains('vscode-dark') || document.body.classList.contains('theia-dark') || document.body.classList.contains('vscode-high-contrast');
-const dark = themeChoice === 'auto' ? ideDark : themeChoice === 'dark';
+const dark = themeChoice === 'auto' ? ideDark : themeChoice === 'dark' || themeChoice === 'adobe';
+if (themeChoice === 'adobe') document.body.classList.add('adobe');
 if (themeChoice !== 'auto') document.body.classList.add(dark ? 'force-dark' : 'force-light');
 $<HTMLSelectElement>('#theme').value = themeChoice;
 $<HTMLSelectElement>('#theme').onchange = (e) => {
@@ -264,8 +266,8 @@ const theme = Blockly.Theme.defineTheme('blocsArduino', {
   base: Blockly.Themes.Classic,
   componentStyles: dark
     ? {
-        workspaceBackgroundColour: '#16181c', toolboxBackgroundColour: '#1f2227', toolboxForegroundColour: '#dfe3e8',
-        flyoutBackgroundColour: '#23262c', flyoutForegroundColour: '#d0d4da', scrollbarColour: '#4a4f57',
+        workspaceBackgroundColour: themeChoice === 'adobe' ? '#1e1e1e' : '#16181c', toolboxBackgroundColour: themeChoice === 'adobe' ? '#2c2c2c' : '#1f2227', toolboxForegroundColour: '#dfe3e8',
+        flyoutBackgroundColour: themeChoice === 'adobe' ? '#333333' : '#23262c', flyoutForegroundColour: '#d0d4da', scrollbarColour: themeChoice === 'adobe' ? '#555' : '#4a4f57',
       }
     : { workspaceBackgroundColour: '#f7f9fb', toolboxBackgroundColour: '#eef2f5' },
 });
@@ -273,6 +275,7 @@ const theme = Blockly.Theme.defineTheme('blocsArduino', {
 /** A box with ideas of code for the component just added: what to do, which blocks, an example. */
 const label0 = (ty: PartType) => partLabel({ version: 2, parts: [{ id: '_', type: ty, x: 0, y: 0 } as CPart], wires: [] }, { id: '_', type: ty, x: 0, y: 0 } as CPart);
 function showIdeas(part: CPart) {
+  if (loading) return;
   const ideas = ideasFor(part.type);
   if (!ideas.length) return; // e.g. the resistor added with a LED: the box for the LED stays
   document.getElementById('ideas')?.remove();
@@ -851,7 +854,7 @@ function updateWiringBadge() {
   const tab = document.querySelector<HTMLElement>('#tabs [data-tab=cablage]');
   if (!tab) return;
   const { plug, unplug } = wiringChanges();
-  const n = plug.length + unplug.length;
+  const n = wiredRef ? plug.length + unplug.length : 0; // nothing to compare with until the board is confirmed once
   tab.querySelector('.badge')?.remove();
   if (n) tab.insertAdjacentHTML('beforeend', `<span class="badge tab-badge" title="${esc(t('Changements à faire sur ta vraie carte'))}">${n}</span>`);
 }
@@ -919,6 +922,7 @@ function renderWiringPage() {
 
 /** A small note that says which wires were added, removed or moved: the user always knows when the wiring changes. */
 function wiringNote(before: string | undefined, after: Circuit) {
+  if (loading) return; // opening a project is not a change of wiring
   let old: Circuit;
   try {
     old = JSON.parse(before ?? '');
@@ -2393,7 +2397,7 @@ $<HTMLSelectElement>('#sim-speed').onchange = (e) => {
 $('#sim-pause').onclick = () => {
   if (!runner) return;
   runner.paused = !runner.paused;
-  $('#sim-pause').textContent = runner.paused ? '▶' : '⏸';
+  setIcon($('#sim-pause'), runner.paused ? 'play' : 'pause', '');
   $('#sim-pause').title = runner.paused ? t('Reprendre la simulation') : t('Mettre la simulation en pause');
   setStatus(runner.paused ? t('Simulation en pause') : t('Simulation reprise'), 'ok');
 };
@@ -2532,7 +2536,7 @@ function stopSim() {
   $('#stage-wrap').classList.remove('running');
   $<HTMLButtonElement>('#stop').disabled = true;
   $<HTMLButtonElement>('#sim-pause').disabled = true;
-  $('#sim-pause').textContent = '⏸';
+  setIcon($('#sim-pause'), 'pause', '');
   const uno = ed.elementFor(UNO);
   uno.led13 = false;
   uno.ledTX = false;
@@ -3807,6 +3811,7 @@ window.addEventListener('message', (event) => {
       break;
     case 'compiled':
       $<HTMLButtonElement>('#run').disabled = false;
+      flashUse(msg.hex);
       lastCompileError = '';
       startSim(msg.hex);
       break;
@@ -3867,7 +3872,143 @@ vscode.postMessage({ type: 'ready' });
     if (el) el.textContent = t(text);
   }
 
-  // ---- top bar: project | board | run · upload | tools · settings
+  // ---- menu bar (Fichier, Édition…), like the Adobe apps; the buttons it replaces stay hidden, with their actions
+  const stash = document.createElement('div');
+  stash.id = 'cmd-stash';
+  stash.hidden = true;
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+    const el = byId(id);
+    if (el) stash.appendChild(el);
+  }
+  document.body.appendChild(stash);
+  type MItem = { label: string; key?: string; run?: () => void; sub?: () => MItem[]; check?: () => boolean; off?: () => boolean } | '-';
+  const click = (id: string) => () => (byId(id) as HTMLElement | null)?.click();
+  const fromSelect = (id: string): (() => MItem[]) => () => {
+    const sel = byId(id) as HTMLSelectElement | null;
+    if (!sel) return [];
+    return Array.from(sel.options).filter((o) => o.value).map((o) => ({
+      label: o.textContent!.replace(/^[^\p{L}\p{N}×]+/u, '').trim(),
+      check: () => sel.value === o.value && !['examples', 'export'].includes(id),
+      run: () => {
+        sel.value = o.value;
+        sel.dispatchEvent(new Event('change', { bubbles: true }));
+      },
+    }));
+  };
+  const tab = (name: string) => () => document.querySelector<HTMLElement>(`#tabs [data-tab=${name}]`)?.click();
+  const later = (id: string) => () => setTimeout(() => (byId(id) as HTMLElement | null)?.click(), 0);
+  const MENUS: [string, MItem[]][] = [
+    ['Fichier', [
+      { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
+      { label: 'Versions précédentes…', run: click('history') }, '-',
+      { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
+      { label: 'Partager…', run: click('share') }, { label: 'Exporter', sub: fromSelect('export') }, { label: 'Ouvrir dans Wokwi', run: click('wokwi') }, { label: 'Ouvrir dans Tinkercad', run: click('tinkercad') }, '-',
+      { label: 'Présenter', run: click('present') },
+    ]],
+    ['Édition', [
+      { label: 'Annuler', key: 'Ctrl+Z', run: click('b-undo') }, { label: 'Rétablir', key: 'Ctrl+Y', run: click('b-redo') }, '-',
+      { label: 'Chercher un bloc', key: 'Ctrl+F', run: () => setTimeout(focusBlockSearch, 0) }, { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: () => setTimeout(searchBlocks, 0) }, '-',
+      { label: 'Préférences…', run: click('prefs') },
+    ]],
+    ['Montage', [
+      { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
+      { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
+      { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
+      { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
+      { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
+    ]],
+    ['Blocs', [
+      { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Nouvelle fonction…', run: click('new-fn') }, '-',
+      { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden },
+      { label: 'Écrire en C++ (mode code)', run: click('mode-code') },
+    ]],
+    ['Simulation', [
+      { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
+      { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
+      { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
+      { label: 'Vitesse', sub: fromSelect('sim-speed') },
+    ]],
+    ['Carte', [
+      { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Bibliothèques Arduino…', run: click('libs-open') },
+    ]],
+    ['Affichage', [
+      { label: 'Thème', sub: fromSelect('theme') }, { label: 'Langue', sub: fromSelect('lang') }, '-',
+      { label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Code C++', run: tab('code') }, { label: 'Schéma', run: tab('schema') }, '-',
+      { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
+    ]],
+    ['Aide', [
+      { label: 'Aide', run: tab('aide') }, { label: 'Défis', run: tab('defis') }, { label: 'Raccourcis clavier', key: '?', run: click('kbd-help') }, '-',
+      { label: 'Chercher une mise à jour', run: click('update-check') },
+    ]],
+  ];
+  const mbar = document.createElement('div');
+  mbar.id = 'menubar';
+  mbar.setAttribute('role', 'menubar');
+  mbar.innerHTML = `<span class="mb-logo" title="Blocs Arduino">${icon('chip', 16)}</span>` + MENUS.map(([name], k) => `<button class="mb-top" data-m="${k}">${esc(t(name))}</button>`).join('') + '<span class="mb-fill"></span>';
+  app.insertBefore(mbar, app.firstChild);
+  let openTop: HTMLElement | null = null;
+  const closeAll = () => {
+    document.querySelectorAll('.mb-drop').forEach((d) => d.remove());
+    mbar.querySelectorAll('.mb-top.open').forEach((b) => b.classList.remove('open'));
+    openTop = null;
+  };
+  const drop = (items: MItem[], x: number, y: number, level: number) => {
+    document.querySelectorAll<HTMLElement>('.mb-drop').forEach((d) => Number(d.dataset.level) >= level && d.remove());
+    const d = document.createElement('div');
+    d.className = 'mb-drop';
+    d.dataset.level = String(level);
+    d.setAttribute('role', 'menu');
+    d.innerHTML = items.map((it, k) => (it === '-' ? '<div class="mb-sep"></div>' : `<button class="mb-item${it.off?.() ? ' off' : ''}" data-k="${k}"${it.off?.() ? ' disabled' : ''}><span class="mb-chk">${it.check?.() ? '✓' : ''}</span><span class="mb-lbl">${esc(t(it.label))}</span><span class="mb-key">${it.sub ? '›' : esc(it.key ?? '')}</span></button>`)).join('');
+    document.body.appendChild(d);
+    const r = d.getBoundingClientRect();
+    d.style.left = Math.max(0, Math.min(x, innerWidth - r.width - 4)) + 'px';
+    d.style.top = Math.max(0, Math.min(y, innerHeight - r.height - 4)) + 'px';
+    d.addEventListener('mouseover', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('.mb-item');
+      if (!b) return;
+      const it = items[Number(b.dataset.k)];
+      if (it !== '-' && it.sub) {
+        const br = b.getBoundingClientRect();
+        if (!document.querySelector(`.mb-drop[data-level="${level + 1}"][data-for="${b.dataset.k}"]`)) drop(it.sub(), br.right - 2, br.top - 4, level + 1).dataset.for = b.dataset.k!;
+      } else document.querySelectorAll<HTMLElement>('.mb-drop').forEach((x) => Number(x.dataset.level) > level && x.remove());
+    });
+    d.addEventListener('click', (e) => {
+      const b = (e.target as HTMLElement).closest<HTMLElement>('.mb-item');
+      if (!b) return;
+      const it = items[Number(b.dataset.k)];
+      if (it === '-' || it.sub || !it.run) return;
+      closeAll();
+      it.run();
+    });
+    return d;
+  };
+  const openMenu = (b: HTMLElement) => {
+    closeAll();
+    openTop = b;
+    b.classList.add('open');
+    const r = b.getBoundingClientRect();
+    drop(MENUS[Number(b.dataset.m)][1], r.left, r.bottom, 0);
+  };
+  mbar.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.mb-top');
+    if (!b) return;
+    e.stopPropagation();
+    if (openTop === b) closeAll();
+    else openMenu(b);
+  });
+  mbar.addEventListener('mouseover', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('.mb-top');
+    if (b && openTop && openTop !== b) openMenu(b);
+  });
+  document.addEventListener('mousedown', (e) => {
+    if (!(e.target as HTMLElement).closest('.mb-drop, #menubar')) closeAll();
+  });
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && closeAll());
+
+  // ---- main bar: board | run · upload | undo
+  const statusEl0 = byId('status')!; // taken before the bar is emptied
   const bar = $('#toolbar');
   const left = document.createElement('div');
   left.className = 'tb-group';
@@ -3875,27 +4016,35 @@ vscode.postMessage({ type: 'ready' });
   mid.className = 'tb-group tb-mid';
   const right = document.createElement('div');
   right.className = 'tb-group tb-right';
-  const brand = Object.assign(document.createElement('span'), { className: 'tb-brand', textContent: 'Blocs Arduino' });
-  left.append(byId('home-open')!, brand);
-  makeMenu(left, '📁 ' + t('Projet'), 'Ouvrir, enregistrer, exemples, partager, exporter', [head('Projet'), 'gallery-open', 'history', 'share', head('Exemples'), 'examples', head('Exporter'), 'export', 'wokwi', 'tinkercad', 'present']);
-  left.append(byId('board')!);
+  left.append(byId('home-open')!, byId('board')!);
   const run = document.createElement('div');
   run.className = 'tb-seg';
   run.append(byId('run')!, byId('sim-pause')!, byId('step')!, byId('stop')!);
-  mid.append(run, byId('sim-speed')!);
-  mid.append(byId('upload')!, byId('write')!);
+  mid.append(run, byId('sim-speed')!, byId('upload')!, byId('write')!);
   const undo = document.createElement('div');
   undo.className = 'tb-seg';
   undo.append(byId('b-undo')!, byId('b-redo')!);
   right.append(undo);
-  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-test', 'board-check', 'update-check', head('Code'), 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
-  makeMenu(right, '⚙', 'Réglages : thème, langue, taille du texte', [head('Thème'), 'theme', head('Langue'), 'lang', 'prefs'], 'tb-end');
-  right.append(byId('status')!);
   bar.replaceChildren(left, mid, right);
 
+  // ---- status bar at the bottom: messages, board, memory, zoom, simulation, problems
+  const sb = document.createElement('div');
+  sb.id = 'statusbar';
+  sb.innerHTML = `<span class="sb-msg"></span><span class="sb-fill"></span><span id="sb-board" class="sb-it"></span><span id="sb-mem" class="sb-it" title="${esc(t('Place prise par le programme dans la mémoire de la carte (dernière simulation)'))}"></span><span id="sb-zoom" class="sb-it" title="${esc(t('Zoom du montage'))}"></span><span id="sb-sim" class="sb-it"></span><button id="sb-issues" class="sb-it" title="${esc(t('Problèmes du montage : clic pour les voir'))}"></button>`;
+  app.appendChild(sb);
+  sb.querySelector('.sb-msg')!.appendChild(statusEl0);
+  sb.querySelector<HTMLElement>('#sb-issues')!.onclick = () => {
+    document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
+    document.getElementById('checks')?.scrollIntoView({ behavior: 'smooth' });
+  };
+
   // ---- side tabs: short names with icons
-  const tabNames: Record<string, string> = { sim: '🔌 Montage', cablage: '🔗 Câblage', code: '‹/› Code', schema: '📐 Schéma', defis: '🏆 Défis', aide: '❓ Aide' };
-  document.querySelectorAll<HTMLElement>('#tabs [data-tab]').forEach((b) => (b.textContent = t(tabNames[b.dataset.tab!] ?? b.textContent ?? '')));
+  const tabNames: Record<string, [string, string]> = { sim: ['board', 'Montage'], cablage: ['wire', 'Câblage'], code: ['code', 'Code'], schema: ['page', 'Schéma'], defis: ['check', 'Défis'], aide: ['book', 'Aide'] };
+  document.querySelectorAll<HTMLElement>('#tabs [data-tab]').forEach((b) => {
+    const [ic, name] = tabNames[b.dataset.tab!] ?? ['', b.textContent ?? ''];
+    b.innerHTML = icon(ic, 14) + `<span>${esc(t(name))}</span>`;
+    b.title = t(name);
+  });
 
   // ---- circuit bar: add · screens · modes · undo · more
   const cbar = $('#circuit-bar');
@@ -3965,7 +4114,51 @@ vscode.postMessage({ type: 'ready' });
   const auto = byId('autowire')!.closest('label')!;
   makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'bb-mount', 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
   cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
+
+  // ---- line icons instead of emoji (label kept, or icon only with the label as tooltip)
+  const IC: [string, string, string?][] = [
+    ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
+    ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
+    ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
+    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'],
+    ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
+  ];
+  for (const [id, name, label] of IC) setIcon(byId(id), name, label);
+  const menuBtn = (sel: string, name: string, label: string) => {
+    const b = document.querySelector<HTMLElement>(sel);
+    if (b) b.innerHTML = icon(name) + (label ? `<span>${esc(label)}</span>` : '') + ' <span class="caret">▾</span>';
+  };
+  menuBtn('#circuit-bar .tb-menu-btn.primary', 'plus', t('Ajouter'));
+  menuBtn('#circuit-bar > .tb-menu-wrap:nth-child(2) .tb-menu-btn', 'screen', t('Écrans'));
+  menuBtn('#circuit-bar > .tb-end .tb-menu-btn', 'more', '');
 }
+
+/* ---------------- Status bar ---------------- */
+let lastFlash = '';
+function flashUse(hex: string) {
+  // bytes of program in the Intel HEX file, against the flash memory of the board
+  let n = 0;
+  for (const line of hex.split(/\r?\n/)) if (line.startsWith(':') && line.slice(7, 9) === '00') n += parseInt(line.slice(1, 3), 16);
+  const max: Record<string, number> = { uno: 32256, nano: 30720, mega: 253952, esp32: 1310720 };
+  const pc = Math.round((n * 100) / (max[board.id] ?? 32256));
+  lastFlash = `Flash ${pc} %`;
+}
+function updateStatusBar() {
+  const sel = document.getElementById('board') as HTMLSelectElement | null;
+  const set = (id: string, html: string) => {
+    const el = document.getElementById(id);
+    if (el && el.innerHTML !== html) el.innerHTML = html;
+  };
+  set('sb-board', icon('board', 13) + esc(sel?.selectedOptions[0]?.textContent ?? ''));
+  set('sb-mem', lastFlash ? icon('chip', 13) + esc(lastFlash) : '');
+  set('sb-zoom', icon('zoom', 13) + Math.round(ed.zoomLevel * 100) + ' %');
+  const st = runner ? (runner.paused ? `⏸ ${t('Pause')}` : `<span class="sb-dot"></span>${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`) : t('Arrêtée');
+  set('sb-sim', st);
+  const n = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
+  set('sb-issues', n ? icon('warn', 13) + n : icon('check', 13) + '0');
+  document.getElementById('sb-issues')?.classList.toggle('bad', n > 0);
+}
+setInterval(updateStatusBar, 400);
 
 /* ---------------- The C++ code next to the blocks ---------------- */
 {
