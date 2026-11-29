@@ -3158,6 +3158,12 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (/INPUT|SELECT|TEXTAREA/.test(target.tagName) || target.closest?.('#blockly')) return;
+  // tools of the montage, like Photoshop: V move, S selection, P pencil, A add
+  if (!e.ctrlKey && !e.metaKey && !e.altKey && !runner) {
+    const k = e.key.toLowerCase();
+    if (k === 'v' || k === 's' || k === 'p') return void ed.setMode(k === 'v' ? 'normal' : k === 's' ? 'select' : 'pencil');
+    if (k === 'a') return void document.getElementById('tc-add')?.click();
+  }
   const mod = e.ctrlKey || e.metaKey;
   const key = e.key.toLowerCase();
   if (mod && (key === 'z' || key === 'y') && !runner) {
@@ -4131,6 +4137,100 @@ vscode.postMessage({ type: 'ready' });
   menuBtn('#circuit-bar .tb-menu-btn.primary', 'plus', t('Ajouter'));
   menuBtn('#circuit-bar > .tb-menu-wrap:nth-child(2) .tb-menu-btn', 'screen', t('Écrans'));
   menuBtn('#circuit-bar > .tb-end .tb-menu-btn', 'more', '');
+
+  // ---- tool bar at the left of the montage, like Photoshop's: one tool at a time, shortcut keys
+  const tools = document.createElement('div');
+  tools.id = 'tool-col';
+  tools.setAttribute('role', 'toolbar');
+  const tsep = () => Object.assign(document.createElement('span'), { className: 'tc-sep' });
+  const addBtn = document.createElement('button');
+  addBtn.id = 'tc-add';
+  setIcon(addBtn, 'plus', '');
+  addBtn.title = t('Ajouter un composant') + ' (A)';
+  addBtn.onclick = (e) => {
+    e.stopPropagation();
+    document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click();
+  };
+  const keyTip: Record<string, string> = { 'm-normal': 'V', 'm-select': 'S', 'm-pencil': 'P', measure: 'M' };
+  for (const [id, k] of Object.entries(keyTip)) {
+    const el = byId(id);
+    if (el) el.title = el.title.split(' — ')[0].replace(/ \([A-Z]\)$/, '') + ` (${k})`;
+  }
+  setIcon(byId('zoom-in'), 'zoom', '');
+  setIcon(byId('fit'), 'fit', '');
+  setIcon(byId('zoom-out'), 'zoomout', '');
+  setIcon(byId('bb-mount'), 'bread', '');
+  setIcon(byId('c-tidy'), 'tidy', '');
+  setIcon(byId('measure'), 'ruler', '');
+  tools.append(byId('m-normal')!, byId('m-select')!, byId('m-pencil')!, byId('measure')!, tsep(), addBtn, byId('bb-mount')!, byId('c-tidy')!, tsep(), byId('zoom-in')!, byId('zoom-out')!, byId('fit')!);
+  byId('view-ctrl')?.remove();
+  byId('stage-wrap')!.appendChild(tools);
+  modes.remove();
+
+  // ---- options bar: what the current tool or the selected thing can do
+  const ctx = document.createElement('div');
+  ctx.id = 'ctx-opts';
+  const ctxStash = document.createElement('div');
+  ctxStash.hidden = true;
+  ctxStash.append(auto, byId('wire-style')!, byId('c-fond')!);
+  document.body.appendChild(ctxStash);
+  cbar.insertBefore(ctx, cundo);
+  const lbl = (txt: string) => `<span class="ctx-lbl">${esc(txt)}</span>`;
+  const renderCtx = () => {
+    if (!ctx.isConnected) return;
+    ctxStash.append(auto, byId('wire-style')!, byId('c-fond')!);
+    const sel = ed.selection;
+    const mode = ed.mode;
+    const toolName = { normal: t('Déplacer'), select: t('Sélection'), pencil: t('Fil au crayon') }[mode];
+    ctx.innerHTML = `<span class="ctx-tool">${icon({ normal: 'hand', select: 'marquee', pencil: 'pencil' }[mode], 14)}${esc(toolName)}</span><span class="ctx-sep"></span>`;
+    if (sel?.wire) {
+      const w = ed.circuit.wires.find((x) => x.id === sel.wire);
+      if (!w) return;
+      const colors = ['#2b2b2b', '#d9342b', '#2e9e4f', '#1e6fd9', '#e07b00', '#c9a400', '#8e44ad', '#16a2b8', '#d63384', '#f2f2f2'];
+      ctx.insertAdjacentHTML('beforeend', lbl(t('Fil')) + `<span class="ctx-sw">${colors.map((c) => `<button class="sw${c === w.color ? ' on' : ''}" data-c="${c}" style="background:${c}" title="${c}"></button>`).join('')}</span><button data-a="del" title="${esc(t('Supprimer le fil'))}">${icon('trash')}</button>`);
+    } else if (sel?.part) {
+      const p = ed.circuit.parts.find((x) => x.id === sel.part);
+      if (!p) return;
+      ctx.insertAdjacentHTML('beforeend', `<b class="ctx-name">${esc(partLabel(ed.circuit, p))}</b><button data-a="props">${icon('gear')}<span>${esc(t('Propriétés'))}</span></button><button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
+    } else if (mode === 'pencil') {
+      ctx.insertAdjacentHTML('beforeend', lbl(t('Forme des fils')));
+      ctx.append(byId('wire-style')!);
+      ctx.insertAdjacentHTML('beforeend', `<span class="ctx-hint">${esc(t('Glisse depuis une broche jusqu’à une autre'))}</span>`);
+    } else if (mode === 'select') {
+      ctx.insertAdjacentHTML('beforeend', `<span class="ctx-hint">${esc(t('Glisse un cadre ; Maj + clic pour ajouter ; Suppr efface'))}</span>`);
+    } else {
+      ctx.append(auto);
+      ctx.insertAdjacentHTML('beforeend', lbl(t('Fils')));
+      ctx.append(byId('wire-style')!);
+      ctx.append(byId('c-fond')!);
+    }
+  };
+  ctx.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!b) return;
+    const sel = ed.selection;
+    if (b.dataset.c && sel?.wire) {
+      const w = ed.circuit.wires.find((x) => x.id === sel.wire);
+      if (w) (w.color = b.dataset.c), ed.onChange(), ed.select({ wire: w.id });
+    } else if (b.dataset.a === 'del') document.getElementById('insp-del')?.click();
+    else if (b.dataset.a === 'props') document.getElementById('inspector')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+  const prevSelect = ed.onSelect;
+  ed.onSelect = (sel) => {
+    prevSelect(sel);
+    renderCtx();
+  };
+  const prevMode = ed.onMode;
+  ed.onMode = (m) => {
+    prevMode(m);
+    renderCtx();
+  };
+  renderCtx();
+  // the ⋯ menu no longer holds what moved to the bars
+  document.querySelectorAll('#circuit-bar .tb-end .tb-menu-head').forEach((h) => {
+    const next = h.nextElementSibling;
+    if (!next || next.classList.contains('tb-menu-head')) h.remove();
+  });
 }
 
 /* ---------------- Status bar ---------------- */

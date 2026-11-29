@@ -25,6 +25,7 @@ const P: Record<string, string> = {
   ruler: '<rect x="2" y="7" width="16" height="6" rx="1" transform="rotate(-45 10 10)"/><path d="M8 8l1.5 1.5M10.5 5.5 12 7M5.5 10.5 7 12"/>',
   bread: '<rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><path d="M5.5 7.5h0M8 7.5h0M10.5 7.5h0M13 7.5h0M5.5 10h0M8 10h0M10.5 10h0M13 10h0M5.5 12.5h0M8 12.5h0M10.5 12.5h0M13 12.5h0" stroke-width="1.8" stroke-linecap="round"/>',
   zoom: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 17 17M8.5 6.5v4M6.5 8.5h4"/>',
+  zoomout: '<circle cx="8.5" cy="8.5" r="5"/><path d="M12.2 12.2 17 17M6.5 8.5h4"/>',
   fit: '<path d="M3 7V3h4M13 3h4v4M17 13v4h-4M7 17H3v-4"/>',
   wire: '<path d="M3 15c4 0 3-10 7-10s3 10 7 10"/><circle cx="3" cy="15" r="1.3"/><circle cx="17" cy="15" r="1.3"/>',
   board: '<rect x="2.5" y="4.5" width="15" height="11" rx="1.5"/><rect x="7" y="8" width="6" height="4"/><path d="M5 2.5v2M8 2.5v2M11 2.5v2M14 2.5v2"/>',

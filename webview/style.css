@@ -596,3 +596,31 @@ body.adobe .blocklyTreeLabel, body.adobe .blocklyToolboxCategoryLabel { font-siz
 body.adobe .blocklyTreeRow, body.adobe .blocklyToolboxCategory { height: 26px !important; line-height: 26px !important; }
 body.adobe .blocklyTreeRow:hover, body.adobe .blocklyToolboxCategory:hover { background: #383838 !important; }
 body.adobe .blocklyTreeSeparator, body.adobe .blocklyToolboxSeparator { border-bottom-color: #3e3e3e !important; }
+/* tool bar at the left of the montage */
+#tool-col { position: absolute; left: 8px; top: 8px; z-index: 6; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--panel); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,.25); }
+body.adobe #tool-col { background: #2c2c2c; border-color: #1a1a1a; }
+#tool-col button { width: 30px; height: 28px; padding: 0; display: flex; align-items: center; justify-content: center; background: transparent; border: 0; border-radius: 4px; margin: 0; }
+#tool-col button:hover { background: var(--btn) !important; }
+#tool-col button.on, #tool-col button.primary { background: var(--primary) !important; color: #fff; }
+#tool-col .tc-sep { height: 1px; background: var(--border); margin: 3px 2px; }
+#stage-wrap.running #tool-col { opacity: .5; pointer-events: none; }
+/* options bar */
+#circuit-bar { align-items: center; min-height: 34px; }
+#ctx-opts { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap; font-size: 12px; }
+#ctx-opts .ctx-tool { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--fg); }
+#ctx-opts .ctx-sep { width: 1px; height: 18px; background: var(--border); }
+#ctx-opts .ctx-lbl { color: var(--muted, #888); }
+#ctx-opts .ctx-hint { color: var(--muted, #888); font-size: 11.5px; }
+#ctx-opts .ctx-name { max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#ctx-opts button { display: inline-flex; align-items: center; gap: 5px; padding: 3px 7px; }
+#ctx-opts label { display: inline-flex; align-items: center; gap: 4px; margin: 0; }
+#ctx-opts select { padding: 2px 6px; }
+#ctx-opts .ctx-sw { display: inline-flex; gap: 3px; }
+#ctx-opts .sw { width: 16px; height: 16px; padding: 0; border-radius: 3px; border: 1px solid rgba(255,255,255,.25) !important; }
+#ctx-opts .sw.on { outline: 2px solid var(--primary); outline-offset: 1px; }
+/* the tool column sits beside the montage, not over it; the options take their own line */
+#stage-wrap:has(#tool-col) #stage { left: 46px; }
+#stage-wrap:has(#tool-col) #hover { left: 54px; }
+#tool-col { left: 0; top: 0; bottom: 0; border-radius: 0; border-width: 0 1px 0 0; box-shadow: none; padding: 6px 4px; }
+#ctx-opts { flex-basis: 100%; order: 10; flex-wrap: nowrap; overflow-x: auto; padding: 5px 2px 0; border-top: 1px solid var(--border); margin-top: 2px; scrollbar-width: none; }
+#ctx-opts > * { flex-shrink: 0; }
