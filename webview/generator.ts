@@ -110,7 +110,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
     for (const k of [...this.definitions.keys()])
-      if (k.startsWith('menu_')) {
+      if (k.startsWith('menu_') || k === 'ecranim') {
         const v = this.definitions.get(k)!;
         this.definitions.delete(k);
         this.definitions.set(k, v);
@@ -2735,6 +2735,149 @@ ${restore.length ? `  switch (${P}Ecran) {\n${S.map((s) => {
 }`));
   const val = (n: string) => g.value(b, n, Order.NONE, 'false');
   return `${P}MettreAJour(${val('NEXT')}, ${val('PREV')}, ${val('OK')}, ${val('BACK')});\n`;
+};
+
+/* ---- Animations prêtes pour les écrans ---- */
+f['comp_scr_anim'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  if (e.kind === 'oled') {
+    useOledTampon(g);
+    ecrOf(b, g); // the screen helpers after the drawing helpers
+  }
+  const bar =
+    e.kind === 'lcd' ? `{  // des pavés pleins, et le dernier à moitié selon les cinquièmes de case
+    String s = "";
+    int cases = (long)p * ECR_COL * 5 / 100;
+    for (int i = 0; i < ECR_COL; i++) s += (char)(cases >= (i + 1) * 5 ? 255 : (cases > i * 5 + 2 ? '=' : ' '));
+    lcdEcrire("", 1, l);
+    for (unsigned int i = 0; i < s.length(); i++) lcdSend(s[i], 1);
+  }`
+      : e.kind === 'oled'
+        ? 'oledBarre(p, 4, (l - 1) * 8, 120, 8);'
+        : 'tftBarre(p, 10, (l - 1) * 16, 220, 14, 0x07E0);';
+  g.definitions.set('ecranim', `// Animations prêtes : 0 barre de chargement, 1 points, 2 roue, 3 va-et-vient, 4 compte à rebours, 5 texte clignotant
+void ecrBarreLigne(int p, int l) {
+  ${bar}
+}
+void ecrAnimation(int type, String texte, unsigned long duree) {
+  unsigned long debut = millis();
+  int l = max(1, ECR_LIG / 2);
+  ecrEffacer();
+  if (type == 4) {  // 3, 2, 1, GO
+    for (int n = 3; n >= 0; n--) {
+      ecrAligne(n ? String(n) : texte, l, 1);
+      delay(duree / 4);
+    }
+    return;
+  }
+  int k = 0;
+  while (millis() - debut < duree) {
+    int p = (millis() - debut) * 100 / duree;
+    if (type == 0) {
+      ecrAligne(texte + " " + String(p) + "%", l, 1);
+      if (ECR_LIG > 1) ecrBarreLigne(p, l + 1);
+      delay(60);
+    } else if (type == 1) {
+      String pts = "";
+      for (int i = 0; i < k % 4; i++) pts += '.';
+      while (pts.length() < 3) pts += ' ';
+      ecrAligne(texte + pts, l, 1);
+      delay(300);
+    } else if (type == 2) {
+      const char roue[4] = {'|', '/', '-', '*'};
+      ecrAligne(texte + " " + String(roue[k % 4]), l, 1);
+      delay(150);
+    } else if (type == 3) {
+      int largeur = ECR_COL - 3, pos = k % (2 * largeur);
+      if (pos >= largeur) pos = 2 * largeur - pos;
+      String s = "";
+      for (int i = 0; i < ECR_COL; i++) s += (i >= pos && i < pos + 3) ? '#' : ' ';
+      ecrAligne(texte, l, 1);
+      if (ECR_LIG > 1) ecrEcrire(s, 1, l + 1);
+      delay(70);
+    } else {
+      if (k % 2) ecrLigneVide(l); else ecrAligne(texte, l, 1);
+      delay(400);
+    }
+    k++;
+  }
+  if (type == 0) {
+    ecrAligne(texte + " 100%", l, 1);
+    if (ECR_LIG > 1) ecrBarreLigne(100, l + 1);
+  }
+}`);
+  return `ecrAnimation(${Number(b.getFieldValue('ANIM')) || 0}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
+};
+f['comp_tm_anim'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useTm(g, m);
+  g.definitions.set('tmanim', `// Animations prêtes de l'afficheur 4 chiffres : 0 tour, 1 chargement, 2 compte de 0 à 100, 3 clignote 8888
+void tmAnimation(int type, unsigned long duree) {
+  const uint8_t tour[12][2] = {{0, 0x01}, {1, 0x01}, {2, 0x01}, {3, 0x01}, {3, 0x02}, {3, 0x04}, {3, 0x08}, {2, 0x08}, {1, 0x08}, {0, 0x08}, {0, 0x10}, {0, 0x20}};
+  unsigned long debut = millis();
+  int k = 0;
+  while (millis() - debut < duree) {
+    int p = (millis() - debut) * 100 / duree;
+    for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
+    if (type == 0) tmSeg[tour[k % 12][0]] = tour[k % 12][1];
+    else if (type == 1) for (int i = 0; i < 4; i++) tmSeg[i] = p >= (i + 1) * 25 ? 0x7F : (p > i * 25 ? 0x40 : 0);
+    else if (type == 2) { tmNombre(p); delay(40); k++; continue; }
+    else if (k % 2 == 0) for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0x7F;
+    tmEnvoyer();
+    delay(type == 3 ? 300 : 80);
+    k++;
+  }
+  tmEffacer();
+}`);
+  return `tmAnimation(${Number(b.getFieldValue('ANIM')) || 0}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
+};
+f['comp_mx_anim'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  const s = useMatrix(b, g, m);
+  const [r, gg, bl] = String(b.getFieldValue('COLOR') || '0,255,0').split(',');
+  const send = s.send.trim();
+  g.definitions.set('mxanim', `// Animations prêtes de la matrice : 0 pluie, 1 vague, 2 chargement, 3 cœur qui bat, 4 étincelles
+void matAnimation(uint8_t *buf, int cols, int nombre, bool zz, int type, float r, float v, float b, unsigned long duree, void (*envoyer)()) {
+  int lignes = nombre / cols;
+  int gouttes[16];
+  for (int i = 0; i < 16; i++) gouttes[i] = -random(0, lignes * 2);
+  unsigned long debut = millis();
+  int k = 0;
+  while (millis() - debut < duree) {
+    int p = (millis() - debut) * 100 / duree;
+    memset(buf, 0, nombre * 3);
+    if (type == 0) {
+      for (int x = 0; x < cols && x < 16; x++) {
+        for (int t = 0; t < 3; t++) matPixel(buf, cols, nombre, zz, x + 1, gouttes[x] - t + 1, r / (t + 1), v / (t + 1), b / (t + 1));
+        if (++gouttes[x] > lignes + 3) gouttes[x] = -random(0, lignes);
+      }
+    } else if (type == 1) {
+      for (int x = 0; x < cols; x++) {
+        int h = (int)((sin((x + k) * 0.6) + 1) * (lignes - 1) / 2 + 0.5);
+        matPixel(buf, cols, nombre, zz, x + 1, lignes - h, r, v, b);
+      }
+    } else if (type == 2) {
+      int allume = (long)p * nombre / 100;
+      for (int i = 0; i < allume; i++) matPixel(buf, cols, nombre, zz, i % cols + 1, i / cols + 1, r, v, b);
+    } else if (type == 3) {
+      float f = (k % 8 < 2) ? 1.0 : 0.3;
+      matIcone(buf, cols, nombre, zz, 5, r * f, v * f, b * f);
+    } else {
+      for (int i = 0; i < nombre / 8; i++) matPixel(buf, cols, nombre, zz, random(1, cols + 1), random(1, lignes + 1), r, v, b);
+    }
+    envoyer();
+    delay(type == 3 ? 90 : 70);
+    k++;
+  }
+  memset(buf, 0, nombre * 3);
+  envoyer();
+}`);
+  const fn = 'matEnvoyer_' + s.buf;
+  g.definitions.set('mxsend_' + s.buf, `void ${fn}() { ${send} }`);
+  return `matAnimation(${s.args}, ${Number(b.getFieldValue('ANIM')) || 0}, ${r}, ${gg}, ${bl}, ${g.value(b, 'MS', Order.NONE, '3000')}, ${fn});\n`;
 };
 
 /* ---- Unit tests ---- */
