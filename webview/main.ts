@@ -133,6 +133,7 @@ app.innerHTML = `
         <label title="Si décoché, tu tires les fils toi-même et la vérification te dit ce qu’il manque"><input type="checkbox" id="autowire" checked> câbler tout seul</label>
         <select id="wire-style" title="Forme des nouveaux fils"><option value="courbe">fils courbes</option><option value="droit">fils à angles droits</option></select>
         <span class="mode-btns" role="group" aria-label="Mode d’édition"><button id="m-normal" class="on" aria-pressed="true" title="Cliquer et tirer les fils, comme avant">✋ Normal</button><button id="m-select" aria-pressed="false" title="Glisse un cadre pour prendre plusieurs éléments ; Maj + clic pour en ajouter ; glisse le groupe pour le déplacer ; Suppr efface tout ce qui est sélectionné">▭ Sélection</button><button id="m-pencil" aria-pressed="false" title="Glisse depuis une broche : le fil suit ton crayon jusqu’à une autre broche">✎ Crayon</button></span>
+        <button id="bb-mount" title="Placer les petits composants sur une plaque d’essai, comme sur ta table, avec les fils qui partent des trous">🍞 Monter sur une plaque d’essai</button>
         <button id="c-tidy" title="Range les composants en lignes à droite de la carte (annulable avec Ctrl+Z)">⊞ Ranger</button>
         <button id="c-clear" title="Tout supprimer (Ctrl+Z pour revenir)">🗑 Tout effacer</button>
         <select id="c-fond" title="Couleur du fond du montage (utile si un composant se voit mal sur le noir)"><option value="auto">fond : automatique</option><option value="clair">fond : blanc</option><option value="gris">fond : gris</option><option value="sombre">fond : noir</option></select>
@@ -3962,7 +3963,7 @@ vscode.postMessage({ type: 'ready' });
   const more = document.createElement('div');
   more.className = 'tb-end';
   const auto = byId('autowire')!.closest('label')!;
-  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
+  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'bb-mount', 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
   cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
 }
 
@@ -4215,6 +4216,14 @@ function boardTest() {
   };
 }
 $('#board-test').onclick = () => boardTest();
+$('#bb-mount').onclick = () => {
+  if (runner) stopSim();
+  const { placed, skipped } = ed.mountOnBreadboard();
+  state.circuit = ed.circuit;
+  setTimeout(() => $('#fit').click(), 50); // show the board and the breadboard
+  const names = (ids: string[]) => ids.map((id) => partLabel(ed.circuit, ed.circuit.parts.find((p) => p.id === id)!)).join(', ');
+  setStatus(placed.length ? `${t('Sur la plaque')} : ${names(placed)}${skipped.length ? ` · ${t('pas de place pour')} ${names(skipped)}` : ''} (Ctrl+Z ${t('pour annuler')})` : t('Aucun petit composant à placer sur la plaque'), placed.length ? 'ok' : 'busy');
+};
 
 /* ---------------- Tidy the blocks ---------------- */
 /** Blocks that never run: a piece left beside the programme (not under a « hat » block), and variables never used. */

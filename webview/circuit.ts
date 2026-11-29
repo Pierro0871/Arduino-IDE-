@@ -1253,6 +1253,83 @@ export class CircuitEditor {
   }
 
   /** Removes the wires of a part (and its series resistor) and wires it the standard way. */
+  /** Puts the small parts into a breadboard (one is added if needed): each pin in a hole, never two pins of different
+   *  parts in the same column; their wires then start from a free hole of the same column, like jumper wires. */
+  mountOnBreadboard(): { placed: string[]; skipped: string[] } {
+    const SMALL: PartType[] = ['led', 'resistor', 'button', 'buzzer', 'pot', 'light', 'temp', 'rgb'];
+    let bb = this.circuit.parts.find((p) => p.type === 'breadboard');
+    if (!bb) bb = this.addPart('breadboard');
+    const B = bb;
+    this.computeLinks();
+    const inHoles = new Set((this.circuit.links ?? []).map(([a]) => splitRef(a)[0]));
+    const used = new Map<string, string>(); // column group → the pin in it
+    for (const [a, h] of this.circuit.links ?? []) if (splitRef(h)[0] === B.id) used.set(bbGroup(splitRef(h)[1]), a);
+    const main = BB_PINS.filter((k) => /^[a-j]\d/.test(k.name));
+    const placed: string[] = [], skipped: string[] = [];
+    // the bodies must not cover each other either
+    const boxes: [number, number, number, number][] = this.circuit.parts.filter((p) => inHoles.has(p.id) && p.type !== 'breadboard').map((p) => [p.x, p.y, ...sizeOf(p)] as [number, number, number, number]);
+    const free = (x: number, y: number, w: number, h: number) => boxes.every(([bx, by, bw, bh]) => x + w + 4 <= bx || bx + bw + 4 <= x || y + h + 4 <= by || by + bh + 4 <= y);
+    for (const p of this.circuit.parts) {
+      if (!SMALL.includes(p.type) || inHoles.has(p.id)) continue;
+      const offs = this.pinsOf(p).map((n) => {
+        const q = this.pinPos(`${p.id}:${n}`);
+        return q ? { n, dx: q.x - p.x, dy: q.y - p.y } : null;
+      });
+      if (!offs.length || offs.some((o) => !o)) {
+        skipped.push(p.id);
+        continue;
+      }
+      let done = false;
+      for (const h of main) {
+        const nx = B.x + h.x - offs[0]!.dx, ny = B.y + h.y - offs[0]!.dy;
+        const groups: string[] = [];
+        let ok = true;
+        for (const o of offs) {
+          const hx = nx + o!.dx - B.x, hy = ny + o!.dy - B.y;
+          const hole = main.find((k) => Math.abs(k.x - hx) <= 3 && Math.abs(k.y - hy) <= 3);
+          const g = hole && bbGroup(hole.name);
+          if (!g || used.has(g) || groups.includes(g)) {
+            ok = false;
+            break;
+          }
+          groups.push(g);
+        }
+        if (!ok || !free(nx, ny, ...sizeOf(p))) continue;
+        boxes.push([nx, ny, ...sizeOf(p)]);
+        p.x = nx;
+        p.y = ny;
+        groups.forEach((g, i) => used.set(g, `${p.id}:${offs[i]!.n}`));
+        placed.push(p.id);
+        done = true;
+        break;
+      }
+      if (!done) skipped.push(p.id);
+    }
+    this.computeLinks();
+    // the wires of the placed parts now start from a free hole of the same column
+    const linkOf = new Map((this.circuit.links ?? []).map(([a, h]) => [a, h]));
+    const taken = new Set([...(this.circuit.links ?? []).map(([, h]) => h), ...this.circuit.wires.flatMap((w) => [w.a, w.b])]);
+    for (const w of this.circuit.wires) {
+      for (const end of ['a', 'b'] as const) {
+        const hole = linkOf.get(w[end]);
+        if (!hole || !placed.includes(splitRef(w[end])[0])) continue;
+        const g = bbGroup(splitRef(hole)[1]);
+        const free = main.find((k) => bbGroup(k.name) === g && !taken.has(`${B.id}:${k.name}`));
+        if (!free) continue;
+        w[end] = `${B.id}:${free.name}`;
+        taken.add(w[end]);
+        delete w.pts;
+      }
+    }
+    // a wire between two holes of the same column does nothing: removed
+    this.circuit.wires = this.circuit.wires.filter((w) => {
+      const [ia, na] = splitRef(w.a), [ib, nb] = splitRef(w.b);
+      return !(ia === B.id && ib === B.id && bbGroup(na) === bbGroup(nb));
+    });
+    this.tidy(); // the other parts go in rows beside the board; also redraws and saves
+    return { placed, skipped };
+  }
+
   /** Puts the parts in tidy rows to the right of the board. Parts pushed into a breadboard stay where they are. */
   tidy() {
     const onBoard = new Set<string>();
