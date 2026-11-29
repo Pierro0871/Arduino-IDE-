@@ -337,6 +337,7 @@ f['logic_operation'] = (b, g) => {
   const order = and ? Order.LOGICAL_AND : Order.LOGICAL_OR;
   return [`${g.value(b, 'A', order, 'false')} ${and ? '&&' : '||'} ${g.value(b, 'B', order, 'false')}`, order];
 };
+f['logic_ternary'] = (b, g) => [`(${g.value(b, 'IF', Order.CONDITIONAL, 'false')} ? ${g.value(b, 'THEN', Order.CONDITIONAL, '0')} : ${g.value(b, 'ELSE', Order.CONDITIONAL, '0')})`, Order.ATOMIC];
 f['logic_negate'] = (b, g) => [`!${g.value(b, 'BOOL', Order.PREFIX, 'true')}`, Order.PREFIX];
 f['logic_boolean'] = (b) => [b.getFieldValue('BOOL') === 'TRUE' ? 'true' : 'false', Order.ATOMIC];
 
@@ -2382,6 +2383,7 @@ f['comp_scr_splash'] = (b, g) => {
   return `ecrAccueil(${textOf(b, g, 'TITLE')}, ${textOf(b, g, 'SUB')}, ${g.value(b, 'MS', Order.NONE, '2000')}, ${Number(b.getFieldValue('EFFECT')) || 0});\n`;
 };
 f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${ecrAlign(b)});\n` : notWired(b));
+f['comp_scr_text'] = (b, g) => (ecrOf(b, g) ? `ecrEcrire(${textOf(b, g, 'TEXT')}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 f['comp_scr_value'] = (b, g) => (ecrOf(b, g) ? `ecrValeur(${textOf(b, g, 'LABEL')}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${textOf(b, g, 'UNIT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 f['comp_scr_blink'] = (b, g) => (ecrOf(b, g) ? `ecrClignote(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'COND', Order.NONE, 'false')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_icon'] = (b, g) => {

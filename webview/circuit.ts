@@ -2138,7 +2138,7 @@ export function migrateCircuit(raw: any, ed: CircuitEditor): Circuit {
         ed.rewire(part, old.data, { clock: old.clock, latch: old.latch });
       } else {
         const opts: Partial<CPart> = {};
-        for (const k of ['id', 'color', 'rows', 'name', 'sensor'] as const) if (old[k] !== undefined) (opts as any)[k] = old[k];
+        for (const k of ['id', 'color', 'rows', 'name', 'sensor', 'count', 'cols', 'zigzag', 'toggle', 'lcdBus', 'oledRows', 'oledChip', 'i2cAddr'] as const) if ((old as any)[k] !== undefined) (opts as any)[k] = (old as any)[k];
         const part = ed.addPart(old.type, opts);
         if (old.type !== 'resistor') ed.rewire(part, old.pin);
       }

@@ -653,6 +653,82 @@ export function tftProject(): Project {
   };
 }
 
+/** Mini-game: the dino jumps over obstacles on a 16×2 LCD. */
+export function dinoProject(): Project {
+  const v = [{ name: 'obstacle', id: 'v_o' }, { name: 'saut', id: 'v_s' }, { name: 'score', id: 'v_sc' }];
+  const scr = (type: string, f: any = {}, i: Record<string, Blk> = {}) => B(type, P('ecran', f), i);
+  const at = (t: Blk, col: Blk, row: number) => scr('comp_scr_text', {}, { TEXT: t, COL: col, ROW: N(row) });
+  const lose = seq(
+    scr('comp_scr_splash', { EFFECT: '2' }, { TITLE: T('Perdu !'), SUB: B('text_join', {}, { ADD0: T('Score : '), ADD1: get('v_sc') }, { itemCount: 2 }), MS: N(1500) }),
+    set('v_sc', N(0)),
+    set('v_o', N(16)),
+  );
+  const loop = seq(
+    B('controls_if', {}, { IF0: B('logic_operation', { OP: 'AND' }, { A: B('comp_button', P('saute')), B: cmp('EQ', get('v_s'), N(0)) }), DO0: set('v_s', N(4)) }),
+    scr('comp_scr_align', { ALIGN: '2' }, { TEXT: B('text_join', {}, { ADD0: T('Score '), ADD1: get('v_sc') }, { itemCount: 2 }), ROW: N(1) }),
+    scr('comp_scr_align', { ALIGN: '0' }, { TEXT: T(''), ROW: N(2) }),
+    scr('comp_scr_icon', { ICON: '9' }, { ROW: B('math_arithmetic', { OP: 'MINUS' }, { A: N(2), B: B('logic_ternary', {}, { IF: cmp('GT', get('v_s'), N(0)), THEN: N(1), ELSE: N(0) }) }), COL: N(2) }),
+    at(T('#'), get('v_o'), 2),
+    B('controls_if', {}, {
+      IF0: B('logic_operation', { OP: 'AND' }, { A: cmp('EQ', get('v_o'), N(2)), B: cmp('EQ', get('v_s'), N(0)) }),
+      DO0: lose,
+    }),
+    B('controls_if', {}, { IF0: cmp('GT', get('v_s'), N(0)), DO0: set('v_s', B('math_arithmetic', { OP: 'MINUS' }, { A: get('v_s'), B: N(1) })) }),
+    set('v_o', B('math_arithmetic', { OP: 'MINUS' }, { A: get('v_o'), B: N(1) })),
+    B('controls_if', {}, { IF0: cmp('LT', get('v_o'), N(1)), DO0: seq(set('v_o', B('math_random_int', {}, { FROM: N(16), TO: N(22) })), set('v_sc', B('math_arithmetic', { OP: 'ADD' }, { A: get('v_sc'), B: N(1) }))) }),
+    B('arduino_delay', {}, { MS: N(180) }),
+  );
+  const setup = seq(scr('comp_scr_anim', { ANIM: '4' }, { TEXT: T('GO !'), MS: N(2000) }), set('v_o', N(16)));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: v },
+    circuit: [
+      { id: 'saute', type: 'button', pin: 2, color: 'green' },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
+/** Mini-game: catch the falling apples on an 8×8 LED matrix with two buttons. */
+export function pommesProject(): Project {
+  const v = [{ name: 'panier', id: 'v_p' }, { name: 'pommeX', id: 'v_x' }, { name: 'pommeY', id: 'v_y' }, { name: 'score', id: 'v_sc' }];
+  const mx = (type: string, f: any = {}, i: Record<string, Blk> = {}) => B(type, P('matrice', f), i);
+  const add = (id: string, n: number) => set(id, B('math_arithmetic', { OP: n > 0 ? 'ADD' : 'MINUS' }, { A: get(id), B: N(Math.abs(n)) }));
+  const loop = seq(
+    B('controls_if', {}, { IF0: B('logic_operation', { OP: 'AND' }, { A: B('comp_button', P('gauche')), B: cmp('GT', get('v_p'), N(1)) }), DO0: add('v_p', -1) }),
+    B('controls_if', {}, { IF0: B('logic_operation', { OP: 'AND' }, { A: B('comp_button', P('droite')), B: cmp('LT', get('v_p'), N(7)) }), DO0: add('v_p', 1) }),
+    add('v_y', 1),
+    B('controls_if', {}, {
+      IF0: cmp('EQ', get('v_y'), N(8)),
+      DO0: seq(
+        B('controls_if', {}, {
+          IF0: B('logic_operation', { OP: 'AND' }, { A: cmp('GTE', get('v_x'), get('v_p')), B: cmp('LTE', get('v_x'), B('math_arithmetic', { OP: 'ADD' }, { A: get('v_p'), B: N(1) })) }),
+          DO0: seq(add('v_sc', 1), B('comp_tone', P('bip'), { FREQ: N(1200), DURATION: N(60) })),
+          ELSE: seq(mx('comp_mx_scroll', { COLOR: '255,0,0' }, { TEXT: B('text_join', {}, { ADD0: T('Score '), ADD1: get('v_sc') }, { itemCount: 2 }), MS: N(80) }), set('v_sc', N(0))),
+        }, { hasElse: true }),
+        set('v_y', N(1)),
+        set('v_x', B('math_random_int', {}, { FROM: N(1), TO: N(8) })),
+      ),
+    }),
+    mx('comp_mx_clear'),
+    mx('comp_mx_pixel', { COLOR: '255,0,0' }, { X: get('v_x'), Y: get('v_y') }),
+    mx('comp_mx_pixel', { COLOR: '0,255,0' }, { X: get('v_p'), Y: N(8) }),
+    mx('comp_mx_pixel', { COLOR: '0,255,0' }, { X: B('math_arithmetic', { OP: 'ADD' }, { A: get('v_p'), B: N(1) }), Y: N(8) }),
+    B('arduino_delay', {}, { MS: N(220) }),
+  );
+  const setup = seq(set('v_p', N(4)), set('v_y', N(1)), set('v_x', N(4)), mx('comp_mx_anim', { ANIM: '2', COLOR: '0,255,0' }, { MS: N(1200) }));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] }, variables: v },
+    circuit: [
+      { id: 'gauche', type: 'button', pin: 2, color: 'blue' },
+      { id: 'droite', type: 'button', pin: 3, color: 'yellow' },
+      { id: 'bip', type: 'buzzer', name: 'Bip', pin: 8 },
+      { id: 'matrice', type: 'strip', name: 'Matrice', count: 64, cols: 8 },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -675,6 +751,8 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   meteo: { label: 'Exemple : station météo (OLED, servo)', make: meteoProject },
   pages: { label: 'Exemple : station météo à pages (LCD, glissement)', make: pagesProject },
   tft: { label: 'Exemple : tableau de bord couleur (écran TFT)', make: tftProject },
+  dino: { label: 'Mini-jeu : le dino qui saute (LCD, bouton)', make: dinoProject },
+  pommes: { label: 'Mini-jeu : attrape les pommes (matrice 8×8, 2 boutons)', make: pommesProject },
   matrice: { label: 'Exemple : matrice de LEDs 8×8 (texte qui défile)', make: matriceProject },
   alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
   encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },
