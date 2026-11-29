@@ -363,40 +363,74 @@ function menuEditor() {
     insert: (app: MenuApp) => insertMenu(app),
   });
 }
-function insertMenu(app: MenuApp) {
-  const kind = ed.circuit.parts.find((p) => p.type === 'lcd' || p.type === 'oled' || p.type === 'tft')?.type as 'lcd' | 'oled' | 'tft' | undefined;
-  const scr = screenPart(kind ?? 'lcd');
-  // the parts the navigation needs
+/** The blocks that read the controls of a navigation (they become the inputs of the menu block), adding the parts that are missing. */
+function navInputs(nav: MenuApp['nav']): Record<string, any> {
   const need = (type: PartType, n: number) => {
     const have = ed.circuit.parts.filter((p) => p.type === type);
     while (have.length < n) have.push(ed.addFunction(type));
+    state.circuit = ed.circuit;
     return have;
   };
   const press = (id: string) => ({ block: { type: 'comp_button', fields: { PART: id } } });
   const cmp = (op: string, a: any, n: number) => ({ block: { type: 'logic_compare', fields: { OP: op }, inputs: { A: a, B: { shadow: { type: 'math_number', fields: { NUM: n } } } } } });
-  let inputs: Record<string, any> = {};
-  if (app.nav === 'b2') {
+  if (nav === 'b2') {
     const b = need('button', 2);
-    inputs = { NEXT: press(b[0].id), OK: press(b[1].id) };
-  } else if (app.nav === 'b4') {
+    return { NEXT: press(b[0].id), OK: press(b[1].id) };
+  }
+  if (nav === 'b3') {
+    const b = need('button', 3);
+    return { PREV: press(b[0].id), NEXT: press(b[1].id), OK: press(b[2].id) };
+  }
+  if (nav === 'b4') {
     const b = need('button', 4);
-    inputs = { PREV: press(b[0].id), NEXT: press(b[1].id), OK: press(b[2].id), BACK: press(b[3].id) };
-  } else if (app.nav === 'enc') {
+    return { PREV: press(b[0].id), NEXT: press(b[1].id), OK: press(b[2].id), BACK: press(b[3].id) };
+  }
+  if (nav === 'pot') {
+    const [pt] = need('pot', 1);
+    const b = need('button', 1);
+    const turn = (dir: string) => ({ block: { type: 'comp_pot_turn', fields: { PART: pt.id, DIR: dir } } });
+    return { NEXT: turn('1'), PREV: turn('-1'), OK: press(b[0].id) };
+  }
+  if (nav === 'enc') {
     const [e] = need('encoder', 1);
-    inputs = { NEXT: { block: { type: 'comp_enc_right', fields: { PART: e.id } } }, PREV: { block: { type: 'comp_enc_left', fields: { PART: e.id } } }, OK: { block: { type: 'comp_enc_btn', fields: { PART: e.id } } } };
-  } else if (app.nav === 'joy') {
+    return { NEXT: { block: { type: 'comp_enc_right', fields: { PART: e.id } } }, PREV: { block: { type: 'comp_enc_left', fields: { PART: e.id } } }, OK: { block: { type: 'comp_enc_btn', fields: { PART: e.id } } } };
+  }
+  if (nav === 'joy') {
     const [j] = need('joystick', 1);
     const axis = (a: string) => ({ block: { type: 'comp_joy', fields: { PART: j.id, AXIS: a } } });
-    inputs = { PREV: cmp('GT', axis('VERT'), 50), NEXT: cmp('LT', axis('VERT'), -50), BACK: cmp('GT', axis('HORZ'), 50), OK: { block: { type: 'comp_joy_press', fields: { PART: j.id } } } };
-  } else if (app.nav === 'ir') {
+    return { PREV: cmp('GT', axis('VERT'), 50), NEXT: cmp('LT', axis('VERT'), -50), BACK: cmp('GT', axis('HORZ'), 50), OK: { block: { type: 'comp_joy_press', fields: { PART: j.id } } } };
+  }
+  if (nav === 'ir') {
     const [r] = need('ir', 1);
     const key = (c: string) => ({ block: { type: 'comp_ir_key', fields: { PART: r.id, KEY: c } } });
-    inputs = { PREV: key('0xE0'), NEXT: key('0x90'), OK: key('0xA8'), BACK: key('0xC2') };
-  } else {
-    const [k] = need('keypad', 1);
-    const key = (c: string) => ({ block: { type: 'comp_key_is', fields: { PART: k.id, KEY: c } } });
-    inputs = { PREV: key('2'), NEXT: key('8'), OK: key('5'), BACK: key('*') };
+    return { PREV: key('0xE0'), NEXT: key('0x90'), OK: key('0xA8'), BACK: key('0xC2') };
   }
+  const [k] = need('keypad', 1);
+  const key = (c: string) => ({ block: { type: 'comp_key_is', fields: { PART: k.id, KEY: c } } });
+  return { PREV: key('2'), NEXT: key('8'), OK: key('5'), BACK: key('*') };
+}
+/** Puts the controls into a menu block that is already in the program. */
+function fillMenuInputs(block: Blockly.Block, inputs: Record<string, any>) {
+  for (const name of ['NEXT', 'PREV', 'OK', 'BACK']) {
+    const inp = block.getInput(name);
+    if (!inp?.connection) continue;
+    inp.connection.targetBlock()?.dispose(false);
+    if (!inputs[name]) continue;
+    const child = Blockly.serialization.blocks.append(inputs[name].block, ws) as Blockly.BlockSvg;
+    inp.connection.connect(child.outputConnection!);
+  }
+}
+function insertMenu(app: MenuApp) {
+  chooseNav(app.nav, (nav) => {
+    app.nav = nav;
+    scheduleSave();
+    insertMenuWith(app);
+  });
+}
+function insertMenuWith(app: MenuApp) {
+  const kind = ed.circuit.parts.find((p) => p.type === 'lcd' || p.type === 'oled' || p.type === 'tft')?.type as 'lcd' | 'oled' | 'tft' | undefined;
+  const scr = screenPart(kind ?? 'lcd');
+  const inputs = navInputs(app.nav);
   state.circuit = ed.circuit;
   // the settings' variables, so that the blocks can use them
   for (const s of app.screens) for (const it of s.items) if (it.setting && /^[A-Za-z_]\w*$/.test(it.setting.var) && !ws.getAllVariables().some((v) => v.name === it.setting!.var)) ws.createVariable(it.setting.var);
@@ -443,6 +477,56 @@ function sdFilesDialog() {
   };
   document.body.appendChild(box);
 }
+
+/** « How do you want to move in the menu? »: the choices, with what each adds to the circuit. */
+function chooseNav(current: MenuApp['nav'], done: (nav: MenuApp['nav']) => void) {
+  document.getElementById('nav-dlg')?.remove();
+  const count = (t: PartType) => ed.circuit.parts.filter((p) => p.type === t).length;
+  const have = (t: PartType, n: number) => (count(t) >= n ? `✓ ${t === 'button' ? `tu as déjà ${count(t)} bouton${count(t) > 1 ? 's' : ''}` : 'déjà dans le montage'}` : `ajoute ${n - count(t)} ${({ button: 'bouton', pot: 'potentiomètre', encoder: 'encodeur', joystick: 'joystick', ir: 'télécommande', keypad: 'clavier' } as any)[t]}${n - count(t) > 1 ? 's' : ''}`);
+  const NAV: [MenuApp['nav'], string, string, string][] = [
+    ['b2', '🔘🔘', '2 boutons', `suivant, OK · appui long sur OK = retour · ${have('button', 2)}`],
+    ['b3', '🔘🔘🔘', '3 boutons', `haut, bas, OK · appui long = retour · ${have('button', 3)}`],
+    ['b4', '🔘🔘🔘🔘', '4 boutons', `haut, bas, OK, retour · ${have('button', 4)}`],
+    ['pot', '🎛🔘', 'potentiomètre + bouton', `tourner pour choisir, bouton = OK · ${have('pot', 1)} · ${have('button', 1)}`],
+    ['enc', '🎚', 'encodeur rotatif', `tourner, appuyer · ${have('encoder', 1)}`],
+    ['joy', '🕹', 'joystick', `haut/bas, appui = OK, droite = retour · ${have('joystick', 1)}`],
+    ['ir', '📺', 'télécommande', `⏮ ⏭ ▶ ↩ · ${have('ir', 1)}`],
+    ['key', '⌨', 'clavier 4×4', `2, 8, 5, * · ${have('keypad', 1)}`],
+  ];
+  const box = document.createElement('div');
+  box.id = 'nav-dlg';
+  box.innerHTML = `<div class="dr-panel nav-panel"><div class="dr-head"><b>🧭 ${esc(t('Comment veux-tu naviguer dans le menu ?'))}</b><button data-a="close">${esc(t('Annuler'))}</button></div>
+    <p class="hint">${esc(t('Ce qui manque est ajouté au montage et branché, puis le code se fait tout seul.'))}</p>
+    <div class="home-cards">${NAV.map(([id, icon, title, info]) => `<button class="home-card${id === current ? ' on' : ''}" data-nav="${id}"><span class="home-emoji">${icon}</span><span><b>${esc(t(title))}</b><br><span class="hint">${esc(info)}</span></span></button>`).join('')}</div></div>`;
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    const nav = el.closest<HTMLElement>('[data-nav]')?.dataset.nav as MenuApp['nav'] | undefined;
+    if (nav) {
+      box.remove();
+      done(nav);
+    } else if (el.closest('[data-a=close]') || el === box) box.remove();
+  };
+  document.body.appendChild(box);
+}
+/** A menu block put in the program without controls: offer to add them. */
+let navOffered = new Set<string>();
+ws.addChangeListener((e: any) => {
+  if (loading || e.type !== Blockly.Events.BLOCK_CREATE) return;
+  setTimeout(() => {
+    for (const b of ws.getBlocksByType('menu_app', false)) {
+      if (navOffered.has(b.id) || b.getInputTargetBlock('NEXT') || b.getInputTargetBlock('OK')) continue;
+      navOffered.add(b.id);
+      const app = state.menus.find((m) => m.id === b.getFieldValue('MENU'));
+      chooseNav(app?.nav ?? 'b2', (nav) => {
+        if (app) app.nav = nav;
+        fillMenuInputs(b, navInputs(nav));
+        refreshCode();
+        scheduleSave();
+        setStatus('Commandes du menu ajoutées au montage et au programme', 'ok');
+      });
+    }
+  }, 50);
+});
 
 /** The visual page editor: its blocks go in the loop, the start, or a page of a menu. */
 function pageEditor() {

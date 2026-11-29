@@ -11,7 +11,9 @@ export const MENU_ICONS = ['thermomètre', 'pile', 'wifi', 'cloche', 'cadenas', 
 const ICON_CHAR = ['🌡', '🔋', '📶', '🔔', '🔒', '♥', '♪', '⏳', '✓', '☺'];
 export const NAVS: [MenuApp['nav'], string][] = [
   ['b2', '2 boutons : suivant, OK (appui long = retour)'],
+  ['b3', '3 boutons : haut, bas, OK (appui long = retour)'],
   ['b4', '4 boutons : haut, bas, OK, retour'],
+  ['pot', 'potentiomètre + bouton (tourner pour choisir)'],
   ['enc', 'encodeur rotatif (tourner, appuyer, appui long = retour)'],
   ['joy', 'joystick (haut, bas, appui = OK, gauche = retour)'],
   ['key', 'clavier 4×4 (2 haut, 8 bas, 5 OK, * retour)'],

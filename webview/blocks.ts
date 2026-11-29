@@ -468,6 +468,7 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_tone', msg: 'jouer note %2 Hz pendant %3 ms sur %1', part: ['buzzer'], args: [{ type: 'input_value', name: 'FREQ', check: 'Number' }, { type: 'input_value', name: 'DURATION', check: 'Number' }] },
   { type: 'comp_no_tone', msg: 'arrêter le son de %1', part: ['buzzer'] },
   { type: 'comp_pot', msg: 'valeur de %1 (0-1023)', part: ['pot'], output: 'Number' },
+  { type: 'comp_pot_turn', msg: '%1 tourné d’un cran vers %2 ?', part: ['pot'], output: 'Boolean', args: [{ type: 'field_dropdown', name: 'DIR', options: [['la droite (+)', '1'], ['la gauche (−)', '-1']] }], tooltip: 'Vrai une fois chaque fois que le bouton tourne d’un cran (8 crans sur le tour). Pratique pour choisir dans un menu.' },
   { type: 'comp_servo', msg: 'tourner %1 à %2 °', part: ['servo'], args: [{ type: 'input_value', name: 'ANGLE', check: 'Number' }], tooltip: 'De 0 à 180 degrés.' },
   { type: 'comp_distance', msg: 'distance mesurée par %1 (cm)', part: ['ultrasonic'], output: 'Number' },
   { type: 'comp_light', msg: 'lumière mesurée par %1 (%)', part: ['light'], output: 'Number', tooltip: '0 = noir complet, 100 = plein soleil.' },

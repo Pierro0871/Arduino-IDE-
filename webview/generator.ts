@@ -508,6 +508,22 @@ f['comp_button'] = (b, g) => {
   g.setups.set('pin' + pin, `pinMode(${pin}, ${c.activeLow ? 'INPUT_PULLUP' : 'INPUT'});`);
   return [`(digitalRead(${pin}) == ${c.activeLow ? 'LOW' : 'HIGH'})`, Order.ATOMIC];
 };
+f['comp_pot_turn'] = (b, g) => {
+  const c = comp(b, 'pots');
+  if (!c) return notWiredVal(b);
+  const pin = 'A' + c.channel;
+  const v = 'potCran_' + pin;
+  g.definitions.set('potcran', `// Un potentiomètre utilisé comme molette : 8 crans sur le tour, avec une marge pour ne pas trembler
+bool potCran(uint8_t broche, int &cran, int sens) {
+  int v = analogRead(broche);
+  if (cran < 0) cran = v / 128;
+  if (sens > 0 && v > (cran + 1) * 128 + 20) { cran++; return true; }
+  if (sens < 0 && v < cran * 128 - 20) { cran--; return true; }
+  return false;
+}`);
+  g.definitions.set('potcran_' + pin, `int ${v} = -1;`);
+  return [`potCran(${pin}, ${v}, ${Number(b.getFieldValue('DIR')) < 0 ? -1 : 1})`, Order.ATOMIC];
+};
 f['comp_tone'] = (b, g) => {
   const c = comp(b, 'buzzers');
   if (!c) return notWired(b);

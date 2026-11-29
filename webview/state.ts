@@ -47,7 +47,7 @@ export interface MenuApp {
   name: string;
   start: string;
   screens: MenuScreen[];
-  nav: 'b2' | 'b4' | 'enc' | 'joy' | 'key' | 'ir';
+  nav: 'b2' | 'b3' | 'b4' | 'pot' | 'enc' | 'joy' | 'key' | 'ir';
   title: boolean; // title bar at the top of each screen
   idle: number; // seconds without a key before idleAction (0: never)
   idleAction: 'home' | 'sleep';
