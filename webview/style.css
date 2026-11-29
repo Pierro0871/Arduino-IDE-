@@ -446,3 +446,31 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 .mode-btns button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
 .mode-btns button:last-child { border-radius: 0 6px 6px 0; }
 .mode-btns button.on { background: var(--primary); color: var(--primary-fg); }
+
+/* ---------------- Windows: one look for all ---------------- */
+#drawings, #gallery, #custom-dlg, #shortcuts, #lcd-dlg, #glyph-dlg, #lib-dlg, #share-dlg, #hist-dlg, #prefs-dlg, #scr-wiz, #menu-dlg, #sd-dlg, #page-dlg, #nav-dlg, #sprite-dlg {
+  background: rgba(8, 10, 14, .55); backdrop-filter: blur(3px); animation: dlg-in .14s ease-out;
+}
+@keyframes dlg-in { from { opacity: 0; } to { opacity: 1; } }
+.dr-panel { border-radius: 12px; padding: 14px 16px; gap: 10px; box-shadow: 0 18px 50px rgba(0,0,0,.35), 0 2px 6px rgba(0,0,0,.2); animation: dlg-pop .16s ease-out; }
+@keyframes dlg-pop { from { transform: translateY(8px) scale(.985); opacity: .6; } to { transform: none; opacity: 1; } }
+.dr-panel > .dr-head { padding-bottom: 10px; margin-bottom: 2px; border-bottom: 1px solid var(--border); flex-wrap: wrap; }
+.dr-panel > .dr-head > b:first-child, .dr-panel > .dr-head > strong:first-child { font-size: 15px; }
+.dr-panel input:not([type=checkbox]):not([type=radio]):not([type=color]):not([type=range]), .dr-panel textarea {
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px; padding: 4px 7px; font: inherit;
+}
+.dr-panel fieldset, .dr-panel .box { border: 1px solid var(--border); border-radius: 8px; }
+.dr-panel details > summary { cursor: pointer; }
+.dr-list button { border-color: transparent; background: transparent; }
+.dr-list button:hover { background: var(--btn); }
+.dr-list button.on { background: var(--primary); color: var(--primary-fg); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--fg) 22%, transparent); border-radius: 6px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+/* dark theme: deeper contrast, coloured accents */
+body.dark, body.force-dark { --accent-soft: rgba(34,168,174,.16); }
+body.dark .dr-panel, body.force-dark .dr-panel { background: #1c1f24; border-color: #343941; }
+body.dark .tb-menu, body.force-dark .tb-menu { background: #1c1f24; border-color: #343941; box-shadow: 0 14px 40px rgba(0,0,0,.6); }
+body.dark #tabs button.active, body.force-dark #tabs button.active { background: var(--accent-soft); }
+body.dark #inspector, body.force-dark #inspector, body.dark #checks li, body.force-dark #checks li { background: #181a1e; }
+body.dark .pal-grid button:hover, body.force-dark .pal-grid button:hover { background: var(--accent-soft); }

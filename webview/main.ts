@@ -255,8 +255,8 @@ const theme = Blockly.Theme.defineTheme('blocsArduino', {
   base: Blockly.Themes.Classic,
   componentStyles: dark
     ? {
-        workspaceBackgroundColour: '#1e1e1e', toolboxBackgroundColour: '#252526', toolboxForegroundColour: '#ddd',
-        flyoutBackgroundColour: '#2d2d30', flyoutForegroundColour: '#ccc', scrollbarColour: '#555',
+        workspaceBackgroundColour: '#16181c', toolboxBackgroundColour: '#1f2227', toolboxForegroundColour: '#dfe3e8',
+        flyoutBackgroundColour: '#23262c', flyoutForegroundColour: '#d0d4da', scrollbarColour: '#4a4f57',
       }
     : { workspaceBackgroundColour: '#f7f9fb', toolboxBackgroundColour: '#eef2f5' },
 });
