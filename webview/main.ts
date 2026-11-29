@@ -1,3 +1,4 @@
+import { diagnosticProgramme } from './diagnostic';
 import { LCD_ANIM_GROUPS, LCD_ANIM_TEMPLATES, lcdTemplateFrames } from './lcdanims';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
@@ -63,6 +64,7 @@ app.innerHTML = `
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
+ <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
   <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
@@ -3885,7 +3887,7 @@ vscode.postMessage({ type: 'ready' });
   undo.className = 'tb-seg';
   undo.append(byId('b-undo')!, byId('b-redo')!);
   right.append(undo);
-  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-check', 'update-check', head('Code'), 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
+  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-test', 'board-check', 'update-check', head('Code'), 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
   makeMenu(right, '⚙', 'Réglages : thème, langue, taille du texte', [head('Thème'), 'theme', head('Langue'), 'lang', 'prefs'], 'tb-end');
   right.append(byId('status')!);
   bar.replaceChildren(left, mid, right);
@@ -4153,6 +4155,67 @@ function focusBlockSearch() {
     });
   }
 }
+/* ---------------- « Tester ma carte » ---------------- */
+function boardTest() {
+  state.circuit = ed.circuit;
+  state.sim = analyze(ed.circuit, null).sim;
+  const { workspace, checks } = diagnosticProgramme(ed.circuit, (p) => partLabel(ed.circuit, p));
+  const hw = new Blockly.Workspace();
+  let code = '';
+  try {
+    Blockly.serialization.workspaces.load(workspace, hw);
+    code = arduino.workspaceToCode(hw);
+  } finally {
+    hw.dispose();
+  }
+  document.getElementById('test-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'test-dlg';
+  const outs = checks.filter((c) => !c.input), ins = checks.filter((c) => c.input);
+  const row = (c: (typeof checks)[number]) => `<div class="tst-row" data-id="${esc(c.id)}"><span><b>${esc(c.name)}</b> ${esc(t(c.see))}</span><span class="tst-btns"><button data-ok="1">✔ ${esc(t('oui'))}</button><button data-ok="0">✘ ${esc(t('non'))}</button></span><div class="tst-fix" hidden>💡 ${esc(t(c.fix))}</div></div>`;
+  box.innerHTML = `<div class="dr-panel" style="width:min(620px,95vw)"><div class="dr-head"><b>🩺 ${esc(t('Tester ma carte'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${!checks.length ? `<p>${esc(t('Ajoute des composants au montage : le test vérifie chacun d’eux.'))}</p>` : `
+    <ol class="tst-steps"><li>${esc(t('Branche la carte en USB, puis envoie le programme de test (il remplace ton programme le temps du test).'))}<div class="insp-row"><button data-a="send" class="primary">⬆ ${esc(t('Envoyer le programme de test'))}</button></div></li>
+    ${outs.length ? `<li>${esc(t('Regarde ta carte : pour chaque composant, est-ce que ça marche ?'))}${outs.map(row).join('')}<div class="insp-row"><button data-a="again" title="${esc(t('Appuie sur le bouton RESET de la carte pour revoir le test'))}">↻ ${esc(t('Revoir : appuie sur RESET sur la carte'))}</button></div></li>` : ''}
+    ${ins.length ? `<li>${esc(t('Ouvre le moniteur série (9600 bauds) : les valeurs sont écrites toutes les 0,5 s. Appuie, tourne, cache…'))}${ins.map(row).join('')}</li>` : ''}
+    <li>${esc(t('Fini ? Remets ton programme sur la carte.'))}<div class="insp-row"><button data-a="restore">⬆ ${esc(t('Remettre mon programme'))}</button></div></li></ol>
+    <div class="tst-sum"></div>`}</div>`;
+  document.body.appendChild(box);
+  const results = new Map<string, boolean>();
+  const summary = () => {
+    const bad = checks.filter((c) => results.get(c.id) === false);
+    const done = results.size;
+    box.querySelector('.tst-sum')!.innerHTML = done
+      ? bad.length
+        ? `⚠ ${bad.length} ${esc(t('composant(s) à vérifier'))} : ${bad.map((c) => esc(c.name)).join(', ')}. ${esc(t('Regarde les conseils 💡 et l’onglet Câblage.'))}`
+        : done === checks.length ? `✔ ${esc(t('Tout fonctionne !'))}` : ''
+      : '';
+  };
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'close' || e.target === box) return box.remove();
+    if (a === 'send') {
+      vscode.postMessage({ type: 'upload', code, fqbn: board.fqbn });
+      setStatus(t('Envoi du programme de test…'), 'busy');
+    }
+    if (a === 'restore') {
+      vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn });
+      setStatus(t('Envoi de ton programme…'), 'busy');
+    }
+    const ok = el.closest<HTMLElement>('[data-ok]')?.dataset.ok;
+    const r = el.closest<HTMLElement>('.tst-row');
+    if (ok !== undefined && r) {
+      results.set(r.dataset.id!, ok === '1');
+      r.classList.toggle('tst-good', ok === '1');
+      r.classList.toggle('tst-bad', ok === '0');
+      r.querySelector<HTMLElement>('.tst-fix')!.hidden = ok === '1';
+      summary();
+    }
+  };
+}
+$('#board-test').onclick = () => boardTest();
+
 /* ---------------- Tidy the blocks ---------------- */
 /** Blocks that never run: a piece left beside the programme (not under a « hat » block), and variables never used. */
 function tidyBlocks() {
