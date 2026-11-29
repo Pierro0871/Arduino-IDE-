@@ -876,6 +876,8 @@ ed.onSelect = (sel) => {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
     if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
   }
+  if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && p.oledChip !== 'sh1106'))
+    html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
   if (p.type === 'oled' || p.type === 'tm1637') {
     const max = p.type === 'oled' ? 100 : 7;
     const v = p.bright ?? max;
@@ -957,6 +959,11 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
     ed.select({ part: p.id });
+  });
+  document.getElementById('insp-official')?.addEventListener('change', (e) => {
+    p.officialLib = (e.target as HTMLInputElement).checked || undefined;
+    ed.onChange();
+    refreshCode();
   });
   document.getElementById('insp-bright')?.addEventListener('input', (e) => {
     const v = Number((e.target as HTMLInputElement).value);

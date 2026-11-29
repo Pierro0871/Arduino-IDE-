@@ -26,6 +26,8 @@ const RULES: [RegExp, string][] = [
     'La carte ne répond pas au téléversement. Vérifie le modèle choisi (Uno, Nano, Mega). Pour un Nano, essaie « ATmega328P (Old Bootloader) » dans Outils > Processeur. Débranche aussi ce qui est relié aux broches 0 et 1.'],
   [/access is denied|resource busy|permission denied|can't open device|could not open port|ser_open/i,
     'Le port USB est occupé ou interdit. Ferme le moniteur série ou l’autre logiciel qui utilise la carte, puis réessaie. Sous Linux, ajoute ton compte au groupe « dialout ».'],
+  [/(LiquidCrystal_I2C|Adafruit_SSD1306|Adafruit_GFX|Adafruit_ILI9341|IRremote|DFRobotDFPlayerMini)\w*\.h(pp)?: No such file/i,
+    'Il manque une bibliothèque officielle utilisée par le code. Ouvre « Bibliothèques Arduino », cherche son nom (LiquidCrystal I2C, Adafruit SSD1306 et Adafruit GFX…) et installe-la, ou décoche « code avec la bibliothèque officielle » sur l’écran.'],
   [/no such file or directory.*(tty|com)|port .* not found|no device found/i,
     'La carte n’est plus sur ce port : elle a été débranchée ou a changé de port. Rebranche-la et réessaie.'],
   [/sketch too big|text section exceeds|program size .* exceeds/i,

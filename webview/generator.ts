@@ -717,6 +717,49 @@ void lcdRetroeclairage(bool allume) {
   Wire.write(lcdLumiere);
   Wire.endTransmission();
 }`;
+  if (!par && state.circuit.parts.find((p) => p.type === 'lcd')?.officialLib) {
+    // the same functions as below, written with the LiquidCrystal_I2C library
+    g.definitions.set('lcd', `// Écran LCD ${taille} I2C avec la bibliothèque officielle « LiquidCrystal I2C » (à installer), adresse ${adresse}
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
+const uint8_t LCD_LIGNES = ${rows};
+LiquidCrystal_I2C lcd(${adresse}, LCD_COLONNES, LCD_LIGNES);
+
+void lcdInit() {
+  lcd.init();
+  lcd.backlight();
+}
+void lcdRetroeclairage(bool allume) {
+  if (allume) lcd.backlight();
+  else lcd.noBacklight();
+}
+void lcdCmd(uint8_t c) {
+  lcd.command(c);
+  if (c < 4) delay(2);
+}
+void lcdSend(uint8_t valeur, uint8_t mode) {
+  if (mode) lcd.write(valeur);
+  else lcdCmd(valeur);
+}
+void lcdEffacer() {
+  lcd.clear();
+}
+int lcdDecal = 0;  // décalage hors écran, pour les changements de page qui glissent
+void lcdEcrire(String s, int colonne, int ligne) {
+  ligne = constrain(ligne, 1, LCD_LIGNES);
+  colonne = constrain(colonne, 1, LCD_COLONNES);
+  lcd.setCursor(colonne - 1 + lcdDecal, ligne - 1);
+  for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    lcd.write(c);
+  }
+}`);
+    g.setups.set('lcd', 'lcdInit();');
+    useGlyphs(g);
+    return;
+  }
   const start = par ? 'pinMode(LCD_RS, OUTPUT);\n  pinMode(LCD_E, OUTPUT);\n  for (uint8_t i = 0; i < 4; i++) pinMode(LCD_D[i], OUTPUT);' : 'Wire.begin();';
   g.definitions.set('lcd', `${bus}
 
@@ -827,6 +870,85 @@ function useOled(g: Gen, rows = 64) {
   useSansAccent(g);
   useTexte(g);
   const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'oled')?.i2cAddr ?? 0x3c).toString(16).toUpperCase();
+  if (!sh && state.circuit.parts.find((p) => p.type === 'oled')?.officialLib) {
+    // the same functions, on top of the Adafruit libraries (they keep the picture of the screen in memory)
+    g.definitions.set('oled', `#define OLED_TAMPON
+// Écran OLED 128×${rows} I2C avec les bibliothèques officielles « Adafruit SSD1306 » et « Adafruit GFX » (à installer), adresse ${adresse}
+#define OLED_HAUTEUR ${rows}
+#define OLED_PAGES ${rows / 8}
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
+const uint8_t OLED_ADRESSE = ${adresse};
+Adafruit_SSD1306 ecran(128, OLED_HAUTEUR, &Wire, -1);
+const uint8_t POLICE[96][5] PROGMEM = {
+  ${fontTable()}
+};
+uint8_t *oledTampon = 0;  // l'image de l'écran, gardée par la bibliothèque
+bool oledCache = false;   // vrai : on dessine sans montrer (pour les glissements)
+
+void oledCmd(uint8_t c) { ecran.ssd1306_command(c); }
+void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
+  oledCmd(0x21); oledCmd(col1); oledCmd(col2);
+  oledCmd(0x22); oledCmd(page1); oledCmd(page2);
+}
+void oledMontrerDecale(int d) {  // l'image décalée de d colonnes, pour les glissements
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    oledZone(0, 127, p, p);
+    for (int x = 0; x < 128; x += 16) {
+      Wire.beginTransmission(OLED_ADRESSE);
+      Wire.write(0x40);
+      for (uint8_t k = 0; k < 16; k++) {
+        int s = x + k - d;
+        Wire.write(s >= 0 && s < 128 ? oledTampon[p * 128 + s] : 0);
+      }
+      Wire.endTransmission();
+    }
+  }
+}
+void oledSortie(int sens) { for (int d = 16; d <= 128; d += 16) oledMontrerDecale(-d * sens); }
+void oledEntree(int sens) { for (int d = 112; d >= 0; d -= 16) oledMontrerDecale(d * sens); }
+void oledMontrer() {
+  if (!oledCache) ecran.display();
+}
+void oledPixel(int x, int y, bool allume) {
+  ecran.drawPixel(x, y, allume ? SSD1306_WHITE : SSD1306_BLACK);
+}
+void oledEffacer() {
+  ecran.clearDisplay();
+  oledMontrer();
+}
+void oledLuminosite(int pourcent) {
+  oledCmd(0x81);
+  oledCmd(constrain(pourcent, 0, 100) * 255L / 100);
+}
+void oledInit() {
+  ecran.begin(SSD1306_SWITCHCAPVCC, OLED_ADRESSE);
+  oledTampon = ecran.getBuffer();
+  ecran.cp437(true);
+  ecran.clearDisplay();
+  ecran.display();
+}
+void oledImage(const uint8_t *image) {
+  memcpy_P(oledTampon, image, 128 * OLED_PAGES);
+  oledMontrer();
+}
+void oledEcrire(String s, int colonne, int ligne, int taille) {
+  ecran.setTextSize(taille);
+  ecran.setTextColor(SSD1306_WHITE, SSD1306_BLACK);
+  ecran.setTextWrap(false);
+  ecran.setCursor((colonne - 1) * 6 * taille, (ligne - 1) * 8 * taille);
+  for (unsigned int i = 0; i < s.length(); i++) {
+    uint8_t c = s[i];
+    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    ecran.write(c == 0xDF ? 0xF8 : c);  // le degré
+  }
+  oledMontrer();
+}`);
+    const lum = state.circuit.parts.find((p) => p.type === 'oled')?.bright;
+    g.setups.set('oled', lum == null ? 'oledInit();' : `oledInit();\n  oledLuminosite(${lum});`);
+    return;
+  }
   g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (${sh ? 'SH1106' : 'SSD1306'}, adresse ${adresse} ; adresses courantes : 0x3C ou 0x3D)
 #define OLED_HAUTEUR ${rows}
 #define OLED_PAGES ${rows / 8}
@@ -895,7 +1017,7 @@ void oledPixel(int x, int y, bool allume) {
 
 void oledEffacer() {
 #ifdef OLED_TAMPON
-  memset(oledTampon, 0, sizeof(oledTampon));
+  memset(oledTampon, 0, 128 * OLED_PAGES);
   oledMontrer();
 #else
   for (uint8_t p = 0; p < OLED_PAGES; p++) {
@@ -928,7 +1050,7 @@ void oledInit() {
 // Une image = 128 × OLED_PAGES octets en mémoire flash (bandes de 8 pixels × 128 colonnes)
 void oledImage(const uint8_t *image) {
 #ifdef OLED_TAMPON
-  memcpy_P(oledTampon, image, sizeof(oledTampon));
+  memcpy_P(oledTampon, image, 128 * OLED_PAGES);
   oledMontrer();
 #else
   for (uint8_t p = 0; p < OLED_PAGES; p++) {
@@ -2454,8 +2576,8 @@ f['comp_scr_pages'] = (b, g) => {
     1: 'lcdDecal = ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x18); delay(35); }\n      ecrEffacer();',
     2: 'lcdDecal = 40 - ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x1C); delay(35); }\n      ecrEffacer();',
     9: 'tftSortie();',
-    11: 'oledSortie(1);\n      oledCache = true;\n      memset(oledTampon, 0, sizeof(oledTampon));\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(1);',
-    12: 'oledSortie(-1);\n      oledCache = true;\n      memset(oledTampon, 0, sizeof(oledTampon));\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(-1);',
+    11: 'oledSortie(1);\n      oledCache = true;\n      memset(oledTampon, 0, 128 * OLED_PAGES);\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(1);',
+    12: 'oledSortie(-1);\n      oledCache = true;\n      memset(oledTampon, 0, 128 * OLED_PAGES);\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(-1);',
   }[eff as 0 | 1 | 2 | 3 | 4 | 9 | 11 | 12];
   const secs = g.value(b, 'SECS', Order.NONE, '0');
   return `{
@@ -2731,7 +2853,7 @@ ${lcd2 ? `  // l'écran LCD glisse : le nouvel écran est écrit hors de la vue,
   ecrEffacer();` : oledSlide ? `  // l'écran OLED glisse : l'ancienne image sort, la nouvelle est dessinée cachée puis entre
   oledSortie(sens);
   oledCache = true;
-  memset(oledTampon, 0, sizeof(oledTampon));
+  memset(oledTampon, 0, 128 * OLED_PAGES);
   ${P}Dessiner();
   oledCache = false;
   oledEntree(sens);` : tftSlide ? '  tftSortie();' : '  ecrEffacer();'}

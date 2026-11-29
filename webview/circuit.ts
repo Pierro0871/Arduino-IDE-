@@ -19,6 +19,7 @@ export interface CPart {
   i2cAddr?: number; // LCD ou OLED en I2C : adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED)
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
   oledChip?: 'sh1106'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306
+  officialLib?: boolean; // LCD / OLED: code written with the usual library instead of the built-in driver
   bright?: number; // OLED: brightness at start in %, TM1637: 0 to 7
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
   anim?: string; // LCD: id of the animation (state.lcdAnims) played on this screen, written into loop()

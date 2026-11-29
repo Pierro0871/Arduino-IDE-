@@ -34,6 +34,7 @@ assert.match(h.explainUpload("Invalid value for '--chip' / '-c': '{build.mcu}' i
 assert.match(h.explainUpload('Warning: attempt 10 of 10: not in sync: resp=0x00\nError: unable to open port COM1 for programmer arduino'), /COM1/);
 assert.doesNotMatch(h.explainUpload('avrdude: ser_open(): can\'t open device "\\\\.\\COM12": Access is denied.'), /COM1 :/);
 assert.strictEqual(h.explainUpload('tout va bien'), null);
+assert.match(h.explainUpload('sketch.ino:5:10: fatal error: LiquidCrystal_I2C.h: No such file or directory'), /bibliothèque officielle/);
 
 // Libraries: arduino-cli answers, names passed as arguments
 const l = await load('src/libs.ts');
