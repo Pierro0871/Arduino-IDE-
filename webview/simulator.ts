@@ -745,3 +745,127 @@ export class Ili9341 {
     }
   }
 }
+
+/** micro SD card on the SPI bus: the SD commands the Arduino « SD » library uses, on an 8 MB FAT16 disk kept in memory.
+ *  The files written by the program can then be read back (list and content). */
+export class SdCard {
+  private blocks = new Map<number, Uint8Array>();
+  private out: number[] = [];
+  private cmd: number[] = [];
+  private writing: { block: number; got: number[] } | null = null;
+  private waitToken = false;
+  private appCmd = false;
+  static readonly SECTORS = 16384; // 8 MB
+  private static readonly SPC = 2; // sectors per cluster
+  private static readonly FAT_SECTORS = 32;
+  private static readonly ROOT_ENTRIES = 512;
+  changed = 0; // goes up at each block written
+  constructor() {
+    // FAT16 « superfloppy » boot sector (no partition table)
+    const b = new Uint8Array(512);
+    b.set([0xeb, 0x3c, 0x90], 0);
+    b.set([...'BLOCSARD'].map((c) => c.charCodeAt(0)), 3);
+    const w16 = (o: number, v: number) => ((b[o] = v & 0xff), (b[o + 1] = v >> 8));
+    w16(11, 512);
+    b[13] = SdCard.SPC;
+    w16(14, 1); // reserved sectors
+    b[16] = 2; // FATs
+    w16(17, SdCard.ROOT_ENTRIES);
+    w16(19, SdCard.SECTORS);
+    b[21] = 0xf8;
+    w16(22, SdCard.FAT_SECTORS);
+    w16(24, 32);
+    w16(26, 64);
+    b[36] = 0x80;
+    b[38] = 0x29;
+    b.set([...'BLOCS      FAT16   '].map((c) => c.charCodeAt(0)), 43);
+    b[510] = 0x55;
+    b[511] = 0xaa;
+    this.blocks.set(0, b);
+    for (const f of [1, 1 + SdCard.FAT_SECTORS]) this.blocks.set(f, Uint8Array.from([0xf8, 0xff, 0xff, 0xff, ...new Array(508).fill(0)]));
+  }
+  private block(n: number) {
+    return this.blocks.get(n) ?? new Uint8Array(512);
+  }
+  /** One byte exchanged with the Arduino: what it sends in, what the card answers out. */
+  transfer(v: number): number {
+    const reply = this.out.length ? this.out.shift()! : 0xff;
+    if (this.writing) {
+      if (this.waitToken) {
+        if (v === 0xfe) this.waitToken = false;
+        return reply;
+      }
+      this.writing.got.push(v);
+      if (this.writing.got.length === 514) {
+        this.blocks.set(this.writing.block, Uint8Array.from(this.writing.got.slice(0, 512)));
+        this.writing = null;
+        this.changed++;
+        this.out.push(0x05, 0x00, 0x00, 0xff); // accepted, busy, ready
+      }
+      return reply;
+    }
+    if (!this.cmd.length && (v & 0xc0) !== 0x40) return reply;
+    this.cmd.push(v);
+    if (this.cmd.length < 6) return reply;
+    const [c0, a1, a2, a3, a4] = this.cmd;
+    this.cmd = [];
+    const n = c0 & 0x3f;
+    const arg = ((a1 << 24) | (a2 << 16) | (a3 << 8) | a4) >>> 0;
+    const app = this.appCmd;
+    this.appCmd = false;
+    this.out.push(0xff); // the answer comes one byte later
+    if (n === 0) this.out.push(0x01);
+    else if (n === 8) this.out.push(0x01, 0x00, 0x00, 0x01, 0xaa);
+    else if (n === 55) (this.appCmd = true), this.out.push(0x01);
+    else if (n === 41 && app) this.out.push(0x00);
+    else if (n === 58) this.out.push(0x00, 0x80, 0xff, 0x80, 0x00); // standard capacity: addresses in bytes
+    else if (n === 9 || n === 10) {
+      // CSD / CID: an SD 1.0 card of 8 MB
+      const csd = [0x00, 0x26, 0x00, 0x32, 0x5f, 0x59, 0x83, 0xc8, 0x3e, 0x48, 0x7f, 0x80, 0x0a, 0x40, 0x00, 0x01];
+      this.out.push(0x00, 0xff, 0xfe, ...csd, 0xff, 0xff);
+    } else if (n === 17) {
+      const data = this.block(Math.floor(arg / 512));
+      this.out.push(0x00, 0xff, 0xfe, ...data, 0xff, 0xff);
+    } else if (n === 24) {
+      this.out.push(0x00);
+      this.writing = { block: Math.floor(arg / 512), got: [] };
+      this.waitToken = true;
+    } else if (n === 13) this.out.push(0x00, 0x00);
+    else this.out.push(0x00);
+    return reply;
+  }
+  /** The files of the root folder, with their content. */
+  files(): { name: string; data: Uint8Array }[] {
+    const fatStart = 1, rootStart = 1 + 2 * SdCard.FAT_SECTORS, rootSecs = (SdCard.ROOT_ENTRIES * 32) / 512, dataStart = rootStart + rootSecs;
+    const fat = (cl: number) => {
+      const s = this.block(fatStart + Math.floor((cl * 2) / 512));
+      const o = (cl * 2) % 512;
+      return s[o] | (s[o + 1] << 8);
+    };
+    const out: { name: string; data: Uint8Array }[] = [];
+    for (let sec = 0; sec < rootSecs; sec++) {
+      const s = this.block(rootStart + sec);
+      for (let e = 0; e < 512; e += 32) {
+        if (s[e] === 0) return out;
+        if (s[e] === 0xe5 || s[e + 11] & 0x18) continue; // deleted, volume label or folder
+        const nm = String.fromCharCode(...s.subarray(e, e + 8)).trimEnd();
+        const ex = String.fromCharCode(...s.subarray(e + 8, e + 11)).trimEnd();
+        let cl = s[e + 26] | (s[e + 27] << 8);
+        const size = (s[e + 28] | (s[e + 29] << 8) | (s[e + 30] << 16) | (s[e + 31] << 24)) >>> 0;
+        const data = new Uint8Array(size);
+        let got = 0;
+        for (let guard = 0; cl >= 2 && cl < 0xfff8 && got < size && guard < 10000; guard++) {
+          for (let k = 0; k < SdCard.SPC && got < size; k++) {
+            const blk = this.block(dataStart + (cl - 2) * SdCard.SPC + k);
+            const n = Math.min(512, size - got);
+            data.set(blk.subarray(0, n), got);
+            got += n;
+          }
+          cl = fat(cl);
+        }
+        out.push({ name: ex ? `${nm}.${ex}` : nm, data });
+      }
+    }
+    return out;
+  }
+}

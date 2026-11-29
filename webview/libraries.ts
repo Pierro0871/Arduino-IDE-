@@ -13,6 +13,23 @@ export interface LibInfo {
 }
 
 export const LIBRARIES: Partial<Record<PartType, LibInfo>> = {
+  sd: {
+    lib: 'SD', builtin: true, include: '#include <SPI.h>\n#include <SD.h>',
+    example: 'void setup() {\n  SD.begin(4);  // broche CS\n  File f = SD.open("NOTES.TXT", FILE_WRITE);\n  f.println("Bonjour");\n  f.close();\n}',
+    note: 'La carte doit être formatée en FAT16 ou FAT32. Noms de fichiers courts : 8 lettres, un point, 3 lettres.',
+  },
+  tft: {
+    lib: 'Adafruit ILI9341', include: '#include <Adafruit_GFX.h>\n#include <Adafruit_ILI9341.h>',
+    example: 'Adafruit_ILI9341 ecran(10, 9, 8);  // CS, D/C, RST\n\nvoid setup() {\n  ecran.begin();\n  ecran.fillScreen(ILI9341_BLACK);\n  ecran.setTextSize(3);\n  ecran.print("Bonjour");\n}',
+  },
+  ir: {
+    lib: 'IRremote', include: '#include <IRremote.hpp>',
+    example: 'void setup() {\n  IrReceiver.begin(2);  // broche DAT\n}\n\nvoid loop() {\n  if (IrReceiver.decode()) {\n    Serial.println(IrReceiver.decodedIRData.command);\n    IrReceiver.resume();\n  }\n}',
+  },
+  dfplayer: {
+    lib: 'DFRobotDFPlayerMini', include: '#include <SoftwareSerial.h>\n#include <DFRobotDFPlayerMini.h>',
+    example: 'SoftwareSerial liaison(10, 11);  // RX, TX\nDFRobotDFPlayerMini lecteur;\n\nvoid setup() {\n  liaison.begin(9600);\n  lecteur.begin(liaison);\n  lecteur.volume(20);\n  lecteur.play(1);\n}',
+  },
   servo: {
     lib: 'Servo', builtin: true, include: '#include <Servo.h>',
     example: 'Servo bras;\n\nvoid setup() {\n  bras.attach(9);  // broche du signal\n}\n\nvoid loop() {\n  bras.write(90);  // angle de 0 à 180\n}',

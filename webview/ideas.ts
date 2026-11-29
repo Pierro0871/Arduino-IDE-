@@ -68,6 +68,9 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  sd: [
+    { titre: 'Enregistreur de température', quoi: 'Une mesure par seconde est ajoutée au fichier MESURES.CSV.', blocs: 'ajouter une ligne au fichier · température · attendre 1 s', code: 'sdAjouter("MESURES.CSV", String(millis()) + ";" + temperature);' },
+  ],
   dfplayer: [
     { titre: 'Boîte à sons', quoi: 'Chaque bouton joue un son différent.', blocs: 'si bouton appuyé · jouer la piste 1', code: 'dfJouer(1);' },
     { titre: 'Annonce vocale', quoi: 'Un message enregistré quand un mouvement est détecté.', blocs: 'si mouvement détecté · jouer la piste 3', code: 'if (digitalRead(2)) dfJouer(3);' },

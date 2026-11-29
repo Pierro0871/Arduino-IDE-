@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'custom';
 
 export interface CPart {
   id: string;
@@ -85,19 +85,19 @@ const TYPE_NAMES: Record<PartType, string> = {
   servo: 'Servo', ultrasonic: 'Capteur ultrason', lcd: 'Écran LCD', oled: 'Écran OLED', rgb: 'LED RGB',
   light: 'Capteur de lumière', temp: 'Capteur de température', breadboard: 'Plaque d’essai',
   motor: 'Moteur', stepper: 'Moteur pas à pas', strip: 'Ruban LED', keypad: 'Clavier', joystick: 'Joystick',
-  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', custom: 'Module',
+  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', sd: 'Carte SD', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
-  motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96],
+  motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
   p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
 
 /** Pins of the modules and what each must reach on the Arduino. */
-type Need = 'GND' | '5V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'sck';
+type Need = 'GND' | '5V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'miso' | 'sck';
 const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   servo: { PWM: 'digital', 'V+': '5V', GND: 'GND' },
   ultrasonic: { VCC: '5V', TRIG: 'digital', ECHO: 'digital', GND: 'GND' },
@@ -114,6 +114,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   tft: { VCC: '5V', GND: 'GND', CS: 'digital', RST: 'digital', 'D/C': 'digital', MOSI: 'mosi', SCK: 'sck', LED: '5V' },
   ir: { DAT: 'digital', VCC: '5V', GND: 'GND' },
   dfplayer: { VCC: '5V', RX: 'digital', GND: 'GND' },
+  sd: { CS: 'digital', DI: 'mosi', DO: 'miso', SCK: 'sck', VCC: '5V', GND: 'GND' },
   sound: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   gas: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   flame: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
@@ -124,7 +125,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   tm1637: { CLK: 'digital', DIO: 'digital', VCC: '5V', GND: 'GND' },
 };
 const NEED_TEXT: Record<Need, string> = {
-  GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', sck: 'SCK (SPI)',
+  GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
 };
 export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { sound: 10, gas: 5, flame: 0, ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
 
@@ -427,7 +428,7 @@ export function describePin(circuit: Circuit, ref: string): string {
     'strip:DIN': 'DIN (données)', 'pir:OUT': 'OUT (mouvement)', 'encoder:CLK': 'CLK (rotation A)', 'encoder:DT': 'DT (rotation B)', 'encoder:SW': 'SW (appui)', 'dht:SDA': 'DATA (données)', 'dht:NC': 'non utilisée',
     'joystick:VERT': 'VERT (haut/bas)', 'joystick:HORZ': 'HORZ (gauche/droite)', 'joystick:SEL': 'SEL (appui)',
     'relay:IN': 'IN (commande)', 'rtc:SQW': 'SQW (non utilisée)',
-    'light:AO': 'AO (sortie analogique)', 'ir:DAT': 'DAT (signal reçu)', 'dfplayer:RX': 'RX (ordres reçus de l’Arduino)', 'tft:CS': 'CS (sélection)', 'tft:RST': 'RST (reset)', 'tft:D/C': 'D/C (commande ou donnée)', 'tft:MOSI': 'MOSI (données SPI)', 'tft:SCK': 'SCK (horloge SPI)', 'tft:LED': 'LED (rétroéclairage)', 'sound:AOUT': 'AOUT (niveau analogique)', 'gas:AOUT': 'AOUT (niveau analogique)', 'flame:AOUT': 'AOUT (niveau analogique)', 'light:DO': 'DO (non utilisée)', 'temp:OUT': 'OUT (sortie analogique)',
+    'light:AO': 'AO (sortie analogique)', 'ir:DAT': 'DAT (signal reçu)', 'dfplayer:RX': 'RX (ordres reçus de l’Arduino)', 'sd:CS': 'CS (sélection)', 'sd:DI': 'DI (données reçues, MOSI)', 'sd:DO': 'DO (données envoyées, MISO)', 'sd:SCK': 'SCK (horloge SPI)', 'sd:CD': 'CD (non utilisée)', 'tft:CS': 'CS (sélection)', 'tft:RST': 'RST (reset)', 'tft:D/C': 'D/C (commande ou donnée)', 'tft:MOSI': 'MOSI (données SPI)', 'tft:SCK': 'SCK (horloge SPI)', 'tft:LED': 'LED (rétroéclairage)', 'sound:AOUT': 'AOUT (niveau analogique)', 'gas:AOUT': 'AOUT (niveau analogique)', 'flame:AOUT': 'AOUT (niveau analogique)', 'light:DO': 'DO (non utilisée)', 'temp:OUT': 'OUT (sortie analogique)',
   };
   return `${who} : ${d[(part?.type ?? '') + ':' + pin] ?? pin}`;
 }
@@ -597,6 +598,7 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; now: string; n
         need === 'sda' ? d === board.sda :
         need === 'scl' ? d === board.scl :
         need === 'mosi' ? d === board.mosi :
+        need === 'miso' ? d === board.miso :
         need === 'sck' ? d === board.sck : d !== undefined;
       const label = p.type === 'buzzer' ? (pin === '2' ? '+' : '−') : p.type === 'led' || p.type === 'button' ? PIN_LABEL[pin] ?? pin : pin;
       const now = sigs.length ? sigs.map((x) => (typeof x === 'number' ? pinName(x) : x)).join(', ') + (viaResistor ? ' (par une résistance)' : '') : 'rien';
@@ -832,7 +834,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -846,7 +848,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
             need === 'digital' ? d !== undefined && !board.analogOnly.includes(d) :
             need === 'pwm' ? d !== undefined && board.pwm.has(d) :
             need === 'analog' ? d !== undefined && d >= A :
-            need === 'sda' ? d === board.sda : need === 'mosi' ? d === board.mosi : need === 'sck' ? d === board.sck : d === board.scl;
+            need === 'sda' ? d === board.sda : need === 'mosi' ? d === board.mosi : need === 'miso' ? d === board.miso : need === 'sck' ? d === board.sck : d === board.scl;
           if (d !== undefined) used.add(d);
           if (ok) {
             if (d !== undefined) got[pin] = d;
@@ -866,7 +868,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
@@ -1354,7 +1356,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1371,7 +1373,7 @@ export class CircuitEditor {
             const ok = chosen !== undefined && (need === 'analog') === chosen >= A;
             target = pinName(ok ? chosen! : (need === 'analog' ? freeA : freeD).shift() ?? (need === 'analog' ? A : 7));
             chosen = undefined;
-          } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === 'sda' ? board.sdaPin : need === 'mosi' ? pinName(board.mosi) : need === 'sck' ? pinName(board.sck) : board.sclPin;
+          } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === 'sda' ? board.sdaPin : need === 'mosi' ? pinName(board.mosi) : need === 'miso' ? pinName(board.miso) : need === 'sck' ? pinName(board.sck) : board.sclPin;
           const n = pinNumber(target);
           if (n !== null) for (const list of [freeD, freeA, freePwm]) if (list.includes(n)) list.splice(list.indexOf(n), 1); // taken now
           this.addWire(P(name), U(target));
@@ -1447,7 +1449,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');

@@ -339,3 +339,5 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .mn-map text { fill: var(--fg); font-size: 11px; } .mn-map text.t { font-weight: bold; } .mn-map text.h { opacity: .6; font-style: italic; }
 .mn-box { cursor: pointer; }
 .mn-arrow { fill: none; stroke: var(--primary); stroke-width: 1.5; } .mn-head { fill: var(--primary); }
+#sd-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.sd-pre { max-height: 40vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px; font: 12px monospace; white-space: pre-wrap; }

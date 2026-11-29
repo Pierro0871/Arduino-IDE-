@@ -15,7 +15,7 @@ import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { Ili9341, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { SdCard, Ili9341, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -106,7 +106,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -417,6 +417,25 @@ function insertMenu(app: MenuApp) {
   scheduleSave();
   ws.refreshToolboxSelection();
   setStatus(`Menu « ${app.name} » ajouté au programme`, 'ok');
+}
+
+/** The card of the last simulation: its files can be looked at after the program wrote them. */
+let lastSd: SdCard | null = null;
+function sdFilesDialog() {
+  document.getElementById('sd-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'sd-dlg';
+  const files = lastSd?.files() ?? [];
+  const dec = new TextDecoder();
+  box.innerHTML = `<div class="dr-panel" style="width:min(640px,95vw)"><div class="dr-head"><b>📂 ${esc(t('Fichiers de la carte SD'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${!lastSd ? `<p class="hint">${esc(t('Lance la simulation : les fichiers écrits par le programme apparaîtront ici.'))}</p>` : !files.length ? `<p class="hint">${esc(t('La carte est vide pour l’instant.'))}</p>` : files.map((f) => `<details open><summary><b>${esc(f.name)}</b> · ${f.data.length} ${esc(t('octets'))}</summary><pre class="sd-pre">${esc(dec.decode(f.data.slice(0, 20000)))}</pre></details>`).join('')}
+    <div class="insp-row"><button data-a="refresh">↻ ${esc(t('Actualiser'))}</button></div></div>`;
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'close') box.remove();
+    if (a === 'refresh') sdFilesDialog();
+  };
+  document.body.appendChild(box);
 }
 
 /** From the drawing editor: one image is shown at the start, an animation plays in the loop. */
@@ -814,6 +833,7 @@ ed.onSelect = (sel) => {
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
+  if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
   if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
   if (p.type === 'oled') {
@@ -887,6 +907,7 @@ ed.onSelect = (sel) => {
   document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
   document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard());
   document.getElementById('insp-menus')?.addEventListener('click', () => menuEditor());
+  document.getElementById('insp-sdfiles')?.addEventListener('click', () => sdFilesDialog());
   document.getElementById('insp-lcdbus')?.addEventListener('change', (e) => {
     p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
     ed.applyAttrs(p);
@@ -1517,6 +1538,7 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['sd', 'Carte micro SD', 'Enregistre des mesures dans des fichiers (CSV, texte).'],
   ['dfplayer', 'Lecteur MP3 DFPlayer', 'Joue les MP3 d’une carte micro SD sur un haut-parleur.'],
   ['ir', 'Télécommande infrarouge', 'Un récepteur IR et sa télécommande : chaque touche envoie un code.'],
   ['tft', 'Écran couleur TFT', 'Écran 240×320 en couleur, branché en SPI (MOSI, SCK, CS, D/C, RST).'],
@@ -1933,6 +1955,7 @@ function maxCurrent(p: CPart): number {
     case 'tft': return 80;
     case 'ir': return 2;
     case 'dfplayer': return 100;
+    case 'sd': return 50;
     default: return 0;
   }
 }
@@ -2227,6 +2250,12 @@ function startSim(hex: string) {
   }
 
   // Lot 4 modules
+  // the SPI bus: the module whose CS is LOW answers
+  const spiDevs: { cs: number; xfer: (v: number) => number }[] = [];
+  r.spi.onByte = (v) => {
+    const d = spiDevs.find((x) => !r.isHigh(x.cs));
+    r.spi.completeTransfer(d ? d.xfer(v) : 0xff);
+  };
   for (const m of sim.mods) {
     const el = ed.elementFor(m.id);
     const part = ed.circuit.parts.find((p) => p.id === m.id)!;
@@ -2344,13 +2373,16 @@ function startSim(hex: string) {
         cleanups.push(() => remote?.removeEventListener('button-press', send));
         break;
       }
+      case 'sd': {
+        const card = new SdCard();
+        lastSd = card;
+        spiDevs.push({ cs: P.CS, xfer: (v) => card.transfer(v) });
+        break;
+      }
       case 'tft': {
         const tft = new Ili9341();
         r.onPin(P['D/C'], (high) => (tft.dc = high));
-        r.spi.onByte = (v) => {
-          tft.feed(v);
-          r.spi.completeTransfer(0xff);
-        };
+        spiDevs.push({ cs: P.CS, xfer: (v) => (tft.feed(v), 0xff) });
         const ctx = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d');
         updaters.push(() => {
           if (!tft.dirty) return;

@@ -3033,6 +3033,57 @@ f['comp_df_cmd'] = (b, g) => {
   return `dfOrdre(${b.getFieldValue('CMD')}, 0);\n`;
 };
 
+/* ---- Carte micro SD (bibliothèque SD fournie avec l'Arduino IDE) ---- */
+function useSd(g: Gen, m: Record<string, string>) {
+  g.definitions.set('sd', `// Carte micro SD : CS sur la broche ${m.CS} (MOSI, MISO et SCK sont les broches SPI de la carte)
+#include <SPI.h>
+#include <SD.h>
+const uint8_t SD_CS = ${m.CS};
+bool sdPrete = false;
+// Ajoute une ligne à la fin du fichier (il est créé s'il n'existe pas). Noms courts : 8 lettres, point, 3 lettres.
+void sdAjouter(const String &nom, const String &ligne) {
+  if (!sdPrete) return;
+  File f = SD.open(nom.c_str(), FILE_WRITE);
+  if (f) {
+    f.println(ligne);
+    f.close();
+  }
+}`);
+  g.setups.set('sd', 'sdPrete = SD.begin(SD_CS);');
+}
+const sdName = (b: Blockly.Block, g: Gen) => textOf(b, g, 'FILE');
+f['comp_sd_append'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useSd(g, m);
+  return `sdAjouter(${sdName(b, g)}, ${textOf(b, g, 'TEXT')});\n`;
+};
+f['comp_sd_csv'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useSd(g, m);
+  const vals = ['A', 'B', 'C'].map((k) => b.getInputTargetBlock(k) ? textOf(b, g, k) : null).filter(Boolean);
+  return `sdAjouter(${sdName(b, g)}, ${['texte(millis() / 1000.0)', ...vals].join(' + ";" + ')});\n`;
+};
+f['comp_sd_delete'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useSd(g, m);
+  return `if (sdPrete) SD.remove(String(${sdName(b, g)}).c_str());\n`;
+};
+f['comp_sd_exists'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useSd(g, m);
+  return [`(sdPrete && SD.exists(String(${sdName(b, g)}).c_str()))`, Order.ATOMIC];
+};
+f['comp_sd_ready'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useSd(g, m);
+  return ['sdPrete', Order.ATOMIC];
+};
+
 /* ---- Animations prêtes pour les écrans ---- */
 f['comp_scr_anim'] = (b, g) => {
   const e = ecrOf(b, g);
