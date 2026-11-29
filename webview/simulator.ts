@@ -683,8 +683,18 @@ export class Ili9341 {
   private x0 = 0; private x1 = 239; private y0 = 0; private y1 = 319;
   private cx = 0; private cy = 0;
   private hi = -1;
+  scroll = 0; // first memory row shown at the top (vertical scrolling, command 0x37)
   constructor() {
     for (let i = 3; i < this.img.length; i += 4) this.img[i] = 255;
+  }
+  /** What the screen shows: the memory, moved up by the scrolling. */
+  view(): Uint8ClampedArray {
+    if (!this.scroll) return this.img;
+    const n = this.scroll * 240 * 4;
+    const out = new Uint8ClampedArray(this.img.length);
+    out.set(this.img.subarray(n));
+    out.set(this.img.subarray(0, n), this.img.length - n);
+    return out;
   }
   feed(b: number) {
     if (!this.dc) {
@@ -694,6 +704,14 @@ export class Ili9341 {
         this.cx = this.x0;
         this.cy = this.y0;
         this.hi = -1;
+      }
+      return;
+    }
+    if (this.cmd === 0x37) {
+      this.params.push(b);
+      if (this.params.length === 2) {
+        this.scroll = ((this.params[0] << 8) | this.params[1]) % 320;
+        this.dirty = true;
       }
       return;
     }

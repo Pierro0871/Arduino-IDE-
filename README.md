@@ -239,3 +239,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Lecteur MP3 DFPlayer Mini** : jouer une piste, en boucle, un dossier, volume, pause/reprendre/stop/suivante/précédente ; simulé (le module affiche ce qu’il joue).
 - **Graphiques TFT** : jauge à aiguille, courbe qui défile, boutons dessinés (normal / sélectionné).
 - Menus : choix protégé par un **code secret**, **confirmation** « Sûr ? », plusieurs menus dans un même programme.
+- **Glissements** entre écrans et pages aussi sur **OLED** (l’ancienne image sort, la nouvelle entre) et **TFT** (l’image monte et sort, défilement matériel simulé).

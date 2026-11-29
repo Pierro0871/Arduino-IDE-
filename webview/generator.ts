@@ -855,7 +855,26 @@ void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
 #ifdef OLED_TAMPON
 // L'image de l'écran en mémoire : on dessine dedans, puis on l'envoie d'un coup
 uint8_t oledTampon[128 * OLED_PAGES];
+bool oledCache = false;  // vrai : on dessine dans la mémoire sans montrer (pour les glissements)
+// Montre l'image décalée de d colonnes (d > 0 : vers la droite), du noir ailleurs
+void oledMontrerDecale(int d) {
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    oledZone(0, 127, p, p);
+    for (int x = 0; x < 128; x += 16) {
+      Wire.beginTransmission(OLED_ADRESSE);
+      Wire.write(0x40);
+      for (uint8_t k = 0; k < 16; k++) {
+        int s = x + k - d;
+        Wire.write(s >= 0 && s < 128 ? oledTampon[p * 128 + s] : 0);
+      }
+      Wire.endTransmission();
+    }
+  }
+}
+void oledSortie(int sens) { for (int d = 16; d <= 128; d += 16) oledMontrerDecale(-d * sens); }  // l'ancienne image s'en va
+void oledEntree(int sens) { for (int d = 112; d >= 0; d -= 16) oledMontrerDecale(d * sens); }  // la nouvelle arrive
 void oledMontrer() {
+  if (oledCache) return;
   for (uint8_t p = 0; p < OLED_PAGES; p++) {
     oledZone(0, 127, p, p);  // page par page : marche aussi avec le SH1106
     for (int i = p * 128; i < (p + 1) * 128; i += 16) {
@@ -1385,6 +1404,15 @@ void tftRempli(int x, int y, int l, int h, uint16_t c) {
   tftFlux(c, (uint32_t)l * h);
 }
 void tftPixel(int x, int y, uint16_t c) { tftRempli(x, y, 1, 1, c); }
+// Glissement : l'image monte et sort par le haut (défilement de l'écran), puis on revient à zéro
+void tftSortie() {
+  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
+  for (int d = 16; d <= 320; d += 16) {
+    tftRempli(0, d - 16, 240, 16, 0x0000);  // la bande qui revient en bas est noire
+    tftCmd(0x37); tftData16(d % 320);
+  }
+  tftCmd(0x37); tftData16(0);
+}
 void tftLigne(int x0, int y0, int x1, int y1, uint16_t c) {
   if (y0 == y1) { tftRempli(min(x0, x1), y0, abs(x1 - x0) + 1, 1, c); return; }
   if (x0 == x1) { tftRempli(x0, min(y0, y1), 1, abs(y1 - y0) + 1, c); return; }
@@ -2410,7 +2438,12 @@ f['comp_scr_pages'] = (b, g) => {
   if (!pages.length) return '// ⚠ ajoute des « page » dans le bloc pages\n';
   const trans = Number(b.getFieldValue('TRANS')) || 0;
   const slide = e.kind === 'lcd' && e.rows === 2 && (trans === 1 || trans === 2);
-  const eff = slide ? trans : trans === 4 ? 4 : trans === 0 ? 0 : 3;
+  const oledSlide = e.kind === 'oled' && (trans === 1 || trans === 2);
+  if (oledSlide) {
+    useOledTampon(g);
+    ecrOf(b, g);
+  }
+  const eff = slide ? trans : oledSlide ? 10 + trans : e.kind === 'tft' && (trans === 1 || trans === 2) ? 9 : trans === 4 ? 4 : trans === 0 ? 0 : 3;
   const draw = pages.map((p, i) => `      case ${i}: {\n${g.prefixLines(g.statementToCode(p, 'DO'), '    ')}      } break;`).join('\n');
   const move = {
     0: 'ecrEffacer();',
@@ -2418,7 +2451,10 @@ f['comp_scr_pages'] = (b, g) => {
     4: 'ecrEffacer(); delay(150);',
     1: 'lcdDecal = ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x18); delay(35); }\n      ecrEffacer();',
     2: 'lcdDecal = 40 - ECR_COL;\n      for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);\n      dessiner(nouv);\n      lcdDecal = 0;\n      for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(0x1C); delay(35); }\n      ecrEffacer();',
-  }[eff as 0 | 1 | 2 | 3 | 4];
+    9: 'tftSortie();',
+    11: 'oledSortie(1);\n      oledCache = true;\n      memset(oledTampon, 0, sizeof(oledTampon));\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(1);',
+    12: 'oledSortie(-1);\n      oledCache = true;\n      memset(oledTampon, 0, sizeof(oledTampon));\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(-1);',
+  }[eff as 0 | 1 | 2 | 3 | 4 | 9 | 11 | 12];
   const secs = g.value(b, 'SECS', Order.NONE, '0');
   return `{
   static int page = -1;
@@ -2641,6 +2677,12 @@ f['menu_app'] = (b, g) => {
     for (const x of settings) if (x.slot >= 0) g.setups.set('eeprom_' + x.v, `${board.id === 'esp32' ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${x.slot}) == 0xA5) EEPROM.get(${x.slot + 1}, ${x.v});`);
   }
   const lcd2 = e.kind === 'lcd' && e.rows === 2 && app.slide;
+  const oledSlide = e.kind === 'oled' && app.slide;
+  const tftSlide = e.kind === 'tft' && app.slide;
+  if (oledSlide) {
+    useOledTampon(g);
+    ecrOf(b, g);
+  }
   const sleepOn = e.kind === 'lcd' ? 'lcdCmd(0x08);' : e.kind === 'tft' ? 'tftCmd(0x28);' : 'oledCmd(0xAE);';
   const sleepOff = e.kind === 'lcd' ? 'lcdCmd(0x0C);' : e.kind === 'tft' ? 'tftCmd(0x29);' : 'oledCmd(0xAF);';
   g.definitions.set('menu_' + app.id, `// ===== Menu « ${app.name.replace(/[\r\n]/g, ' ')} » : ${S.length} écrans. Navigation : suivant, précédent, OK, retour (appui long sur OK = retour) =====
@@ -2684,7 +2726,13 @@ ${lcd2 ? `  // l'écran LCD glisse : le nouvel écran est écrit hors de la vue,
   ${P}Dessiner();
   lcdDecal = 0;
   for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(sens > 0 ? 0x18 : 0x1C); delay(25); }
-  ecrEffacer();` : '  ecrEffacer();'}
+  ecrEffacer();` : oledSlide ? `  // l'écran OLED glisse : l'ancienne image sort, la nouvelle est dessinée cachée puis entre
+  oledSortie(sens);
+  oledCache = true;
+  memset(oledTampon, 0, sizeof(oledTampon));
+  ${P}Dessiner();
+  oledCache = false;
+  oledEntree(sens);` : tftSlide ? '  tftSortie();' : '  ecrEffacer();'}
   ${P}Redessiner = true;
 }
 void ${P}Aller(int e) {
@@ -2744,6 +2792,7 @@ void ${P}Dessiner() {
   int lm = max(1, ECR_LIG / 2);
   if (${P}Mode == 2) {  // code secret : * pour les chiffres tapés, le chiffre en cours, _ pour la suite
     const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
+    if (!code) code = "";
     String s = "";
     for (unsigned int k = 0; k < strlen(code); k++) s += k < ${P}Saisie.length() ? '*' : (k == ${P}Saisie.length() ? (char)('0' + ${P}Chiffre) : '_');
     ecrAligne("Code secret ?", lm, 1);
@@ -2812,6 +2861,7 @@ ${app.idleAction === 'sleep' ? `    ${P}Dort = true;\n    ${sleepOn}` : `    ${P
     if (eRet) { ${P}Mode = 0; ecrEffacer(); }
     if (eOk) {
       const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
+    if (!code) code = "";
       ${P}Saisie += (char)('0' + ${P}Chiffre);
       ${P}Chiffre = 0;
       if (${P}Saisie.length() >= strlen(code)) {

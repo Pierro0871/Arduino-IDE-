@@ -2356,7 +2356,7 @@ function startSim(hex: string) {
           if (!tft.dirty) return;
           tft.dirty = false;
           const c2 = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d') ?? ctx;
-          c2?.putImageData(new ImageData(tft.img, 240, 320), 0, 0);
+          c2?.putImageData(new ImageData(tft.view(), 240, 320), 0, 0);
         });
         break;
       }

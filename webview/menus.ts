@@ -417,7 +417,7 @@ export function openMenuEditor(host: MenuEditorHost) {
       </div>
       <div class="insp-row">
         <label><input type="checkbox" data-k="titlebar"${app.title ? ' checked' : ''}> barre de titre</label>
-        <label><input type="checkbox" data-k="slide"${app.slide ? ' checked' : ''}> glissement entre écrans (LCD 2 lignes)</label>
+        <label><input type="checkbox" data-k="slide"${app.slide ? ' checked' : ''}> glissement entre écrans</label>
         <label>Sans appui pendant <input data-k="idle" type="number" min="0" value="${app.idle}" style="width:55px"> s :</label>
         <select data-k="idleAction">${opt([['home', 'retour au départ'], ['sleep', 'écran en veille']], app.idleAction)}</select>
       </div>
