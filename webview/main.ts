@@ -13,6 +13,7 @@ import { openScreenWizard, ScreenTemplate } from './screenwizard';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
 import { openHome } from './home';
+import { openSpriteEditor } from './sprites';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
@@ -115,6 +116,7 @@ app.innerHTML = `
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
+        <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
         <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
@@ -645,7 +647,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -1451,6 +1453,11 @@ function lcdAnimDialog() {
 $('#open-lcd-anims').onclick = lcdAnimDialog;
 $('#open-menus').onclick = () => menuEditor();
 $('#open-pages').onclick = () => pageEditor();
+$('#open-sprites').onclick = () => openSpriteEditor(() => {
+  scheduleSave();
+  refreshCode();
+  ws.refreshToolboxSelection();
+});
 
 /* ---------------- New function: a name and its parameters ---------------- */
 $('#new-fn').onclick = () => {
@@ -1825,6 +1832,7 @@ function loadProject(p: Project | undefined | null) {
   state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
   state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.pages = Array.isArray(project.pages) ? project.pages : [];
+  state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -3375,7 +3383,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites };
 }
 async function thumbnail(): Promise<string> {
   try {

@@ -53,6 +53,23 @@ export interface MenuApp {
   idleAction: 'home' | 'sleep';
   slide: boolean; // screens slide in (LCD 2 lines)
 }
+/** A sprite: a drawing made of named parts (a gauge = a dial + a needle…). px: colour index per pixel, 0 = off. */
+export interface SpritePart {
+  name: string;
+  w: number;
+  h: number;
+  px: number[];
+}
+export interface Sprite {
+  id: string;
+  name: string;
+  kind: 'gauge' | 'bar' | 'states' | 'button' | 'digits' | 'game' | 'cursor' | 'image';
+  screen: 'oled' | 'tft' | 'lcd' | 'matrix';
+  parts: SpritePart[];
+  min: number;
+  max: number;
+  cells?: number; // LCD bar: number of cells
+}
 /** A page drawn with the visual page editor. */
 export interface PageEl {
   id: string;
@@ -84,6 +101,7 @@ export const state = {
   lcdAnims: [] as LcdAnim[],
   menus: [] as MenuApp[],
   pages: [] as ScreenPage[],
+  sprites: [] as Sprite[],
   pageVars: (): string[] => [],
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],

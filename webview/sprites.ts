@@ -1,0 +1,477 @@
+import { state } from './state';
+import type { Sprite, SpritePart } from './state';
+import { fontA00 } from '@wokwi/elements';
+
+/* Sprites: drawings made of named parts the user redraws (a gauge = a dial + a needle, a bar = empty + full…).
+ * The same rules draw them here (preview) and on the board (generated code). */
+
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const uid = () => 's' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
+
+export type SpriteKind = Sprite['kind'];
+export type SpriteScreen = Sprite['screen'];
+
+/** Colours of each screen: index 0 is « off » (black), and is transparent where a part is laid over another. */
+export const PALETTES: Record<SpriteScreen, [string, number][]> = {
+  oled: [['#060a14', 0], ['#8cdcff', 1]],
+  lcd: [['#1d6b3a', 0], ['#0b2a14', 1]],
+  tft: [['#000000', 0x0000], ['#ffffff', 0xffff], ['#ff0000', 0xf800], ['#00ff00', 0x07e0], ['#0000ff', 0x001f], ['#ffff00', 0xffe0], ['#ffa500', 0xfd20], ['#00ffff', 0x07ff], ['#ff00ff', 0xf81f], ['#7b00ff', 0x780f], ['#ffc0cb', 0xfe19], ['#808080', 0x8410], ['#404040', 0x4208], ['#8b4513', 0x8a22], ['#006400', 0x0320], ['#000080', 0x0010]],
+  matrix: [['#202020', 0], ['#ff0000', 0xff0000], ['#00ff00', 0x00ff00], ['#0000ff', 0x0000ff], ['#ffb400', 0xffb400], ['#ffffff', 0xffffff], ['#a000ff', 0xa000ff], ['#ff6000', 0xff6000]],
+};
+export const SCREENS: [SpriteScreen, string][] = [['oled', 'OLED'], ['tft', 'TFT couleur'], ['lcd', 'LCD (cases 5×8)'], ['matrix', 'matrice 8×8']];
+export const KINDS: [SpriteKind, string, string][] = [
+  ['gauge', '🧭 Jauge', 'un cadran et une aiguille qui tourne selon la valeur'],
+  ['bar', '▬ Barre', 'une image vide et une image pleine : la barre se remplit selon la valeur'],
+  ['states', '🔋 Icône à états', 'une image par niveau (pile, wifi…), choisie selon la valeur'],
+  ['button', '🔘 Bouton', 'une image relâché et une image appuyé (ou OFF / ON)'],
+  ['digits', '🔢 Chiffres', 'ta propre police : 0 à 9, le signe moins et les deux-points'],
+  ['game', '👾 Personnage', 'plusieurs poses, à placer où tu veux (jeux)'],
+  ['cursor', '▶ Curseur de menu', 'la flèche qui montre le choix dans les menus'],
+  ['image', '🖼 Image', 'une seule image'],
+];
+/** What can be drawn on each screen. */
+export function kindsFor(s: SpriteScreen): SpriteKind[] {
+  if (s === 'lcd') return ['bar', 'states', 'button', 'game', 'cursor', 'image'];
+  if (s === 'matrix') return ['bar', 'states', 'button', 'game', 'image'];
+  return ['gauge', 'bar', 'states', 'button', 'digits', 'game', 'cursor', 'image'];
+}
+
+/* ---------- ready-made parts, drawn with code (the user then redraws them) ---------- */
+const blank = (w: number, h: number) => new Array(w * h).fill(0);
+function part(name: string, w: number, h: number, draw?: (set: (x: number, y: number, c?: number) => void) => void): SpritePart {
+  const px = blank(w, h);
+  draw?.((x, y, c = 1) => {
+    x = Math.round(x);
+    y = Math.round(y);
+    if (x >= 0 && y >= 0 && x < w && y < h) px[y * w + x] = c;
+  });
+  return { name, w, h, px };
+}
+const rect = (set: (x: number, y: number, c?: number) => void, x0: number, y0: number, w: number, h: number, c = 1, fill = false) => {
+  for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) if (fill || x === x0 || y === y0 || x === x0 + w - 1 || y === y0 + h - 1) set(x, y, c);
+};
+const glyph = (set: (x: number, y: number, c?: number) => void, ch: string, x0: number, y0: number, k: number, c = 1) => {
+  const code = ch.charCodeAt(0);
+  for (let cx = 0; cx < 5; cx++) for (let cy = 0; cy < 8; cy++) if (fontA00[code * 8 + cy] & (1 << cx)) for (let a = 0; a < k; a++) for (let b = 0; b < k; b++) set(x0 + cx * k + a, y0 + cy * k + b, c);
+};
+
+export function newSprite(kind: SpriteKind, screen: SpriteScreen, n: number): Sprite {
+  const col = screen === 'tft' || screen === 'matrix';
+  const C = (i: number) => (col ? i : 1); // colour index, or « on » on black and white screens
+  const S = screen === 'matrix' ? 8 : 0;
+  const lcd = screen === 'lcd';
+  const parts: SpritePart[] = [];
+  if (kind === 'gauge') {
+    const w = 48, h = 28;
+    parts.push(part('fond', w, h, (set) => {
+      for (let a = 0; a <= 180; a += 2) {
+        const t = (a * Math.PI) / 180;
+        set(w / 2 - (w / 2 - 1) * Math.cos(t), h - 1 - (h - 2) * Math.sin(t), C(1));
+        if (a % 30 === 0) for (let r = h - 6; r < h - 1; r++) set(w / 2 - r * Math.cos(t) * ((w / 2 - 1) / (h - 2)), h - 1 - r * Math.sin(t), C(5));
+      }
+    }));
+    parts.push(part('aiguille', 20, 3, (set) => {
+      for (let x = 0; x < 20; x++) set(x, 1, C(2));
+      set(0, 0, C(2)), set(0, 2, C(2)), set(1, 0, C(2)), set(1, 2, C(2));
+    }));
+  } else if (kind === 'bar') {
+    const [w, h] = S ? [8, 8] : lcd ? [5, 8] : [60, 10];
+    parts.push(part(lcd ? 'case vide' : 'vide', w, h, (set) => (S ? undefined : rect(set, 0, 0, w, h, C(11)))));
+    parts.push(part(lcd ? 'case pleine' : 'pleine', w, h, (set) => rect(set, 0, 0, w, h, C(3), !S || true)));
+  } else if (kind === 'states') {
+    const [w, h] = S ? [8, 8] : lcd ? [5, 8] : [16, 16];
+    for (let k = 0; k < 5; k++)
+      parts.push(part(`niveau ${k}`, w, h, (set) => {
+        // a battery that fills up
+        rect(set, 1, 2, w - 2, h - 3, C(1));
+        rect(set, Math.floor(w / 2) - 1, 1, 2 + (w > 6 ? 0 : 0), 1, C(1), true);
+        const inner = h - 5;
+        const full = Math.round((inner * k) / 4);
+        for (let y = 0; y < full; y++) for (let x = 2; x < w - 2; x++) set(x, h - 3 - y, C(k < 2 ? 2 : 3));
+      }));
+  } else if (kind === 'button') {
+    const [w, h] = S ? [8, 8] : lcd ? [10, 8] : [32, 16];
+    parts.push(part(S || lcd ? 'éteint' : 'relâché', w, h, (set) => {
+      rect(set, 0, 0, w, h, C(11));
+      if (!S && !lcd) glyph(set, 'O', w / 2 - 8, h / 2 - 4, 1, C(1)), glyph(set, 'F', w / 2 - 2, h / 2 - 4, 1, C(1)), glyph(set, 'F', w / 2 + 4, h / 2 - 4, 1, C(1));
+    }));
+    parts.push(part(S || lcd ? 'allumé' : 'appuyé', w, h, (set) => {
+      rect(set, 0, 0, w, h, C(3), true);
+      if (!S && !lcd) glyph(set, 'O', w / 2 - 5, h / 2 - 4, 1, 0), glyph(set, 'N', w / 2 + 1, h / 2 - 4, 1, 0);
+    }));
+  } else if (kind === 'digits') {
+    const w = 10, h = 16;
+    for (const ch of '0123456789-:') parts.push(part(ch === '-' ? 'moins' : ch === ':' ? 'deux-points' : `chiffre ${ch}`, w, h, (set) => glyph(set, ch, 0, 0, 2, C(1))));
+  } else if (kind === 'game') {
+    const [w, h] = S ? [8, 8] : lcd ? [5, 8] : [16, 16];
+    for (const [name, up] of [['debout', 0], ['marche', 1], ['saut', 3]] as const)
+      parts.push(part(name, w, h, (set) => {
+        const sx = w / 16, sy = h / 16;
+        const dot = (x: number, y: number, c: number) => rect(set, Math.floor(x * sx), Math.floor((y - up) * sy), Math.max(1, Math.round(sx * 2)), Math.max(1, Math.round(sy * 2)), c, true);
+        for (let y = 2; y < 8; y += 2) for (let x = 4; x < 12; x += 2) dot(x, y, C(5));
+        dot(6, 4, C(0) || 0), dot(10, 4, 0);
+        for (let y = 8; y < 13; y += 2) for (let x = 5; x < 11; x += 2) dot(x, y, C(4));
+        dot(name === 'marche' ? 3 : 5, 14, C(1)), dot(name === 'marche' ? 11 : 9, 14, C(1));
+      }));
+  } else if (kind === 'cursor') {
+    const [w, h] = lcd ? [5, 8] : [8, 8];
+    parts.push(part('curseur', w, h, (set) => {
+      for (let y = 0; y < h; y++) for (let x = 0; x <= Math.min(y, h - 1 - y) && x < w; x++) set(x + (w > 5 ? 1 : 0), y, C(1));
+    }));
+  } else {
+    const [w, h] = S ? [8, 8] : lcd ? [5, 8] : [32, 32];
+    parts.push(part('image', w, h, (set) => rect(set, 0, 0, w, h, C(1))));
+  }
+  const label = KINDS.find(([k]) => k === kind)![1].replace(/^\S+\s/, '');
+  return { id: uid(), name: `${label} ${n}`.slice(0, 24), kind, screen, parts, min: 0, max: 100 };
+}
+
+/* ---------- drawing a sprite (the same rules as the C++ code) ---------- */
+type Plot = (x: number, y: number, c: number) => void;
+/** A part at (x, y): every pixel, or only the lit ones; only columns < cols. */
+export function drawPart(p: SpritePart, x: number, y: number, plot: Plot, transparent = false, cols = p.w) {
+  for (let j = 0; j < p.h; j++)
+    for (let i = 0; i < Math.min(cols, p.w); i++) {
+      const c = p.px[j * p.w + i];
+      if (c || !transparent) plot(x + i, y + j, c);
+    }
+}
+/** The needle of a gauge: drawn pointing right from its middle-left pixel, turned by the value. */
+export function drawNeedle(p: SpritePart, cx: number, cy: number, frac: number, plot: Plot) {
+  const t = Math.PI * (1 - Math.max(0, Math.min(1, frac)));
+  const cos = Math.cos(t), sin = Math.sin(t), mid = Math.floor(p.h / 2);
+  for (let j = 0; j < p.h; j++)
+    for (let i = 0; i < p.w; i++) {
+      const c = p.px[j * p.w + i];
+      if (!c) continue;
+      const ry = j - mid;
+      plot(Math.round(cx + i * cos - ry * sin), Math.round(cy - i * sin - ry * cos), c);
+    }
+}
+/** A whole sprite for a value (gauge, bar, states), a state (button, game) or a number (digits). */
+export function drawSprite(s: Sprite, x: number, y: number, plot: Plot, value: number, text = '') {
+  const frac = (value - (s.min ?? 0)) / ((s.max ?? 100) - (s.min ?? 0) || 1);
+  const P = s.parts;
+  if (s.kind === 'gauge') {
+    drawPart(P[0], x, y, plot);
+    drawNeedle(P[1], x + Math.floor(P[0].w / 2), y + P[0].h - 1, frac, plot);
+  } else if (s.kind === 'bar') {
+    if (s.screen === 'lcd') {
+      // a row of cells: full cells, then empty ones
+      const n = Math.max(1, s.cells ?? 8);
+      for (let k = 0; k < n; k++) drawPart(k < Math.round(frac * n) ? P[1] : P[0], x + k * 5, y, plot);
+    } else {
+      drawPart(P[0], x, y, plot);
+      drawPart(P[1], x, y, plot, false, Math.round(Math.max(0, Math.min(1, frac)) * P[1].w));
+    }
+  } else if (s.kind === 'states') drawPart(P[Math.max(0, Math.min(P.length - 1, Math.round(frac * (P.length - 1))))], x, y, plot);
+  else if (s.kind === 'digits') {
+    let cx = x;
+    for (const ch of text) {
+      const k = ch === '-' ? 10 : ch === ':' ? 11 : '0123456789'.indexOf(ch);
+      if (k < 0) continue;
+      drawPart(P[k], cx, y, plot);
+      cx += P[k].w + 1;
+    }
+  } else drawPart(P[Math.max(0, Math.min(P.length - 1, Math.round(value)))], x, y, plot, s.kind === 'game');
+}
+/** Size of the whole sprite on the screen. */
+export function spriteSize(s: Sprite): [number, number] {
+  if (s.kind === 'bar' && s.screen === 'lcd') return [5 * (s.cells ?? 8), 8];
+  if (s.kind === 'digits') return [4 * (s.parts[0].w + 1), s.parts[0].h];
+  return [s.parts[0].w, s.parts[0].h];
+}
+
+/* ---------- personal library (kept by the browser of the IDE, for all projects) ---------- */
+const LIB_KEY = 'blocs-sprites';
+export function libraryList(): Sprite[] {
+  try {
+    return JSON.parse(localStorage.getItem(LIB_KEY) ?? '[]');
+  } catch {
+    return [];
+  }
+}
+function librarySave(list: Sprite[]) {
+  try {
+    localStorage.setItem(LIB_KEY, JSON.stringify(list));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------- the editor window ---------- */
+export function openSpriteEditor(changed: () => void) {
+  document.getElementById('sprite-dlg')?.remove();
+  let cur: Sprite | null = state.sprites[0] ?? null;
+  let partIdx = 0;
+  let color = 1;
+  let tool: 'pen' | 'fill' | 'line' | 'rect' = 'pen';
+  let test = 50;
+  let newScreen: SpriteScreen = (state.circuit.parts.find((p) => p.type === 'tft') ? 'tft' : state.circuit.parts.find((p) => p.type === 'oled') ? 'oled' : state.circuit.parts.find((p) => p.type === 'lcd') ? 'lcd' : state.circuit.parts.find((p) => p.type === 'strip' && p.cols) ? 'matrix' : 'oled') as SpriteScreen;
+  const box = document.createElement('div');
+  box.id = 'sprite-dlg';
+  document.body.appendChild(box);
+  const pal = () => PALETTES[cur?.screen ?? 'oled'];
+  const P = () => cur?.parts[partIdx];
+  const opt = (pairs: [string, string][], v: string) => pairs.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('');
+  const save = () => changed();
+
+  function render() {
+    const s = cur;
+    box.innerHTML = `<div class="dr-panel sp-panel">
+      <div class="dr-head"><b>👾 Sprites</b><span class="dr-hint">Chaque sprite est fait de pièces que tu redessines : la jauge = un fond et une aiguille, la barre = vide et pleine…</span><button data-a="close">Fermer</button></div>
+      <div class="sp-body">
+        <div class="sp-list">
+          ${state.sprites.map((x) => `<button class="${x === cur ? 'on' : ''}" data-pick="${x.id}">${esc(KINDS.find(([k]) => k === x.kind)![1].split(' ')[0])} ${esc(x.name)}<small> · ${esc(x.screen.toUpperCase())}</small></button>`).join('')}
+          <div class="sp-new"><b>Nouveau sprite</b>
+            <select data-k="newscreen">${opt(SCREENS, newScreen)}</select>
+            ${KINDS.filter(([k]) => kindsFor(newScreen).includes(k)).map(([k, l, info]) => `<button data-new="${k}" title="${esc(info)}">${esc(l)}</button>`).join('')}
+          </div>
+          <div class="sp-new"><b>Ma bibliothèque</b>
+            ${s ? '<button data-a="tolib">⭐ Garder ce sprite</button>' : ''}
+            ${libraryList().map((x, i) => `<button data-lib="${i}" title="Copier dans ce projet">📥 ${esc(x.name)}</button>`).join('') || '<span class="hint">Vide : « ⭐ Garder ce sprite » le range ici pour tes autres projets.</span>'}
+          </div>
+        </div>
+        ${s ? `<div class="sp-main">
+          <div class="insp-row"><input data-k="name" maxlength="24" value="${esc(s.name)}"><button data-a="dup">⧉ Dupliquer</button><button data-a="del" class="danger">Supprimer</button></div>
+          <div class="sp-parts">${s.parts.map((p, i) => `<button class="${i === partIdx ? 'on' : ''}" data-part="${i}">${esc(p.name)}</button>`).join('')}
+            ${['states', 'game'].includes(s.kind) ? '<button data-a="addpart">+ image</button>' : ''}${['states', 'game'].includes(s.kind) && s.parts.length > 1 ? '<button data-a="rmpart">− image</button>' : ''}</div>
+          <div class="insp-row">
+            ${(['pen', 'fill', 'line', 'rect'] as const).map((tl) => `<button class="${tool === tl ? 'on' : ''}" data-tool="${tl}">${{ pen: '✏ crayon', fill: '🪣 remplir', line: '╱ trait', rect: '▭ rectangle' }[tl]}</button>`).join('')}
+            <button data-a="clear">effacer</button><button data-a="invert">inverser</button><button data-a="mirror">⇋ miroir</button>${partIdx > 0 ? '<button data-a="copyprev">copier l’image d’avant</button>' : ''}
+          </div>
+          <div class="sp-pal">${pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
+          <canvas id="sp-cv"></canvas>
+          ${s.kind === 'gauge' && partIdx === 1 ? '<p class="hint">L’aiguille se dessine couchée, pointe vers la droite : son pixel du milieu à gauche est l’axe, au milieu du bas du fond.</p>' : ''}
+        </div>
+        <div class="sp-side">
+          <h4>Aperçu</h4><canvas id="sp-prev"></canvas>
+          ${['gauge', 'bar', 'states'].includes(s.kind) ? `<label>Valeur <input data-k="test" type="range" min="${s.min}" max="${s.max}" value="${test}"></label><label>De <input data-k="min" type="number" value="${s.min}" style="width:60px"></label><label>à <input data-k="max" type="number" value="${s.max}" style="width:60px"></label>` : ''}
+          ${s.kind === 'bar' && s.screen === 'lcd' ? `<label>Cases <input data-k="cells" type="number" min="1" max="20" value="${s.cells ?? 8}" style="width:55px"></label>` : ''}
+          ${['button', 'game'].includes(s.kind) ? `<label>Image <input data-k="test" type="range" min="0" max="${s.parts.length - 1}" value="${Math.min(test, s.parts.length - 1)}"></label>` : ''}
+          ${s.kind === 'digits' ? `<label>Texte <input data-k="text" value="12:45" style="width:80px"></label>` : ''}
+          <label>Taille de la pièce <input data-k="w" type="number" min="1" max="128" value="${P()?.w}" style="width:52px"> × <input data-k="h" type="number" min="1" max="128" value="${P()?.h}" style="width:52px"></label>
+          <p class="hint">Dans les blocs (Mon montage) : « afficher le sprite … ». Ils apparaissent quand l’écran ${esc(s.screen.toUpperCase())} est dans le montage.</p>
+        </div>` : '<div class="sp-main"><p class="hint">Choisis un type à gauche pour créer ton premier sprite.</p></div>'}
+      </div></div>`;
+    paint();
+  }
+
+  let previewText = '12:45';
+  function paint() {
+    const s = cur;
+    const p = P();
+    if (!s || !p) return;
+    const cv = box.querySelector<HTMLCanvasElement>('#sp-cv')!;
+    const k = Math.max(4, Math.min(16, Math.floor(420 / Math.max(p.w, p.h * 1.2))));
+    cv.width = p.w * k;
+    cv.height = p.h * k;
+    const g = cv.getContext('2d')!;
+    for (let j = 0; j < p.h; j++)
+      for (let i = 0; i < p.w; i++) {
+        g.fillStyle = pal()[p.px[j * p.w + i]]?.[0] ?? '#000';
+        g.fillRect(i * k, j * k, k - (k > 5 ? 1 : 0), k - (k > 5 ? 1 : 0));
+      }
+    if (s.screen === 'lcd') {
+      g.strokeStyle = 'rgba(255,255,255,.35)';
+      for (let x = 5; x < p.w; x += 5) g.strokeRect(x * k - 0.5, 0, 0, p.h * k);
+    }
+    // preview of the whole sprite
+    const pv = box.querySelector<HTMLCanvasElement>('#sp-prev')!;
+    const [w, h] = spriteSize(s);
+    const z = Math.max(2, Math.min(6, Math.floor(220 / Math.max(w, h))));
+    pv.width = (w + 4) * z;
+    pv.height = (h + 4) * z;
+    const pg = pv.getContext('2d')!;
+    pg.fillStyle = pal()[0][0];
+    pg.fillRect(0, 0, pv.width, pv.height);
+    drawSprite(s, 2, 2, (x, y, c) => {
+      pg.fillStyle = pal()[c]?.[0] ?? '#000';
+      pg.fillRect(x * z, y * z, z, z);
+    }, test, previewText);
+  }
+
+  // drawing with the mouse
+  let down: { c: number; x: number; y: number; before: number[] } | null = null;
+  const cell = (e: PointerEvent) => {
+    const cv = box.querySelector<HTMLCanvasElement>('#sp-cv')!;
+    const r = cv.getBoundingClientRect();
+    const p = P()!;
+    return [Math.floor(((e.clientX - r.left) / r.width) * p.w), Math.floor(((e.clientY - r.top) / r.height) * p.h)];
+  };
+  const set = (p: SpritePart, x: number, y: number, c: number) => {
+    if (x >= 0 && y >= 0 && x < p.w && y < p.h) p.px[y * p.w + x] = c;
+  };
+  const shape = (p: SpritePart, x0: number, y0: number, x1: number, y1: number, c: number) => {
+    if (tool === 'line') {
+      const n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+      for (let i = 0; i <= n; i++) set(p, Math.round(x0 + ((x1 - x0) * i) / n), Math.round(y0 + ((y1 - y0) * i) / n), c);
+    } else for (let y = Math.min(y0, y1); y <= Math.max(y0, y1); y++) for (let x = Math.min(x0, x1); x <= Math.max(x0, x1); x++) if (x === x0 || x === x1 || y === y0 || y === y1) set(p, x, y, c);
+  };
+  box.addEventListener('pointerdown', (e) => {
+    if ((e.target as HTMLElement).id !== 'sp-cv') return;
+    e.preventDefault();
+    const p = P()!;
+    const [x, y] = cell(e);
+    const c = e.button === 2 ? 0 : color;
+    if (tool === 'fill') {
+      const from = p.px[y * p.w + x];
+      if (from === c) return;
+      const todo = [[x, y]];
+      while (todo.length) {
+        const [a, b] = todo.pop()!;
+        if (a < 0 || b < 0 || a >= p.w || b >= p.h || p.px[b * p.w + a] !== from) continue;
+        p.px[b * p.w + a] = c;
+        todo.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]);
+      }
+      paint();
+      return save();
+    }
+    down = { c, x, y, before: [...p.px] };
+    (e.target as HTMLElement).setPointerCapture(e.pointerId);
+    if (tool === 'pen') set(p, x, y, c);
+    paint();
+  });
+  box.addEventListener('pointermove', (e) => {
+    if (!down) return;
+    const p = P()!;
+    const [x, y] = cell(e);
+    if (tool === 'pen') {
+      shape(p, down.x, down.y, x, y, down.c);
+      down.x = x;
+      down.y = y;
+    } else {
+      p.px = [...down.before];
+      shape(p, down.x, down.y, x, y, down.c);
+    }
+    paint();
+  });
+  box.addEventListener('pointerup', () => {
+    if (!down) return;
+    down = null;
+    save();
+  });
+  box.addEventListener('contextmenu', (e) => {
+    if ((e.target as HTMLElement).id === 'sp-cv') e.preventDefault();
+  });
+
+  box.addEventListener('click', (e) => {
+    const t = e.target as HTMLElement;
+    const d = (k: string) => t.closest<HTMLElement>(`[data-${k}]`)?.dataset[k];
+    const s = cur;
+    if (d('pick')) {
+      cur = state.sprites.find((x) => x.id === d('pick')) ?? cur;
+      partIdx = 0;
+      color = 1;
+      return render();
+    }
+    if (d('new')) {
+      cur = newSprite(d('new') as SpriteKind, newScreen, state.sprites.length + 1);
+      state.sprites.push(cur);
+      partIdx = 0;
+      color = 1;
+      save();
+      return render();
+    }
+    if (d('lib')) {
+      const src = libraryList()[Number(d('lib'))];
+      if (src) {
+        cur = { ...JSON.parse(JSON.stringify(src)), id: uid() };
+        state.sprites.push(cur!);
+        partIdx = 0;
+        save();
+      }
+      return render();
+    }
+    if (d('part')) {
+      partIdx = Number(d('part'));
+      return render();
+    }
+    if (d('color')) {
+      color = Number(d('color'));
+      return render();
+    }
+    if (d('tool')) {
+      tool = d('tool') as any;
+      return render();
+    }
+    const a = d('a');
+    if (a === 'close') return box.remove();
+    if (!s) return;
+    const p = P()!;
+    if (a === 'dup') {
+      cur = { ...JSON.parse(JSON.stringify(s)), id: uid(), name: (s.name + ' copie').slice(0, 24) };
+      state.sprites.push(cur!);
+    } else if (a === 'del') {
+      state.sprites = state.sprites.filter((x) => x !== s);
+      cur = state.sprites[0] ?? null;
+      partIdx = 0;
+    } else if (a === 'tolib') {
+      const list = libraryList().filter((x) => x.name !== s.name);
+      list.push(JSON.parse(JSON.stringify(s)));
+      librarySave(list);
+    } else if (a === 'addpart') {
+      s.parts.splice(partIdx + 1, 0, { ...JSON.parse(JSON.stringify(p)), name: s.kind === 'states' ? `niveau ${s.parts.length}` : `pose ${s.parts.length + 1}` });
+      partIdx++;
+    } else if (a === 'rmpart' && s.parts.length > 1) {
+      s.parts.splice(partIdx, 1);
+      partIdx = Math.max(0, partIdx - 1);
+    } else if (a === 'clear') p.px.fill(0);
+    else if (a === 'invert') p.px = p.px.map((c) => (c ? 0 : color || 1));
+    else if (a === 'mirror') {
+      const old = [...p.px];
+      for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) p.px[y * p.w + x] = old[y * p.w + (p.w - 1 - x)];
+    } else if (a === 'copyprev' && partIdx > 0) {
+      const q = s.parts[partIdx - 1];
+      if (q.w === p.w && q.h === p.h) p.px = [...q.px];
+    } else return;
+    save();
+    render();
+  });
+  box.addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.dataset.k === 'test') {
+      test = Number(t.value);
+      return paint();
+    }
+    if (t.dataset.k === 'text') {
+      previewText = t.value;
+      return paint();
+    }
+  });
+  box.addEventListener('change', (e) => {
+    const t = e.target as HTMLInputElement;
+    const k = t.dataset.k;
+    const s = cur;
+    if (k === 'newscreen') {
+      newScreen = t.value as SpriteScreen;
+      return render();
+    }
+    if (!s) return;
+    if (k === 'name') s.name = t.value.trim() || 'sprite';
+    else if (k === 'min') s.min = Number(t.value) || 0;
+    else if (k === 'max') s.max = Number(t.value) || 100;
+    else if (k === 'cells') s.cells = Math.max(1, Math.min(20, Number(t.value) || 8));
+    else if (k === 'w' || k === 'h') {
+      // a new size: the drawing is kept in the top-left corner (all the parts of a set keep the same size)
+      const p = P()!;
+      const lcd = s.screen === 'lcd';
+      let nw = k === 'w' ? Math.max(1, Math.min(lcd ? 40 : 128, Number(t.value) || p.w)) : p.w;
+      let nh = k === 'h' ? Math.max(1, Math.min(lcd ? 16 : 128, Number(t.value) || p.h)) : p.h;
+      if (lcd) {
+        nw = Math.max(5, Math.round(nw / 5) * 5);
+        nh = Math.max(8, Math.round(nh / 8) * 8);
+      }
+      const same = s.kind === 'gauge' ? [p] : s.parts;
+      for (const q of same) {
+        const px = new Array(nw * nh).fill(0);
+        for (let y = 0; y < Math.min(nh, q.h); y++) for (let x = 0; x < Math.min(nw, q.w); x++) px[y * nw + x] = q.px[y * q.w + x];
+        Object.assign(q, { w: nw, h: nh, px });
+      }
+    } else return;
+    save();
+    render();
+  });
+  render();
+}

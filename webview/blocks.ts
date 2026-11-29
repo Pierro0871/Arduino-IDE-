@@ -462,6 +462,11 @@ function scrAnimOptions(): [string, string][] {
     ...state.drawings.filter((d) => d.frames.length > 1).map((d): [string, string] => ['🎨 ' + d.name + ' (OLED)', 'oled:' + d.id]),
   ];
 }
+/** The user's sprites, of some kinds. */
+function spriteOptions(kinds?: string[]): [string, string][] {
+  const list = state.sprites.filter((s) => !kinds || kinds.includes(s.kind)).map((s): [string, string] => [`${s.name} (${s.screen.toUpperCase()})`, s.id]);
+  return list.length ? list : [['(dessine un sprite : 👾 Sprites)', '']];
+}
 const ALIGNS: [string, string][] = [['à gauche', '0'], ['au centre', '1'], ['à droite', '2']];
 const MX_COLORS: [string, string][] = [['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255'], ['jaune', '255,180,0'], ['blanc', '255,255,255'], ['violet', '160,0,255'], ['éteint', '0,0,0']];
 const ICONS: [string, string][] = [['thermomètre', '0'], ['pile', '1'], ['wifi', '2'], ['cloche', '3'], ['cadenas', '4'], ['cœur', '5'], ['note', '6'], ['sablier', '7'], ['coche', '8'], ['sourire', '9']];
@@ -563,6 +568,11 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'menu_app', msg: 'menu %2 sur %1 suivant %3 précédent %4 OK %5 retour %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'MENU', options: () => (state.menus.length ? state.menus.map((m): [string, string] => [m.name, m.id]) : [['(crée un menu)', '']]) }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'PREV', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'input_value', name: 'BACK', check: 'Boolean' }], tooltip: 'Fait marcher le menu créé avec « 🧭 Éditeur de menus ». Mets-le dans « répéter indéfiniment » : il ne bloque pas le reste du programme. Sans bouton retour, un appui long sur OK revient en arrière.' },
   { type: 'comp_scr_anim', msg: 'animation %2 sur %1 texte %3 pendant %4 ms', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'ANIM', options: scrAnimOptions }, { type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Une animation toute prête (par exemple au démarrage). Le programme attend qu’elle soit finie.' },
   { type: 'comp_tm_anim', msg: 'animation %2 sur %1 pendant %3 ms', part: ['tm1637'], args: [{ type: 'field_dropdown', name: 'ANIM', options: [['segment qui tourne', '0'], ['chargement', '1'], ['compte de 0 à 100', '2'], ['8888 qui clignote', '3']] }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Une animation toute prête sur l’afficheur 4 chiffres.' },
+  { type: 'sprite_draw', msg: 'afficher le sprite %2 image n° %3 sur %1 à x %4 y %5', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'SPRITE', options: () => spriteOptions(['game', 'image', 'cursor', 'states', 'button']) }, { type: 'input_value', name: 'N', check: 'Number' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }], tooltip: 'Dessine une image de ton sprite (bouton « 👾 Sprites ») : pose d’un personnage, image…' },
+  { type: 'sprite_value', msg: 'afficher %2 valeur %3 sur %1 à x %4 y %5', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'SPRITE', options: () => spriteOptions(['gauge', 'bar', 'states']) }, { type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }], tooltip: 'Ta jauge, ta barre ou ton icône à états, selon la valeur (entre le mini et le maxi choisis dans l’éditeur de sprites).' },
+  { type: 'sprite_button', msg: 'afficher le bouton %2 appuyé si %3 sur %1 à x %4 y %5', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'SPRITE', options: () => spriteOptions(['button']) }, { type: 'input_value', name: 'ON', check: 'Boolean' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }], tooltip: 'L’image « appuyé » (ou ON) quand la condition est vraie, sinon l’image « relâché ».' },
+  { type: 'sprite_number', msg: 'écrire %3 avec les chiffres %2 sur %1 à x %4 y %5', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'SPRITE', options: () => spriteOptions(['digits']) }, { type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }], tooltip: 'Un nombre (ou une heure 12:45) écrit avec tes chiffres dessinés.' },
+  { type: 'sprite_erase', msg: 'effacer la place du sprite %2 sur %1 à x %3 y %4', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'SPRITE', options: () => spriteOptions() }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }], tooltip: 'Remet du noir là où était le sprite (avant de le dessiner ailleurs).' },
   { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier de -999 à 9999 sur l’afficheur 4 chiffres.' },
   { type: 'comp_tm_clock', msg: 'afficher l’heure %2 : %3 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'A', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], tooltip: 'Affiche deux nombres de 0 à 99 séparés par les deux-points, comme une horloge (12:05).' },
   { type: 'comp_tm_bright', msg: 'luminosité de %1 : %2 (0 à 7)', part: ['tm1637'], args: [{ type: 'input_value', name: 'LEVEL', check: 'Number' }], tooltip: 'Règle la luminosité de l’afficheur, de 0 (faible) à 7 (fort).' },
@@ -602,7 +612,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_brightness: { VALUE: 100 }, comp_tm_number: { NUM: 1234 }, comp_tm_clock: { A: 12, B: 5 }, comp_tm_bright: { LEVEL: 7 }, comp_oled_text_xy: { X: 0, Y: 0 }, comp_oled_pixel: { X: 64, Y: 32 }, comp_oled_line: { X1: 0, Y1: 0, X2: 127, Y2: 63 },
   comp_oled_rect: { X: 10, Y: 10, W: 50, H: 30 }, comp_oled_circle: { X: 64, Y: 32, R: 20 }, comp_oled_bar: { VALUE: 50, X: 4, Y: 50, W: 120, H: 10 },
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
-  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_scr_text: { COL: 1, ROW: 1 }, comp_df_play: { NUM: 1 }, comp_df_loop: { NUM: 1 }, comp_df_folder: { DIR: 1, NUM: 1 }, comp_df_volume: { VOL: 20 }, comp_scr_anim: { MS: 3000 }, comp_tm_anim: { MS: 3000 }, comp_mx_anim: { MS: 3000 }, comp_mx_pixel: { X: 1, Y: 1 }, comp_mx_scroll: { MS: 100 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, sprite_draw: { N: 1, X: 0, Y: 0 }, sprite_value: { VALUE: 50, X: 0, Y: 0 }, sprite_button: { X: 0, Y: 0 }, sprite_number: { X: 0, Y: 0 }, sprite_erase: { X: 0, Y: 0 }, comp_scr_text: { COL: 1, ROW: 1 }, comp_df_play: { NUM: 1 }, comp_df_loop: { NUM: 1 }, comp_df_folder: { DIR: 1, NUM: 1 }, comp_df_volume: { VOL: 20 }, comp_scr_anim: { MS: 3000 }, comp_tm_anim: { MS: 3000 }, comp_mx_anim: { MS: 3000 }, comp_mx_pixel: { X: 1, Y: 1 }, comp_mx_scroll: { MS: 100 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
   comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
@@ -617,6 +627,11 @@ for (const [type, msg, field, opts, tip] of [
     },
   };
 }
+Blockly.Blocks['sprite_touch'] = {
+  init(this: Blockly.Block) {
+    this.jsonInit(translateBlockJson({ message0: '%1 à x %2 y %3 touche %4 à x %5 y %6 ?', args0: [{ type: 'field_dropdown', name: 'A', options: () => spriteOptions() }, { type: 'input_value', name: 'X1', check: 'Number' }, { type: 'input_value', name: 'Y1', check: 'Number' }, { type: 'field_dropdown', name: 'B', options: () => spriteOptions() }, { type: 'input_value', name: 'X2', check: 'Number' }, { type: 'input_value', name: 'Y2', check: 'Number' }], inputsInline: true, output: 'Boolean', colour: 200, tooltip: 'Vrai si les deux sprites se chevauchent (pour les jeux : collisions).' }));
+  },
+};
 Blockly.Blocks['menu_goto'] = {
   init(this: Blockly.Block) {
     this.jsonInit(translateBlockJson({ message0: 'aller à l’écran de menu %1', args0: [{ type: 'field_dropdown', name: 'SCREEN', options: allScreens }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Ouvre cet écran du menu (par exemple après une alerte). Retour revient à l’écran d’avant.' }));
@@ -657,7 +672,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (d.type === 'comp_tft_button') { Object.assign(inputs, { X: num(20), Y: num(20), W: num(200), H: num(40), TEXT: { shadow: { type: 'text', fields: { TEXT: 'Jouer' } } } }); inputs.COLOR = col('0x07FF'); }
       }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
-      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
+      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
       for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
       if (d.type === 'comp_scr_pages' || d.type === 'comp_scr_menu') {
         const say = (s: string) => ({ block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt(s), ROW: num(1) } } });
@@ -676,6 +691,11 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
       if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
 
       const fields: any = { PART: part.id };
+      if (d.type.startsWith('sprite_')) {
+        const sp = (d.args?.[0] as any)?.options?.() as [string, string][] | undefined;
+        if (!sp?.[0]?.[1]) continue;
+        fields.SPRITE = sp[0][1];
+      }
       if (d.type === 'menu_app') {
         if (!state.menus.length) continue;
         fields.MENU = state.menus[0].id;
@@ -705,6 +725,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         items.push({ kind: 'block', type: 'menu_goto', fields: { SCREEN: allScreens()[0][1] } });
       }
     }
+    if (state.sprites.length >= 1) items.push({ kind: 'block', type: 'sprite_touch', fields: { A: state.sprites[0].id, B: state.sprites[0].id }, inputs: { X1: num(0), Y1: num(0), X2: num(10), Y2: num(0) } });
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     return items;

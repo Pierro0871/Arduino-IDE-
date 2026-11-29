@@ -1,6 +1,6 @@
 import type { Part } from './simulator';
 import type { Circuit } from './circuit';
-import type { Drawing, LcdAnim, MenuApp, ScreenPage } from './state';
+import type { Drawing, LcdAnim, MenuApp, ScreenPage, Sprite } from './state';
 
 export interface Project {
   version: 1;
@@ -10,6 +10,7 @@ export interface Project {
   lcdAnims?: LcdAnim[];
   menus?: MenuApp[];
   pages?: ScreenPage[];
+  sprites?: Sprite[];
   lcdGlyphs?: number[][];
 }
 

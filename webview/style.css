@@ -385,3 +385,18 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 #nav-dlg { position: fixed; inset: 0; z-index: 210; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
 .nav-panel { width: min(820px, 96vw); }
 .home-card.on { border-color: var(--primary); box-shadow: 0 0 0 1px var(--primary) inset; }
+#sprite-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.sp-panel { width: min(1150px, 98vw); font-size: 12px; }
+.sp-body { display: flex; gap: 10px; min-height: 0; }
+.sp-list { width: 190px; display: flex; flex-direction: column; gap: 4px; max-height: 72vh; overflow: auto; flex-shrink: 0; }
+.sp-list button { text-align: left; } .sp-list button.on, .sp-parts button.on, .sp-panel [data-tool].on { background: var(--primary); color: var(--primary-fg); }
+.sp-list small { opacity: .6; }
+.sp-new { display: flex; flex-direction: column; gap: 3px; border-top: 1px solid var(--border); padding-top: 6px; margin-top: 4px; }
+.sp-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.sp-parts { display: flex; flex-wrap: wrap; gap: 4px; }
+.sp-pal { display: flex; gap: 3px; align-items: center; flex-wrap: wrap; }
+.sp-pal button { width: 22px; height: 22px; padding: 0; border-radius: 4px; }
+.sp-pal button.on { outline: 2px solid var(--primary); outline-offset: 1px; }
+#sp-cv { image-rendering: pixelated; cursor: crosshair; align-self: flex-start; max-width: 100%; touch-action: none; }
+.sp-side { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
+#sp-prev { image-rendering: pixelated; border-radius: 6px; max-width: 100%; }

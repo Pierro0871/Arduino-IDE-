@@ -5,6 +5,7 @@ import { pinName } from './circuit';
 import { board } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
+import type { Sprite } from './state';
 
 /** C++ operator precedence (lower = binds tighter). */
 export const Order = {
@@ -110,7 +111,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
     for (const k of [...this.definitions.keys()])
-      if (k.startsWith('menu_') || k === 'ecranim') {
+      if (k.startsWith('menu_') || k === 'ecranim' || k === 'sprites' || k === 'sprtexte') {
         const v = this.definitions.get(k)!;
         this.definitions.delete(k);
         this.definitions.set(k, v);
@@ -3383,6 +3384,167 @@ void matAnimation(uint8_t *buf, int cols, int nombre, bool zz, int type, float r
   const fn = 'matEnvoyer_' + s.buf;
   g.definitions.set('mxsend_' + s.buf, `void ${fn}() { ${send} }`);
   return `matAnimation(${s.args}, ${Number(b.getFieldValue('ANIM')) || 0}, ${r}, ${gg}, ${bl}, ${g.value(b, 'MS', Order.NONE, '3000')}, ${fn});\n`;
+};
+
+/* ---- Sprites dessinés par l'utilisateur (OLED et TFT) ---- */
+const SPR_TFT_PAL = ['0x0000', '0xFFFF', '0xF800', '0x07E0', '0x001F', '0xFFE0', '0xFD20', '0x07FF', '0xF81F', '0x780F', '0xFE19', '0x8410', '0x4208', '0x8A22', '0x0320', '0x0010'];
+type SprScreen = { kind: 'oled' | 'tft'; ok: boolean };
+function sprScreen(b: Blockly.Block, g: Gen): SprScreen | null {
+  if (comp(b, 'oleds')) {
+    useOled(g, oledRowsOf(b));
+    useOledTampon(g);
+    return { kind: 'oled', ok: true };
+  }
+  if (state.sim?.mods.some((x) => x.id === b.getFieldValue('PART') && x.type === 'tft')) {
+    useTft(b, g);
+    return { kind: 'tft', ok: true };
+  }
+  return null;
+}
+/** The C arrays of a sprite's parts (packed: 1 bit per pixel on the OLED, 4 bits on the TFT). */
+function useSpriteData(g: Gen, s: Sprite, kind: 'oled' | 'tft'): string[] {
+  const base = 'spr_' + (s.name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\W/g, '_').replace(/^(\d)/, '_$1') || s.id) + '_' + s.id.slice(-4);
+  return s.parts.map((p, i) => {
+    const name = `${base}_${i}`;
+    if (!g.definitions.has('sprdata:' + name)) {
+      const bytes: number[] = [];
+      if (kind === 'oled') {
+        const bpr = Math.ceil(p.w / 8);
+        for (let y = 0; y < p.h; y++) for (let k = 0; k < bpr; k++) {
+          let v = 0;
+          for (let bit = 0; bit < 8; bit++) {
+            const x = k * 8 + bit;
+            if (x < p.w && p.px[y * p.w + x]) v |= 0x80 >> bit;
+          }
+          bytes.push(v);
+        }
+      } else for (let k = 0; k < p.w * p.h; k += 2) bytes.push(((p.px[k] & 15) << 4) | ((p.px[k + 1] ?? 0) & 15));
+      const rows: string[] = [];
+      for (let k = 0; k < bytes.length; k += 16) rows.push('  ' + bytes.slice(k, k + 16).map((v) => '0x' + v.toString(16).padStart(2, '0')).join(', '));
+      g.definitions.set('sprdata:' + name, `// sprite « ${s.name.replace(/[\r\n]/g, ' ')} », ${p.name} : ${p.w}×${p.h}\nconst uint8_t ${name}[] PROGMEM = {\n${rows.join(',\n')}\n};`);
+    }
+    return name;
+  });
+}
+function useSpriteCode(g: Gen, kind: 'oled' | 'tft') {
+  const plot = kind === 'oled' ? 'oledPixel(px, py, c != 0)' : 'if (c || !transp) tftPixel(px, py, pgm_read_word(&SPR_PAL[c]))';
+  const index = kind === 'oled' ? 'return (pgm_read_byte(&d[j * ((w + 7) / 8) + i / 8]) & (0x80 >> (i % 8))) ? 1 : 0' : 'int k = j * w + i;\n  return (k & 1) ? (pgm_read_byte(&d[k / 2]) & 15) : (pgm_read_byte(&d[k / 2]) >> 4)';
+  g.definitions.set('sprites', `// Sprites : chaque pièce est une petite image ; 0 = éteint (transparent pour l'aiguille et les personnages)
+${kind === 'tft' ? `const uint16_t SPR_PAL[16] PROGMEM = {${SPR_TFT_PAL.join(', ')}};\n` : ''}uint8_t sprPoint(const uint8_t *d, int w, int i, int j) {
+  ${index};
+}
+void sprPiece(const uint8_t *d, int w, int h, int x, int y, bool transp, int colonnes) {
+${kind === 'tft' ? `  if (!transp && colonnes >= w && x >= 0 && y >= 0 && x + w <= 240 && y + h <= 320) {  // d'un seul coup
+    tftFenetre(x, y, x + w - 1, y + h - 1);
+    digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
+    for (int j = 0; j < h; j++)
+      for (int i = 0; i < w; i++) { uint16_t c = pgm_read_word(&SPR_PAL[sprPoint(d, w, i, j)]); SPI.transfer(c >> 8); SPI.transfer(c & 0xFF); }
+    digitalWrite(TFT_CS, HIGH);
+    return;
+  }
+` : ''}  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w && i < colonnes; i++) {
+      uint8_t c = sprPoint(d, w, i, j);
+      int px = x + i, py = y + j;
+      if (c || !transp) { ${plot}; }
+    }
+}
+// L'aiguille d'une jauge : dessinée couchée vers la droite, son pixel du milieu à gauche est l'axe
+void sprAiguille(const uint8_t *d, int w, int h, int cx, int cy, float part) {
+  float t = PI * (1 - constrain(part, 0, 1)), co = cos(t), si = sin(t);
+  int milieu = h / 2;
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+      uint8_t c = sprPoint(d, w, i, j);
+      if (!c) continue;
+      int px = round(cx + i * co - (j - milieu) * si), py = round(cy - i * si - (j - milieu) * co);
+      ${kind === 'tft' ? 'bool transp = true;\n      ' : ''}${plot};
+    }
+}
+void sprMontrer() {${kind === 'oled' ? ' oledMontrer(); ' : ' '}}`);
+}
+function spriteOf(b: Blockly.Block) {
+  return state.sprites.find((x) => x.id === b.getFieldValue('SPRITE'));
+}
+function sprCheck(b: Blockly.Block, g: Gen) {
+  const s = spriteOf(b);
+  const scr = sprScreen(b, g);
+  if (!scr) return { err: notWired(b) };
+  if (!s) return { err: '// ⚠ choisis un sprite (bouton « 👾 Sprites »)\n' };
+  if (s.screen !== scr.kind) return { err: `// ⚠ le sprite « ${s.name} » est dessiné pour un écran ${s.screen.toUpperCase()}, pas ${scr.kind.toUpperCase()}\n` };
+  useSpriteCode(g, scr.kind);
+  return { s, scr, names: useSpriteData(g, s, scr.kind) };
+}
+const pos = (b: Blockly.Block, g: Gen) => [g.value(b, 'X', Order.NONE, '0'), g.value(b, 'Y', Order.NONE, '0')];
+f['sprite_draw'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, names } = r;
+  const [x, y] = pos(b, g);
+  const n = names.length;
+  const sw = names.map((nm, i) => `    case ${i}: sprPiece(${nm}, ${s.parts[i].w}, ${s.parts[i].h}, ${x}, ${y}, ${s.kind === 'game'}, 999); break;`).join('\n');
+  return `switch ((int)constrain(${g.value(b, 'N', Order.NONE, '1')}, 1, ${n}) - 1) {\n${sw}\n}\nsprMontrer();\n`;
+};
+f['sprite_button'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, names } = r;
+  const [x, y] = pos(b, g);
+  const p0 = s.parts[0], p1 = s.parts[1] ?? s.parts[0];
+  return `if (${g.value(b, 'ON', Order.NONE, 'false')}) sprPiece(${names[1] ?? names[0]}, ${p1.w}, ${p1.h}, ${x}, ${y}, false, 999);\nelse sprPiece(${names[0]}, ${p0.w}, ${p0.h}, ${x}, ${y}, false, 999);\nsprMontrer();\n`;
+};
+f['sprite_value'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, names } = r;
+  const [x, y] = pos(b, g);
+  const frac = `((${g.value(b, 'VALUE', Order.NONE, '0')}) - (${s.min})) / (float)(${s.max - s.min || 1})`;
+  const P = s.parts;
+  if (s.kind === 'gauge')
+    return `sprPiece(${names[0]}, ${P[0].w}, ${P[0].h}, ${x}, ${y}, false, 999);\nsprAiguille(${names[1]}, ${P[1].w}, ${P[1].h}, ${x} + ${Math.floor(P[0].w / 2)}, ${y} + ${P[0].h - 1}, ${frac});\nsprMontrer();\n`;
+  if (s.kind === 'bar')
+    return `sprPiece(${names[0]}, ${P[0].w}, ${P[0].h}, ${x}, ${y}, false, 999);\nsprPiece(${names[1]}, ${P[1].w}, ${P[1].h}, ${x}, ${y}, false, round(constrain(${frac}, 0, 1) * ${P[1].w}));\nsprMontrer();\n`;
+  const sw = names.map((nm, i) => `    case ${i}: sprPiece(${nm}, ${P[i].w}, ${P[i].h}, ${x}, ${y}, false, 999); break;`).join('\n');
+  return `switch ((int)round(constrain(${frac}, 0, 1) * ${names.length - 1})) {\n${sw}\n}\nsprMontrer();\n`;
+};
+f['sprite_number'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, names } = r;
+  const [x, y] = pos(b, g);
+  const tab = 'tab_' + names[0];
+  g.definitions.set('sprtab:' + tab, `const uint8_t *const ${tab}[] PROGMEM = {${names.join(', ')}};`);
+  g.definitions.set('sprtexte', `// Un texte écrit avec des chiffres dessinés (0-9, le moins et les deux-points)
+void sprTexte(const uint8_t *const *tab, int w, int h, String s, int x, int y) {
+  for (unsigned int i = 0; i < s.length(); i++) {
+    char ch = s[i];
+    int k = ch == '-' ? 10 : ch == ':' ? 11 : (ch >= '0' && ch <= '9') ? ch - '0' : -1;
+    if (k < 0) continue;
+    sprPiece((const uint8_t *)pgm_read_ptr(&tab[k]), w, h, x, y, false, 999);
+    x += w + 1;
+  }
+  sprMontrer();
+}`);
+  return `sprTexte(${tab}, ${s.parts[0].w}, ${s.parts[0].h}, ${textOf(b, g, 'TEXT')}, ${x}, ${y});\n`;
+};
+f['sprite_erase'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, scr } = r;
+  const [x, y] = pos(b, g);
+  const w = s.kind === 'digits' ? 4 * (s.parts[0].w + 1) : s.parts[0].w;
+  return scr.kind === 'oled' ? `oledRectangle(${x}, ${y}, ${w}, ${s.parts[0].h}, 2);\nsprMontrer();\n` : `tftRempli(${x}, ${y}, ${w}, ${s.parts[0].h}, 0x0000);\n`;
+};
+f['sprite_touch'] = (b, g) => {
+  const a = state.sprites.find((x) => x.id === b.getFieldValue('A'));
+  const c = state.sprites.find((x) => x.id === b.getFieldValue('B'));
+  if (!a || !c) return ['false /* ⚠ choisis deux sprites */', Order.ATOMIC];
+  const v = (n: string) => g.value(b, n, Order.NONE, '0');
+  g.definitions.set('sprtouche', `// Deux rectangles se chevauchent-ils ?
+bool sprTouche(int x1, int y1, int w1, int h1, int x2, int y2, int w2, int h2) {
+  return x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1;
+}`);
+  return [`sprTouche(${v('X1')}, ${v('Y1')}, ${a.parts[0].w}, ${a.parts[0].h}, ${v('X2')}, ${v('Y2')}, ${c.parts[0].w}, ${c.parts[0].h})`, Order.ATOMIC];
 };
 
 /* ---- Unit tests ---- */
