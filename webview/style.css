@@ -646,7 +646,7 @@ body[data-space="montage"] #stage-wrap { height: max(420px, 70vh); }
 body[data-space="blocs"] #stage-wrap { height: max(300px, 42vh); }
 body[data-space="simulation"] #stage-wrap { height: max(340px, 50vh); }
 /* ================= Home, like the Adobe apps ================= */
-#home.home-adobe { position: fixed; inset: 0; z-index: 300; display: flex; background: #1e1e1e; color: #e3e3e3; padding: 0; backdrop-filter: none; font: 13px/1.45 "Adobe Clean", "Source Sans 3", "Segoe UI", system-ui, sans-serif; }
+#home.home-adobe { position: fixed; inset: 0; z-index: 190; display: flex; background: #1e1e1e; color: #e3e3e3; padding: 0; backdrop-filter: none; font: 13px/1.45 "Adobe Clean", "Source Sans 3", "Segoe UI", system-ui, sans-serif; }
 body:not(.adobe) #home.home-adobe { background: var(--bg); color: var(--fg); }
 .hm-nav { width: 220px; flex-shrink: 0; display: flex; flex-direction: column; gap: 8px; padding: 18px 14px; background: #252525; border-right: 1px solid #191919; }
 body:not(.adobe) .hm-nav { background: var(--panel); border-color: var(--border); }

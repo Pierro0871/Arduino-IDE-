@@ -273,3 +273,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Barre d’outils à gauche du montage** (déplacer V, sélection S, fil au crayon P, mesurer M, ajouter A, plaque d’essai, ranger, zoom) et **barre d’options** qui change selon l’outil ou l’objet choisi (couleurs du fil, propriétés et suppression d’un composant, forme des fils, câblage automatique, fond).
 - **Panneaux empilés et repliables** à droite (Propriétés, Vérification, Variables, Moniteur série, Consommation ; l’état est retenu) et **espaces de travail** (en haut à droite ou Affichage > Espace de travail) : Tout, Blocs, Montage, Simulation, Code C++.
 - **Accueil façon Adobe** : colonne à gauche (Nouveau projet, Ouvrir, Accueil, Récents, Apprendre, Exemples), démarrage rapide, **projets récents en vignettes**, leçons et exemples en cartes.
+- Correction : l’accueil ne passe plus au-dessus des fenêtres d’édition.
