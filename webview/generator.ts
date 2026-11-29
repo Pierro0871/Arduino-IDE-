@@ -1459,6 +1459,69 @@ f['comp_tft_line'] = (b, g) => (useTft(b, g) ? `tftLigne(${g.value(b, 'X1', Orde
 f['comp_tft_pixel'] = (b, g) => (useTft(b, g) ? `tftPixel(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${tftCol(b, g, 'COLOR', '0xFFFF')});\n` : notWired(b));
 f['comp_tft_bar'] = (b, g) => (useTft(b, g) ? `tftBarre(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '100')}, ${g.value(b, 'H', Order.NONE, '16')}, ${tftCol(b, g, 'COLOR', '0x07E0')});\n` : notWired(b));
 
+function useTftGraph(g: Gen) {
+  g.definitions.set('tftgraph', `// Graphiques de l'écran couleur : jauge à aiguille, courbe qui défile, boutons dessinés
+void tftJauge(float v, float mini, float maxi, int cx, int cy, int r, uint16_t c) {
+  float p = constrain((v - mini) / (maxi - mini), 0, 1);
+  tftRempli(cx - r, cy - r, 2 * r + 1, r + 1, 0x0000);  // efface le demi-disque
+  for (int a = 0; a <= 180; a += 3) {  // le cadran : un arc et des graduations
+    float t = a * PI / 180;
+    tftPixel(cx - r * cos(t), cy - r * sin(t), 0xFFFF);
+    if (a % 30 == 0) tftLigne(cx - (r - 6) * cos(t), cy - (r - 6) * sin(t), cx - r * cos(t), cy - r * sin(t), 0xFFFF);
+  }
+  float t = p * PI;
+  tftLigne(cx, cy, cx - (r - 8) * cos(t), cy - (r - 8) * sin(t), c);
+  tftLigne(cx + 1, cy, cx + 1 - (r - 8) * cos(t), cy - (r - 8) * sin(t), c);
+  tftCercle(cx, cy, 4, c, true);
+}
+uint8_t tftHisto[240];
+uint8_t tftNbPoints = 0;
+void tftCourbe(float v, float mini, float maxi, int x, int y, int l, int h, uint16_t c) {
+  l = constrain(l, 2, 240);
+  uint8_t ny = h - 1 - (uint8_t)(constrain((v - mini) / (maxi - mini), 0, 1) * (h - 1));
+  if (tftNbPoints == 0) tftRect(x - 1, y - 1, l + 2, h + 2, 0x8410, false);
+  if (tftNbPoints < l) {  // la courbe avance vers la droite
+    tftHisto[tftNbPoints] = ny;
+    tftPixel(x + tftNbPoints, y + ny, c);
+    tftNbPoints++;
+    return;
+  }
+  for (int i = 0; i < l; i++) {  // puis elle glisse à gauche : seules les colonnes qui changent sont redessinées
+    uint8_t ancien = tftHisto[i], nouveau = i < l - 1 ? tftHisto[i + 1] : ny;
+    if (ancien != nouveau) {
+      tftPixel(x + i, y + ancien, 0x0000);
+      tftPixel(x + i, y + nouveau, c);
+    }
+    tftHisto[i] = nouveau;
+  }
+}
+void tftBouton(String texte, int x, int y, int l, int h, uint16_t c, bool choisi) {
+  tftRempli(x + 2, y, l - 4, h, choisi ? c : 0x0000);
+  tftRempli(x, y + 2, l, h - 4, choisi ? c : 0x0000);
+  tftRect(x + 2, y, l - 4, 1, c, true); tftRect(x + 2, y + h - 1, l - 4, 1, c, true);
+  tftRect(x, y + 2, 1, h - 4, c, true); tftRect(x + l - 1, y + 2, 1, h - 4, c, true);
+  int t = h >= 30 ? 2 : 1;
+  int n = 0;
+  for (unsigned int i = 0; i < texte.length(); i++) if (((uint8_t)texte[i] & 0xC0) != 0x80) n++;
+  tftTexte(texte, x + (l - n * 6 * t) / 2, y + (h - 8 * t) / 2, t, choisi ? 0x0000 : c, choisi ? c : 0x0000);
+}`);
+}
+f['comp_tft_gauge'] = (b, g) => {
+  if (!useTft(b, g)) return notWired(b);
+  useTftGraph(g);
+  return `tftJauge(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'MIN', Order.NONE, '0')}, ${g.value(b, 'MAX', Order.NONE, '100')}, ${g.value(b, 'X', Order.NONE, '120')}, ${g.value(b, 'Y', Order.NONE, '160')}, ${g.value(b, 'R', Order.NONE, '60')}, ${tftCol(b, g, 'COLOR', '0xF800')});\n`;
+};
+f['comp_tft_graph'] = (b, g) => {
+  if (!useTft(b, g)) return notWired(b);
+  useTftGraph(g);
+  return `tftCourbe(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'MIN', Order.NONE, '0')}, ${g.value(b, 'MAX', Order.NONE, '100')}, ${g.value(b, 'X', Order.NONE, '10')}, ${g.value(b, 'Y', Order.NONE, '200')}, ${g.value(b, 'W', Order.NONE, '220')}, ${g.value(b, 'H', Order.NONE, '100')}, ${tftCol(b, g, 'COLOR', '0x07E0')});\n`;
+};
+f['comp_tft_button'] = (b, g) => {
+  if (!useTft(b, g)) return notWired(b);
+  useTftGraph(g);
+  return `tftBouton(${textOf(b, g, 'TEXT')}, ${g.value(b, 'X', Order.NONE, '20')}, ${g.value(b, 'Y', Order.NONE, '20')}, ${g.value(b, 'W', Order.NONE, '200')}, ${g.value(b, 'H', Order.NONE, '40')}, ${tftCol(b, g, 'COLOR', '0x07FF')}, ${b.getFieldValue('STATE') === '1'});\n`;
+};
+
 /* ---- Matrice de LEDs (un ruban rangé en lignes) ---- */
 function useMatrix(b: Blockly.Block, g: Gen, m: Record<string, string>) {
   const s = useStrip(b, g, m);
