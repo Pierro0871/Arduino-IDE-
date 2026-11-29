@@ -2,6 +2,7 @@ import { state } from './state';
 import type { Sprite, SpritePart } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { decodeFile, decodeText, toIndices, hexToRgb, Bitmap } from './imageimport';
+import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow } from './patterns';
 
 /* Sprites: drawings made of named parts the user redraws (a gauge = a dial + a needle, a bar = empty + full…).
  * The same rules draw them here (preview) and on the board (generated code). */
@@ -207,7 +208,8 @@ export function openSpriteEditor(changed: () => void) {
   let cur: Sprite | null = state.sprites[0] ?? null;
   let partIdx = 0;
   let color = 1;
-  let tool: 'pen' | 'fill' | 'line' | 'rect' = 'pen';
+  let tool: 'pen' | 'fill' | 'line' | 'rect' | 'pfill' | 'brush' = 'pen';
+  const mo = { pattern: 'bayer' as PatternKind, gradient: 'none' as GradientKind, density: 0.5, bg: 0 };
   let test = 50;
   let sharing = false;
   let importing = false;
@@ -245,9 +247,16 @@ export function openSpriteEditor(changed: () => void) {
           <div class="sp-parts">${s.parts.map((p, i) => `<button class="${i === partIdx ? 'on' : ''}" data-part="${i}">${esc(p.name)}</button>`).join('')}
             ${['states', 'game'].includes(s.kind) ? '<button data-a="addpart">+ image</button>' : ''}${['states', 'game'].includes(s.kind) && s.parts.length > 1 ? '<button data-a="rmpart">− image</button>' : ''}</div>
           <div class="insp-row">
-            ${(['pen', 'fill', 'line', 'rect'] as const).map((tl) => `<button class="${tool === tl ? 'on' : ''}" data-tool="${tl}">${{ pen: '✏ crayon', fill: '🪣 remplir', line: '╱ trait', rect: '▭ rectangle' }[tl]}</button>`).join('')}
+            ${(['pen', 'fill', 'line', 'rect', 'brush', 'pfill'] as const).map((tl) => `<button class="${tool === tl ? 'on' : ''}" data-tool="${tl}" title="${tl === 'brush' ? 'Peindre avec le motif choisi en dessous' : tl === 'pfill' ? 'Remplir une zone avec le motif ou le dégradé choisi en dessous' : ''}">${{ pen: '✏ crayon', fill: '🪣 remplir', line: '╱ trait', rect: '▭ rectangle', brush: '🖌 brosse motif', pfill: '▦ remplir motif' }[tl]}</button>`).join('')}
             <button data-a="importimg" class="${importing ? 'on' : ''}">📥 Importer une image…</button>
             <button data-a="clear">effacer</button><button data-a="invert">inverser</button><button data-a="mirror">⇋ miroir</button>${partIdx > 0 ? '<button data-a="copyprev">copier l’image d’avant</button>' : ''}
+          </div>
+          <div class="insp-row sp-motif"><b>Motif</b>
+            <select data-k="mpat">${opt(PATTERNS, mo.pattern)}</select>
+            <select data-k="mgrad">${opt(GRADIENTS, mo.gradient)}</select>
+            <label title="Combien de points (sans dégradé)">densité <input data-k="mdens" type="range" min="0" max="100" value="${Math.round(mo.density * 100)}"></label>
+            <label title="La couleur entre les points (et le début du dégradé)">fond <select data-k="mbg">${pal().map(([css], i) => `<option value="${i}"${i === mo.bg ? ' selected' : ''}>${i === 0 ? 'éteint' : 'couleur ' + i}</option>`).join('')}</select></label>
+            <button data-a="fillall" title="Toute la pièce avec le motif">▦ tout</button><button data-a="outline" title="Un contour de la couleur choisie autour du dessin">◌ contour</button><button data-a="shadow" title="Une ombre de la couleur choisie, en bas à droite">◢ ombre</button>
           </div>
           <div class="sp-pal">${pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
           ${importing ? `<div class="sp-import">
@@ -325,7 +334,16 @@ export function openSpriteEditor(changed: () => void) {
     return [Math.floor(((e.clientX - r.left) / r.width) * p.w), Math.floor(((e.clientY - r.top) / r.height) * p.h)];
   };
   const set = (p: SpritePart, x: number, y: number, c: number) => {
+    if (tool === 'brush' && c && !patternOn(mo.pattern, x, y, mo.density)) return; // the brush only paints the marks of the pattern
     if (x >= 0 && y >= 0 && x < p.w && y < p.h) p.px[y * p.w + x] = c;
+  };
+  /** Pixels of a zone, coloured by the pattern / gradient between the background colour and the colour chosen. */
+  const fillZone = (p: SpritePart, zone: [number, number][], c: number) => {
+    if (!zone.length) return;
+    const xs = zone.map(([a]) => a), ys = zone.map(([, b]) => b);
+    const x0 = Math.min(...xs), y0 = Math.min(...ys);
+    const w = Math.max(...xs) - x0 + 1, h = Math.max(...ys) - y0 + 1;
+    for (const [a, b] of zone) p.px[b * p.w + a] = fillColor({ ...mo, c1: mo.bg, c2: c }, a - x0, b - y0, w, h);
   };
   const shape = (p: SpritePart, x0: number, y0: number, x1: number, y1: number, c: number) => {
     if (tool === 'line') {
@@ -339,6 +357,23 @@ export function openSpriteEditor(changed: () => void) {
     const p = P()!;
     const [x, y] = cell(e);
     const c = e.button === 2 ? 0 : color;
+    if (tool === 'pfill') {
+      // the zone of the same colour as the clicked pixel, filled with the pattern / gradient
+      const from = p.px[y * p.w + x];
+      const zone: [number, number][] = [];
+      const seen = new Set<number>();
+      const todo = [[x, y]];
+      while (todo.length) {
+        const [a, b] = todo.pop()!;
+        if (a < 0 || b < 0 || a >= p.w || b >= p.h || seen.has(b * p.w + a) || p.px[b * p.w + a] !== from) continue;
+        seen.add(b * p.w + a);
+        zone.push([a, b]);
+        todo.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]);
+      }
+      fillZone(p, zone, c);
+      paint();
+      return save();
+    }
     if (tool === 'fill') {
       const from = p.px[y * p.w + x];
       if (from === c) return;
@@ -354,14 +389,14 @@ export function openSpriteEditor(changed: () => void) {
     }
     down = { c, x, y, before: [...p.px] };
     (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    if (tool === 'pen') set(p, x, y, c);
+    if (tool === 'pen' || tool === 'brush') set(p, x, y, c);
     paint();
   });
   box.addEventListener('pointermove', (e) => {
     if (!down) return;
     const p = P()!;
     const [x, y] = cell(e);
-    if (tool === 'pen') {
+    if (tool === 'pen' || tool === 'brush') {
       shape(p, down.x, down.y, x, y, down.c);
       down.x = x;
       down.y = y;
@@ -468,7 +503,13 @@ export function openSpriteEditor(changed: () => void) {
     } else if (a === 'rmpart' && s.parts.length > 1) {
       s.parts.splice(partIdx, 1);
       partIdx = Math.max(0, partIdx - 1);
-    } else if (a === 'clear') p.px.fill(0);
+    } else if (a === 'fillall') {
+      const zone: [number, number][] = [];
+      for (let y = 0; y < p.h; y++) for (let x = 0; x < p.w; x++) zone.push([x, y]);
+      fillZone(p, zone, color);
+    } else if (a === 'outline') p.px = outline(p.px, p.w, p.h, color);
+    else if (a === 'shadow') p.px = shadow(p.px, p.w, p.h, color);
+    else if (a === 'clear') p.px.fill(0);
     else if (a === 'invert') p.px = p.px.map((c) => (c ? 0 : color || 1));
     else if (a === 'mirror') {
       const old = [...p.px];
@@ -542,6 +583,10 @@ export function openSpriteEditor(changed: () => void) {
   }, true);
   box.addEventListener('input', (e) => {
     const t = e.target as HTMLInputElement;
+    if (t.dataset.k === 'mdens') {
+      mo.density = Number(t.value) / 100;
+      return;
+    }
     if (t.dataset.k === 'test') {
       test = Number(t.value);
       return paint();
@@ -555,6 +600,12 @@ export function openSpriteEditor(changed: () => void) {
     const t = e.target as HTMLInputElement;
     const k = t.dataset.k;
     const s = cur;
+    if (k === 'mpat' || k === 'mgrad' || k === 'mbg') {
+      if (k === 'mpat') mo.pattern = t.value as PatternKind;
+      else if (k === 'mgrad') mo.gradient = t.value as GradientKind;
+      else mo.bg = Number(t.value) || 0;
+      return;
+    }
     if (k === 'newscreen') {
       newScreen = t.value as SpriteScreen;
       return render();

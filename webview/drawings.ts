@@ -2,6 +2,7 @@ import { fontA00 } from '@wokwi/elements';
 import { state, Drawing } from './state';
 import { makeEffect, EffectKind, Direction } from './effects';
 import { decodeFile, toIndices } from './imageimport';
+import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow } from './patterns';
 
 /* Pixel editor for the OLED screen: drawings made of frames (animation), text stamping. */
 
@@ -55,7 +56,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   let drawing: Drawing = state.drawings[0];
   H = drawing.h ?? 64;
   let frame = 0;
-  let tool: 'pen' | 'eraser' | 'text' | 'line' | 'rect' | 'circle' | 'fill' = 'pen';
+  let tool: 'pen' | 'eraser' | 'text' | 'line' | 'rect' | 'circle' | 'fill' | 'brush' | 'pfill' = 'pen';
   const undo: string[] = [];
   const redo: string[] = [];
   const remember = () => {
@@ -75,9 +76,10 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       <div class="dr-main">
         <div class="dr-tools">
           <label>Nom <input id="dr-name" maxlength="20"></label>
-          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="line" title="Glisse pour tracer un trait droit">╱ Trait</button><button data-tool="rect" title="Glisse pour tracer un rectangle">▭ Rectangle</button><button data-tool="circle" title="Glisse depuis le centre pour tracer un cercle">◯ Cercle</button><button data-tool="fill" title="Clique dans une zone fermée pour la remplir">🪣 Remplir</button><button data-tool="text">T Texte</button><label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label><button id="dr-undo" title="Annuler (Ctrl+Z)">↶</button><button id="dr-redo" title="Refaire (Ctrl+Y)">↷</button><button id="dr-help" title="Comment ça marche ?">? Aide</button>
+          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="line" title="Glisse pour tracer un trait droit">╱ Trait</button><button data-tool="rect" title="Glisse pour tracer un rectangle">▭ Rectangle</button><button data-tool="circle" title="Glisse depuis le centre pour tracer un cercle">◯ Cercle</button><button data-tool="fill" title="Clique dans une zone fermée pour la remplir">🪣 Remplir</button><button data-tool="brush" title="Peindre avec le motif choisi (points, trame…)">🖌 Brosse motif</button><button data-tool="pfill" title="Remplir une zone avec le motif ou le dégradé choisi">▦ Remplir motif</button><button data-tool="text">T Texte</button><label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label><button id="dr-undo" title="Annuler (Ctrl+Z)">↶</button><button id="dr-redo" title="Refaire (Ctrl+Y)">↷</button><button id="dr-help" title="Comment ça marche ?">? Aide</button>
           <input id="dr-text" value="Bonjour" maxlength="21" hidden><select id="dr-size" hidden><option value="1">petit</option><option value="2">grand</option></select>
           <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*,.xbm,.pbm,.h,.c,.txt" hidden>
+          <span class="dr-motif">Motif <select id="dr-mpat">${PATTERNS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><select id="dr-mgrad">${GRADIENTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><label title="Combien de points (sans dégradé)">densité <input id="dr-mdens" type="range" min="0" max="100" value="50"></label><button id="dr-outline" title="Un contour autour du dessin">◌ Contour</button><button id="dr-shadow" title="Une ombre en bas à droite">◢ Ombre</button></span>
           <select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button>
           <select id="dr-tpl" title="Animation toute prête, à modifier ensuite">${MODELES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-tpl-go" title="Crée un nouveau dessin avec cette animation">✨ Animation toute prête</button><span class="dr-move" title="Décaler tout le dessin d’un pixel (ou flèches du clavier)"><button data-move="-1,0">←</button><button data-move="1,0">→</button><button data-move="0,-1">↑</button><button data-move="0,1">↓</button></span>
           <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-del" class="danger">Supprimer le dessin</button>
@@ -208,6 +210,8 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     circle: 'Appuie au centre, glisse pour choisir la taille',
     fill: 'Clique dans une zone fermée pour la remplir (clic droit : la vider)',
     text: 'Clique où le texte doit commencer',
+    brush: 'Peins : seuls les points du motif choisi s’allument',
+    pfill: 'Clique dans une zone : elle se remplit avec le motif ou le dégradé choisi',
   };
   let last = [0, 0];
   const at = (e: PointerEvent) => {
@@ -219,6 +223,28 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     e.preventDefault();
     const [x, y] = at(e);
     remember();
+    if (tool === 'pfill') {
+      // the zone of the same colour, filled with the pattern / gradient
+      const from = getPx(pixels, x, y);
+      const zone: [number, number][] = [];
+      const seen = new Set<number>();
+      const todo = [[x, y]];
+      while (todo.length) {
+        const [a, b] = todo.pop()!;
+        if (a < 0 || b < 0 || a >= W || b >= H || seen.has(b * W + a) || getPx(pixels, a, b) !== from) continue;
+        seen.add(b * W + a);
+        zone.push([a, b]);
+        todo.push([a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]);
+      }
+      const xs = zone.map(([a]) => a), ys = zone.map(([, b]) => b);
+      const x0 = Math.min(...xs), y0 = Math.min(...ys), w = Math.max(...xs) - x0 + 1, h = Math.max(...ys) - y0 + 1;
+      const o = { pattern: $<HTMLSelectElement>('dr-mpat').value as PatternKind, gradient: $<HTMLSelectElement>('dr-mgrad').value as GradientKind, density: Number($<HTMLInputElement>('dr-mdens').value) / 100, c1: 0, c2: e.button === 2 ? 0 : 1 };
+      for (const [a, b] of zone) setPx(pixels, a, b, fillColor(o, a - x0, b - y0, w, h) === 1);
+      draw();
+      save();
+      thumbs();
+      return;
+    }
     if (tool === 'fill') {
       fillArea(pixels, x, y, e.button !== 2, H);
       draw();
@@ -238,12 +264,28 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
       thumbs();
       return;
     }
-    painting = e.button !== 2 && tool === 'pen';
+    painting = e.button !== 2 && (tool === 'pen' || tool === 'brush');
     canvas.setPointerCapture(e.pointerId);
     last = [x, y];
-    setPx(pixels, x, y, painting);
+    if (!(tool === 'brush' && painting && !patternOn($<HTMLSelectElement>('dr-mpat').value as PatternKind, x, y, Number($<HTMLInputElement>('dr-mdens').value) / 100))) setPx(pixels, x, y, painting);
     draw();
   });
+  const asList = () => Array.from({ length: W * H }, (_, k) => getPx(pixels, k % W, Math.floor(k / W)));
+  const fromList = (l: number[]) => l.forEach((v, k) => setPx(pixels, k % W, Math.floor(k / W), !!v));
+  $('dr-outline').onclick = () => {
+    remember();
+    fromList(outline(asList(), W, H, 1));
+    draw();
+    save();
+    thumbs();
+  };
+  $('dr-shadow').onclick = () => {
+    remember();
+    fromList(shadow(asList(), W, H, 1));
+    draw();
+    save();
+    thumbs();
+  };
   canvas.addEventListener('pointermove', (e) => {
     if (shape) {
       const [x, y] = at(e);
@@ -256,7 +298,12 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     const [x, y] = at(e);
     // join with the previous point so fast strokes have no gaps
     const steps = Math.max(Math.abs(x - last[0]), Math.abs(y - last[1]), 1);
-    for (let i = 1; i <= steps; i++) setPx(pixels, Math.round(last[0] + ((x - last[0]) * i) / steps), Math.round(last[1] + ((y - last[1]) * i) / steps), painting);
+    for (let i = 1; i <= steps; i++) {
+      const px = Math.round(last[0] + ((x - last[0]) * i) / steps), py = Math.round(last[1] + ((y - last[1]) * i) / steps);
+      // the brush only paints the marks of the pattern
+      if (tool === 'brush' && painting && !patternOn($<HTMLSelectElement>('dr-mpat').value as PatternKind, px, py, Number($<HTMLInputElement>('dr-mdens').value) / 100)) continue;
+      setPx(pixels, px, py, painting);
+    }
     last = [x, y];
     draw();
   });
