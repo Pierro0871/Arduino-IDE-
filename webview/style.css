@@ -300,7 +300,7 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .scr-panel { width: min(760px, 96vw); } .scr-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px; }
 .scr-card { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--border); border-radius: 8px; padding: 8px; font-size: 12px; }
 .scr-card .lcd-screen { font-size: 12px; min-height: 34px; width: auto; }
-#more-wrap { position: relative; }
+
 #more-menu { position: absolute; top: 100%; left: 0; z-index: 150; margin-top: 4px; min-width: 210px; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 6px 18px rgba(0,0,0,.35); }
 #more-menu[hidden] { display: none; }
 #more-menu button, #more-menu select { text-align: left; width: 100%; }
@@ -406,3 +406,43 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 .sp-panel [data-a=importimg].on { background: var(--primary); color: var(--primary-fg); }
 #find-bar { position: fixed; top: 90px; left: 50%; transform: translateX(-50%); z-index: 150; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; box-shadow: 0 6px 18px rgba(0,0,0,.3); }
 #find-bar input { width: 220px; }
+
+/* ---------------- New layout ---------------- */
+#toolbar { flex-wrap: wrap; justify-content: space-between; gap: 8px 10px; padding: 6px 10px; position: relative; z-index: 150; }
+#toolbar button, #circuit-bar button { white-space: nowrap; }
+.tb-group { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.tb-mid { flex: 1; justify-content: center; }
+.tb-right { justify-content: flex-end; }
+.tb-brand { font-weight: 700; letter-spacing: .01em; margin-right: 4px; white-space: nowrap; }
+.tb-seg { display: inline-flex; }
+.tb-seg > button { border-radius: 0; margin-left: -1px; }
+.tb-seg > button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.tb-seg > button:last-child { border-radius: 0 6px 6px 0; }
+#toolbar #run { min-width: 96px; }
+#toolbar #upload { background: color-mix(in srgb, var(--primary) 18%, var(--btn)); }
+#toolbar #status { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; opacity: .8; }
+.tb-menu-wrap { position: relative; }
+.tb-menu-btn .caret { font-size: 9px; opacity: .7; }
+.tb-menu { position: absolute; top: calc(100% + 4px); left: 0; z-index: 160; min-width: 230px; max-height: 75vh; overflow: auto; display: flex; flex-direction: column; gap: 3px; padding: 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 30px rgba(0,0,0,.3); }
+.tb-end .tb-menu, .tb-right .tb-menu { left: auto; right: 0; }
+.tb-menu[hidden] { display: none; }
+.tb-menu > button, .tb-menu > select, .tb-menu > label { text-align: left; width: 100%; box-sizing: border-box; }
+.tb-menu > label { display: flex; gap: 6px; align-items: center; padding: 3px 4px; }
+.tb-menu-head { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; opacity: .55; margin: 6px 4px 1px; }
+.tb-menu-head:first-child { margin-top: 0; }
+.palette { width: min(460px, 86vw); }
+.pal-search { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); }
+.pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 4px; }
+.pal-grid button { white-space: normal !important; text-align: left; font-size: 12px; padding: 5px 8px; }
+.pal-fam[hidden], .pal-grid button[hidden] { display: none; }
+#circuit-bar { gap: 6px; padding: 4px 0 8px; border-bottom: 1px solid var(--border); flex-wrap: wrap; position: relative; z-index: 120; }
+#circuit-bar button { padding: 4px 9px; }
+#circuit-bar > .tb-end { margin-left: auto; }
+#circuit-bar > .tb-menu-wrap:first-child { position: static; }
+#circuit-bar .palette { left: 0; right: 0; width: auto; }
+#tabs button { font-size: 12px; padding: 8px 4px; white-space: nowrap; }
+.mode-btns { display: inline-flex; }
+.mode-btns button { border-radius: 0; margin-left: -1px; }
+.mode-btns button:first-child { border-radius: 6px 0 0 6px; margin-left: 0; }
+.mode-btns button:last-child { border-radius: 0 6px 6px 0; }
+.mode-btns button.on { background: var(--primary); color: var(--primary-fg); }

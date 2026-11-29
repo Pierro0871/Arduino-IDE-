@@ -3524,31 +3524,147 @@ window.addEventListener('message', (event) => {
 new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
 vscode.postMessage({ type: 'ready' });
 
-/* ---------------- Toolbar: the less used buttons go in a « Plus » menu ---------------- */
+/* ---------------- Layout: everything in tidy groups and menus ----------------
+ * The buttons keep their ids and their actions: they are only moved into menus. */
 {
-  const bar = $('#toolbar');
-  const wrap = document.createElement('div');
-  wrap.id = 'more-wrap';
-  wrap.innerHTML = '<button id="more-btn" title="Plus d’outils : exporter, présenter, historique, partager…">⋯ Plus</button><div id="more-menu" hidden></div>';
-  bar.insertBefore(wrap, $('#prefs'));
-  const menu = wrap.querySelector<HTMLElement>('#more-menu')!;
-  for (const id of ['wokwi', 'tinkercad', 'export', 'present', 'history', 'share', 'new-fn', 'kbd-help', 'widen']) {
-    const el = document.getElementById(id);
-    if (el) menu.appendChild(el);
-  }
-  const close = () => (menu.hidden = true);
-  wrap.querySelector<HTMLElement>('#more-btn')!.onclick = (e) => {
-    e.stopPropagation();
-    menu.hidden = !menu.hidden;
+  const byId = (id: string) => document.getElementById(id);
+  const menus: HTMLElement[] = [];
+  /** A button that opens a list of the given elements (moved there). */
+  const makeMenu = (host: HTMLElement, label: string, title: string, items: (string | HTMLElement)[], cls = '') => {
+    const wrap = document.createElement('div');
+    wrap.className = 'tb-menu-wrap ' + cls;
+    wrap.innerHTML = `<button class="tb-menu-btn" title="${esc(t(title))}">${label} <span class="caret">▾</span></button><div class="tb-menu" hidden></div>`;
+    const menu = wrap.querySelector<HTMLElement>('.tb-menu')!;
+    for (const it of items) {
+      const el = typeof it === 'string' ? byId(it) : it;
+      if (el) menu.appendChild(el);
+    }
+    wrap.querySelector<HTMLElement>('.tb-menu-btn')!.onclick = (e) => {
+      e.stopPropagation();
+      const open = menu.hidden;
+      for (const m of menus) m.hidden = true;
+      menu.hidden = !open;
+    };
+    menu.addEventListener('click', (e) => {
+      const tag = (e.target as HTMLElement).tagName;
+      if (tag !== 'SELECT' && tag !== 'INPUT' && tag !== 'LABEL' && tag !== 'OPTION') menu.hidden = true;
+    });
+    menu.addEventListener('change', (e) => {
+      if ((e.target as HTMLElement).tagName === 'SELECT') menu.hidden = true;
+    });
+    menus.push(menu);
+    host.appendChild(wrap);
+    return wrap;
   };
-  menu.addEventListener('click', (e) => {
-    if ((e.target as HTMLElement).tagName !== 'SELECT') close(); // a list stays open while it is used
-  });
-  menu.addEventListener('change', close);
+  const head = (text: string) => Object.assign(document.createElement('div'), { className: 'tb-menu-head', textContent: t(text) });
   document.addEventListener('click', (e) => {
-    if (!wrap.contains(e.target as Node)) close();
+    for (const m of menus) if (!m.parentElement!.contains(e.target as Node)) m.hidden = true;
   });
-  document.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+  document.addEventListener('keydown', (e) => e.key === 'Escape' && menus.forEach((m) => (m.hidden = true)));
+  // clearer names inside the menus
+  const relabel: Record<string, string> = { 'kbd-help': '⌨ Raccourcis clavier', prefs: '🔠 Taille du texte, contraste…', widen: '⇔ Agrandir le montage', 'gallery-open': '📁 Mes projets…' };
+  for (const [id, text] of Object.entries(relabel)) {
+    const el = byId(id);
+    if (el) el.textContent = t(text);
+  }
+
+  // ---- top bar: project | board | run · upload | tools · settings
+  const bar = $('#toolbar');
+  const left = document.createElement('div');
+  left.className = 'tb-group';
+  const mid = document.createElement('div');
+  mid.className = 'tb-group tb-mid';
+  const right = document.createElement('div');
+  right.className = 'tb-group tb-right';
+  const brand = Object.assign(document.createElement('span'), { className: 'tb-brand', textContent: 'Blocs Arduino' });
+  left.append(byId('home-open')!, brand);
+  makeMenu(left, '📁 ' + t('Projet'), 'Ouvrir, enregistrer, exemples, partager, exporter', [head('Projet'), 'gallery-open', 'history', 'share', head('Exemples'), 'examples', head('Exporter'), 'export', 'wokwi', 'tinkercad', 'present']);
+  left.append(byId('board')!);
+  const run = document.createElement('div');
+  run.className = 'tb-seg';
+  run.append(byId('run')!, byId('step')!, byId('stop')!);
+  mid.append(run, byId('upload')!, byId('write')!);
+  const undo = document.createElement('div');
+  undo.className = 'tb-seg';
+  undo.append(byId('b-undo')!, byId('b-redo')!);
+  right.append(undo);
+  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-check', 'update-check', head('Code'), 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
+  makeMenu(right, '⚙', 'Réglages : thème, langue, taille du texte', [head('Thème'), 'theme', head('Langue'), 'lang', 'prefs'], 'tb-end');
+  right.append(byId('status')!);
+  bar.replaceChildren(left, mid, right);
+
+  // ---- side tabs: short names with icons
+  const tabNames: Record<string, string> = { sim: '🔌 Montage', code: '‹/› Code', schema: '📐 Schéma', defis: '🏆 Défis', aide: '❓ Aide' };
+  document.querySelectorAll<HTMLElement>('#tabs [data-tab]').forEach((b) => (b.textContent = t(tabNames[b.dataset.tab!] ?? b.textContent ?? '')));
+
+  // ---- circuit bar: add · screens · modes · undo · more
+  const cbar = $('#circuit-bar');
+  const keep = document.createElement('div');
+  keep.hidden = true; // the old quick buttons and list stay (hidden) : the palette uses them
+  const quick = Array.from(cbar.querySelectorAll<HTMLElement>('[data-add]'));
+  const addSel = byId('add-more') as HTMLSelectElement;
+  keep.append(...quick, addSel);
+  cbar.querySelector(':scope > span')?.remove();
+  // the palette of parts, by family
+  const FAMILY: [string, string[]][] = [
+    ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
+    ['🎛 Entrées', ['button', 'pot', 'joystick', 'encoder', 'keypad', 'ir']],
+    ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'rtc']],
+    ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft']],
+    ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
+    ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'custom']],
+  ];
+  const names = new Map<string, string>();
+  for (const b of quick) names.set(b.dataset.add!, b.textContent!.trim());
+  for (const o of Array.from(addSel.options)) if (o.value) names.set(o.value, o.textContent!.trim());
+  const add = (v: string) => {
+    const q = quick.find((b) => b.dataset.add === v);
+    if (q) q.click();
+    else {
+      addSel.value = v;
+      addSel.dispatchEvent(new Event('change'));
+    }
+  };
+  const palWrap = document.createElement('div');
+  palWrap.className = 'tb-menu-wrap';
+  const used = new Set(FAMILY.flatMap(([, l]) => l));
+  const others = [...names.keys()].filter((k) => !used.has(k));
+  const fams = FAMILY.map(([n, l]) => [n, [...l, ...(n.includes('Divers') ? others : [])].filter((k) => names.has(k))] as [string, string[]]);
+  palWrap.innerHTML = `<button class="tb-menu-btn primary" title="${esc(t('Ajouter un composant au montage'))}">➕ ${esc(t('Ajouter'))} <span class="caret">▾</span></button>
+    <div class="tb-menu palette" hidden><input class="pal-search" placeholder="${esc(t('Chercher : LED, écran, capteur…'))}">
+    ${fams.map(([n, l]) => `<div class="pal-fam"><div class="tb-menu-head">${esc(t(n))}</div><div class="pal-grid">${l.map((k) => `<button data-pal="${k}">${esc(names.get(k)!)}</button>`).join('')}</div></div>`).join('')}</div>`;
+  const pal = palWrap.querySelector<HTMLElement>('.palette')!;
+  palWrap.querySelector<HTMLElement>('.tb-menu-btn')!.onclick = (e) => {
+    e.stopPropagation();
+    const open = pal.hidden;
+    for (const m of menus) m.hidden = true;
+    pal.hidden = !open;
+    if (open) pal.querySelector<HTMLInputElement>('.pal-search')!.focus();
+  };
+  pal.addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-pal]')?.dataset.pal;
+    if (!k) return;
+    pal.hidden = true;
+    add(k);
+  });
+  pal.querySelector<HTMLInputElement>('.pal-search')!.addEventListener('input', (e) => {
+    const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
+    pal.querySelectorAll<HTMLElement>('[data-pal]').forEach((b) => (b.hidden = !!q && !b.textContent!.toLowerCase().includes(q)));
+    pal.querySelectorAll<HTMLElement>('.pal-fam').forEach((f) => (f.hidden = !Array.from(f.querySelectorAll<HTMLElement>('[data-pal]')).some((b) => !b.hidden)));
+  });
+  menus.push(pal);
+  const screens = document.createElement('div');
+  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs']);
+  const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
+  modes.querySelectorAll('button').forEach((b) => { b.title = b.textContent!.trim() + ' — ' + b.title; b.textContent = b.textContent!.trim().split(' ')[0]; });
+  const cundo = document.createElement('div');
+  cundo.className = 'tb-seg';
+  cundo.append(byId('c-undo')!, byId('c-redo')!);
+  const more = document.createElement('div');
+  more.className = 'tb-end';
+  const auto = byId('autowire')!.closest('label')!;
+  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
+  cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
 }
 
 /* ---------------- The C++ code next to the blocks ---------------- */
