@@ -2124,8 +2124,9 @@ const homeOn = () => {
     return true;
   }
 };
+let homeRecent: ((items: any[]) => void) | null = null;
 function showHome() {
-  openHome(
+  const h = openHome(
     {
       example: (id) => {
         examples.value = id;
@@ -2133,6 +2134,8 @@ function showHome() {
       },
       blank: () => {},
       projects: () => $('#gallery-open').click(),
+      askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
+      openRecent: (id) => vscode.postMessage({ type: 'gallery', op: 'open', id }),
       lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
       showAtStart: homeOn(),
       setShowAtStart: (on) => {
@@ -2145,6 +2148,7 @@ function showHome() {
     },
     new Set(Object.keys(EXAMPLES)),
   );
+  homeRecent = h.setRecent;
 }
 /** An empty project (no parts, nothing in the program): the welcome page is shown, if wanted. */
 function maybeHome() {
@@ -3809,7 +3813,11 @@ window.addEventListener('message', (event) => {
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
       break;
     case 'gallery':
-      showGallery(msg.items);
+      // the home page asked for the recent projects: they go there, not in the projects window
+      if (homeRecent && document.getElementById('home')) {
+        homeRecent(msg.items ?? []);
+        homeRecent = null;
+      } else showGallery(msg.items);
       break;
     case 'history':
       historyItems = msg.items ?? [];

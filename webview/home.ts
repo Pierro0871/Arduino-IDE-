@@ -10,6 +10,7 @@ const GROUPS: [string, [string, string, string][]][] = [
   ['Son et communication', [['musique', '🎵', 'Boîte à musique'], ['perroquet', '🦜', 'Perroquet (moniteur série)'], ['evenements', '👆', 'Compteur d’appuis']]],
 ];
 
+export interface Recent { id: string; name: string; date: number; thumb?: string }
 export interface HomeHost {
   example: (id: string) => void;
   blank: () => void;
@@ -17,39 +18,75 @@ export interface HomeHost {
   lessons: () => [string, () => void][];
   showAtStart: boolean;
   setShowAtStart: (on: boolean) => void;
+  /** Asks for the saved projects; setRecent is called when they arrive. */
+  askRecent?: () => void;
+  openRecent?: (id: string) => void;
 }
 
-export function openHome(host: HomeHost, known: Set<string>) {
+const LOGO = '<svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="1"/><path d="M8 2.5v2.5M12 2.5v2.5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5"/></svg>';
+
+/** Home page, like the Adobe apps: a column on the left (new, open, sections), recent projects, lessons and examples. */
+export function openHome(host: HomeHost, known: Set<string>): { setRecent: (items: Recent[]) => void } {
   document.getElementById('home')?.remove();
   const box = document.createElement('div');
   box.id = 'home';
+  box.className = 'home-adobe';
   const lessons = host.lessons();
-  box.innerHTML = `<div class="home-panel">
-    <div class="home-head"><div><h2>Que veux-tu créer ?</h2><p class="hint">Choisis un exemple pour démarrer, ou pars d’une page blanche.</p></div><button data-a="close" title="Fermer (Échap)">✕</button></div>
-    <div class="home-actions">
-      <button class="home-big primary" data-a="blank"><span>✨</span>Nouveau projet vide</button>
-      <button class="home-big" data-a="projects"><span>📁</span>Mes projets</button>
+  const groups = GROUPS.map(([title, items]) => [title, items.filter(([id]) => known.has(id))] as const).filter(([, l]) => l.length);
+  box.innerHTML = `
+  <nav class="hm-nav">
+    <div class="hm-brand">${LOGO}<b>Blocs Arduino</b></div>
+    <button class="hm-new" data-a="blank">＋ Nouveau projet</button>
+    <button class="hm-open" data-a="projects">Ouvrir…</button>
+    <div class="hm-links">
+      <button class="on" data-go="hm-top">Accueil</button>
+      <button data-go="hm-recent">Récents</button>
+      ${lessons.length ? '<button data-go="hm-learn">Apprendre</button>' : ''}
+      <button data-go="hm-examples">Exemples</button>
     </div>
-    ${GROUPS.map(([title, items]) => {
-      const ok = items.filter(([id]) => known.has(id));
-      return ok.length ? `<h3>${esc(title)}</h3><div class="home-cards">${ok.map(([id, emoji, label]) => `<button class="home-card" data-ex="${id}"><span class="home-emoji">${emoji}</span><span>${esc(label)}</span></button>`).join('')}</div>` : '';
-    }).join('')}
-    ${lessons.length ? `<h3>Leçons guidées</h3><div class="home-cards">${lessons.map(([t], i) => `<button class="home-card" data-lesson="${i}"><span class="home-emoji">🎓</span><span>${esc(t)}</span></button>`).join('')}</div>` : ''}
-    <label class="home-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> Afficher cet accueil quand le projet est vide</label>
-  </div>`;
+    <label class="hm-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> Afficher l’accueil au démarrage</label>
+  </nav>
+  <main class="hm-main">
+    <button class="hm-close" data-a="close" title="Fermer (Échap)">✕</button>
+    <section id="hm-top" class="hm-hero">
+      <h1>Bienvenue dans Blocs Arduino</h1>
+      <p>Assemble des blocs, câble ton montage, simule-le, puis envoie-le sur ta carte.</p>
+      <div class="hm-quick">
+        <button data-a="blank"><span class="hm-q-ic">＋</span><b>Partir de zéro</b><small>Un projet vide, à toi de jouer</small></button>
+        ${lessons.length ? '<button data-go="hm-learn"><span class="hm-q-ic">🎓</span><b>Suivre une leçon</b><small>Pas à pas, avec des bulles d’aide</small></button>' : ''}
+        <button data-go="hm-examples"><span class="hm-q-ic">⚡</span><b>Partir d’un exemple</b><small>Un montage qui marche déjà</small></button>
+      </div>
+    </section>
+    <section id="hm-recent"><h2>Récents</h2><div class="hm-recent"><p class="hm-empty">Chargement…</p></div></section>
+    ${lessons.length ? `<section id="hm-learn"><h2>Apprendre</h2><div class="hm-cards">${lessons.map(([t], i) => `<button class="hm-card" data-lesson="${i}"><span class="hm-tile t${i % 6}">🎓</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div></section>` : ''}
+    <section id="hm-examples"><h2>Exemples</h2>
+      ${groups.map(([title, items], g) => `<h3>${esc(title)}</h3><div class="hm-cards">${items.map(([id, emoji, label]) => `<button class="hm-card" data-ex="${id}"><span class="hm-tile t${g % 6}">${emoji}</span><span class="hm-cap">${esc(label)}</span></button>`).join('')}</div>`).join('')}
+    </section>
+  </main>`;
   const close = () => {
     box.remove();
     document.removeEventListener('keydown', esc_);
   };
   const esc_ = (e: KeyboardEvent) => e.key === 'Escape' && close();
   document.addEventListener('keydown', esc_);
+  const main = box.querySelector<HTMLElement>('.hm-main')!;
   box.addEventListener('click', (e) => {
     const t = e.target as HTMLElement;
-    if (t === box) return close();
+    const go = t.closest<HTMLElement>('[data-go]')?.dataset.go;
+    if (go) {
+      box.querySelector(`#${go}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      box.querySelectorAll('.hm-links button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.go === go));
+      return;
+    }
     const ex = t.closest<HTMLElement>('[data-ex]')?.dataset.ex;
     if (ex) {
       close();
       return host.example(ex);
+    }
+    const rc = t.closest<HTMLElement>('[data-recent]')?.dataset.recent;
+    if (rc) {
+      close();
+      return host.openRecent?.(rc);
     }
     const ls = t.closest<HTMLElement>('[data-lesson]')?.dataset.lesson;
     if (ls !== undefined) {
@@ -71,4 +108,16 @@ export function openHome(host: HomeHost, known: Set<string>) {
     if (t.dataset.a === 'atstart') host.setShowAtStart(t.checked);
   });
   document.body.appendChild(box);
+  main.scrollTop = 0;
+  const setRecent = (items: Recent[]) => {
+    const host2 = box.querySelector('.hm-recent');
+    if (!host2) return;
+    const list = [...items].sort((a, b) => b.date - a.date).slice(0, 8);
+    host2.innerHTML = list.length
+      ? list.map((r) => `<button class="hm-rcard" data-recent="${esc(r.id)}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : '<span class="hm-noimg">▦</span>'}<span class="hm-cap">${esc(r.name)}</span><small>${new Date(r.date).toLocaleDateString('fr-FR')}</small></button>`).join('')
+      : '<p class="hm-empty">Pas encore de projet enregistré : « Fichier › Mes projets… » garde tes créations ici.</p>';
+  };
+  if (host.askRecent) host.askRecent();
+  else setRecent([]);
+  return { setRecent };
 }
