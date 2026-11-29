@@ -66,6 +66,7 @@ export class AVRRunner {
   /** Step-by-step: the program wrote to GPIOR0 (cmd) with a 16-bit value in GPIOR2:GPIOR1. */
   onDebug: ((cmd: number, value: number) => void) | null = null;
   paused = false;
+  speed = 1; // ×0.1 to ×10: the program's time goes slower or faster than real time
 
   constructor(hex: string) {
     loadHex(hex, new Uint8Array(this.program.buffer));
@@ -174,7 +175,7 @@ export class AVRRunner {
       const ms = Math.min(now - last, 50);
       last = now;
       const start = this.cpu.cycles;
-      const target = start + Math.floor(ms * (CPU_HZ / 1000));
+      const target = start + Math.floor(ms * this.speed * (CPU_HZ / 1000));
       const cpu = this.cpu;
       while (cpu.cycles < target && !this.paused) {
         avrInstruction(cpu);

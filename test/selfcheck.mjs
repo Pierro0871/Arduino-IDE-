@@ -34,7 +34,14 @@ assert.match(h.explainUpload("Invalid value for '--chip' / '-c': '{build.mcu}' i
 assert.match(h.explainUpload('Warning: attempt 10 of 10: not in sync: resp=0x00\nError: unable to open port COM1 for programmer arduino'), /COM1/);
 assert.doesNotMatch(h.explainUpload('avrdude: ser_open(): can\'t open device "\\\\.\\COM12": Access is denied.'), /COM1 :/);
 assert.strictEqual(h.explainUpload('tout va bien'), null);
-assert.match(h.explainUpload('sketch.ino:5:10: fatal error: LiquidCrystal_I2C.h: No such file or directory'), /bibliothèque officielle/);
+assert.match(h.explainUpload('sketch.ino:5:10: fatal error: LiquidCrystal_I2C.h: No such file or directory'), /LiquidCrystal I2C/);
+assert.deepStrictEqual(h.explainFix('fatal error: Adafruit_SSD1306.h: No such file or directory').lib, 'Adafruit SSD1306');
+assert.strictEqual(h.explainFix('fatal error: Adafruit_SSD1306.h: No such file or directory').action, 'installLib');
+assert.strictEqual(h.explainFix('avrdude: stk500_getsync() attempt 10 of 10: not in sync').action, 'retry');
+assert.strictEqual(h.explainFix("Error: platform esp32:esp32 is not installed").action, 'boards');
+assert.match(h.explainFix('A fatal error occurred: Failed to connect to ESP32: Timed out waiting for packet header').text, /BOOT/);
+assert.match(h.explainFix('fatal error: MaLib.h: No such file or directory').text, /MaLib/);
+assert.match(h.explainFix("sketch.ino:12:3: error: 'foo' was not declared in this scope").text, /erreur dans le code/);
 
 // Libraries: arduino-cli answers, names passed as arguments
 const l = await load('src/libs.ts');

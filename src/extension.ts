@@ -3,7 +3,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
-import { Port, parsePorts, explainUpload } from './uploadHelp';
+import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { launcherHtml } from './launcher';
 import { reportBody } from './report';
@@ -38,6 +38,8 @@ export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(item);
   // the update button lives in the IDE's own status bar, next to « Blocs »
   context.subscriptions.push(vscode.commands.registerCommand('blocsArduino.checkUpdate', () => checkUpdate(context)));
+  // a quiet look for a new version, once the IDE is ready: a message only when there is one
+  if (vscode.workspace.getConfiguration('blocsArduino').get('autoUpdate', true)) setTimeout(() => void checkUpdate(context, true), 15000);
   const upd = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   upd.text = '$(sync) Mise à jour';
   upd.tooltip = 'Chercher une nouvelle version de Blocs Arduino et l’installer';
@@ -194,6 +196,19 @@ let output: vscode.OutputChannel | undefined;
 async function upload(code: string, fqbn: string) {
   if (!(await writeSketch(code, true))) return;
   const commands = await vscode.commands.getCommands(true);
+  const retry = () => void upload(code, fqbn);
+  // a quick check first (libraries and board support, without compiling): the IDE's own upload does not tell us why it fails
+  const cliCheck = findCli(), folderCheck = sketchFolder();
+  if (cliCheck && folderCheck) {
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Blocs Arduino : vérification du programme…' }, () =>
+      cliRun(cliCheck, ['compile', '--fqbn', fqbn, '--only-compilation-database', folderCheck]),
+    );
+    const fix = r.ok ? null : explainFix(r.out + r.err);
+    if (fix && (fix.action === 'installLib' || fix.action === 'boards' || /bibliothèque|fichier/.test(fix.text))) {
+      void showFix(fix, retry);
+      return;
+    }
+  }
   if (commands.includes('arduino-upload-sketch')) {
     // the IDE uses the board and port chosen in its toolbar
     await vscode.commands.executeCommand('arduino-upload-sketch');
@@ -219,12 +234,39 @@ async function upload(code: string, fqbn: string) {
   execFile(cli, ['compile', '--upload', '-p', pick.label, '--fqbn', fqbn, ...cliConfig(), folder], { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
     output!.append(stdout + stderr);
     if (err) {
-      const why = explainUpload(stdout + stderr);
-      if (why) output!.appendLine('\n→ ' + why);
-      vscode.window.showErrorMessage('Le téléversement a échoué. ' + (why ?? 'Regarde la fenêtre « Blocs Arduino » en bas.'));
+      const fix = explainFix(stdout + stderr);
+      if (fix) output!.appendLine('\n→ ' + fix.text);
+      if (fix) void showFix(fix, () => void upload(code, fqbn));
+      else vscode.window.showErrorMessage('Le téléversement a échoué. Regarde la fenêtre « Blocs Arduino » en bas.');
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/** An upload problem explained, with a button that fixes it when it can. */
+async function showFix(fix: Fix, retry: () => void) {
+  const label = fix.action === 'installLib' ? 'Installer' : fix.action === 'boards' ? 'Ouvrir le gestionnaire de cartes' : fix.action === 'retry' ? 'Réessayer' : undefined;
+  const pick = await (label ? vscode.window.showErrorMessage('Téléversement impossible. ' + fix.text, label) : vscode.window.showErrorMessage('Téléversement impossible. ' + fix.text));
+  if (!pick) return;
+  if (fix.action === 'retry') return retry();
+  if (fix.action === 'boards') {
+    const commands = await vscode.commands.getCommands(true);
+    const open = ['arduino-boards-manager-widget:toggle', 'arduino-boards-manager:toggle'].find((c) => commands.includes(c));
+    if (open) await vscode.commands.executeCommand(open);
+    else vscode.window.showInformationMessage('Ouvre Outils > Carte > Gestionnaire de cartes, puis installe le support de ta carte.');
+    return;
+  }
+  if (fix.action === 'installLib' && fix.lib) {
+    const cli = findCli();
+    if (!cli) return void vscode.window.showWarningMessage('arduino-cli introuvable : installe la bibliothèque avec le gestionnaire de bibliothèques de l’IDE.');
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Installation de « ${fix.lib} »…` }, async () => {
+      await cliRun(cli, ['lib', 'update-index']);
+      return cliRun(cli, ['lib', 'install', fix.lib!]);
+    });
+    if (!r.ok) return void vscode.window.showErrorMessage(`L’installation de « ${fix.lib} » a échoué (connexion Internet ?). ${r.err.split('\n')[0]}`);
+    const again = await vscode.window.showInformationMessage(`Bibliothèque « ${fix.lib} » installée.`, 'Téléverser');
+    if (again) retry();
+  }
 }
 
 /** « Signaler un problème » : opens a new GitHub issue already filled with the useful facts (also copied). */
@@ -393,26 +435,35 @@ async function restartIde(version: string) {
 }
 
 /** « Mise à jour » : downloads the newest .vsix of the GitHub releases into the IDE's plugins folder. */
-async function checkUpdate(context: vscode.ExtensionContext) {
+/** quiet : at start-up, say nothing unless a new version is there (and ask at most once a day). */
+async function checkUpdate(context: vscode.ExtensionContext, quiet = false) {
   const current = String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version);
+  if (quiet) {
+    const last = context.globalState.get<number>('blocsArduino.lastAutoCheck', 0);
+    if (Date.now() - last < 20 * 3600 * 1000) return;
+    await context.globalState.update('blocsArduino.lastAutoCheck', Date.now());
+  }
   let asset: ReturnType<typeof pickVsix>;
   try {
     asset = pickVsix(JSON.parse((await fetchBuffer(`https://api.github.com/repos/${REPO}/releases/latest`, 1024 * 1024)).toString('utf8')));
   } catch (e) {
     // 404 : GitHub answered, the project simply has no published release yet
+    if (quiet) return;
     if ((e as { status?: number }).status === 404) vscode.window.showInformationMessage(`Aucune version publiée sur GitHub pour l’instant. Tu as la version ${current}.`);
     else vscode.window.showWarningMessage(`Impossible de chercher une mise à jour (${(e as Error).message}). Vérifie la connexion Internet.`);
     return;
   }
   if (!asset) {
+    if (quiet) return;
     vscode.window.showInformationMessage(`Aucune version téléchargeable pour l’instant. Tu as la version ${current}.`);
     return;
   }
   if (!isNewer(asset.version, current)) {
+    if (quiet) return;
     vscode.window.showInformationMessage(`Tu as déjà la dernière version (${current}).`);
     return;
   }
-  const go = await vscode.window.showInformationMessage(`La version ${asset.version} est disponible (tu as ${current}).`, 'Installer');
+  const go = await vscode.window.showInformationMessage(`${quiet ? 'Nouveauté pour Blocs Arduino : l' : 'L'}a version ${asset.version} est disponible (tu as ${current}). L’IDE redémarrera après l’installation.`, 'Installer');
   if (go !== 'Installer') return;
   try {
     const data = await vscode.window.withProgress(

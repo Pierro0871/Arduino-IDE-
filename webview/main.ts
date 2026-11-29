@@ -61,6 +61,8 @@ app.innerHTML = `
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
   <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
+  <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
+  <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
   <button id="mode-code" title="Écrire le programme en C++ au lieu d’utiliser les blocs">⌨ Mode code</button>
@@ -2343,6 +2345,20 @@ function stepTo(r: AVRRunner, n: number) {
     setStatus('En pause : clique sur « Bloc suivant »', 'busy');
   }
 }
+/* ---- Speed and pause of the simulation ---- */
+let simSpeed = 1;
+$<HTMLSelectElement>('#sim-speed').onchange = (e) => {
+  simSpeed = Number((e.target as HTMLSelectElement).value) || 1;
+  if (runner) runner.speed = simSpeed;
+  setStatus(simSpeed === 1 ? t('Simulation en temps réel') : `${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`, 'ok');
+};
+$('#sim-pause').onclick = () => {
+  if (!runner) return;
+  runner.paused = !runner.paused;
+  $('#sim-pause').textContent = runner.paused ? '▶' : '⏸';
+  $('#sim-pause').title = runner.paused ? t('Reprendre la simulation') : t('Mettre la simulation en pause');
+  setStatus(runner.paused ? t('Simulation en pause') : t('Simulation reprise'), 'ok');
+};
 $('#step').onclick = () => {
   if (noSimulation()) return;
   const code = generate(true);
@@ -2476,6 +2492,8 @@ function stopSim() {
   $('#lock-note').hidden = true;
   $('#stage-wrap').classList.remove('running');
   $<HTMLButtonElement>('#stop').disabled = true;
+  $<HTMLButtonElement>('#sim-pause').disabled = true;
+  $('#sim-pause').textContent = '⏸';
   const uno = ed.elementFor(UNO);
   uno.led13 = false;
   uno.ledTX = false;
@@ -2497,6 +2515,7 @@ function startSim(hex: string) {
   stopSim();
   runChecks();
   const r = new AVRRunner(hex);
+  r.speed = simSpeed;
   simStart = performance.now();
   serialAtStart = true;
   runner = r;
@@ -3051,6 +3070,7 @@ function startSim(hex: string) {
     for (const u of updaters) u();
   });
   $<HTMLButtonElement>('#stop').disabled = false;
+  $<HTMLButtonElement>('#sim-pause').disabled = false;
   const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
   setStatus(bad ? `Simulation en cours · ${bad} problème(s) dans le montage` : 'Simulation en cours', bad ? 'busy' : 'ok');
 }
@@ -3805,8 +3825,9 @@ vscode.postMessage({ type: 'ready' });
   left.append(byId('board')!);
   const run = document.createElement('div');
   run.className = 'tb-seg';
-  run.append(byId('run')!, byId('step')!, byId('stop')!);
-  mid.append(run, byId('upload')!, byId('write')!);
+  run.append(byId('run')!, byId('sim-pause')!, byId('step')!, byId('stop')!);
+  mid.append(run, byId('sim-speed')!);
+  mid.append(byId('upload')!, byId('write')!);
   const undo = document.createElement('div');
   undo.className = 'tb-seg';
   undo.append(byId('b-undo')!, byId('b-redo')!);

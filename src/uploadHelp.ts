@@ -16,6 +16,16 @@ export function parsePorts(stdout: string): Port[] {
   });
 }
 
+/** What the help can do for the user: try again, install a library, open the boards manager. */
+export type FixAction = 'retry' | 'installLib' | 'boards';
+export interface Fix { text: string; action?: FixAction; lib?: string }
+/** Official libraries: the header the code includes → the name to install. */
+export const LIB_OF_HEADER: Record<string, string> = {
+  LiquidCrystal_I2C: 'LiquidCrystal I2C', Adafruit_SSD1306: 'Adafruit SSD1306', Adafruit_GFX: 'Adafruit GFX Library', Adafruit_ILI9341: 'Adafruit ILI9341',
+  IRremote: 'IRremote', DFRobotDFPlayerMini: 'DFRobotDFPlayerMini', Servo: 'Servo', Adafruit_NeoPixel: 'Adafruit NeoPixel', DHT: 'DHT sensor library',
+  RTClib: 'RTClib', TM1637Display: 'TM1637', Keypad: 'Keypad', SD: 'SD', Stepper: 'Stepper', LiquidCrystal: 'LiquidCrystal', Adafruit_BusIO_Register: 'Adafruit BusIO',
+};
+const ACTION: Record<number, FixAction> = {};
 const RULES: [RegExp, string][] = [
   // first: on a PC, COM1 is the computer's own serial port, not the Arduino (then « not in sync » follows)
   [/port\s+"?COM1"?\b|\bCOM1\s+for programmer/i,
@@ -34,9 +44,30 @@ const RULES: [RegExp, string][] = [
     'Le programme est trop gros pour la mémoire de la carte. Enlève des textes ou des dessins, ou prends une carte plus grande (Mega).'],
   [/platform .* (not found|is not installed)|unknown fqbn|invalid fqbn/i,
     'Le support de cette carte n’est pas installé. Dans l’Arduino IDE : Outils > Carte > Gestionnaire de cartes, puis installe-le.'],
+  [/failed to connect to esp32|timed out waiting for packet header|wrong boot mode/i,
+    'L’ESP32 ne s’est pas mis en mode téléversement. Réessaie en maintenant le bouton BOOT de la carte enfoncé quand « Connecting… » s’affiche.'],
+  [/couldn't find a board on the selected port|no upload port provided/i,
+    'Aucune carte sur le port choisi. Vérifie le port (Outils > Port). Pour un Leonardo ou un Micro, appuie deux fois vite sur RESET juste avant de téléverser.'],
+  [/was not declared in this scope|expected .* before|stray '\\\d+' in program/i,
+    'Il y a une erreur dans le code C++, souvent dans un bloc « code » tapé à la main. Regarde la ligne indiquée en rouge dans la fenêtre du bas.'],
 ];
+// what the button of each rule does (same order as RULES)
+[undefined, undefined, 'retry', 'retry', undefined, 'retry', undefined, 'boards', 'retry', 'retry', undefined].forEach((a, i) => a && (ACTION[i] = a as FixAction));
 
 /** A plain explanation of an upload error, or null when it is not a known one. */
 export function explainUpload(text: string): string | null {
-  return RULES.find(([re]) => re.test(text))?.[1] ?? null;
+  return explainFix(text)?.text ?? null;
+}
+/** The explanation, and what a button can do to fix it. */
+export function explainFix(text: string): Fix | null {
+  // any missing header: the library to install, when known
+  const missing = /([\w.]+)\.h(?:pp)?: No such file or directory/i.exec(text);
+  if (missing) {
+    const lib = LIB_OF_HEADER[missing[1]];
+    if (lib) return { text: `Il manque la bibliothèque « ${lib} » utilisée par le code. Clique sur « Installer » : c’est fait en quelques secondes.`, action: 'installLib', lib };
+    if (!/LiquidCrystal_I2C|Adafruit|IRremote|DFRobot/.test(missing[1]))
+      return { text: `Il manque le fichier « ${missing[1]}.h » : c’est une bibliothèque à installer. Ouvre « Bibliothèques Arduino » et cherche « ${missing[1]} ».` };
+  }
+  const i = RULES.findIndex(([re]) => re.test(text));
+  return i < 0 ? null : { text: RULES[i][1], action: ACTION[i] };
 }
