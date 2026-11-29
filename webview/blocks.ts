@@ -1,3 +1,4 @@
+import { recipeItems } from './recipes';
 import * as Blockly from 'blockly/core';
 import { t, translateBlockJson } from './i18n';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
@@ -252,6 +253,7 @@ export const toolbox = translateBlockJson({
   kind: 'categoryToolbox',
   contents: [
     { kind: 'category', name: 'Mon montage', colour: 200, custom: 'MONTAGE' },
+    { kind: 'category', name: 'Modèles', colour: 45, custom: 'MODELES' },
     { kind: 'sep' },
     {
       kind: 'category', name: 'Sorties', colour: C_OUT, contents: [
@@ -649,6 +651,7 @@ Blockly.Blocks['menu_goto'] = {
 export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: () => void, openMenus?: () => void) {
   if (openMenus) ws.registerButtonCallback('MENUS', () => openMenus());
   ws.registerButtonCallback('DESSINS', () => openDrawings());
+  ws.registerToolboxCategoryCallback('MODELES', () => recipeItems(state.circuit));
   ws.registerToolboxCategoryCallback('MONTAGE', () => {
     const items: any[] = [];
     const types = new Set(state.circuit.parts.map((p) => p.type));
