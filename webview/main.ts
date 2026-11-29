@@ -10,6 +10,8 @@ import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
 import { openScreenWizard, ScreenTemplate } from './screenwizard';
+import { openMenuEditor } from './menus';
+import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
@@ -108,6 +110,7 @@ app.innerHTML = `
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
+        <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
         <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
         <button id="open-library" title="Liste des composants prêts à l’emploi, avec leur brochage">📦 Bibliothèque</button>
@@ -297,7 +300,7 @@ const ws = Blockly.inject('blockly', {
 });
 (window as any).__ws = ws; // handle for the automatic tests
 registerListCategory(ws);
-registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing));
+registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing), () => menuEditor());
 ws.addChangeListener(Blockly.Events.disableOrphans);
 
 /** The screen of that kind in the circuit; one is added (and wired) when there is none. */
@@ -341,6 +344,75 @@ function screenWizard() {
     document.getElementById('scr-wiz')?.remove();
     setStatus(`« ${tpl.title} » ajouté au programme`, 'ok');
   });
+}
+
+/** The menu editor; « Ajouter au programme » puts the menu block, the blocks of the choices and pages, and what is missing in the circuit. */
+function menuEditor() {
+  openMenuEditor({
+    changed: () => {
+      scheduleSave();
+      refreshCode();
+      ws.refreshToolboxSelection();
+    },
+    insert: (app: MenuApp) => insertMenu(app),
+  });
+}
+function insertMenu(app: MenuApp) {
+  const kind = ed.circuit.parts.find((p) => p.type === 'lcd' || p.type === 'oled' || p.type === 'tft')?.type as 'lcd' | 'oled' | 'tft' | undefined;
+  const scr = screenPart(kind ?? 'lcd');
+  // the parts the navigation needs
+  const need = (type: PartType, n: number) => {
+    const have = ed.circuit.parts.filter((p) => p.type === type);
+    while (have.length < n) have.push(ed.addFunction(type));
+    return have;
+  };
+  const press = (id: string) => ({ block: { type: 'comp_button', fields: { PART: id } } });
+  const cmp = (op: string, a: any, n: number) => ({ block: { type: 'logic_compare', fields: { OP: op }, inputs: { A: a, B: { shadow: { type: 'math_number', fields: { NUM: n } } } } } });
+  let inputs: Record<string, any> = {};
+  if (app.nav === 'b2') {
+    const b = need('button', 2);
+    inputs = { NEXT: press(b[0].id), OK: press(b[1].id) };
+  } else if (app.nav === 'b4') {
+    const b = need('button', 4);
+    inputs = { PREV: press(b[0].id), NEXT: press(b[1].id), OK: press(b[2].id), BACK: press(b[3].id) };
+  } else if (app.nav === 'enc') {
+    const [e] = need('encoder', 1);
+    inputs = { NEXT: { block: { type: 'comp_enc_right', fields: { PART: e.id } } }, PREV: { block: { type: 'comp_enc_left', fields: { PART: e.id } } }, OK: { block: { type: 'comp_enc_btn', fields: { PART: e.id } } } };
+  } else if (app.nav === 'joy') {
+    const [j] = need('joystick', 1);
+    const axis = (a: string) => ({ block: { type: 'comp_joy', fields: { PART: j.id, AXIS: a } } });
+    inputs = { PREV: cmp('GT', axis('VERT'), 50), NEXT: cmp('LT', axis('VERT'), -50), BACK: cmp('GT', axis('HORZ'), 50), OK: { block: { type: 'comp_joy_press', fields: { PART: j.id } } } };
+  } else {
+    const [k] = need('keypad', 1);
+    const key = (c: string) => ({ block: { type: 'comp_key_is', fields: { PART: k.id, KEY: c } } });
+    inputs = { PREV: key('2'), NEXT: key('8'), OK: key('5'), BACK: key('*') };
+  }
+  state.circuit = ed.circuit;
+  // the settings' variables, so that the blocks can use them
+  for (const s of app.screens) for (const it of s.items) if (it.setting && /^[A-Za-z_]\w*$/.test(it.setting.var) && !ws.getAllVariables().some((v) => v.name === it.setting!.var)) ws.createVariable(it.setting.var);
+  // the menu block: updated in place if it is already there
+  const old = ws.getBlocksByType('menu_app', false).find((b) => b.getFieldValue('MENU') === app.id);
+  old?.dispose(true);
+  addToProgram({ type: 'menu_app', fields: { PART: scr.id, MENU: app.id }, inputs }, 'LOOP');
+  // one block per « run blocks » choice and per page, if not there yet
+  let y = 40;
+  const right = Math.max(400, ...ws.getTopBlocks(false).map((b) => b.getRelativeToSurfaceXY().x + b.getHeightWidth().width)) + 60;
+  const say = (text: string, row: number) => ({ block: { type: 'comp_scr_align', fields: { PART: scr.id, ALIGN: '0' }, inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: text } } }, ROW: { shadow: { type: 'math_number', fields: { NUM: row } } } } } });
+  const add = (json: any) => {
+    const b = Blockly.serialization.blocks.append({ ...json, x: right, y }, ws) as Blockly.BlockSvg;
+    y += b.getHeightWidth().height + 30;
+  };
+  for (const s of app.screens) {
+    if (s.kind === 'page' && !ws.getBlocksByType('menu_on_page', false).some((b) => b.getFieldValue('SCREEN') === `${app.id}/${s.id}`))
+      add({ type: 'menu_on_page', fields: { SCREEN: `${app.id}/${s.id}` }, inputs: { DO: say(s.title + ' : ...', app.title ? 2 : 1) } });
+    for (const it of s.items)
+      if (it.action === 'blocks' && !ws.getBlocksByType('menu_on_item', false).some((b) => b.getFieldValue('ITEM') === `${app.id}/${it.id}`))
+        add({ type: 'menu_on_item', fields: { ITEM: `${app.id}/${it.id}` }, inputs: { DO: { block: { ...say(it.label + ' !', 1).block, next: { block: { type: 'arduino_delay', inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: 1000 } } } } } } } } } });
+  }
+  refreshCode();
+  scheduleSave();
+  ws.refreshToolboxSelection();
+  setStatus(`Menu « ${app.name} » ajouté au programme`, 'ok');
 }
 
 /** From the drawing editor: one image is shown at the start, an animation plays in the loop. */
@@ -429,7 +501,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -737,6 +809,7 @@ ed.onSelect = (sel) => {
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
+  if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
   if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
   if (p.type === 'oled') {
@@ -809,6 +882,7 @@ ed.onSelect = (sel) => {
   });
   document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
   document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard());
+  document.getElementById('insp-menus')?.addEventListener('click', () => menuEditor());
   document.getElementById('insp-lcdbus')?.addEventListener('change', (e) => {
     p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
     ed.applyAttrs(p);
@@ -1178,6 +1252,7 @@ function lcdAnimDialog() {
   box.addEventListener('remove', close);
 }
 $('#open-lcd-anims').onclick = lcdAnimDialog;
+$('#open-menus').onclick = () => menuEditor();
 
 /* ---------------- New function: a name and its parameters ---------------- */
 $('#new-fn').onclick = () => {
@@ -1547,6 +1622,7 @@ function loadProject(p: Project | undefined | null) {
   const project = p && p.workspace ? p : emptyProject();
   state.drawings = Array.isArray(project.drawings) ? project.drawings : [];
   state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
+  state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -2969,7 +3045,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus };
 }
 async function thumbnail(): Promise<string> {
   try {

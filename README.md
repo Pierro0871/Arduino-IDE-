@@ -230,3 +230,7 @@ Blocs « Mon montage » : page d’accueil (titre, effet), texte aligné, valeur
 - **Écran couleur TFT 2,8" (ILI9341, SPI)** : fond, texte (tailles, couleurs), rectangles, cercles, lignes, points, barre ; couleurs toutes prêtes ou mélangées ; simulé (Uno/Nano/Mega) ; exemple « tableau de bord couleur ».
 - Pages, menu, texte aligné, valeur, icônes, veille : aussi sur l’écran TFT.
 - Quand on ajoute un écran, la boîte d’idées propose d’ajouter d’un clic les modules qui vont bien (thermomètre, bouton, encodeur…).
+
+## Éditeur de menus (🧭)
+Bouton « 🧭 Menus » (ou dans l’inspecteur de l’écran) : écrans et sous-menus en **arbre** (glisser pour réordonner) ou en **carte** (flèches de navigation), **aperçu cliquable**. Chaque choix peut aller à un écran, lancer des blocs, régler une valeur (nombre, oui/non, liste, gardée en mémoire) ou revenir. Pages d’information vivantes. Navigation : 2 ou 4 boutons, encodeur, joystick ou clavier. Barre de titre, défilement ▲▼, icônes, glissement (LCD 2 lignes), retour au départ ou veille sans appui. « Ajouter au programme » crée les blocs et ce qui manque au montage ; le code C++ est une machine à états qui ne bloque pas le programme. LCD, OLED et TFT.
+Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui y écrivait restait bloqué).

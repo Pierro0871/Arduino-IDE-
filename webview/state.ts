@@ -15,6 +15,42 @@ export interface LcdFrame {
   ms: number;
   px?: Record<number, number[]>; // drawn cells (index = line × 16 + column): 8 rows of 5 bits
 }
+/** Screen menus: screens (lists of choices or pages drawn by blocks) linked by navigation. */
+export interface MenuSetting {
+  var: string; // name of the program variable that holds the value
+  kind: 'number' | 'bool' | 'list';
+  min: number;
+  max: number;
+  step: number;
+  options: string[]; // list: the texts shown, the variable holds 0, 1, 2…
+  unit: string;
+  save: boolean; // kept in memory (EEPROM) when the board is switched off
+}
+export interface MenuItem {
+  id: string;
+  label: string;
+  icon?: number; // index in the ready-made icons
+  action: 'goto' | 'blocks' | 'setting' | 'back';
+  target?: string; // goto: id of the screen
+  setting?: MenuSetting;
+}
+export interface MenuScreen {
+  id: string;
+  title: string;
+  kind: 'menu' | 'page'; // page: drawn by the blocks « page … : afficher », refreshed twice a second
+  items: MenuItem[];
+}
+export interface MenuApp {
+  id: string;
+  name: string;
+  start: string;
+  screens: MenuScreen[];
+  nav: 'b2' | 'b4' | 'enc' | 'joy' | 'key';
+  title: boolean; // title bar at the top of each screen
+  idle: number; // seconds without a key before idleAction (0: never)
+  idleAction: 'home' | 'sleep';
+  slide: boolean; // screens slide in (LCD 2 lines)
+}
 export interface LcdAnim {
   id: string;
   name: string;
@@ -27,6 +63,7 @@ export const state = {
   sim: null as SimMap | null,
   drawings: [] as Drawing[],
   lcdAnims: [] as LcdAnim[],
+  menus: [] as MenuApp[],
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],
   label: (p: CPart) => p.id,

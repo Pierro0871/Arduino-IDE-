@@ -307,3 +307,35 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .strip.matrix { display: grid; grid-template-columns: repeat(var(--cols), 14px); gap: 5px; height: auto; align-items: center; padding: 8px 8px 8px 30px; }
 .strip.matrix .strip-pins { grid-column: auto; }
 .ideas-with { flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+#menu-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.mn-panel { width: min(1100px, 97vw); font-size: 12px; }
+.mn-panel h4 { margin: 4px 0; }
+.mn-panel label { display: inline-flex; align-items: center; gap: 4px; margin: 2px 6px 2px 0; }
+.mn-body { display: flex; gap: 10px; min-height: 0; flex-wrap: wrap; }
+.mn-left { flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+.mn-right { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.mn-view { border: 1px solid var(--border); border-radius: 6px; padding: 6px; max-height: 46vh; overflow: auto; background: var(--bg); }
+.mn-tabs button.on { background: var(--primary); color: var(--primary-fg); }
+.mn-screen { border: 1px solid var(--border); border-radius: 6px; padding: 4px; margin-bottom: 6px; }
+.mn-screen.on { outline: 2px solid var(--primary); }
+.mn-row { cursor: pointer; padding: 2px 4px; }
+.mn-tag { font-size: 10px; background: var(--primary); color: var(--primary-fg); border-radius: 8px; padding: 0 6px; }
+.mn-item { display: flex; align-items: center; gap: 6px; margin-left: 14px; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+.mn-item.on { background: color-mix(in srgb, var(--primary) 25%, transparent); }
+.mn-grip { cursor: grab; opacity: .5; }
+.mn-act { margin-left: auto; opacity: .7; }
+.mn-ud button { padding: 0 4px; font-size: 10px; }
+.mn-add { margin-left: 14px; font-size: 11px; }
+.mn-edit { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
+.mn-prev { border: 1px solid var(--border); border-radius: 6px; padding: 6px; }
+.mn-prev-screen { font: 14px/1.25 monospace; padding: 6px 8px; border-radius: 4px; width: max-content; max-width: 100%; overflow: hidden; }
+.mn-prev-screen.lcd { background: #1d6b3a; color: #c9ffd6; }
+.mn-prev-screen.oled { background: #060a14; color: #8cdcff; font-size: 12px; }
+.mn-prev-screen.tft { background: #000; color: #fff; font-size: 12px; }
+.mn-keys { display: flex; gap: 4px; margin-top: 6px; } .mn-keys button { min-width: 40px; }
+.mn-warn { color: #d9822b; display: flex; flex-direction: column; gap: 2px; }
+.mn-map { display: block; }
+.mn-map rect { fill: var(--panel); stroke: var(--border); } .mn-box.on rect { stroke: var(--primary); stroke-width: 2; }
+.mn-map text { fill: var(--fg); font-size: 11px; } .mn-map text.t { font-weight: bold; } .mn-map text.h { opacity: .6; font-style: italic; }
+.mn-box { cursor: pointer; }
+.mn-arrow { fill: none; stroke: var(--primary); stroke-width: 1.5; } .mn-head { fill: var(--primary); }

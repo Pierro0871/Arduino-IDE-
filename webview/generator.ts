@@ -108,6 +108,13 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     // before the definitions are read: the screens' animations may need their own set-up
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
+    // the screen menus use the screen helpers: they come after them
+    for (const k of [...this.definitions.keys()])
+      if (k.startsWith('menu_')) {
+        const v = this.definitions.get(k)!;
+        this.definitions.delete(k);
+        this.definitions.set(k, v);
+      }
     const screensLoop = lcdPartsCode(this).split('\n').map((l) => (l ? this.INDENT + l : l)).join('\n').replace(/\s+$/, '');
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     const defs = [...this.definitions.values()];
@@ -2441,6 +2448,293 @@ f['comp_scr_setting'] = (b, g) => {
   ecrEffacer();
 }
 `;
+};
+
+/* ---- Menus d'écran (éditeur de menus) : une machine à états qui ne bloque pas le programme ---- */
+function menuFind(id: string) {
+  const [appId, x] = id.split('/');
+  const app = state.menus.find((a) => a.id === appId);
+  return { app, idx: app ? state.menus.indexOf(app) : -1, x };
+}
+const menuPrefix = (idx: number) => (idx <= 0 ? 'menu' : `menu${idx + 1}`);
+const cIdent = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9_]/g, '_').replace(/^(\d)/, '_$1').toUpperCase() || 'X';
+/** Name of the C++ variable of a setting: the program's variable of that name, or one made for the menu. */
+function menuVar(b: Blockly.Block, g: Gen, name: string): string {
+  const v = b.workspace.getAllVariables().find((x) => x.name === name);
+  if (v) return g.nameDB_!.getName(v.getId(), Blockly.Names.NameType.VARIABLE);
+  const safe = name.replace(/[^A-Za-z0-9_]/g, '_') || 'reglage';
+  g.definitions.set('menuvar_' + safe, `float ${safe} = 0;  // réglage du menu`);
+  return safe;
+}
+f['menu_on_item'] = (b, g) => {
+  const { app, idx, x } = menuFind(String(b.getFieldValue('ITEM') ?? ''));
+  if (!app) return '';
+  const P = menuPrefix(idx);
+  const fn = `${P}Choix_${x.replace(/\W/g, '')}`;
+  g.prototypes.set(fn, `void ${fn}();`);
+  g.functions.set(fn, `void ${fn}() {\n${g.statementToCode(b, 'DO')}}`);
+  return '';
+};
+f['menu_on_page'] = (b, g) => {
+  const { app, idx, x } = menuFind(String(b.getFieldValue('SCREEN') ?? ''));
+  if (!app) return '';
+  const P = menuPrefix(idx);
+  const fn = `${P}Page_${x.replace(/\W/g, '')}`;
+  g.prototypes.set(fn, `void ${fn}();`);
+  g.functions.set(fn, `void ${fn}() {\n${g.statementToCode(b, 'DO')}}`);
+  return '';
+};
+f['menu_goto'] = (b) => {
+  const { app, idx, x } = menuFind(String(b.getFieldValue('SCREEN') ?? ''));
+  const k = app ? app.screens.findIndex((s) => s.id === x) : -1;
+  return k < 0 ? '// ⚠ choisis un écran de menu\n' : `${menuPrefix(idx)}Aller(${k});\n`;
+};
+f['menu_app'] = (b, g) => {
+  const app = state.menus.find((a) => a.id === b.getFieldValue('MENU'));
+  if (!app) return '// ⚠ choisis un menu (bouton « 🧭 Menus »)\n';
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  const P = menuPrefix(state.menus.indexOf(app));
+  const S = app.screens;
+  const startK = Math.max(0, S.findIndex((s) => s.id === app.start));
+  const hasFn = (type: string, field: string, id: string) => b.workspace.getBlocksByType(type, false).some((x) => x.getFieldValue(field) === `${app.id}/${id}` && x.isEnabled());
+  // icons on the LCD take custom characters: register them first
+  for (const s of S) for (const it of s.items) if (it.icon !== undefined) ecrUseIcon(b, g, it.icon);
+  const ids = new Map<string, string>();
+  S.forEach((s, k) => {
+    let n = 'ECRAN_' + cIdent(s.title);
+    if ([...ids.values()].includes(n)) n += '_' + k;
+    ids.set(s.id, n);
+  });
+  const settings: { v: string; st: any; slot: number }[] = [];
+  const varOf = (st: any) => {
+    const name = menuVar(b, g, st.var);
+    if (!settings.some((x) => x.v === name)) {
+      let slot = -1;
+      if (st.save) {
+        const slots = eepromSlots.get(g) ?? [];
+        if (!slots.includes(name)) slots.push(name);
+        eepromSlots.set(g, slots);
+        slot = slots.indexOf(name) * 9;
+      }
+      settings.push({ v: name, st, slot });
+    }
+    return name;
+  };
+  const q = (t: string) => g.quote_(t);
+  const fmt = (n: number) => String(Number.isInteger(n) ? n : n.toFixed(2));
+  const lineCases: string[] = [], okCases: string[] = [], chgCases: string[] = [], iconCases: string[] = [], countCases: string[] = [], titleCases: string[] = [], pageCases: string[] = [];
+  S.forEach((s, k) => {
+    const sid = ids.get(s.id)!;
+    titleCases.push(`    case ${sid}: return ${q(s.title)};`);
+    countCases.push(`    case ${sid}: return ${s.kind === 'page' ? 0 : s.items.length};`);
+    if (s.kind === 'page') {
+      const fn = `${P}Page_${s.id.replace(/\W/g, '')}`;
+      if (hasFn('menu_on_page', 'SCREEN', s.id)) pageCases.push(`    case ${sid}: ${fn}(); break;`);
+      return;
+    }
+    const L: string[] = [], O: string[] = [], C: string[] = [], I: string[] = [];
+    s.items.forEach((it, i) => {
+      if (it.icon !== undefined) I.push(`        case ${i}: return ${it.icon};`);
+      if (it.action === 'setting' && it.setting) {
+        const st = it.setting;
+        const v = varOf(st);
+        const valTxt = st.kind === 'bool' ? `(${v} ? "Oui" : "Non")` : st.kind === 'list' ? `${P}Liste${i}_${k}[constrain((int)${v}, 0, ${Math.max(0, st.options.length - 1)})]` : `texte(${v})${st.unit ? ` + ${q(' ' + st.unit)}` : ''}`;
+        if (st.kind === 'list') g.definitions.set(`${P}liste${i}_${k}`, `const char *const ${P}Liste${i}_${k}[] = {${(st.options.length ? st.options : ['?']).map(q).join(', ')}};`);
+        L.push(`        case ${i}: return String(${q(it.label + ' : ')}) + ${valTxt};`);
+        const save = settings.find((x) => x.v === v)!.slot >= 0 ? ` ${P}Sauver(${v}, ${settings.find((x) => x.v === v)!.slot});` : '';
+        if (st.kind === 'bool') O.push(`        case ${i}: ${v} = !${v};${save} break;`);
+        else {
+          O.push(`        case ${i}: ${P}Edition = true; ${P}Avant = ${v}; break;`);
+          C.push(
+            st.kind === 'list'
+              ? `        case ${i}: ${v} = ((int)${v} + sens + ${st.options.length || 1}) % ${st.options.length || 1};${save ? ' if (fin)' + save : ''} break;`
+              : `        case ${i}: if (sens) { ${v} += sens * ${fmt(st.step)}; if (${v} > ${fmt(st.max)}) ${v} = ${fmt(st.min)}; if (${v} < ${fmt(st.min)}) ${v} = ${fmt(st.max)}; }${save ? ' if (fin)' + save : ''} break;`,
+          );
+        }
+      } else {
+        L.push(`        case ${i}: return ${q(it.label)};`);
+        if (it.action === 'goto') {
+          const t = S.findIndex((x) => x.id === it.target);
+          O.push(t >= 0 ? `        case ${i}: ${P}Aller(${ids.get(S[t].id)}); break;` : `        case ${i}: break;  // ⚠ « ${it.label} » ne mène à aucun écran`);
+        } else if (it.action === 'back') O.push(`        case ${i}: ${P}Retour(); break;`);
+        else {
+          const fn = `${P}Choix_${it.id.replace(/\W/g, '')}`;
+          O.push(hasFn('menu_on_item', 'ITEM', it.id) ? `        case ${i}: ecrEffacer(); ${fn}(); ecrEffacer(); break;` : `        case ${i}: break;  // pas encore de blocs « quand on choisit ${it.label.replace(/\*\//g, '')} »`);
+        }
+      }
+    });
+    lineCases.push(`    case ${sid}:\n      switch (i) {\n${L.join('\n')}\n      }\n      break;`);
+    okCases.push(`    case ${sid}:\n      switch (i) {\n${O.join('\n')}\n      }\n      break;`);
+    if (C.length) chgCases.push(`    case ${sid}:\n      switch (i) {\n${C.join('\n')}\n      }\n      break;`);
+    if (I.length) iconCases.push(`    case ${sid}:\n      switch (i) {\n${I.join('\n')}\n      }\n      break;`);
+  });
+  if (settings.some((x) => x.slot >= 0)) {
+    g.definitions.set('eeprom', '#include <EEPROM.h>');
+    for (const x of settings) if (x.slot >= 0) g.setups.set('eeprom_' + x.v, `${board.id === 'esp32' ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${x.slot}) == 0xA5) EEPROM.get(${x.slot + 1}, ${x.v});`);
+  }
+  const lcd2 = e.kind === 'lcd' && e.rows === 2 && app.slide;
+  const sleepOn = e.kind === 'lcd' ? 'lcdCmd(0x08);' : e.kind === 'tft' ? 'tftCmd(0x28);' : 'oledCmd(0xAE);';
+  const sleepOff = e.kind === 'lcd' ? 'lcdCmd(0x0C);' : e.kind === 'tft' ? 'tftCmd(0x29);' : 'oledCmd(0xAF);';
+  g.definitions.set('menu_' + app.id, `// ===== Menu « ${app.name.replace(/[\r\n]/g, ' ')} » : ${S.length} écrans. Navigation : suivant, précédent, OK, retour (appui long sur OK = retour) =====
+${S.map((s, k) => `const uint8_t ${ids.get(s.id)} = ${k};${s.kind === 'page' ? '  // page d’information' : ''}`).join('\n')}
+int ${P}Ecran = ${ids.get(S[startK].id)}, ${P}ChoixActuel = 0, ${P}Haut = 0;
+int ${P}PileEcran[8], ${P}PileChoix[8], ${P}Profondeur = 0;
+bool ${P}Edition = false, ${P}Redessiner = true, ${P}Dort = false;
+float ${P}Avant = 0;
+unsigned long ${P}DernierAppui = 0, ${P}DernierDessin = 0;
+
+const char *${P}Titre(int e) {
+  switch (e) {
+${titleCases.join('\n')}
+  }
+  return "";
+}
+int ${P}Nombre(int e) {
+  switch (e) {
+${countCases.join('\n')}
+  }
+  return 0;
+}
+String ${P}Ligne(int e, int i) {
+  switch (e) {
+${lineCases.join('\n')}
+  }
+  return "";
+}
+int ${P}Icone(int e, int i) {
+${iconCases.length ? `  switch (e) {\n${iconCases.join('\n')}\n  }\n` : ''}  return -1;
+}
+${settings.some((x) => x.slot >= 0) ? `void ${P}Sauver(float v, int adresse) {
+  EEPROM.put(adresse + 1, v);
+  EEPROM.write(adresse, 0xA5);${board.id === 'esp32' ? '\n  EEPROM.commit();' : ''}
+}
+` : ''}void ${P}Dessiner();
+void ${P}Transition(int sens) {
+${lcd2 ? `  // l'écran LCD glisse : le nouvel écran est écrit hors de la vue, puis l'affichage se décale
+  lcdDecal = sens > 0 ? ECR_COL : 40 - ECR_COL;
+  for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);
+  ${P}Dessiner();
+  lcdDecal = 0;
+  for (uint8_t i = 0; i < ECR_COL; i++) { lcdCmd(sens > 0 ? 0x18 : 0x1C); delay(25); }
+  ecrEffacer();` : '  ecrEffacer();'}
+  ${P}Redessiner = true;
+}
+void ${P}Aller(int e) {
+  if (${P}Profondeur < 8) {
+    ${P}PileEcran[${P}Profondeur] = ${P}Ecran;
+    ${P}PileChoix[${P}Profondeur] = ${P}ChoixActuel;
+    ${P}Profondeur++;
+  }
+  ${P}Ecran = e;
+  ${P}ChoixActuel = 0;
+  ${P}Haut = 0;
+  ${P}Edition = false;
+  ${P}Transition(1);
+}
+void ${P}Retour() {
+  if (${P}Profondeur == 0) return;
+  ${P}Profondeur--;
+  ${P}Ecran = ${P}PileEcran[${P}Profondeur];
+  ${P}ChoixActuel = ${P}PileChoix[${P}Profondeur];
+  ${P}Edition = false;
+  ${P}Transition(-1);
+}
+void ${P}Valider(int e, int i) {
+  switch (e) {
+${okCases.join('\n')}
+  }
+  ${P}Redessiner = true;
+}
+// sens : +1 ou -1 pour changer la valeur ; fin = true quand on valide (la valeur est alors enregistrée)
+void ${P}Changer(int e, int i, int sens, bool fin) {
+${chgCases.length ? `  switch (e) {\n${chgCases.join('\n')}\n  }\n` : ''}  ${P}Redessiner = true;
+}
+void ${P}Page(int e) {
+${pageCases.length ? `  switch (e) {\n${pageCases.join('\n')}\n  }\n` : ''}}
+void ${P}Dessiner() {
+  int l0 = 1;
+  if (${app.title ? 'true' : 'false'}) {
+    ecrAligne(${P}Titre(${P}Ecran), 1, 1);
+    l0 = 2;
+  }
+  int n = ${P}Nombre(${P}Ecran);
+  if (n == 0) {  // une page : ce sont les blocs qui l'écrivent
+    ${P}Page(${P}Ecran);
+    return;
+  }
+  int vis = ECR_LIG - l0 + 1;
+  if (${P}ChoixActuel < ${P}Haut) ${P}Haut = ${P}ChoixActuel;
+  if (${P}ChoixActuel >= ${P}Haut + vis) ${P}Haut = ${P}ChoixActuel - vis + 1;
+  for (int k = 0; k < vis; k++) {
+    int i = ${P}Haut + k;
+    String ligne = "";
+    int icone = -1;
+    if (i < n) {
+      icone = ${P}Icone(${P}Ecran, i);
+      ligne = String(i == ${P}ChoixActuel ? (${P}Edition ? "*" : ">") : " ") + (icone >= 0 ? "  " : "") + ${P}Ligne(${P}Ecran, i);
+    }
+    while (ecrLong(ligne) < ECR_COL - 1) ligne += ' ';
+    ecrEcrire(ligne, 1, l0 + k);
+    ecrEcrire(k == 0 && ${P}Haut > 0 ? "^" : (k == vis - 1 && ${P}Haut + vis < n) ? "v" : " ", ECR_COL, l0 + k);
+    if (icone >= 0) ecrIcone(icone, 2, l0 + k);
+  }
+}
+// À appeler à chaque tour de loop() : lit les boutons, change d'écran, redessine. Ne bloque pas.
+void ${P}MettreAJour(bool suivant, bool precedent, bool ok, bool retour) {
+  static bool a1 = false, a2 = false, a3 = false, a4 = false, longFait = false;
+  static unsigned long okDepuis = 0;
+  bool eSuiv = suivant && !a1, ePrec = precedent && !a2, eRet = retour && !a4, eOk = false;
+  if (ok && !a3) { okDepuis = millis(); longFait = false; }
+  if (ok && !longFait && millis() - okDepuis > 700) { longFait = true; eRet = true; }  // appui long sur OK = retour
+  if (!ok && a3 && !longFait) eOk = true;  // OK compte quand on le relâche
+  a1 = suivant; a2 = precedent; a3 = ok; a4 = retour;
+  bool appui = eSuiv || ePrec || eOk || eRet;
+  if (appui) {
+    ${P}DernierAppui = millis();
+    if (${P}Dort) {  // le premier appui réveille seulement
+      ${P}Dort = false;
+      ${sleepOff}
+      ${P}Redessiner = true;
+      return;
+    }
+  }
+${app.idle > 0 ? `  if (!${P}Dort && millis() - ${P}DernierAppui > ${app.idle}000UL) {
+${app.idleAction === 'sleep' ? `    ${P}Dort = true;\n    ${sleepOn}` : `    ${P}DernierAppui = millis();\n    if (${P}Ecran != ${ids.get(S[startK].id)} || ${P}Profondeur) {\n      ${P}Profondeur = 0;\n      ${P}Ecran = ${ids.get(S[startK].id)};\n      ${P}ChoixActuel = 0;\n      ${P}Edition = false;\n      ${P}Transition(-1);\n    }`}
+  }
+` : ''}  if (${P}Dort) return;
+  int n = ${P}Nombre(${P}Ecran);
+  if (${P}Edition) {
+    if (eSuiv) ${P}Changer(${P}Ecran, ${P}ChoixActuel, 1, false);
+    if (ePrec) ${P}Changer(${P}Ecran, ${P}ChoixActuel, -1, false);
+    if (eOk) { ${P}Edition = false; ${P}Changer(${P}Ecran, ${P}ChoixActuel, 0, true); }
+    if (eRet) { ${P}Edition = false; ${P}Annuler(); }
+  } else if (n == 0) {
+    if (eOk || eRet) ${P}Retour();
+    if (millis() - ${P}DernierDessin > 500) ${P}Redessiner = true;  // une page se met à jour
+  } else {
+    if (eSuiv) { ${P}ChoixActuel = (${P}ChoixActuel + 1) % n; ${P}Redessiner = true; }
+    if (ePrec) { ${P}ChoixActuel = (${P}ChoixActuel + n - 1) % n; ${P}Redessiner = true; }
+    if (eOk) ${P}Valider(${P}Ecran, ${P}ChoixActuel);
+    if (eRet) ${P}Retour();
+  }
+  if (${P}Redessiner) {
+    ${P}Redessiner = false;
+    ${P}DernierDessin = millis();
+    ${P}Dessiner();
+  }
+}`);
+  // « annuler » restores the value from before the edit
+  const restore = settings.filter((x) => x.st.kind !== 'bool');
+  g.definitions.set('menu_' + app.id, g.definitions.get('menu_' + app.id)!.replace(`void ${P}Dessiner();`, `void ${P}Dessiner();
+void ${P}Annuler() {
+${restore.length ? `  switch (${P}Ecran) {\n${S.map((s) => {
+    const cs = s.items.map((it, i) => (it.setting && it.setting.kind !== 'bool' ? `        case ${i}: ${varOf(it.setting)} = ${P}Avant; break;` : '')).filter(Boolean);
+    return cs.length ? `    case ${ids.get(s.id)}:\n      switch (${P}ChoixActuel) {\n${cs.join('\n')}\n      }\n      break;` : '';
+  }).filter(Boolean).join('\n')}\n  }\n` : ''}  ${P}Redessiner = true;
+}`));
+  const val = (n: string) => g.value(b, n, Order.NONE, 'false');
+  return `${P}MettreAJour(${val('NEXT')}, ${val('PREV')}, ${val('OK')}, ${val('BACK')});\n`;
 };
 
 /* ---- Unit tests ---- */

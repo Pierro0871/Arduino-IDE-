@@ -424,6 +424,7 @@ defineBlocks([
 /* Blocks that use a component of the circuit by its name             */
 /* ------------------------------------------------------------------ */
 import { state } from './state';
+import { blockItems, pageScreens, allScreens } from './menus';
 import type { PartType } from './circuit';
 
 const C_COMP = 200;
@@ -531,6 +532,7 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_scr_pages', msg: 'pages sur %1 passage %2 suivante avec %3 ou toutes les %4 s %5 %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'TRANS', options: [['sans effet', '0'], ['glisse vers la gauche', '1'], ['glisse vers la droite', '2'], ['rideau', '3'], ['flash', '4']] }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'PAGES' }], tooltip: 'Plusieurs pages qui se suivent. Dans chaque « page », mets les blocs qui l’écrivent (les valeurs se mettent à jour). Mets le bloc dans la boucle. Le glissement marche sur l’écran LCD 2 lignes ; ailleurs c’est un rideau.' },
   { type: 'comp_scr_menu', msg: 'menu sur %1 suivant %2 valider %3 retour %4 après un choix %5 %6 %7', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'input_value', name: 'BACK', check: 'Boolean' }, { type: 'field_dropdown', name: 'AFTER', options: [['sortir du menu', 'sortir'], ['revenir au menu', 'menu']] }, { type: 'input_dummy' }, { type: 'input_statement', name: 'ITEMS' }], tooltip: 'Un menu : « suivant » change le choix (>), « valider » lance les blocs du choix. Avec « revenir au menu », mets un bouton « retour » pour en sortir.' },
   { type: 'comp_scr_setting', msg: 'régler la variable %3 de %1 titre %2 entre %4 et %5 pas %6 bouton + %7 valider %8 garder en mémoire %9', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'LABEL' }, { type: 'field_variable', name: 'VAR', variable: 'réglage' }, { type: 'input_value', name: 'MIN', check: 'Number' }, { type: 'input_value', name: 'MAX', check: 'Number' }, { type: 'input_value', name: 'STEP', check: 'Number' }, { type: 'input_value', name: 'UP', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'field_checkbox', name: 'SAVE', checked: true }], tooltip: 'Montre une valeur ; « + » l’augmente (elle revient au minimum après le maximum), « valider » la garde dans la variable.' },
+  { type: 'menu_app', msg: 'menu %2 sur %1 suivant %3 précédent %4 OK %5 retour %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'MENU', options: () => (state.menus.length ? state.menus.map((m): [string, string] => [m.name, m.id]) : [['(crée un menu)', '']]) }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'PREV', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'input_value', name: 'BACK', check: 'Boolean' }], tooltip: 'Fait marcher le menu créé avec « 🧭 Éditeur de menus ». Mets-le dans « répéter indéfiniment » : il ne bloque pas le reste du programme. Sans bouton retour, un appui long sur OK revient en arrière.' },
   { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier de -999 à 9999 sur l’afficheur 4 chiffres.' },
   { type: 'comp_tm_clock', msg: 'afficher l’heure %2 : %3 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'A', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], tooltip: 'Affiche deux nombres de 0 à 99 séparés par les deux-points, comme une horloge (12:05).' },
   { type: 'comp_tm_bright', msg: 'luminosité de %1 : %2 (0 à 7)', part: ['tm1637'], args: [{ type: 'input_value', name: 'LEVEL', check: 'Number' }], tooltip: 'Règle la luminosité de l’afficheur, de 0 (faible) à 7 (fort).' },
@@ -575,7 +577,24 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
 };
 
 /** "Mon montage" category: blocks for the components that are in the circuit. */
-export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: () => void) {
+for (const [type, msg, field, opts, tip] of [
+  ['menu_on_item', 'quand on choisit %1 %2 %3', 'ITEM', blockItems, 'Les blocs à lancer quand ce choix du menu est validé. Ensuite le menu revient.'],
+  ['menu_on_page', 'page %1 : afficher %2 %3', 'SCREEN', pageScreens, 'Ce que montre cette page du menu (mesures, heure…). Elle est redessinée 2 fois par seconde. Utilise « écrire … ligne … » : la ligne 1 est sous le titre si la barre de titre est là, alors commence à la ligne 2.'],
+] as const) {
+  Blockly.Blocks[type] = {
+    init(this: Blockly.Block) {
+      this.jsonInit(translateBlockJson({ message0: msg, args0: [{ type: 'field_dropdown', name: field, options: opts }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: tip }));
+    },
+  };
+}
+Blockly.Blocks['menu_goto'] = {
+  init(this: Blockly.Block) {
+    this.jsonInit(translateBlockJson({ message0: 'aller à l’écran de menu %1', args0: [{ type: 'field_dropdown', name: 'SCREEN', options: allScreens }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Ouvre cet écran du menu (par exemple après une alerte). Retour revient à l’écran d’avant.' }));
+  },
+};
+
+export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: () => void, openMenus?: () => void) {
+  if (openMenus) ws.registerButtonCallback('MENUS', () => openMenus());
   ws.registerButtonCallback('DESSINS', () => openDrawings());
   ws.registerToolboxCategoryCallback('MONTAGE', () => {
     const items: any[] = [];
@@ -624,6 +643,10 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
       if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
 
       const fields: any = { PART: part.id };
+      if (d.type === 'menu_app') {
+        if (!state.menus.length) continue;
+        fields.MENU = state.menus[0].id;
+      }
       if (d.type === 'comp_lcd_anim') {
         if (!state.lcdAnims.length) continue;
         fields.DRAWING = state.lcdAnims[0].id;
@@ -639,6 +662,16 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     const btn = state.circuit.parts.find((p) => p.type === 'button');
     if (btn) items.unshift({ kind: 'block', type: 'event_button', fields: { PART: btn.id } });
     if (types.has('oled')) items.push({ kind: 'button', text: t('🎨 Dessiner pour l’écran OLED…'), callbackKey: 'DESSINS' });
+    if (types.has('lcd') || types.has('oled') || types.has('tft')) {
+      items.unshift({ kind: 'button', text: t('🧭 Éditeur de menus…'), callbackKey: 'MENUS' });
+      if (state.menus.length) {
+        const it = blockItems().find(([, v]) => v);
+        const pg = pageScreens().find(([, v]) => v);
+        if (it) items.push({ kind: 'block', type: 'menu_on_item', fields: { ITEM: it[1] } });
+        if (pg) items.push({ kind: 'block', type: 'menu_on_page', fields: { SCREEN: pg[1] } });
+        items.push({ kind: 'block', type: 'menu_goto', fields: { SCREEN: allScreens()[0][1] } });
+      }
+    }
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     return items;

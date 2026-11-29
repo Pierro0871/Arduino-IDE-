@@ -1,7 +1,7 @@
 import {
   avrInstruction, AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState,
   portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config,
-  usart0Config, adcConfig, AVRTWI, twiConfig, AVRSPI, spiConfig,
+  usart0Config, adcConfig, AVRTWI, twiConfig, AVRSPI, spiConfig, AVREEPROM, EEPROMMemoryBackend, eepromConfig,
   portAConfig, portEConfig, portFConfig, portGConfig, portHConfig, portJConfig, portKConfig, portLConfig,
 } from 'avr8js';
 import { board, boardPins, portOf } from './boards';
@@ -107,6 +107,8 @@ export class AVRRunner {
         }
       });
     }
+    // EEPROM: without it, a program that writes there waits forever (the « busy » bit never clears)
+    new AVREEPROM(this.cpu, new EEPROMMemoryBackend(mega ? 4096 : 1024), mega ? { ...eepromConfig, eepromReadyInterrupt: 0x3e } : eepromConfig);
     this.spi = new AVRSPI(this.cpu, board.id === 'mega' ? { ...spiConfig, spiInterrupt: 0x30 } : spiConfig, CPU_HZ);
     this.twi = new AVRTWI(this.cpu, board.id === 'mega' ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
     let current: I2CDevice | null = null;
