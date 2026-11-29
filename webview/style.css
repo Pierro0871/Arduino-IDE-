@@ -511,3 +511,6 @@ body.dark .wc-status.ok, body.force-dark .wc-status.ok { color: #69db7c; } body.
 #wire-note .wn-page { margin-top: 6px; font-size: 12px; }
 #tabs button { font-size: 11.5px; padding: 8px 2px; }
 @media print { body * { visibility: hidden; } #wiring-page, #wiring-page * { visibility: visible; } #wiring-page { position: absolute; left: 0; top: 0; width: 100%; } #wiring-page button { display: none; } }
+#var-badges { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
+.var-badge { position: absolute; padding: 1px 7px; border-radius: 9px; background: #fff3bf; color: #5c3c00; border: 1px solid #f0c000; font: 600 11px/16px system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+body.dark .var-badge, body.force-dark .var-badge { background: #3d3200; color: #ffe066; border-color: #806600; }

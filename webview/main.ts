@@ -2320,18 +2320,51 @@ $('#scope-toggle').onclick = () => {
 /* ---------------- Step by step ---------------- */
 let lastLit: string | null = null;
 const step = { on: false, ids: [] as string[], vars: [] as { name: string; type: string }[], addr: new Map<number, number>(), auto: 0, mode: 'pause' as 'pause' | 'run' };
-function showVars(r: AVRRunner, target = '#st-vars') {
-  const rows = step.vars.map((v, i) => {
+/** The value of each variable of the running program, as text (by name). */
+function varValues(r: AVRRunner): Map<string, string> {
+  const out = new Map<string, string>();
+  step.vars.forEach((v, i) => {
     const a = step.addr.get(i);
-    if (a === undefined) return '';
+    if (a === undefined) return;
     let val = '';
     if (v.type === 'Texte') val = '« ' + r.readString(a) + ' »';
     else if (v.type === 'ListeTexte') val = Array.from({ length: 4 }, (_, k) => '« ' + r.readString(a + k * 6) + ' »').join(', ') + '…';
     else if (v.type === 'Liste') val = '[' + Array.from({ length: 6 }, (_, k) => +r.readFloat(a + k * 4).toPrecision(6)).join(', ') + ', …]';
     else val = String(+r.readFloat(a).toPrecision(6));
-    return `<tr><td>${esc(v.name)}</td><td>${esc(val.replace(/(\d)\.(\d)/g, '$1,$2'))}</td></tr>`;
+    out.set((v as { label?: string }).label ?? v.name, val.replace(/(\d)\.(\d)/g, '$1,$2'));
   });
+  return out;
+}
+function showVars(r: AVRRunner, target = '#st-vars') {
+  const rows = [...varValues(r)].map(([name, val]) => `<tr><td>${esc(name)}</td><td>${esc(val)}</td></tr>`);
   $(target).innerHTML = rows.join('') || `<tr><td>${t('Pas de variable')}</td></tr>`;
+}
+/** During the simulation, a small label on each block that sets or changes a variable shows its value now. */
+let varBadges = true;
+function showVarBadges(r: AVRRunner | null) {
+  let layer = document.getElementById('var-badges');
+  if (!r || !varBadges) {
+    layer?.remove();
+    return;
+  }
+  if (!layer) {
+    layer = document.createElement('div');
+    layer.id = 'var-badges';
+    document.body.appendChild(layer);
+  }
+  const vals = varValues(r);
+  const area = $('#blockly').getBoundingClientRect();
+  let html = '';
+  for (const b of ws.getAllBlocks(false)) {
+    if (!['variables_set', 'math_change'].includes(b.type)) continue;
+    const name = b.getField('VAR')?.getText();
+    const val = name ? vals.get(name) : undefined;
+    if (val === undefined) continue;
+    const box = (b as Blockly.BlockSvg).getSvgRoot().getBoundingClientRect();
+    if (box.right < area.left || box.top > area.bottom || box.bottom < area.top || box.left > area.right) continue;
+    html += `<div class="var-badge" style="left:${Math.round(Math.min(box.right + 4, area.right - 60))}px;top:${Math.round(box.top + 2)}px">${esc(name!)} = ${esc(val.length > 24 ? val.slice(0, 24) + '…' : val)}</div>`;
+  }
+  layer.innerHTML = html;
 }
 function stepTo(r: AVRRunner, n: number) {
   const id = step.ids[n];
@@ -2482,6 +2515,7 @@ let cleanups: (() => void)[] = [];
 function stopSim() {
   runner?.stop();
   runner = null;
+  showVarBadges(null);
   clearInterval(step.auto);
   ws.highlightBlock(null);
   beeper.set(0);
@@ -3035,6 +3069,7 @@ function startSim(hex: string) {
   updaters.push(() => {
     if (varTick++ % 10 === 0) {
       showVars(r, '#lv-table');
+      showVarBadges(r);
       if (step.on && step.mode === 'run') showVars(r, '#st-vars');
     }
   });
@@ -3047,6 +3082,7 @@ function startSim(hex: string) {
     const { sigs, viaResistor } = netSignals(ed.circuit, probeRef);
     const n = sigs.find((x) => typeof x === 'number') as number | undefined;
     let v: string;
+    let dutyN: number | undefined; // read once per measure: a second read in the same instant gives 0
     if (sigs.includes('GND')) v = '0 V (GND)';
     else if (sigs.includes('5V')) v = '5 V';
     else if (sigs.includes('3.3V')) v = '3,3 V';
@@ -3055,6 +3091,7 @@ function startSim(hex: string) {
       const pr = r.probe(n);
       if (!meters.has(n)) meters.set(n, new DutyMeter(r, n));
       const duty = meters.get(n)!.sample();
+      dutyN = duty;
       if (pr.output) {
         v = duty > 0.98 ? '5 V (sortie HAUT)' : duty < 0.02 ? '0 V (sortie BAS)' : `${(duty * 5).toFixed(1).replace('.', ',')} V en moyenne (PWM ${Math.round(duty * 100)} %)`;
       } else if (n >= A && sim.pots.concat(sim.lights as any, sim.temps as any).some((x: any) => x.channel === n - A)) {
@@ -3063,6 +3100,20 @@ function startSim(hex: string) {
       } else v = pr.high ? '5 V (entrée lue HAUT)' : '0 V (entrée lue BAS)';
     }
     if (viaResistor && n !== undefined) v = `broche ${pinName(n)} à travers la résistance : ${v}`;
+    // current through a LED: its current when lit × the share of time it is lit (PWM)
+    const led = sim.leds.find((l) => probeRef!.startsWith(l.id + ':'));
+    if (led?.mA) {
+      let on = led.always ? 1 : 0;
+      if (!led.always && led.pin !== null) {
+        if (led.pin === n && dutyN !== undefined) on = dutyN;
+        else {
+          if (!meters.has(led.pin)) meters.set(led.pin, new DutyMeter(r, led.pin));
+          on = meters.get(led.pin)!.sample();
+        }
+      }
+      const mA = led.mA * on;
+      v += ` · ${t('courant dans la LED')} ≈ ${mA.toFixed(mA < 10 ? 1 : 0).replace('.', ',')} mA${led.mA > 20 ? ' ⚠ ' + t('trop fort, mets une résistance plus grande') : ''}`;
+    }
     $('#hover').textContent = `${probeText} → 🔌 ${v}`;
   });
 
@@ -3072,7 +3123,7 @@ function startSim(hex: string) {
   $<HTMLButtonElement>('#stop').disabled = false;
   $<HTMLButtonElement>('#sim-pause').disabled = false;
   const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
-  setStatus(bad ? `Simulation en cours · ${bad} problème(s) dans le montage` : 'Simulation en cours', bad ? 'busy' : 'ok');
+  setStatus(bad ? `Simulation en cours · ${bad} problème(s) dans le montage` : `Simulation en cours · ${t('survole une broche pour mesurer sa tension')}`, bad ? 'busy' : 'ok');
 }
 
 // Number keys 1-9 press the virtual buttons; Delete removes the selected wire or part.

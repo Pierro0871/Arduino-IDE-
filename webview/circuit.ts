@@ -1648,6 +1648,7 @@ export class CircuitEditor {
           g.style.borderColor = w.color;
           g.dataset.wire = w.id;
           g.dataset.end = end;
+          g.dataset.ref = w[end]; // hovering the wire end measures the pin under it
           g.title = 'Glisser pour changer de broche · lâcher dans le vide pour décâbler';
           this.pinLayer.appendChild(g);
         }
@@ -1996,7 +1997,7 @@ export class CircuitEditor {
         const p = this.svg.querySelector('.draft');
         if (a && p) p.setAttribute('d', `M${a.x},${a.y} L${w.x},${w.y}`);
       }
-      const pin = (e.target as Element).closest?.('.pin') as HTMLElement | null;
+      const pin = (e.target as Element).closest?.('.pin, .wend') as HTMLElement | null;
       this.onHover(pin ? describePin(this.circuit, pin.dataset.ref!) : '', pin?.dataset.ref);
     });
     this.stage.addEventListener('pointerup', (e) => {

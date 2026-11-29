@@ -37,7 +37,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
   /** Step-by-step mode: a call before each block tells the simulator where the program is. */
   stepping = false;
   stepIds: string[] = [];
-  stepVars: { name: string; type: string }[] = [];
+  stepVars: { name: string; type: string; label?: string }[] = [];
   /** For each statement block: first and last line (0-based) of its code in the result. */
   lineMap = new Map<string, [number, number]>();
 
@@ -73,7 +73,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     const decl: string[] = [];
     for (const v of workspace.getAllVariables()) {
       const name = this.nameDB_.getName(v.getId(), Blockly.Names.NameType.VARIABLE);
-      this.stepVars.push({ name, type: v.type });
+      this.stepVars.push({ name, type: v.type, label: v.name });
       if (v.type === LIST_TYPE) decl.push(`float ${name}[${LIST_SIZE}];`);
       else if (v.type === TEXT_TYPE) decl.push(`String ${name} = "";`);
       else if (v.type === TEXT_LIST_TYPE) decl.push(`String ${name}[${TEXT_LIST_SIZE}];`);
