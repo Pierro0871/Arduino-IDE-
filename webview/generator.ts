@@ -3650,6 +3650,137 @@ bool sprTouche(int x1, int y1, int w1, int h1, int x2, int y2, int w2, int h2) {
   return [`sprTouche(${v('X1')}, ${v('Y1')}, ${a.parts[0].w}, ${a.parts[0].h}, ${v('X2')}, ${v('Y2')}, ${c.parts[0].w}, ${c.parts[0].h})`, Order.ATOMIC];
 };
 
+/* ---- Motifs, dégradés et fonds animés dessinés par le programme ---- */
+const PAT_IDS = ['bayer', 'dots', 'random', 'checker', 'hlines', 'vlines', 'hatch', 'cross', 'bricks'];
+const GRAD_IDS = ['none', 'h', 'v', 'd', 'radial'];
+function useMotifs(g: Gen) {
+  g.definitions.set('motifs', `// Motifs (0 trame fine, 1 points, 2 hasard, 3 damier, 4 lignes, 5 colonnes, 6 hachures, 7 quadrillage, 8 briques)
+// et dégradés (0 aucun, 1 →, 2 ↓, 3 ↘, 4 rond) : pour chaque point, faut-il mettre la couleur ?
+const uint8_t MOTIF_BAYER[16] PROGMEM = {0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5};
+float motifHasard(int x, int y) {
+  uint32_t h = (uint32_t)x * 374761393UL + (uint32_t)y * 668265263UL;
+  h = (h ^ (h >> 13)) * 1274126177UL;
+  return (h ^ (h >> 16)) / 4294967296.0;
+}
+bool motifPoint(uint8_t k, int x, int y, float d) {
+  if (d <= 0) return false;
+  if (d >= 1) return true;
+  int pas = max(2, (int)round(2 + (1 - d) * 6));
+  int trait = max(1, (int)round(d * pas));
+  switch (k) {
+    case 0: return pgm_read_byte(&MOTIF_BAYER[(y & 3) * 4 + (x & 3)]) / 16.0 < d;
+    case 1: { float cx = (x % 4) - 1.5, cy = (y % 4) - 1.5; return sqrt(cx * cx + cy * cy) < d * 3; }
+    case 2: return motifHasard(x, y) < d;
+    case 3: { int c = max(1, (int)round(d * 4)); return ((x / c + y / c) & 1) == 0; }
+    case 4: return y % pas < trait;
+    case 5: return x % pas < trait;
+    case 6: return (x + y) % pas < trait;
+    case 7: return x % pas == 0 || y % pas == 0 || (d > 0.6 && (x + y) % 2 == 0);
+    default: return y % 4 == 0 || (x + ((y / 4) & 1) * 4) % 8 == 0 || motifHasard(x, y) < d * 0.3;
+  }
+}
+float degradePos(uint8_t g, int x, int y, int l, int h) {
+  float fx = l > 1 ? x / (float)(l - 1) : 0, fy = h > 1 ? y / (float)(h - 1) : 0;
+  if (g == 1) return fx;
+  if (g == 2) return fy;
+  if (g == 3) return (fx + fy) / 2;
+  return min(1.0, sqrt((fx - 0.5) * (fx - 0.5) + (fy - 0.5) * (fy - 0.5)) / 0.7071);
+}`);
+}
+const patArgs = (b: Blockly.Block, g: Gen) => {
+  const p = Math.max(0, PAT_IDS.indexOf(b.getFieldValue('PAT')));
+  const gr = Math.max(0, GRAD_IDS.indexOf(b.getFieldValue('GRAD')));
+  return { p, gr, d: `(${g.value(b, 'DENS', Order.NONE, '50')}) / 100.0` };
+};
+f['comp_oled_pattern'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  useOled(g, oledRowsOf(b));
+  useOledTampon(g);
+  useMotifs(g);
+  g.definitions.set('oledmotif', `// Une zone remplie d'un motif ou d'un dégradé (rond : seulement dans le cercle inscrit)
+void oledMotif(int x, int y, int l, int h, bool rond, uint8_t motif, uint8_t degrade, float densite) {
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < l; i++) {
+      if (rond) { float dx = (i - (l - 1) / 2.0) / (l / 2.0), dy = (j - (h - 1) / 2.0) / (h / 2.0); if (dx * dx + dy * dy > 1) continue; }
+      oledPixel(x + i, y + j, motifPoint(motif, i, j, degrade ? degradePos(degrade, i, j, l, h) : densite));
+    }
+  oledMontrer();
+}`);
+  const { p, gr, d } = patArgs(b, g);
+  return `oledMotif(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '64')}, ${g.value(b, 'H', Order.NONE, '32')}, ${b.getFieldValue('SHAPE') === 'circle'}, ${p}, ${gr}, ${d});\n`;
+};
+f['comp_tft_pattern'] = (b, g) => {
+  if (!useTft(b, g)) return notWired(b);
+  useMotifs(g);
+  g.definitions.set('tftmotif', `// Une zone remplie d'un motif : couleur sur les points du motif, fond ailleurs (rond : dans le cercle inscrit)
+void tftMotif(int x, int y, int l, int h, bool rond, uint8_t motif, uint8_t degrade, float densite, uint16_t c, uint16_t fond) {
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < l; i++) {
+      if (rond) { float dx = (i - (l - 1) / 2.0) / (l / 2.0), dy = (j - (h - 1) / 2.0) / (h / 2.0); if (dx * dx + dy * dy > 1) continue; }
+      tftPixel(x + i, y + j, motifPoint(motif, i, j, degrade ? degradePos(degrade, i, j, l, h) : densite) ? c : fond);
+    }
+}`);
+  const { p, gr, d } = patArgs(b, g);
+  return `tftMotif(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '100')}, ${g.value(b, 'H', Order.NONE, '60')}, ${b.getFieldValue('SHAPE') === 'circle'}, ${p}, ${gr}, ${d}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${tftCol(b, g, 'BG', '0x0000')});\n`;
+};
+f['comp_tft_gradient'] = (b, g) => {
+  if (!useTft(b, g)) return notWired(b);
+  useMotifs(g);
+  g.definitions.set('tftdegrade', `// Un vrai dégradé de couleurs (65 000 couleurs) : chaque point mélange les deux couleurs
+uint16_t tftMelange(uint16_t a, uint16_t b, float t) {
+  // en int signé : sur l'Arduino, un calcul en uint16_t ne sait pas aller en dessous de zéro
+  int r1 = (a >> 11) & 31, v1 = (a >> 5) & 63, b1 = a & 31;
+  int r2 = (b >> 11) & 31, v2 = (b >> 5) & 63, b2 = b & 31;
+  uint16_t r = r1 + (r2 - r1) * t, v = v1 + (v2 - v1) * t, bl = b1 + (b2 - b1) * t;
+  return (r << 11) | (v << 5) | bl;
+}
+void tftDegrade(int x, int y, int l, int h, bool rond, uint8_t sens, uint16_t c1, uint16_t c2) {
+  if (!rond && sens == 1) { for (int i = 0; i < l; i++) tftRempli(x + i, y, 1, h, tftMelange(c1, c2, l > 1 ? i / (float)(l - 1) : 0)); return; }
+  if (!rond && sens == 2) { for (int j = 0; j < h; j++) tftRempli(x, y + j, l, 1, tftMelange(c1, c2, h > 1 ? j / (float)(h - 1) : 0)); return; }
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < l; i++) {
+      if (rond) { float dx = (i - (l - 1) / 2.0) / (l / 2.0), dy = (j - (h - 1) / 2.0) / (h / 2.0); if (dx * dx + dy * dy > 1) continue; }
+      tftPixel(x + i, y + j, tftMelange(c1, c2, degradePos(sens, i, j, l, h)));
+    }
+}`);
+  const sens = Math.max(1, GRAD_IDS.indexOf(b.getFieldValue('GRAD')));
+  return `tftDegrade(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '240')}, ${g.value(b, 'H', Order.NONE, '320')}, ${b.getFieldValue('SHAPE') === 'circle'}, ${sens}, ${tftCol(b, g, 'COLOR', '0xF800')}, ${tftCol(b, g, 'BG', '0x001F')});\n`;
+};
+f['comp_scr_bgfx'] = (b, g) => {
+  const oled = comp(b, 'oleds');
+  const tft = !oled && state.sim?.mods.some((x) => x.id === b.getFieldValue('PART') && x.type === 'tft');
+  if (!oled && !tft) return notWired(b);
+  if (oled) {
+    useOled(g, oledRowsOf(b));
+    useOledTampon(g);
+  } else useTft(b, g);
+  const W = oled ? 128 : 240, H = oled ? 'OLED_HAUTEUR' : '320';
+  const on = oled ? 'oledPixel(px, py, true)' : 'tftPixel(px, py, c)';
+  const off = oled ? 'oledPixel(px, py, false)' : 'tftPixel(px, py, 0x0000)';
+  g.definitions.set('fonds' + (oled ? 'o' : 't'), `// Fonds animés : 0 étoiles qui défilent, 1 pluie, 2 neige, 3 scintillement
+void fondAnime${oled ? 'Oled' : 'Tft'}(int type, unsigned long duree) {
+  const int N = 40;
+  int x[N], y[N], v[N];
+  for (int i = 0; i < N; i++) { x[i] = random(${W}); y[i] = random(${H}); v[i] = random(1, 4); }
+  ${oled ? 'memset(oledTampon, 0, 128 * OLED_PAGES);' : 'tftRempli(0, 0, 240, 320, 0x0000);'}
+  unsigned long debut = millis();
+  while (millis() - debut < duree) {
+    for (int i = 0; i < N; i++) {
+      int px = x[i], py = y[i];
+      ${off};
+      if (type == 0) { x[i] -= v[i]; if (x[i] < 0) { x[i] = ${W} - 1; y[i] = random(${H}); } }
+      else if (type == 1) { y[i] += v[i] * 2; if (y[i] >= ${H}) { y[i] = 0; x[i] = random(${W}); } }
+      else if (type == 2) { y[i] += 1; x[i] += random(-1, 2); if (y[i] >= ${H}) { y[i] = 0; x[i] = random(${W}); } }
+      else if (random(8) == 0) { x[i] = random(${W}); y[i] = random(${H}); }
+      px = x[i]; py = y[i];
+      ${oled ? '' : 'uint16_t c = type == 1 ? 0x5DDF : (v[i] == 3 ? 0xFFFF : 0x8410);\n      '}if (type != 3 || random(3)) { ${on}; }
+    }
+    ${oled ? 'oledMontrer();\n    ' : ''}delay(30);
+  }
+}`);
+  return `fondAnime${oled ? 'Oled' : 'Tft'}(${Number(b.getFieldValue('FX')) || 0}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
+};
+
 /* ---- Unit tests ---- */
 f['test_egal'] = (b, g) => {
   g.setups.set('serial', 'Serial.begin(9600);');
