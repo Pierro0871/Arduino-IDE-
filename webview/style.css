@@ -624,3 +624,24 @@ body.adobe #tool-col { background: #2c2c2c; border-color: #1a1a1a; }
 #tool-col { left: 0; top: 0; bottom: 0; border-radius: 0; border-width: 0 1px 0 0; box-shadow: none; padding: 6px 4px; }
 #ctx-opts { flex-basis: 100%; order: 10; flex-wrap: nowrap; overflow-x: auto; padding: 5px 2px 0; border-top: 1px solid var(--border); margin-top: 2px; scrollbar-width: none; }
 #ctx-opts > * { flex-shrink: 0; }
+/* stacked panels */
+.pnl { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); flex-shrink: 0; overflow: hidden; }
+body.adobe .pnl { background: #2a2a2a; border-color: #1c1c1c; border-radius: 4px; }
+.pnl-h { display: flex; align-items: center; gap: 6px; padding: 5px 8px; cursor: pointer; user-select: none; background: var(--btn); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; }
+body.adobe .pnl-h { background: #323232; color: #cfcfcf; }
+.pnl-h:hover { filter: brightness(1.12); }
+.pnl-chev { display: inline-block; width: 10px; font-size: 9px; transition: transform .15s; }
+.pnl.closed .pnl-chev { transform: rotate(-90deg); }
+.pnl-t { flex: 1; }
+.pnl-acts { display: inline-flex; align-items: center; gap: 4px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.pnl-acts button { padding: 0 6px; font-size: 11px; }
+.pnl-acts select { padding: 1px 4px; font-size: 11px; max-width: 150px; }
+.pnl-b { padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pnl.closed .pnl-b { display: none; }
+.pnl-b > #help { margin: 0; color: var(--muted, #888); }
+.pnl-b > #inspector { border: 0; padding: 0; background: transparent !important; }
+#space-sel { margin-right: 4px; padding: 2px 8px; font-size: 11.5px; background: #333; color: #ddd; border: 1px solid #1a1a1a; }
+body:not(.adobe) #space-sel { background: var(--btn); color: var(--btn-fg); }
+body[data-space="montage"] #stage-wrap { height: max(420px, 70vh); }
+body[data-space="blocs"] #stage-wrap { height: max(300px, 42vh); }
+body[data-space="simulation"] #stage-wrap { height: max(340px, 50vh); }

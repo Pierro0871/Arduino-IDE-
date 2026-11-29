@@ -3908,7 +3908,7 @@ vscode.postMessage({ type: 'ready' });
       { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
       { label: 'Versions précédentes…', run: click('history') }, '-',
       { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
-      { label: 'Partager…', run: click('share') }, { label: 'Exporter', sub: fromSelect('export') }, { label: 'Ouvrir dans Wokwi', run: click('wokwi') }, { label: 'Ouvrir dans Tinkercad', run: click('tinkercad') }, '-',
+      { label: 'Partager…', run: click('share') }, { label: 'Exporter', sub: fromSelect('export') }, { label: 'Ouvrir dans Wokwi', run: click('wokwi') }, { label: 'Ouvrir dans Tinkercad', run: click('tinkercad') }, { label: 'Copier le montage pour Wokwi (diagram.json)', run: click('diagram') }, '-',
       { label: 'Présenter', run: click('present') },
     ]],
     ['Édition', [
@@ -3940,6 +3940,7 @@ vscode.postMessage({ type: 'ready' });
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
+      { label: 'Espace de travail', sub: () => SPACES.map(([v, l]) => ({ label: l, check: () => document.body.dataset.space === v, run: () => applySpace(v) })) }, '-',
       { label: 'Thème', sub: fromSelect('theme') }, { label: 'Langue', sub: fromSelect('lang') }, '-',
       { label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Code C++', run: tab('code') }, { label: 'Schéma', run: tab('schema') }, '-',
       { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
@@ -4231,6 +4232,122 @@ vscode.postMessage({ type: 'ready' });
     const next = h.nextElementSibling;
     if (!next || next.classList.contains('tb-menu-head')) h.remove();
   });
+}
+
+/* ---------------- Panels on the right, stacked and foldable (like Adobe's) ---------------- */
+const panelOpen = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('blocs-panels') ?? '{}') as Record<string, boolean>;
+  } catch {
+    return {} as Record<string, boolean>;
+  }
+})();
+function setPanel(id: string, open: boolean) {
+  const sec = document.querySelector<HTMLElement>(`.pnl[data-p="${id}"]`);
+  if (!sec) return;
+  sec.classList.toggle('closed', !open);
+  panelOpen[id] = open;
+  try {
+    localStorage.setItem('blocs-panels', JSON.stringify(panelOpen));
+  } catch {
+    /* not kept */
+  }
+}
+{
+  const host = $('#tab-sim');
+  const make = (id: string, title: string, ic: string, body: (Element | null)[], head: (Element | null)[] = [], def = true) => {
+    const sec = document.createElement('section');
+    sec.className = 'pnl';
+    sec.dataset.p = id;
+    sec.innerHTML = `<header class="pnl-h"><span class="pnl-chev">▾</span>${icon(ic, 13)}<span class="pnl-t">${esc(t(title))}</span><span class="pnl-acts"></span></header><div class="pnl-b"></div>`;
+    const acts = sec.querySelector('.pnl-acts')!, b = sec.querySelector('.pnl-b')!;
+    for (const el of head) if (el) acts.appendChild(el);
+    for (const el of body) if (el) b.appendChild(el);
+    sec.querySelector('.pnl-h')!.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('.pnl-acts')) return;
+      setPanel(id, sec.classList.contains('closed'));
+    });
+    host.appendChild(sec);
+    setPanel(id, panelOpen[id] ?? def);
+    return sec;
+  };
+  const q = (sel: string) => document.querySelector(sel);
+  const checksHead = q('#checks')?.previousElementSibling; // « Vérification du montage » title
+  const powerHead = q('#power')?.previousElementSibling as HTMLElement | null; // « Consommation » + supply
+  const serialHead = q('#serial-head') as HTMLElement | null;
+  const lv = q('#livevars') as HTMLDetailsElement | null;
+  const lvTable = q('#lv-table');
+  make('props', 'Propriétés', 'gear', [q('#help'), q('#inspector')]);
+  make('checks', 'Vérification', 'check', [q('#checks')], [q('#checks-count')]);
+  make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], [], false);
+  lv?.remove();
+  const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
+  make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope')], serialBtns);
+  make('power', 'Consommation', 'pulse', [q('#power')], [q('#supply'), q('.weak-label')], false);
+  checksHead?.remove();
+  serialHead?.remove();
+  powerHead?.remove();
+  const diag = q('#diagram');
+  if (diag) $('#cmd-stash').appendChild(diag);
+  // nothing selected: the panel « Propriétés » says what to do
+  const help = q('#help') as HTMLElement | null;
+  const syncHelp = () => help && (help.hidden = !$('#inspector').hidden);
+  new MutationObserver(syncHelp).observe($('#inspector'), { attributes: true, attributeFilter: ['hidden'] });
+  syncHelp();
+}
+
+/* ---------------- Workspaces (like Adobe's « Essentials », « Painting »…) ---------------- */
+type Space = 'tout' | 'blocs' | 'montage' | 'simulation' | 'code';
+const SPACES: [Space, string, string][] = [
+  ['tout', 'Tout', 'Les blocs à gauche, le montage et ses panneaux à droite'],
+  ['blocs', 'Blocs', 'Beaucoup de place pour les blocs, un petit montage'],
+  ['montage', 'Montage', 'Un grand montage pour câbler'],
+  ['simulation', 'Simulation', 'Le montage, le moniteur série et les variables ouverts'],
+  ['code', 'Code C++', 'Les blocs et leur code C++ côte à côte'],
+];
+function applySpace(sp: Space) {
+  document.body.dataset.space = sp;
+  const W = window.innerWidth;
+  const width = { tout: 440, blocs: 340, montage: W * 0.62, simulation: W * 0.5, code: 440 }[sp];
+  setSide(width);
+  const panels: Record<Space, Record<string, boolean>> = {
+    tout: { props: true, checks: true },
+    blocs: { props: true, checks: true, vars: false, serial: false, power: false },
+    montage: { props: true, checks: true, vars: false, serial: false, power: true },
+    simulation: { props: false, checks: false, vars: true, serial: true, power: false },
+    code: { vars: false, power: false },
+  };
+  for (const [id, open] of Object.entries(panels[sp])) setPanel(id, open);
+  const pane = document.getElementById('code-pane');
+  if (pane && (sp === 'code') === pane.hidden) $('#split-code').click();
+  document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
+  const sel = document.getElementById('space-sel') as HTMLSelectElement | null;
+  if (sel) sel.value = sp;
+  try {
+    localStorage.setItem('blocs-space', sp);
+  } catch {
+    /* not kept */
+  }
+  requestAnimationFrame(() => {
+    Blockly.svgResize(ws);
+    ed.fit();
+  });
+}
+{
+  const sel = document.createElement('select');
+  sel.id = 'space-sel';
+  sel.title = t('Espace de travail : range les panneaux pour ce que tu fais');
+  sel.innerHTML = SPACES.map(([v, l, d]) => `<option value="${v}" title="${esc(t(d))}">${esc(t('Espace'))} : ${esc(t(l))}</option>`).join('');
+  sel.onchange = () => applySpace(sel.value as Space);
+  document.querySelector('#menubar .mb-fill')?.after(sel);
+  let saved: Space = 'tout';
+  try {
+    saved = (localStorage.getItem('blocs-space') as Space) ?? 'tout';
+  } catch {
+    /* default */
+  }
+  sel.value = SPACES.some(([v]) => v === saved) ? saved : 'tout';
+  document.body.dataset.space = sel.value;
 }
 
 /* ---------------- Status bar ---------------- */
