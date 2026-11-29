@@ -53,6 +53,23 @@ export interface MenuApp {
   idleAction: 'home' | 'sleep';
   slide: boolean; // screens slide in (LCD 2 lines)
 }
+/** A page drawn with the visual page editor. */
+export interface PageEl {
+  id: string;
+  kind: 'text' | 'value' | 'bar' | 'icon';
+  col: number;
+  row: number;
+  text?: string;
+  varName?: string;
+  unit?: string;
+  width?: number;
+  icon?: number;
+}
+export interface ScreenPage {
+  id: string;
+  name: string;
+  els: PageEl[];
+}
 export interface LcdAnim {
   id: string;
   name: string;
@@ -66,6 +83,8 @@ export const state = {
   drawings: [] as Drawing[],
   lcdAnims: [] as LcdAnim[],
   menus: [] as MenuApp[],
+  pages: [] as ScreenPage[],
+  pageVars: (): string[] => [],
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],
   label: (p: CPart) => p.id,

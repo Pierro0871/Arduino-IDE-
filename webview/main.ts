@@ -11,6 +11,7 @@ import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
 import { openScreenWizard, ScreenTemplate } from './screenwizard';
 import { openMenuEditor } from './menus';
+import { openPageEditor, pageBlocks } from './pageeditor';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
@@ -112,6 +113,7 @@ app.innerHTML = `
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
+        <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
         <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
@@ -440,6 +442,37 @@ function sdFilesDialog() {
   document.body.appendChild(box);
 }
 
+/** The visual page editor: its blocks go in the loop, the start, or a page of a menu. */
+function pageEditor() {
+  state.pageVars = () => ws.getAllVariables().map((v) => v.name);
+  openPageEditor({
+    changed: () => scheduleSave(),
+    insert: (page, where) => {
+      const kind = (ed.circuit.parts.find((p) => p.type === 'lcd' || p.type === 'oled' || p.type === 'tft')?.type ?? 'lcd') as 'lcd' | 'oled' | 'tft';
+      const scr = screenPart(kind);
+      const ensureVar = (name: string) => (ws.getAllVariables().find((v) => v.name === name) ?? ws.createVariable(name)).getId();
+      const stack = pageBlocks(page, scr.id, kind, ensureVar);
+      if (!stack) return setStatus('La page est vide', 'err');
+      if (where === 'LOOP' || where === 'SETUP') addToProgram(stack, where);
+      else {
+        let host = ws.getBlocksByType('menu_on_page', false).find((b) => b.getFieldValue('SCREEN') === where);
+        if (!host) host = Blockly.serialization.blocks.append({ type: 'menu_on_page', fields: { SCREEN: where }, x: 40, y: 40 }, ws) as Blockly.BlockSvg;
+        const blk = Blockly.serialization.blocks.append(stack, ws) as Blockly.BlockSvg;
+        const conn = host.getInput('DO')!.connection!;
+        let last = conn.targetBlock();
+        if (!last) conn.connect(blk.previousConnection!);
+        else {
+          while (last.getNextBlock()) last = last.getNextBlock()!;
+          last.nextConnection!.connect(blk.previousConnection!);
+        }
+      }
+      refreshCode();
+      scheduleSave();
+      setStatus(`« ${page.name} » ajoutée au programme`, 'ok');
+    },
+  });
+}
+
 /** From the drawing editor: one image is shown at the start, an animation plays in the loop. */
 function insertDrawing(d: Drawing, ms: number) {
   const oled = screenPart('oled');
@@ -526,7 +559,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -834,6 +867,7 @@ ed.onSelect = (sel) => {
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
+  if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-pages">🖼 ${esc(t('Éditeur de page…'))}</button>`;
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
   if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
@@ -910,6 +944,7 @@ ed.onSelect = (sel) => {
   document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard());
   document.getElementById('insp-menus')?.addEventListener('click', () => menuEditor());
   document.getElementById('insp-sdfiles')?.addEventListener('click', () => sdFilesDialog());
+  document.getElementById('insp-pages')?.addEventListener('click', () => pageEditor());
   document.getElementById('insp-lcdbus')?.addEventListener('change', (e) => {
     p.lcdBus = (e.target as HTMLSelectElement).value === 'parallele' ? 'parallele' : undefined;
     ed.applyAttrs(p);
@@ -1280,6 +1315,7 @@ function lcdAnimDialog() {
 }
 $('#open-lcd-anims').onclick = lcdAnimDialog;
 $('#open-menus').onclick = () => menuEditor();
+$('#open-pages').onclick = () => pageEditor();
 
 /* ---------------- New function: a name and its parameters ---------------- */
 $('#new-fn').onclick = () => {
@@ -1653,6 +1689,7 @@ function loadProject(p: Project | undefined | null) {
   state.drawings = Array.isArray(project.drawings) ? project.drawings : [];
   state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
   state.menus = Array.isArray(project.menus) ? project.menus : [];
+  state.pages = Array.isArray(project.pages) ? project.pages : [];
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -3165,7 +3202,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages };
 }
 async function thumbnail(): Promise<string> {
   try {
