@@ -822,10 +822,25 @@ void lcdEcrire(String s, int colonne, int ligne) {
   }
 }`);
   const lum = state.circuit.parts.find((p) => p.type === 'lcd' && p.lcdDim)?.bright ?? 100;
-  g.setups.set('lcd', par?.A !== undefined
-    ? `lcdInit();\n  pinMode(${pinName(par.A)}, OUTPUT);\n  analogWrite(${pinName(par.A)}, ${Math.round((lum * 255) / 100)});  // lumière de l'écran : ${lum} %`
-    : 'lcdInit();');
+  const contraste = state.circuit.parts.find((p) => p.type === 'lcd' && p.lcdContrast)?.contrast ?? 70;
+  let start2 = 'lcdInit();';
+  if (par?.V0 !== undefined) {
+    // contraste : une tension basse sur V0 (vers 0,5 V à 1 V) ; trop basse, toutes les cases s'allument
+    useLcdContrast(g, pinName(par.V0));
+    start2 = `lcdContraste(${contraste});  // contraste de l'écran : ${contraste} %\n  ` + start2;
+  }
+  if (par?.A !== undefined) start2 += `\n  pinMode(${pinName(par.A)}, OUTPUT);\n  analogWrite(${pinName(par.A)}, ${Math.round((lum * 255) / 100)});  // lumière de l'écran : ${lum} %`;
+  g.setups.set('lcd', start2);
   useGlyphs(g);
+}
+
+/** The contrast of a 16-pin LCD, with V0 on a PWM pin: 100 % = 0 V on V0 (strongest), 0 % = 2,5 V (nothing seen). */
+function useLcdContrast(g: Gen, pin: string) {
+  g.definitions.set('lcdcontraste', `// Contraste de l'écran LCD : la broche V0 est sur la broche ~ ${pin} (un condensateur de 10 µF entre V0 et GND lisse la tension)
+void lcdContraste(int pourcent) {
+  pinMode(${pin}, OUTPUT);
+  analogWrite(${pin}, (100 - constrain(pourcent, 0, 100)) * 128L / 100);  // 0 à 2,5 V
+}`);
 }
 
 /** Custom characters: if any is drawn, they are sent to the screen at start-up. */
@@ -1263,6 +1278,14 @@ f['comp_lcd_dim'] = (b, g) => {
   }
   if (c.pins) return '// ⚠ pour régler la lumière, coche « lumière réglable » sur l’écran : la broche A ira sur une broche ~\n';
   return `lcdRetroeclairage((${v}) > 0);  // module I2C : seulement allumé ou éteint\n`;
+};
+f['comp_lcd_contrast'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  useLcd(g, part?.rows === 4 ? 4 : 2);
+  if (c.pins?.V0 === undefined) return '// ⚠ pour régler le contraste par le programme : écran 16 broches avec « contraste réglable » coché (V0 sur une broche ~). Module I2C : tourne la vis bleue derrière l’écran.\n';
+  return `lcdContraste(${g.value(b, 'VALUE', Order.NONE, '70')});\n`;
 };
 f['comp_lcd_backlight'] = (b, g) => {
   const c = comp(b, 'lcds');

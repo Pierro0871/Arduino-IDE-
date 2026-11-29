@@ -1118,11 +1118,25 @@ ed.onSelect = (sel) => {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
     if (p.lcdBus === 'parallele') html += `<label title="${esc(t('La broche A (anode du rétroéclairage) va sur une broche ~ au lieu du 5V : le programme peut alors baisser la lumière.'))}"><input type="checkbox" id="insp-lcddim"${p.lcdDim ? ' checked' : ''}> ${esc(t('lumière réglable (A sur une broche ~)'))}</label>`;
     if (p.lcdBus === 'parallele' && p.lcdDim) html += `<div class="hint">⚠ ${esc(t('Sur la vraie carte, mets une résistance de 220 Ω entre la broche ~ et A (la lumière tire trop de courant pour une broche seule).'))}</div>`;
-    else html += `<div class="hint">${esc(t('Module I2C : la lumière s’allume ou s’éteint seulement. Le contraste se règle avec la petite vis bleue derrière l’écran.'))}</div><button id="insp-lcd-mkdim" title="${esc(t('L’écran passe en branchement direct (16 broches), avec la broche A sur une broche ~ : le programme règle alors la lumière de 0 à 100 %.'))}">☀ ${esc(t('Rendre la lumière réglable'))}</button>`;
+    else if (p.lcdBus !== 'parallele') html += `<div class="hint">${esc(t('Module I2C : la lumière s’allume ou s’éteint seulement. Le contraste se règle avec la petite vis bleue derrière l’écran.'))}</div><button id="insp-lcd-mkdim" title="${esc(t('L’écran passe en branchement direct (16 broches), avec la broche A sur une broche ~ : le programme règle alors la lumière de 0 à 100 %.'))}">☀ ${esc(t('Rendre la lumière réglable'))}</button>`;
     if (p.lcdBus === 'parallele' && p.lcdDim) {
       const v = p.bright ?? 100;
       html += `<label title="${esc(t('Lumière au démarrage du programme. Le bloc « lumière de l’écran » peut la changer ensuite.'))}">☀ ${esc(t('Lumière'))} <input type="range" id="insp-lcdlum" min="0" max="100" step="5" value="${v}"> <span id="insp-lcdlum-v">${v} %</span></label>`;
     }
+    if (p.lcdBus === 'parallele') {
+      html += `<label title="${esc(t('La broche V0 va sur une broche ~ : le programme règle le contraste. Mets un condensateur de 10 µF entre V0 et GND.'))}"><input type="checkbox" id="insp-lcdcontrast"${p.lcdContrast ? ' checked' : ''}> ${esc(t('contraste réglable (V0 sur une broche ~)'))}</label>`;
+      if (p.lcdContrast) {
+        const v = p.contrast ?? 70;
+        html += `<label title="${esc(t('Toutes les cases allumées : baisse. Texte trop pâle : monte.'))}">◐ ${esc(t('Contraste'))} <input type="range" id="insp-lcdcontrast-v" min="0" max="100" step="5" value="${v}"> <span id="insp-lcdcontrast-t">${v} %</span></label>`;
+      }
+    }
+    html += `<details class="fiche"><summary>❓ ${esc(t('Toutes les cases s’allument, ou le texte se voit mal ?'))}</summary><p>${esc(
+      p.lcdBus === 'parallele'
+        ? p.lcdContrast
+          ? t('C’est le contraste : baisse-le avec le curseur ci-dessus (ou le bloc « contraste »). Une valeur entre 50 et 80 % va pour la plupart des écrans.')
+          : t('C’est le contraste : V0 est relié au GND, c’est trop fort pour ton écran. Mets une résistance de 1 à 2,2 kΩ entre V0 et GND, ou un potentiomètre de 10 kΩ (bornes sur 5V et GND, curseur sur V0), ou coche « contraste réglable » pour le régler dans le programme.')
+        : t('C’est le contraste : tourne doucement la petite vis bleue derrière l’écran (sur le module I2C) jusqu’à ce que les cases vides disparaissent et que le texte soit bien net. Si seule la ligne du haut a des cases pleines et aucun texte, l’écran n’est pas démarré : vérifie l’adresse I2C (0x27 ou 0x3F) et les fils SDA/SCL.')
+    )}</p>${p.lcdDim ? `<p>${esc(t('La lumière est réglable : si tu l’as baissée, le texte est aussi moins visible. Monte-la avec le curseur « Lumière ».'))}</p>` : ''}</details>`;
     html += `<div class="insp-row"><button id="insp-menus2" class="primary">🧭 ${esc(t('Faire un menu sur cet écran'))}</button></div>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
@@ -1229,6 +1243,20 @@ ed.onSelect = (sel) => {
     refreshCode();
     ed.select({ part: p.id });
     setStatus(t('Écran en 16 broches, lumière réglable : utilise le curseur ou le bloc « lumière de l’écran »'), 'ok');
+  });
+  document.getElementById('insp-lcdcontrast')?.addEventListener('change', (e) => {
+    p.lcdContrast = (e.target as HTMLInputElement).checked || undefined;
+    ed.rewire(p);
+    ed.onChange();
+    refreshCode();
+    ed.select({ part: p.id });
+  });
+  document.getElementById('insp-lcdcontrast-v')?.addEventListener('input', (e) => {
+    const v = Number((e.target as HTMLInputElement).value);
+    p.contrast = v === 70 ? undefined : v;
+    $('#insp-lcdcontrast-t').textContent = v + ' %';
+    ed.onChange();
+    refreshCode();
   });
   document.getElementById('insp-lcdlum')?.addEventListener('input', (e) => {
     const v = Number((e.target as HTMLInputElement).value);
@@ -2654,9 +2682,24 @@ function startSim(hex: string) {
         });
       }
     } else r.i2c.set(part.i2cAddr ?? 0x27, lcd);
+    // contrast on a ~ pin (V0): too strong, every cell shows a dark block; too weak, the text fades
+    let contrast = 1, shownContrast = -1;
+    if (lp?.V0 !== undefined) {
+      const v0 = new DutyMeter(r, lp.V0);
+      updaters.push(() => {
+        contrast = Math.max(0, Math.min(1, 1 - v0.sample() * 2));
+        if (Math.abs(contrast - shownContrast) > 0.03) lcd.dirty = true;
+      });
+    }
     updaters.push(() => {
       if (lcd.dirty) {
-        el.characters = lcd.characters();
+        const chars = lcd.characters();
+        if (lp?.V0 !== undefined) {
+          shownContrast = contrast;
+          const k = Math.max(0, Math.min(1, (contrast - 0.15) / 0.5)); // 0 : nothing seen, 1 : clear text
+          el.color = `rgba(0, 0, 0, ${(0.08 + 0.92 * k).toFixed(2)})`;
+          el.characters = contrast > 0.92 ? chars.map((c: number) => (c === 32 ? 255 : c)) : chars;
+        } else el.characters = chars;
         el.backlight = lcd.light;
         el.font = lcdFontWithGlyphs(fontA00, lcd.cgram);
         lcd.dirty = false;

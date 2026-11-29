@@ -20,6 +20,8 @@ export interface CPart {
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
   oledChip?: 'sh1106'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306
   lcdDim?: boolean; // 16-pin LCD: backlight (A) on a PWM pin, dimmable
+  lcdContrast?: boolean; // 16-pin LCD: contrast (V0) on a PWM pin, set by the program
+  contrast?: number; // 16-pin LCD with lcdContrast: contrast at start, 0-100 %
   officialLib?: boolean; // LCD / OLED: code written with the usual library instead of the built-in driver
   bright?: number; // OLED: brightness at start in %, TM1637: 0 to 7
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
@@ -572,7 +574,8 @@ const LCD_PARALLELE: Record<string, Need> = {
 };
 /** A 16-pin LCD whose backlight (A) is on a ~ pin: its brightness can be set by the program. */
 const LCD_PARALLELE_DIM: Record<string, Need> = { ...LCD_PARALLELE, A: 'pwm' };
-const specOf = (p: CPart) => (p.type === 'lcd' && p.lcdBus === 'parallele' ? (p.lcdDim ? LCD_PARALLELE_DIM : LCD_PARALLELE) : MODULES[p.type]);
+const specOf = (p: CPart) =>
+  p.type === 'lcd' && p.lcdBus === 'parallele' ? { ...(p.lcdDim ? LCD_PARALLELE_DIM : LCD_PARALLELE), ...(p.lcdContrast ? { V0: 'pwm' as Need } : {}) } : MODULES[p.type];
 
 /** Where each pin of the simple parts must go (the modules use their spec), with a note for the reader. */
 const PIN_NEEDS: Partial<Record<PartType, Record<string, [Need, string?]>>> = {
@@ -604,9 +607,10 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
         need === 'mosi' ? d === board.mosi :
         need === 'miso' ? d === board.miso :
         need === 'sck' ? d === board.sck : d !== undefined;
+      const lcdNote = p.type === 'lcd' && pin === 'V0' && need === 'GND' ? ' par une résistance de 1 à 2,2 kΩ (sinon toutes les cases s’allument et le texte se voit mal)' : '';
       const label = p.type === 'buzzer' ? (pin === '2' ? '+' : '−') : p.type === 'led' || p.type === 'button' ? PIN_LABEL[pin] ?? pin : pin;
       const now = sigs.length ? sigs.map((x) => (typeof x === 'number' ? pinName(x) : x)).join(', ') + (viaResistor ? ' (par une résistance)' : '') : 'rien';
-      return { pin: label, raw: pin, now, need: NEED_TEXT[need] + (note ? ' ' + note : ''), ok };
+      return { pin: label, raw: pin, now, need: NEED_TEXT[need] + (note ? ' ' + note : '') + lcdNote, ok };
     });
 }
 
