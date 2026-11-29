@@ -208,6 +208,7 @@ export function openSpriteEditor(changed: () => void) {
   let color = 1;
   let tool: 'pen' | 'fill' | 'line' | 'rect' = 'pen';
   let test = 50;
+  let sharing = false;
   let newScreen: SpriteScreen = (state.circuit.parts.find((p) => p.type === 'tft') ? 'tft' : state.circuit.parts.find((p) => p.type === 'oled') ? 'oled' : state.circuit.parts.find((p) => p.type === 'lcd') ? 'lcd' : state.circuit.parts.find((p) => p.type === 'strip' && p.cols) ? 'matrix' : 'oled') as SpriteScreen;
   const box = document.createElement('div');
   box.id = 'sprite-dlg';
@@ -231,6 +232,8 @@ export function openSpriteEditor(changed: () => void) {
           <div class="sp-new"><b>Ma bibliothèque</b>
             ${s ? '<button data-a="tolib">⭐ Garder ce sprite</button>' : ''}
             ${libraryList().map((x, i) => `<button data-lib="${i}" title="Copier dans ce projet">📥 ${esc(x.name)}</button>`).join('') || '<span class="hint">Vide : « ⭐ Garder ce sprite » le range ici pour tes autres projets.</span>'}
+            <button data-a="share">⇄ Exporter / importer</button>
+            ${sharing ? `<textarea id="sp-share" rows="5" spellcheck="false" placeholder="Colle ici des sprites exportés">${esc(JSON.stringify(libraryList()))}</textarea><button data-a="import">Importer ce texte</button><span class="hint">Pour donner tes sprites : copie ce texte (Ctrl+A, Ctrl+C) et envoie-le. Pour en recevoir : colle le texte reçu puis « Importer ».</span>` : ''}
           </div>
         </div>
         ${s ? `<div class="sp-main">
@@ -398,6 +401,22 @@ export function openSpriteEditor(changed: () => void) {
     }
     const a = d('a');
     if (a === 'close') return box.remove();
+    if (a === 'share') {
+      sharing = !sharing;
+      return render();
+    }
+    if (a === 'import') {
+      try {
+        const got = JSON.parse((box.querySelector('#sp-share') as HTMLTextAreaElement).value);
+        const list = (Array.isArray(got) ? got : [got]).filter((x: any) => x && Array.isArray(x.parts) && x.kind && x.screen);
+        const lib = libraryList();
+        for (const x of list) lib.push({ ...x, id: uid() });
+        librarySave(lib);
+      } catch {
+        /* not sprites: nothing imported */
+      }
+      return render();
+    }
     if (!s) return;
     const p = P()!;
     if (a === 'dup') {

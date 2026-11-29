@@ -52,6 +52,7 @@ export interface MenuApp {
   idle: number; // seconds without a key before idleAction (0: never)
   idleAction: 'home' | 'sleep';
   slide: boolean; // screens slide in (LCD 2 lines)
+  cursor?: string; // id of a sprite drawn as the cursor
 }
 /** A sprite: a drawing made of named parts (a gauge = a dial + a needle…). px: colour index per pixel, 0 = off. */
 export interface SpritePart {

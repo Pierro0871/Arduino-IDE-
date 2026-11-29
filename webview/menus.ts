@@ -419,6 +419,7 @@ export function openMenuEditor(host: MenuEditorHost) {
       </div>
       <div class="insp-row">
         <label><input type="checkbox" data-k="titlebar"${app.title ? ' checked' : ''}> barre de titre</label>
+        <label>Curseur <select data-k="cursor">${opt([['', '> (normal)'], ...state.sprites.filter((x) => x.kind === 'cursor' || x.kind === 'image').map((x): [string, string] => [x.id, '👾 ' + x.name + ' (' + x.screen.toUpperCase() + ')'])], app.cursor ?? '')}</select></label>
         <label><input type="checkbox" data-k="slide"${app.slide ? ' checked' : ''}> glissement entre écrans</label>
         <label>Sans appui pendant <input data-k="idle" type="number" min="0" value="${app.idle}" style="width:55px"> s :</label>
         <select data-k="idleAction">${opt([['home', 'retour au départ'], ['sleep', 'écran en veille']], app.idleAction)}</select>
@@ -553,6 +554,7 @@ export function openMenuEditor(host: MenuEditorHost) {
     else if (k === 'nav') app.nav = v as any;
     else if (k === 'titlebar') app.title = el.checked;
     else if (k === 'slide') app.slide = el.checked;
+    else if (k === 'cursor') app.cursor = v || undefined;
     else if (k === 'idle') app.idle = Math.max(0, Number(v) || 0);
     else if (k === 'idleAction') app.idleAction = v === 'sleep' ? 'sleep' : 'home';
     else if (k === 'title' && s) s.title = v.trim() || 'Écran';

@@ -400,3 +400,4 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 #sp-cv { image-rendering: pixelated; cursor: crosshair; align-self: flex-start; max-width: 100%; touch-action: none; }
 .sp-side { width: 250px; flex-shrink: 0; display: flex; flex-direction: column; gap: 6px; }
 #sp-prev { image-rendering: pixelated; border-radius: 6px; max-width: 100%; }
+#sp-share { width: 100%; box-sizing: border-box; font: 10px monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; }
