@@ -106,7 +106,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -1517,6 +1517,7 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['dfplayer', 'Lecteur MP3 DFPlayer', 'Joue les MP3 d’une carte micro SD sur un haut-parleur.'],
   ['ir', 'Télécommande infrarouge', 'Un récepteur IR et sa télécommande : chaque touche envoie un code.'],
   ['tft', 'Écran couleur TFT', 'Écran 240×320 en couleur, branché en SPI (MOSI, SCK, CS, D/C, RST).'],
   ['sound', 'Capteur de son', 'Niveau de bruit (sortie analogique).'],
@@ -1931,6 +1932,7 @@ function maxCurrent(p: CPart): number {
     case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'gas': case 'flame': return 2;
     case 'tft': return 80;
     case 'ir': return 2;
+    case 'dfplayer': return 100;
     default: return 0;
   }
 }
@@ -2264,6 +2266,60 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'dfplayer': {
+        // the Arduino talks to it at 9600 bauds: bytes are rebuilt from the times of the changes on RX
+        const bit = 16e6 / 9600;
+        let level = true, since = r.cpu.cycles, bits: number[] = [], frame: number[] = [];
+        let track = 0, vol = 20, state = 'arrêté';
+        const show = () => (el as any).show?.(`${state}${track ? ' · piste ' + track : ''} · vol ${vol}`, state === 'lecture' || state === 'boucle');
+        const byteDone = (b: number) => {
+          if (b === 0x7e) frame = [];
+          frame.push(b);
+          if (frame.length === 10 && frame[9] === 0xef) {
+            const [, , , cmd, , p1, p2] = frame;
+            const p = (p1 << 8) | p2;
+            if (cmd === 0x03) (track = p), (state = 'lecture');
+            else if (cmd === 0x08) (track = p), (state = 'boucle');
+            else if (cmd === 0x0f) (track = p2), (state = `lecture dossier ${p1}`);
+            else if (cmd === 0x06) vol = p;
+            else if (cmd === 0x0e) state = 'pause';
+            else if (cmd === 0x0d) state = 'lecture';
+            else if (cmd === 0x16) state = 'arrêté';
+            else if (cmd === 0x01) (track++, (state = 'lecture'));
+            else if (cmd === 0x02) ((track = Math.max(1, track - 1)), (state = 'lecture'));
+            show();
+          }
+        };
+        const flush = (now: number) => {
+          // the time spent at the old level gives that many bits
+          const n = Math.round((now - since) / bit);
+          for (let i = 0; i < n && bits.length < 10; i++) {
+            if (bits.length || !level) bits.push(level ? 1 : 0);
+          }
+          if (bits.length >= 10 || (bits.length && level && n > 10)) {
+            while (bits.length < 10) bits.push(1);
+            let v = 0;
+            for (let i = 0; i < 8; i++) v |= bits[1 + i] << i;
+            byteDone(v);
+            bits = [];
+          }
+        };
+        r.setInput(P.RX, true);
+        r.onPin(P.RX, (high) => {
+          if (high === level) return;
+          flush(r.cpu.cycles);
+          level = high;
+          since = r.cpu.cycles;
+        });
+        updaters.push(() => {
+          if (level && bits.length && r.cpu.cycles - since > bit * 11) {
+            flush(r.cpu.cycles);
+            since = r.cpu.cycles;
+          }
+        });
+        show();
+        break;
+      }
       case 'ir': {
         // NEC frame on the receiver's output (LOW when it sees infrared): 9 ms, 4.5 ms, then 32 bits, LSB first
         r.setInput(P.DAT, true);

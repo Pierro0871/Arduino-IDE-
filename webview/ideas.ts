@@ -68,6 +68,10 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  dfplayer: [
+    { titre: 'Boîte à sons', quoi: 'Chaque bouton joue un son différent.', blocs: 'si bouton appuyé · jouer la piste 1', code: 'dfJouer(1);' },
+    { titre: 'Annonce vocale', quoi: 'Un message enregistré quand un mouvement est détecté.', blocs: 'si mouvement détecté · jouer la piste 3', code: 'if (digitalRead(2)) dfJouer(3);' },
+  ],
   ir: [
     { titre: 'Allumer à distance', quoi: 'La touche 1 allume la LED, la touche 0 l’éteint.', blocs: 'si touche 1 de la télécommande · allumer', code: 'if (irTouche(0x30)) digitalWrite(13, HIGH);' },
     { titre: 'Menu à la télécommande', quoi: 'Les touches ⏮ ⏭ ▶ et retour pilotent un menu.', blocs: 'éditeur de menus · navigation télécommande', code: 'menuMettreAJour(irTouche(0x90), irTouche(0xE0), irTouche(0xA8), irTouche(0xC2));' },

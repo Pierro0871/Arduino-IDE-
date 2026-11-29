@@ -236,3 +236,4 @@ Bouton « 🧭 Menus » (ou dans l’inspecteur de l’écran) : écrans et sous
 Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui y écrivait restait bloqué).
 - **Animations prêtes** : LCD/OLED/TFT (barre de chargement, points, roue, va-et-vient, 3-2-1, clignote), afficheur 4 chiffres (tour, chargement, compteur, 8888), matrice (pluie, vague, chargement, cœur, étincelles).
 - **Télécommande infrarouge** (récepteur + télécommande cliquable dans la simulation) : touche appuyée, code reçu ; décodage NEC par interruption (toutes broches sur Uno/Nano) ; navigation des menus à la télécommande.
+- **Lecteur MP3 DFPlayer Mini** : jouer une piste, en boucle, un dossier, volume, pause/reprendre/stop/suivante/précédente ; simulé (le module affiche ce qu’il joue).

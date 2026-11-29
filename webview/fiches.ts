@@ -30,6 +30,7 @@ export const FICHES: Partial<Record<PartType, Fiche>> = {
   strip: { nom: 'Ruban LED NeoPixel (WS2812)', role: 'Chaque LED a sa couleur, commandée par un seul fil.', tension: '5 V', courant: 'jusqu’à 60 mA par LED en plein blanc', datasheet: 'WS2812B datasheet' },
   keypad: { nom: 'Clavier 4×4', role: 'Seize touches reliées en lignes et colonnes.', tension: 'aucune : ce sont des interrupteurs', courant: 'négligeable', datasheet: '4x4 membrane keypad datasheet' },
   joystick: { nom: 'Joystick 2 axes', role: 'Deux potentiomètres et un bouton.', tension: '5 V', courant: 'quelques mA', datasheet: 'KY-023 joystick module datasheet' },
+  dfplayer: { nom: 'Lecteur MP3 DFPlayer Mini', role: 'Lit les fichiers 0001.mp3, 0002.mp3… d’une carte micro SD et les joue sur un petit haut-parleur.', tension: '3,2 à 5 V', courant: 'jusqu’à 200 mA en jouant fort', datasheet: 'DFPlayer Mini manual' },
   ir: { nom: 'Récepteur infrarouge (VS1838B) et télécommande', role: 'Reçoit les codes envoyés par la télécommande (protocole NEC).', tension: '3,3 à 5 V', courant: 'environ 1 mA', datasheet: 'VS1838B datasheet NEC protocol' },
   tft: { nom: 'Écran couleur TFT ILI9341', role: 'Un écran 240×320 en 65 000 couleurs, commandé par le bus SPI.', tension: '3,3 à 5 V (selon le module)', courant: 'environ 80 mA avec le rétroéclairage', datasheet: 'ILI9341 datasheet' },
   sound: { nom: 'Capteur de son', role: 'Un microphone : la tension monte quand il y a du bruit.', tension: '3,3 à 5 V', courant: 'quelques mA', datasheet: 'KY-037 sound sensor datasheet' },

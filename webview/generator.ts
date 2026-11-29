@@ -2801,6 +2801,65 @@ f['comp_ir_code'] = (b, g) => {
   return ['irLire()', Order.ATOMIC];
 };
 
+/* ---- Lecteur MP3 DFPlayer Mini (ordres série à 9600 bauds, sans bibliothèque) ---- */
+function useDf(g: Gen, m: Record<string, string>) {
+  g.definitions.set('dfplayer', `// Lecteur MP3 DFPlayer Mini : l'Arduino lui parle sur la broche ${m.RX} (vers RX du module, avec une résistance de 1 kΩ).
+// Sur la carte micro SD : des fichiers 0001.mp3, 0002.mp3… (ou des dossiers 01, 02… pour « dossier »).
+const uint8_t DF_BROCHE = ${m.RX};
+void dfOctet(uint8_t o) {  // un octet en série à 9600 bauds : départ, 8 bits, arrêt
+  const unsigned int bit = 104;
+  uint8_t sreg = SREG;
+  cli();
+  digitalWrite(DF_BROCHE, LOW); delayMicroseconds(bit);
+  for (uint8_t i = 0; i < 8; i++) { digitalWrite(DF_BROCHE, (o >> i) & 1); delayMicroseconds(bit); }
+  digitalWrite(DF_BROCHE, HIGH);
+  SREG = sreg;
+  delayMicroseconds(bit);
+}
+void dfOrdre(uint8_t ordre, uint16_t valeur) {
+  uint8_t t[10] = {0x7E, 0xFF, 0x06, ordre, 0x00, (uint8_t)(valeur >> 8), (uint8_t)valeur, 0, 0, 0xEF};
+  int16_t somme = 0;
+  for (uint8_t i = 1; i < 7; i++) somme -= t[i];
+  t[7] = (uint16_t)somme >> 8;
+  t[8] = somme & 0xFF;
+  for (uint8_t i = 0; i < 10; i++) dfOctet(t[i]);
+  delay(30);
+}
+void dfJouer(int piste) { dfOrdre(0x03, constrain(piste, 1, 2999)); }
+void dfVolume(int v) { dfOrdre(0x06, constrain(v, 0, 30)); }`);
+  g.setups.set('dfplayer', 'pinMode(DF_BROCHE, OUTPUT);\n  digitalWrite(DF_BROCHE, HIGH);\n  delay(500);  // le lecteur démarre');
+}
+f['comp_df_play'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useDf(g, m);
+  return `dfJouer(${g.value(b, 'NUM', Order.NONE, '1')});\n`;
+};
+f['comp_df_loop'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useDf(g, m);
+  return `dfOrdre(0x08, ${g.value(b, 'NUM', Order.NONE, '1')});\n`;
+};
+f['comp_df_folder'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useDf(g, m);
+  return `dfOrdre(0x0F, (constrain(${g.value(b, 'DIR', Order.NONE, '1')}, 1, 99) << 8) | constrain(${g.value(b, 'NUM', Order.NONE, '1')}, 1, 255));\n`;
+};
+f['comp_df_volume'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useDf(g, m);
+  return `dfVolume(${g.value(b, 'VOL', Order.NONE, '20')});\n`;
+};
+f['comp_df_cmd'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useDf(g, m);
+  return `dfOrdre(${b.getFieldValue('CMD')}, 0);\n`;
+};
+
 /* ---- Animations prêtes pour les écrans ---- */
 f['comp_scr_anim'] = (b, g) => {
   const e = ecrOf(b, g);
