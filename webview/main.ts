@@ -92,6 +92,7 @@ app.innerHTML = `
   <div id="side">
     <div id="tabs">
       <button data-tab="sim" class="active">Montage et simulation</button>
+      <button data-tab="cablage">Câblage</button>
       <button data-tab="code">Code C++</button>
       <button data-tab="schema">Schéma</button>
       <button data-tab="defis">Défis</button>
@@ -164,6 +165,7 @@ app.innerHTML = `
       <form id="serial-send"><input id="serial-in" placeholder="Écrire au programme… (Entrée pour envoyer)" autocomplete="off"><button>Envoyer</button></form>
       <button id="diagram" title="Copier le schéma au format Wokwi (diagram.json)">⧉ Copier le montage pour Wokwi (diagram.json)</button>
     </div>
+    <div id="tab-cablage" class="tab"><div id="wiring-page"></div></div>
     <div id="tab-schema" class="tab">
       <div class="section-head">Schéma électrique <button id="schema-png">⇩ Image</button></div>
       <p class="hint">Les étiquettes de même nom sont reliées entre elles (par exemple toutes les « GND »).</p>
@@ -648,7 +650,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, wiredRef };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -805,12 +807,109 @@ $<HTMLSelectElement>('#wire-style').onchange = (e) => (ed.wireStyle = (e.target 
 
 function afterCircuitChange() {
   if (runner) stopSim();
+  updateWiringBadge();
+  if (document.getElementById('tab-cablage')?.classList.contains('active')) renderWiringPage();
   refreshCode();
   runChecks();
   scheduleSave();
   ws.refreshToolboxSelection();
 }
 ed.onAdded = (part) => showIdeas(part);
+/** « Écran LCD RS », « Arduino broche 7 »… for a pin reference "part:pin". */
+function refName(c: Circuit, ref: string): string {
+  const [id, pin] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
+  const part = c.parts.find((x) => x.id === id);
+  const pinTxt = pin.replace(/\.\d+$/, '').replace(/\.l$/, '');
+  if (!part) return `Arduino ${/^(A?\d+)$/.test(pinTxt) ? t('broche') + ' ' : ''}${pinTxt}`;
+  return `${partLabel(c, part)} ${pinTxt}`;
+}
+
+/* ---------------- Page « Câblage » : what to change on the real board ----------------
+ * wiredRef = the wiring of the real board, as the user last said « done ». The page lists the
+ * differences with the circuit (wires to unplug, wires to plug), then the whole wiring part by part. */
+let wiredRef: { k: string; a: string; b: string }[] | undefined;
+const wireKey = (w: { a: string; b: string }) => [w.a, w.b].sort().join('|');
+function wiringChanges() {
+  const c = ed.circuit;
+  const ref = new Map((wiredRef ?? []).map((r) => [r.k, r]));
+  const cur = new Map(c.wires.map((w) => [wireKey(w), w]));
+  const plug = [...cur.entries()].filter(([k]) => !ref.has(k)).map(([k, w]) => ({ k, a: refName(c, w.a), b: refName(c, w.b), refs: [w.a, w.b] }));
+  const unplug = [...ref.values()].filter((r) => !cur.has(r.k)).map((r) => ({ k: r.k, a: r.a, b: r.b, refs: r.k.split('|') }));
+  return { plug, unplug };
+}
+function snapshotWiring() {
+  wiredRef = ed.circuit.wires.map((w) => ({ k: wireKey(w), a: refName(ed.circuit, w.a), b: refName(ed.circuit, w.b) }));
+}
+function updateWiringBadge() {
+  const tab = document.querySelector<HTMLElement>('#tabs [data-tab=cablage]');
+  if (!tab) return;
+  const { plug, unplug } = wiringChanges();
+  const n = plug.length + unplug.length;
+  tab.querySelector('.badge')?.remove();
+  if (n) tab.insertAdjacentHTML('beforeend', `<span class="badge tab-badge" title="${esc(t('Changements à faire sur ta vraie carte'))}">${n}</span>`);
+}
+function renderWiringPage() {
+  const box = document.getElementById('wiring-page');
+  if (!box) return;
+  updateWiringBadge();
+  const c = ed.circuit;
+  const { plug, unplug } = wiringChanges();
+  const first = !wiredRef;
+  const changedRefs = new Set([...plug, ...unplug].flatMap((x) => x.refs));
+  const line = (kind: 'plug' | 'unplug', x: { k: string; a: string; b: string }) =>
+    `<label class="wc-line wc-${kind}"><input type="checkbox" data-done="${kind}" data-k="${esc(x.k)}"><span class="wc-ico">${kind === 'plug' ? '＋' : '－'}</span><span>${kind === 'plug' ? esc(t('Branche')) : esc(t('Débranche'))} <b>${esc(x.a)}</b> ↔ <b>${esc(x.b)}</b></span></label>`;
+  let html = '';
+  if (!plug.length && !unplug.length && !first) html += `<div class="wc-status ok">✔ ${esc(t('Ta vraie carte est à jour : rien à changer.'))}</div>`;
+  else {
+    html += `<div class="wc-status todo">${first ? esc(t('Branche ta vraie carte comme ci-dessous, puis clique sur « C’est fait ».')) : `🔧 ${plug.length + unplug.length} ${esc(t('changement(s) à faire sur ta vraie carte'))}`}</div>`;
+    html += `<div class="wc-hint">${esc(t('Coche chaque fil quand tu l’as fait. Débranche d’abord, puis branche.'))}</div>`;
+    if (unplug.length) html += `<div class="section-head">${esc(t('À débrancher'))}</div>` + unplug.map((x) => line('unplug', x)).join('');
+    if (plug.length) html += `<div class="section-head">${esc(t('À brancher'))}</div>` + plug.map((x) => line('plug', x)).join('');
+    html += `<div class="insp-row"><button id="wc-done" class="primary">✔ ${esc(t('C’est fait sur ma carte'))}</button></div>`;
+  }
+  // the whole wiring, part by part
+  html += `<div class="section-head">${esc(t('Tout le câblage'))}</div>`;
+  const parts = c.parts.filter((p) => p.type !== 'breadboard');
+  if (!parts.length) html += `<p class="hint">${esc(t('Ajoute un composant au montage.'))}</p>`;
+  for (const p of parts) {
+    const rows = wiringGuide(c, p);
+    if (!rows.length) continue;
+    html += `<details class="wc-part" open><summary><b>${esc(partLabel(c, p))}</b>${rows.every((r) => r.ok) ? ' <span class="wc-ok">✓</span>' : ' <span class="wc-bad">⚠</span>'}</summary><table class="wc-table">${rows
+      .map((r) => {
+        const chg = changedRefs.has(`${p.id}:${r.raw}`);
+        return `<tr class="${chg ? 'wc-chg' : ''}${r.ok ? '' : ' wc-bad-row'}"><td>${esc(r.pin)}</td><td>→ ${esc(r.now)}</td><td>${r.ok ? '✓' : `⚠ ${esc(t('il faut'))} ${esc(r.need)}`}${chg ? ` <span class="wc-tag">${esc(t('changé'))}</span>` : ''}</td></tr>`;
+      })
+      .join('')}</table></details>`;
+  }
+  html += `<div class="insp-row wc-foot"><button id="wc-empty" title="${esc(t('Si tu as tout débranché : la page te dira de tout rebrancher'))}">${esc(t('Ma carte est vide'))}</button><button id="wc-print">🖨 ${esc(t('Imprimer'))}</button></div>`;
+  box.innerHTML = html;
+  box.onchange = (e) => {
+    const el = e.target as HTMLInputElement;
+    if (!el.dataset.done) return;
+    const k = el.dataset.k!;
+    wiredRef = wiredRef ?? [];
+    if (el.dataset.done === 'unplug') wiredRef = wiredRef.filter((r) => r.k !== k);
+    else {
+      const w = c.wires.find((x) => wireKey(x) === k);
+      if (w) wiredRef.push({ k, a: refName(c, w.a), b: refName(c, w.b) });
+    }
+    scheduleSave();
+    setTimeout(renderWiringPage, 250); // the line stays ticked a moment
+  };
+  document.getElementById('wc-done')?.addEventListener('click', () => {
+    snapshotWiring();
+    scheduleSave();
+    renderWiringPage();
+    setStatus(t('Câblage de la carte noté comme fait'), 'ok');
+  });
+  document.getElementById('wc-empty')?.addEventListener('click', () => {
+    wiredRef = [];
+    scheduleSave();
+    renderWiringPage();
+  });
+  document.getElementById('wc-print')?.addEventListener('click', () => window.print());
+}
+
 /** A small note that says which wires were added, removed or moved: the user always knows when the wiring changes. */
 function wiringNote(before: string | undefined, after: Circuit) {
   let old: Circuit;
@@ -820,13 +919,7 @@ function wiringNote(before: string | undefined, after: Circuit) {
     return;
   }
   if (!old?.wires) return;
-  const name = (c: Circuit, ref: string) => {
-    const [id, pin] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
-    const part = c.parts.find((x) => x.id === id);
-    const pinTxt = pin.replace(/\.\d+$/, '').replace(/\.l$/, '');
-    if (!part) return `Arduino ${/^(A?\d+)$/.test(pinTxt) ? t('broche') + ' ' : ''}${pinTxt}`;
-    return `${partLabel(c, part)} ${pinTxt}`;
-  };
+  const name = refName;
   const key = (w: { a: string; b: string }) => [w.a, w.b].sort().join('|');
   const was = new Map(old.wires.map((w) => [key(w), w]));
   const now = new Map(after.wires.map((w) => [key(w), w]));
@@ -870,8 +963,12 @@ function wiringNote(before: string | undefined, after: Circuit) {
     document.body.appendChild(box);
   }
   const more = lines.length > 6 ? `<details class="wn-more"><summary>… ${t('et')} ${lines.length - 6} ${t('autre(s)')}</summary>${lines.slice(6).map((l) => `<div>${esc(l)}</div>`).join('')}</details>` : '';
-  box.innerHTML = `<div class="wn-head">🔌 ${esc(t('Câblage modifié'))}<button title="${esc(t('Fermer'))}">✕</button></div>${lines.slice(0, 6).map((l) => `<div>${esc(l)}</div>`).join('')}${more}`;
+  box.innerHTML = `<div class="wn-head">🔌 ${esc(t('Câblage modifié'))}<button title="${esc(t('Fermer'))}">✕</button></div>${lines.slice(0, 6).map((l) => `<div>${esc(l)}</div>`).join('')}${more}<button class="wn-page">🔗 ${esc(t('Voir ce qu’il faut changer sur ma carte'))}</button>`;
   box.querySelector('button')!.onclick = () => box!.remove();
+  box.querySelector<HTMLElement>('.wn-page')!.onclick = () => {
+    box!.remove();
+    document.querySelector<HTMLElement>('#tabs [data-tab=cablage]')?.click();
+  };
   box.classList.remove('wn-out');
   clearTimeout((box as any)._t);
   (box as any)._t = setTimeout(() => box?.classList.add('wn-out'), 7000);
@@ -1934,6 +2031,7 @@ function loadProject(p: Project | undefined | null) {
   state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.pages = Array.isArray(project.pages) ? project.pages : [];
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
+  wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -3193,6 +3291,7 @@ document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => {
     $('#tab-' + b.dataset.tab).classList.add('active');
     if (b.dataset.tab === 'code') refreshCode();
     else if (b.dataset.tab === 'schema') renderSchema();
+    else if (b.dataset.tab === 'cablage') renderWiringPage();
     else if (b.dataset.tab === 'aide') renderAide();
     else requestAnimationFrame(() => ed.refresh());
   };
@@ -3493,7 +3592,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, wiredRef };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -3675,7 +3774,7 @@ vscode.postMessage({ type: 'ready' });
   bar.replaceChildren(left, mid, right);
 
   // ---- side tabs: short names with icons
-  const tabNames: Record<string, string> = { sim: '🔌 Montage', code: '‹/› Code', schema: '📐 Schéma', defis: '🏆 Défis', aide: '❓ Aide' };
+  const tabNames: Record<string, string> = { sim: '🔌 Montage', cablage: '🔗 Câblage', code: '‹/› Code', schema: '📐 Schéma', defis: '🏆 Défis', aide: '❓ Aide' };
   document.querySelectorAll<HTMLElement>('#tabs [data-tab]').forEach((b) => (b.textContent = t(tabNames[b.dataset.tab!] ?? b.textContent ?? '')));
 
   // ---- circuit bar: add · screens · modes · undo · more

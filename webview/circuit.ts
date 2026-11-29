@@ -586,7 +586,7 @@ const PIN_NEEDS: Partial<Record<PartType, Record<string, [Need, string?]>>> = {
 const PIN_LABEL: Record<string, string> = { A: 'A (patte longue, +)', C: 'C (patte courte, −)', '1.l': 'patte 1', '2.l': 'patte 2' };
 
 /** For each pin of a part: where it is wired now, where it must go, and whether that is right. */
-export function wiringGuide(c: Circuit, p: CPart): { pin: string; now: string; need: string; ok: boolean }[] {
+export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; now: string; need: string; ok: boolean }[] {
   const spec: Record<string, [Need, string?]> = PIN_NEEDS[p.type] ?? Object.fromEntries(Object.entries(specOf(p) ?? {}).map(([k, v]) => [k, [v]]));
   return partPins(p)
     .filter((pin) => spec[pin])
@@ -606,7 +606,7 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; now: string; n
         need === 'sck' ? d === board.sck : d !== undefined;
       const label = p.type === 'buzzer' ? (pin === '2' ? '+' : '−') : p.type === 'led' || p.type === 'button' ? PIN_LABEL[pin] ?? pin : pin;
       const now = sigs.length ? sigs.map((x) => (typeof x === 'number' ? pinName(x) : x)).join(', ') + (viaResistor ? ' (par une résistance)' : '') : 'rien';
-      return { pin: label, now, need: NEED_TEXT[need] + (note ? ' ' + note : ''), ok };
+      return { pin: label, raw: pin, now, need: NEED_TEXT[need] + (note ? ' ' + note : ''), ok };
     });
 }
 

@@ -12,6 +12,7 @@ export interface Project {
   pages?: ScreenPage[];
   sprites?: Sprite[];
   lcdGlyphs?: number[][];
+  wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
 }
 
 /* Tiny helpers to write Blockly JSON by hand ------------------------- */

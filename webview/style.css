@@ -190,7 +190,7 @@ ba-module { display: block; }
 body.force-dark { --bg: #1e1f22; --fg: #dcdfe4; --panel: #26282c; --border: #3a3d42; --btn: #34373c; --btn-fg: #e6e6e6; --primary: #1aa3a9; --primary-fg: #fff; --grid: rgba(255,255,255,.07); --wire-halo: rgba(0,0,0,.55); color-scheme: dark; }
 body.force-light { --bg: #ffffff; --fg: #222; --panel: #f3f3f3; --border: #ccc; --btn: #e4e4e4; --btn-fg: #222; --primary: #00979d; --primary-fg: #fff; --grid: rgba(120,140,150,.25); --wire-halo: rgba(255,255,255,.85); color-scheme: light; }
 body.dark #stage-wrap, body.force-dark #stage-wrap { background-color: #17191c; }
-body.panne-mode #checks, body.panne-mode #checks-count, body.panne-mode .badge { display: none !important; }
+body.panne-mode #checks, body.panne-mode #checks-count, body.panne-mode .badge:not(.tab-badge) { display: none !important; }
 body.panne-mode .section-head:has(+ #checks)::after { content: ' (cachée pendant la recherche de panne)'; font-weight: normal; opacity: .7; }
 #pn-msg { font-size: 12px; }
 .wend { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff; border: 3px solid #2e9e4f; cursor: grab; z-index: 3; box-sizing: border-box; }
@@ -485,3 +485,29 @@ body.dark .pal-grid button:hover, body.force-dark .pal-grid button:hover { backg
 #wire-note .wn-head button { margin-left: auto; border: 0; background: transparent; padding: 0 4px; }
 #wire-note .wn-more { opacity: .7; }
 #wire-note details summary { cursor: pointer; } #wire-note:hover { opacity: 1 !important; }
+/* ---------------- Page Câblage ---------------- */
+#tabs .badge { position: static; width: auto; height: auto; display: inline-block !important; min-width: 16px; padding: 0 4px; margin-left: 4px; border-radius: 8px; background: #e8590c; color: #fff; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; }
+#wiring-page { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.wc-status { padding: 10px 12px; border-radius: 8px; font-weight: 700; font-size: 13px; }
+.wc-status.ok { background: color-mix(in srgb, #2b8a3e 16%, transparent); color: #2b8a3e; }
+.wc-status.todo { background: color-mix(in srgb, #e8590c 15%, transparent); color: #d9480f; }
+body.dark .wc-status.ok, body.force-dark .wc-status.ok { color: #69db7c; } body.dark .wc-status.todo, body.force-dark .wc-status.todo { color: #ffa94d; }
+.wc-hint { opacity: .75; }
+.wc-line { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--border); cursor: pointer; }
+.wc-line:hover { background: var(--btn); }
+.wc-line .wc-ico { font-weight: 700; width: 14px; text-align: center; }
+.wc-plug .wc-ico { color: #2b8a3e; } .wc-unplug .wc-ico { color: #e03131; }
+.wc-line:has(input:checked) { opacity: .5; text-decoration: line-through; }
+.wc-part { border: 1px solid var(--border); border-radius: 8px; padding: 4px 8px; }
+.wc-part summary { cursor: pointer; padding: 2px 0; }
+.wc-ok { color: #2b8a3e; } .wc-bad { color: #e8590c; }
+.wc-table { width: 100%; border-collapse: collapse; margin: 4px 0; }
+.wc-table td { padding: 3px 4px; border-top: 1px solid var(--border); }
+.wc-table td:first-child { font-weight: 600; white-space: nowrap; width: 1%; }
+.wc-chg td { background: color-mix(in srgb, #e8590c 12%, transparent); }
+.wc-bad-row td:last-child { color: #e8590c; }
+.wc-tag { font-size: 10px; padding: 0 5px; border-radius: 6px; background: #e8590c; color: #fff; }
+.wc-foot { margin-top: 6px; }
+#wire-note .wn-page { margin-top: 6px; font-size: 12px; }
+#tabs button { font-size: 11.5px; padding: 8px 2px; }
+@media print { body * { visibility: hidden; } #wiring-page, #wiring-page * { visibility: visible; } #wiring-page { position: absolute; left: 0; top: 0; width: 100%; } #wiring-page button { display: none; } }
