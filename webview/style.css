@@ -514,3 +514,7 @@ body.dark .wc-status.ok, body.force-dark .wc-status.ok { color: #69db7c; } body.
 #var-badges { position: fixed; inset: 0; pointer-events: none; z-index: 60; }
 .var-badge { position: absolute; padding: 1px 7px; border-radius: 9px; background: #fff3bf; color: #5c3c00; border: 1px solid #f0c000; font: 600 11px/16px system-ui, sans-serif; white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
 body.dark .var-badge, body.force-dark .var-badge { background: #3d3200; color: #ffe066; border-color: #806600; }
+#block-search { display: block; width: calc(100% - 12px); margin: 6px; box-sizing: border-box; padding: 5px 8px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg); color: var(--fg); font: inherit; font-size: 12px; }
+#block-search:focus { outline: 2px solid var(--primary); }
+#tidy-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+.tidy-list { margin: 2px 0 6px; padding-left: 20px; font-size: 12px; max-height: 160px; overflow: auto; }

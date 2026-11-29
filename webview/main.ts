@@ -63,6 +63,7 @@ app.innerHTML = `
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
+  <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
   <button id="mode-code" title="Écrire le programme en C++ au lieu d’utiliser les blocs">⌨ Mode code</button>
@@ -809,6 +810,7 @@ $<HTMLSelectElement>('#wire-style').onchange = (e) => (ed.wireStyle = (e.target 
 
 function afterCircuitChange() {
   if (runner) stopSim();
+  blockIndex = null;
   updateWiringBadge();
   if (document.getElementById('tab-cablage')?.classList.contains('active')) renderWiringPage();
   refreshCode();
@@ -3883,7 +3885,7 @@ vscode.postMessage({ type: 'ready' });
   undo.className = 'tb-seg';
   undo.append(byId('b-undo')!, byId('b-redo')!);
   right.append(undo);
-  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-check', 'update-check', head('Code'), 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
+  makeMenu(right, '🛠 ' + t('Outils'), 'Bibliothèques, carte branchée, mise à jour, code C++', ['libs-open', 'board-check', 'update-check', head('Code'), 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', head('Affichage'), 'widen', 'kbd-help'], 'tb-end');
   makeMenu(right, '⚙', 'Réglages : thème, langue, taille du texte', [head('Thème'), 'theme', head('Langue'), 'lang', 'prefs'], 'tb-end');
   right.append(byId('status')!);
   bar.replaceChildren(left, mid, right);
@@ -4038,7 +4040,7 @@ window.addEventListener(
     if (mod && key === 's') return stop(), $('#write').click();
     if (mod && key === 'u') return stop(), $('#upload').click();
     if (mod && key === 'e') return stop(), $('#split-code').click();
-    if (mod && key === 'f' && !document.getElementById('drawings')) return stop(), searchBlocks();
+    if (mod && key === 'f' && !document.getElementById('drawings')) return stop(), e.shiftKey ? searchBlocks() : focusBlockSearch();
     if (e.key === 'F1') return stop(), toggleShortcuts();
     // the blocks: where the mouse or the selection is
     const inBlocks = target.closest('#blockly') || (target === document.body && Blockly.common.getSelected());
@@ -4063,6 +4065,134 @@ window.addEventListener(
   true,
 );
 /** Ctrl+F: find a block by its words (a small bar, as the IDE has no prompt box), Enter for the next one. */
+/* ---------------- Search in the list of blocks ----------------
+ * A box at the top of the block categories: the blocks whose text matches appear in the side panel, to drag. */
+const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+let blockIndex: { item: any; text: string }[] | null = null;
+function buildBlockIndex() {
+  const out: { item: any; text: string }[] = [];
+  const hw = new Blockly.Workspace();
+  const seen = new Set<string>();
+  const add = (item: any, cat: string) => {
+    if (item?.kind !== 'block' && !item?.type) return;
+    const key = JSON.stringify(item);
+    if (seen.has(key)) return;
+    seen.add(key);
+    try {
+      const b = Blockly.serialization.blocks.append(item.kind ? { ...item, kind: undefined } : item, hw);
+      out.push({ item: { kind: 'block', ...item }, text: ' ' + fold(`${b.toString()} ${cat} ${b.tooltip ?? ''}`).replace(/[^a-z0-9]+/g, ' ') });
+    } catch {
+      /* a block that needs the circuit: skipped */
+    }
+  };
+  const walk = (items: any[], cat: string) => {
+    for (const it of items ?? []) {
+      if (it.kind === 'category') {
+        const name = it.name ?? '';
+        if (it.custom) {
+          const cb = ws.getToolboxCategoryCallback(it.custom);
+          const list = cb ? (cb(ws) as any[]) : [];
+          for (const x of list ?? []) if (x.kind === 'block' || x.type) add(x.kind ? x : { kind: 'block', ...x }, name);
+        } else walk(it.contents, name);
+      } else add(it, cat);
+    }
+  };
+  walk((toolbox as any).contents, '');
+  hw.dispose();
+  return out;
+}
+function showBlockSearch(q: string) {
+  const tb = ws.getToolbox() as Blockly.Toolbox | null;
+  const flyout = tb?.getFlyout();
+  if (!tb || !flyout) return;
+  const words = fold(q).split(/[^a-z0-9]+/).filter(Boolean);
+  if (!words.length) {
+    flyout.hide();
+    return;
+  }
+  blockIndex ??= buildBlockIndex();
+  const hits = blockIndex.filter((x) => words.every((w) => x.text.includes(' ' + w))).slice(0, 40); // words that start like the ones typed
+  tb.clearSelection();
+  if (!hits.length) {
+    flyout.show([{ kind: 'label', text: t('Aucun bloc ne correspond') }]);
+    return;
+  }
+  flyout.show(hits.map((h) => h.item));
+}
+function focusBlockSearch() {
+  const box = document.getElementById('block-search') as HTMLInputElement | null;
+  box?.focus();
+  box?.select();
+}
+{
+  const host = document.querySelector('.blocklyToolboxDiv') ?? document.querySelector('.blocklyToolbox');
+  if (host) {
+    const box = document.createElement('input');
+    box.id = 'block-search';
+    box.type = 'search';
+    box.placeholder = '🔍 ' + t('Chercher un bloc');
+    box.title = t('Tape un mot (allumer, attendre, écran, si…) : les blocs qui correspondent apparaissent, glisse-les. Ctrl+F');
+    host.insertBefore(box, host.firstChild);
+    let timer = 0;
+    box.addEventListener('input', () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => showBlockSearch(box.value), 150);
+    });
+    box.addEventListener('focus', () => box.value.trim() && showBlockSearch(box.value));
+    box.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Escape') {
+        box.value = '';
+        (ws.getToolbox() as Blockly.Toolbox)?.getFlyout()?.hide();
+        box.blur();
+      }
+    });
+    // the list of blocks changes with the circuit (« Mon montage »): rebuilt at the next search
+    ws.addChangeListener((e) => {
+      if (!(e as Blockly.Events.Abstract).isUiEvent) blockIndex = null;
+    });
+  }
+}
+/* ---------------- Tidy the blocks ---------------- */
+/** Blocks that never run: a piece left beside the programme (not under a « hat » block), and variables never used. */
+function tidyBlocks() {
+  const stray = ws.getTopBlocks(false).filter((b) => (b.previousConnection || b.outputConnection) && !b.isShadow());
+  const unusedVars = ws.getAllVariables().filter((v) => !ws.getVariableUsesById(v.getId()).length);
+  const disabled = ws.getAllBlocks(false).filter((b) => !b.isEnabled() && !stray.includes(b.getRootBlock())); // stray ones are already listed
+  document.getElementById('tidy-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'tidy-dlg';
+  const n = stray.reduce((k, b) => k + b.getDescendants(false).filter((x) => !x.isShadow()).length, 0);
+  const item = (txt: string) => `<li>${esc(txt.length > 70 ? txt.slice(0, 70) + '…' : txt)}</li>`;
+  box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧹 ${esc(t('Ranger les blocs'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${!stray.length && !unusedVars.length && !disabled.length ? `<p>✔ ${esc(t('Tout est propre : chaque bloc sert au programme.'))}</p>` : ''}
+    ${stray.length ? `<div class="section-head">⚠ ${n} ${esc(t('bloc(s) oublié(s) hors du programme : ils ne font rien'))}</div><ul class="tidy-list">${stray.map((b) => item(b.toString())).join('')}</ul>
+      <div class="insp-row"><button data-a="show">👁 ${esc(t('Les montrer'))}</button><button data-a="del" class="danger">🗑 ${esc(t('Les supprimer'))}</button></div>
+      <p class="hint">${esc(t('Pour qu’un bloc serve, accroche-le dans « au démarrage », « répéter indéfiniment » ou une fonction.'))}</p>` : ''}
+    ${disabled.length ? `<div class="section-head">${disabled.length} ${esc(t('bloc(s) désactivé(s)'))}</div><ul class="tidy-list">${disabled.slice(0, 8).map((b) => item(b.toString())).join('')}</ul>` : ''}
+    ${unusedVars.length ? `<div class="section-head">${unusedVars.length} ${esc(t('variable(s) jamais utilisée(s)'))} : ${unusedVars.map((v) => esc(v.name)).join(', ')}</div><div class="insp-row"><button data-a="vars">🗑 ${esc(t('Les supprimer'))}</button></div>` : ''}
+    <div class="insp-row" style="margin-top:8px"><button data-a="clean" class="primary">↕ ${esc(t('Aligner les blocs proprement'))}</button></div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (!a) return;
+    if (a === 'close' || e.target === box) return box.remove();
+    if (a === 'show') {
+      box.remove();
+      (stray[0] as Blockly.BlockSvg).select();
+      ws.centerOnBlock(stray[0].id);
+      return;
+    }
+    Blockly.Events.setGroup(true); // one Ctrl+Z undoes it all
+    if (a === 'del') stray.forEach((b) => b.dispose(true));
+    if (a === 'vars') unusedVars.forEach((v) => ws.deleteVariableById(v.getId()));
+    if (a === 'clean') ws.cleanUp();
+    Blockly.Events.setGroup(false);
+    setStatus(a === 'clean' ? t('Blocs alignés') : t('Supprimé (Ctrl+Z pour annuler)'), 'ok');
+    tidyBlocks();
+  };
+}
+$('#tidy-blocks').onclick = () => tidyBlocks();
 function searchBlocks() {
   let bar = document.getElementById('find-bar');
   if (!bar) {
