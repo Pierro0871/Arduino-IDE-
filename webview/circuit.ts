@@ -19,6 +19,7 @@ export interface CPart {
   i2cAddr?: number; // LCD ou OLED en I2C : adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED)
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
   oledChip?: 'sh1106'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306
+  lcdDim?: boolean; // 16-pin LCD: backlight (A) on a PWM pin, dimmable
   officialLib?: boolean; // LCD / OLED: code written with the usual library instead of the built-in driver
   bright?: number; // OLED: brightness at start in %, TM1637: 0 to 7
   oledRows?: 32 | 64; // OLED: height of the screen, 64 by default
@@ -569,7 +570,9 @@ const LCD_PARALLELE: Record<string, Need> = {
   // V0 au GND = contraste maximal ; pour le régler, un potentiomètre de 10 kΩ entre 5V et GND, curseur sur V0
   VSS: 'GND', VDD: '5V', V0: 'GND', RS: 'digital', RW: 'GND', E: 'digital', D4: 'digital', D5: 'digital', D6: 'digital', D7: 'digital', A: '5V', K: 'GND',
 };
-const specOf = (p: CPart) => (p.type === 'lcd' && p.lcdBus === 'parallele' ? LCD_PARALLELE : MODULES[p.type]);
+/** A 16-pin LCD whose backlight (A) is on a ~ pin: its brightness can be set by the program. */
+const LCD_PARALLELE_DIM: Record<string, Need> = { ...LCD_PARALLELE, A: 'pwm' };
+const specOf = (p: CPart) => (p.type === 'lcd' && p.lcdBus === 'parallele' ? (p.lcdDim ? LCD_PARALLELE_DIM : LCD_PARALLELE) : MODULES[p.type]);
 
 /** Where each pin of the simple parts must go (the modules use their spec), with a note for the reader. */
 const PIN_NEEDS: Partial<Record<PartType, Record<string, [Need, string?]>>> = {

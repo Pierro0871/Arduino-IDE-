@@ -952,6 +952,9 @@ ed.onSelect = (sel) => {
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
+    if (p.lcdBus === 'parallele') html += `<label title="${esc(t('La broche A (anode du rétroéclairage) va sur une broche ~ au lieu du 5V : le programme peut alors baisser la lumière.'))}"><input type="checkbox" id="insp-lcddim"${p.lcdDim ? ' checked' : ''}> ${esc(t('lumière réglable (A sur une broche ~)'))}</label>`;
+    if (p.lcdBus === 'parallele' && p.lcdDim) html += `<div class="hint">⚠ ${esc(t('Sur la vraie carte, mets une résistance de 220 Ω entre la broche ~ et A (la lumière tire trop de courant pour une broche seule).'))}</div>`;
+    else html += `<div class="hint">${esc(t('Module I2C : la lumière s’allume ou s’éteint seulement. Le contraste se règle avec la petite vis bleue derrière l’écran.'))}</div>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
@@ -1044,6 +1047,13 @@ ed.onSelect = (sel) => {
   document.getElementById('insp-oled-chip')?.addEventListener('change', (e) => {
     p.oledChip = (e.target as HTMLSelectElement).value === 'sh1106' ? 'sh1106' : undefined;
     if (p.oledChip) p.oledRows = undefined; // SH1106 : 128×64
+    ed.onChange();
+    refreshCode();
+    ed.select({ part: p.id });
+  });
+  document.getElementById('insp-lcddim')?.addEventListener('change', (e) => {
+    p.lcdDim = (e.target as HTMLInputElement).checked || undefined;
+    ed.rewire(p);
     ed.onChange();
     refreshCode();
     ed.select({ part: p.id });
@@ -1800,7 +1810,17 @@ const SHORTCUTS: [string, string][] = [
   ['<kbd>+</kbd> / <kbd>−</kbd> / molette', 'Zoomer et dézoomer. <kbd>F</kbd> : tout voir.'],
   ['<kbd>Échap</kbd>', 'Annuler un déplacement de fil, tout désélectionner.'],
   ['<kbd>M</kbd>', 'Mesurer une distance : clique deux points sur le montage (1 cm = 40 unités).'],
-  ['<kbd>?</kbd>', 'Afficher ou masquer cette liste.'],
+  ['Blocs : <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd>', 'Copier, couper, coller le bloc choisi (avec ce qu’il contient).'],
+  ['Blocs : <kbd>Ctrl</kbd>+<kbd>D</kbd>', 'Dupliquer le bloc choisi.'],
+  ['Blocs : <kbd>Suppr</kbd>', 'Supprimer le bloc choisi.'],
+  ['<kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Z</kbd>', 'Refaire (comme Ctrl+Y).'],
+  ['<kbd>F5</kbd> ou <kbd>Ctrl</kbd>+<kbd>Entrée</kbd>', 'Lancer ou arrêter la simulation.'],
+  ['<kbd>Ctrl</kbd>+<kbd>S</kbd>', 'Écrire le code dans le sketch.'],
+  ['<kbd>Ctrl</kbd>+<kbd>U</kbd>', 'Téléverser sur la carte.'],
+  ['<kbd>Ctrl</kbd>+<kbd>E</kbd>', 'Montrer ou cacher le C++ à côté des blocs.'],
+  ['<kbd>Ctrl</kbd>+<kbd>F</kbd>', 'Chercher un bloc dans le programme.'],
+  ['Dans un texte : <kbd>Ctrl</kbd>+<kbd>A</kbd> / <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>Z</kbd>', 'Tout choisir, copier, couper, coller, annuler.'],
+  ['<kbd>?</kbd> ou <kbd>F1</kbd>', 'Afficher ou masquer cette liste.'],
 ];
 const shortcutsBox = document.createElement('div');
 shortcutsBox.id = 'shortcuts';
@@ -2445,6 +2465,15 @@ function startSim(hex: string) {
       const bits: [number, number][] = [[lp.RS, 0], [lp.E, 2], [lp.D4, 4], [lp.D5, 5], [lp.D6, 6], [lp.D7, 7]];
       let v = 0x08;
       for (const [pin, bit] of bits) r.onPin(pin, (high) => lcd.write((v = high ? v | (1 << bit) : v & ~(1 << bit))));
+      if (lp.A !== undefined) {
+        // backlight on a ~ pin: its brightness follows the PWM
+        const duty = new DutyMeter(r, lp.A);
+        updaters.push(() => {
+          const d = duty.sample();
+          el.backlight = d > 0.02;
+          (el as HTMLElement).style.filter = `brightness(${(0.45 + 0.55 * d).toFixed(2)})`;
+        });
+      }
     } else r.i2c.set(part.i2cAddr ?? 0x27, lcd);
     updaters.push(() => {
       if (lcd.dirty) {
@@ -3550,4 +3579,100 @@ vscode.postMessage({ type: 'ready' });
     /* ignore */
   }
   if (saved) setSplit(true);
+}
+
+/* ---------------- Keyboard shortcuts everywhere ----------------
+ * Inside the Arduino IDE, the IDE can take Ctrl+C, Ctrl+Z… before the page sees them:
+ * they are caught here first (capture) and sent where the user is working. */
+let blockClip: any = null;
+const textField = (el: Element | null) => !!el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || (el as HTMLElement).isContentEditable);
+window.addEventListener(
+  'keydown',
+  (e) => {
+    const mod = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const target = e.target as HTMLElement;
+    const stop = () => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
+    // a text being typed: the usual editing keys, done here so that they work even when the IDE keeps them
+    if (textField(target) && mod && !e.altKey) {
+      const el = target as HTMLInputElement;
+      if (target.tagName === 'SELECT' || !('selectionStart' in el) || el.selectionStart === null) return;
+      if (key === 'a') return stop(), el.select();
+      if (key === 'z' || key === 'y') return stop(), document.execCommand(key === 'y' || e.shiftKey ? 'redo' : 'undo');
+      const sel = el.value.slice(el.selectionStart!, el.selectionEnd!);
+      if ((key === 'c' || key === 'x') && sel) {
+        stop();
+        navigator.clipboard?.writeText(sel).catch(() => document.execCommand('copy'));
+        if (key === 'x') el.setRangeText('', el.selectionStart!, el.selectionEnd!, 'end'), el.dispatchEvent(new Event('input', { bubbles: true }));
+        return;
+      }
+      if (key === 'v' && navigator.clipboard?.readText) {
+        stop();
+        navigator.clipboard
+          .readText()
+          .then((t) => {
+            el.setRangeText(t, el.selectionStart!, el.selectionEnd!, 'end');
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          })
+          .catch(() => document.execCommand('paste'));
+      }
+      return;
+    }
+    if (textField(target)) return;
+    // shortcuts of the whole window
+    if (e.key === 'F5' || (mod && e.key === 'Enter')) return stop(), (runner ? $('#stop') : $('#run')).click();
+    if (mod && key === 's') return stop(), $('#write').click();
+    if (mod && key === 'u') return stop(), $('#upload').click();
+    if (mod && key === 'e') return stop(), $('#split-code').click();
+    if (mod && key === 'f' && !document.getElementById('drawings')) return stop(), searchBlocks();
+    if (e.key === 'F1') return stop(), toggleShortcuts();
+    // the blocks: where the mouse or the selection is
+    const inBlocks = target.closest('#blockly') || (target === document.body && Blockly.common.getSelected());
+    if (!inBlocks || document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg')) return;
+    const sel = Blockly.common.getSelected() as any;
+    if (mod && (key === 'z' || key === 'y')) return stop(), ws.undo(key === 'y' || e.shiftKey);
+    if (mod && (key === 'c' || key === 'x') && sel?.toCopyData) {
+      stop();
+      blockClip = sel.toCopyData();
+      if (key === 'x' && sel.isDeletable?.()) sel.checkAndDelete?.();
+      return;
+    }
+    if (mod && key === 'v' && blockClip) return stop(), void Blockly.clipboard.paste(blockClip, ws);
+    if (mod && key === 'd' && sel?.toCopyData) {
+      stop();
+      const data = sel.toCopyData();
+      if (data) Blockly.clipboard.paste(data, ws);
+      return;
+    }
+    if ((e.key === 'Delete' || e.key === 'Backspace') && sel?.isDeletable?.()) return stop(), sel.checkAndDelete?.();
+  },
+  true,
+);
+/** Ctrl+F: find a block by its words (a small bar, as the IDE has no prompt box), Enter for the next one. */
+function searchBlocks() {
+  let bar = document.getElementById('find-bar');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'find-bar';
+    bar.innerHTML = `<input placeholder="${esc(t('Chercher un bloc…'))}"><span class="hint"></span><button>✕</button>`;
+    document.body.appendChild(bar);
+    const input = bar.querySelector('input')!;
+    let from = 0;
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') bar!.remove();
+      if (e.key !== 'Enter') return;
+      const q = input.value.trim().toLowerCase();
+      const hits = ws.getAllBlocks(true).filter((b) => b.toString().toLowerCase().includes(q));
+      bar!.querySelector('span')!.textContent = hits.length ? `${(from % hits.length) + 1} / ${hits.length}` : t('rien');
+      if (!hits.length) return;
+      const b = hits[from++ % hits.length] as Blockly.BlockSvg;
+      b.select();
+      ws.centerOnBlock(b.id);
+    });
+    bar.querySelector('button')!.onclick = () => bar!.remove();
+  }
+  bar.querySelector('input')!.focus();
 }

@@ -1247,11 +1247,30 @@ f['comp_oled_gauge'] = (b, g) =>
   oledDraw(b, g, `oledJauge(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'R', '20')})`);
 f['comp_oled_graph'] = (b, g) =>
   oledDraw(b, g, `oledCourbe(${n(b, g, 'VALUE')}, ${n(b, g, 'MIN')}, ${n(b, g, 'MAX', '100')}, ${n(b, g, 'X')}, ${n(b, g, 'Y')}, ${n(b, g, 'W', '128')}, ${n(b, g, 'H', '64')})`);
+f['comp_lcd_dim'] = (b, g) => {
+  const c = comp(b, 'lcds');
+  if (!c) return notWired(b);
+  const part = state.circuit.parts.find((p) => p.id === c.id);
+  useLcd(g, part?.rows === 4 ? 4 : 2);
+  const v = g.value(b, 'VALUE', Order.NONE, '100');
+  if (c.pins?.A !== undefined) {
+    const pin = pinName(c.pins.A);
+    g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
+    return `analogWrite(${pin}, constrain(${v}, 0, 100) * 255L / 100);  // lumière de l'écran (broche A)\n`;
+  }
+  if (c.pins) return '// ⚠ pour régler la lumière, coche « lumière réglable » sur l’écran : la broche A ira sur une broche ~\n';
+  return `lcdRetroeclairage((${v}) > 0);  // module I2C : seulement allumé ou éteint\n`;
+};
 f['comp_lcd_backlight'] = (b, g) => {
   const c = comp(b, 'lcds');
   if (!c) return notWired(b);
   const part = state.circuit.parts.find((p) => p.id === c.id);
   useLcd(g, part?.rows === 4 ? 4 : 2);
+  if (c.pins?.A !== undefined) {
+    const pin = pinName(c.pins.A);
+    g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
+    return `digitalWrite(${pin}, ${b.getFieldValue('ON') === 'true' ? 'HIGH' : 'LOW'});\n`;
+  }
   if (c.pins) return '// ⚠ écran branché en direct : son rétroéclairage (A) est relié au 5V, il reste allumé\n';
   return `lcdRetroeclairage(${b.getFieldValue('ON')});\n`;
 };

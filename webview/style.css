@@ -404,3 +404,5 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 .sp-import { border: 1px dashed var(--border); border-radius: 8px; padding: 6px; display: flex; flex-direction: column; gap: 4px; }
 #sp-paste { width: 100%; box-sizing: border-box; font: 11px monospace; background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 4px; }
 .sp-panel [data-a=importimg].on { background: var(--primary); color: var(--primary-fg); }
+#find-bar { position: fixed; top: 90px; left: 50%; transform: translateX(-50%); z-index: 150; display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; box-shadow: 0 6px 18px rgba(0,0,0,.3); }
+#find-bar input { width: 220px; }
