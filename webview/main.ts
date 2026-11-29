@@ -59,6 +59,7 @@ app.innerHTML = `
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
   <button id="mode-code" title="Écrire le programme en C++ au lieu d’utiliser les blocs">⌨ Mode code</button>
+  <button id="split-code" title="Voir le code C++ à côté des blocs, mis à jour à chaque changement">⫽ C++ à côté</button>
   <button id="b-undo" title="Annuler la dernière modification des blocs (Ctrl+Z)">↶</button>
   <button id="b-redo" title="Refaire (Ctrl+Y)">↷</button>
   <button id="upload" title="Écrire le sketch et l’envoyer sur la carte branchée en USB">⬆ Téléverser</button>
@@ -80,6 +81,7 @@ app.innerHTML = `
 </div>
 <div id="main">
   <div id="blockly"></div>
+  <div id="code-pane" hidden><div class="code-pane-head"><b>C++ en direct</b><span class="hint">clique une ligne pour trouver son bloc</span><button id="code-pane-close" title="Fermer">✕</button></div></div>
   <textarea id="code-edit" hidden spellcheck="false" aria-label="Code C++ du programme"></textarea>
   <div id="splitter" title="Glisser pour redimensionner"></div>
   <div id="side">
@@ -500,7 +502,7 @@ function highlightBlock(id: string | null) {
     el.classList.toggle('hl', on);
     if (on && !first) first = el;
   });
-  if (first && $('#tab-code').classList.contains('active')) (first as HTMLElement).scrollIntoView({ block: 'nearest' });
+  if (first && ($('#tab-code').classList.contains('active') || !$('#code-pane').hidden)) (first as HTMLElement).scrollIntoView({ block: 'nearest' });
 }
 ws.addChangeListener((e: any) => {
   if (e.type === Blockly.Events.SELECTED) highlightBlock(e.newElementId ?? null);
@@ -3299,4 +3301,34 @@ vscode.postMessage({ type: 'ready' });
     if (!wrap.contains(e.target as Node)) close();
   });
   document.addEventListener('keydown', (e) => e.key === 'Escape' && close());
+}
+
+/* ---------------- The C++ code next to the blocks ---------------- */
+{
+  const code = $('#code');
+  const home = code.parentElement!;
+  const after = code.nextSibling;
+  const pane = $('#code-pane');
+  const setSplit = (on: boolean) => {
+    pane.hidden = !on;
+    if (on) pane.appendChild(code);
+    else home.insertBefore(code, after);
+    $('#split-code').classList.toggle('on', on);
+    try {
+      localStorage.setItem('blocs-split', on ? '1' : '');
+    } catch {
+      /* no storage: the choice is only for now */
+    }
+    requestAnimationFrame(() => Blockly.svgResize(ws));
+    highlightBlock(selectedBlock);
+  };
+  $('#split-code').onclick = () => setSplit(pane.hidden);
+  $('#code-pane-close').onclick = () => setSplit(false);
+  let saved = '';
+  try {
+    saved = localStorage.getItem('blocs-split') ?? '';
+  } catch {
+    /* ignore */
+  }
+  if (saved) setSplit(true);
 }

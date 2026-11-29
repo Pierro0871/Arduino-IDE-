@@ -241,3 +241,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Menus : choix protégé par un **code secret**, **confirmation** « Sûr ? », plusieurs menus dans un même programme.
 - **Glissements** entre écrans et pages aussi sur **OLED** (l’ancienne image sort, la nouvelle entre) et **TFT** (l’image monte et sort, défilement matériel simulé).
 - **Carte micro SD** : ajouter une ligne à un fichier, tableau CSV (temps ; valeurs), effacer, existe ?, carte prête ? ; simulée (carte FAT16 en mémoire, fichiers visibles avec « 📂 Voir les fichiers de la carte »), partage le bus SPI avec l’écran TFT.
+- **C++ en direct à côté des blocs** (bouton « ⫽ C++ à côté ») : mis à jour à chaque changement ; le bloc choisi surligne ses lignes, un clic sur une ligne retrouve son bloc.

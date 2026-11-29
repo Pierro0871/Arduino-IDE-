@@ -341,3 +341,9 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .mn-arrow { fill: none; stroke: var(--primary); stroke-width: 1.5; } .mn-head { fill: var(--primary); }
 #sd-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
 .sd-pre { max-height: 40vh; overflow: auto; background: var(--bg); border: 1px solid var(--border); border-radius: 4px; padding: 6px; font: 12px monospace; white-space: pre-wrap; }
+#code-pane { width: 34%; min-width: 220px; max-width: 50vw; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--panel); min-height: 0; }
+#code-pane[hidden] { display: none; }
+#code-pane #code { flex: 1; min-height: 0; margin: 0; border: none; border-radius: 0; }
+.code-pane-head { display: flex; align-items: center; gap: 8px; padding: 4px 8px; font-size: 12px; border-bottom: 1px solid var(--border); }
+.code-pane-head button { margin-left: auto; padding: 0 6px; }
+#split-code.on { background: var(--primary); color: var(--primary-fg); }
