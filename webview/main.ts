@@ -1,3 +1,4 @@
+import { LCD_ANIM_GROUPS, LCD_ANIM_TEMPLATES, lcdTemplateFrames } from './lcdanims';
 import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as Fr from 'blockly/msg/fr';
@@ -954,7 +955,12 @@ ed.onSelect = (sel) => {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
     if (p.lcdBus === 'parallele') html += `<label title="${esc(t('La broche A (anode du rétroéclairage) va sur une broche ~ au lieu du 5V : le programme peut alors baisser la lumière.'))}"><input type="checkbox" id="insp-lcddim"${p.lcdDim ? ' checked' : ''}> ${esc(t('lumière réglable (A sur une broche ~)'))}</label>`;
     if (p.lcdBus === 'parallele' && p.lcdDim) html += `<div class="hint">⚠ ${esc(t('Sur la vraie carte, mets une résistance de 220 Ω entre la broche ~ et A (la lumière tire trop de courant pour une broche seule).'))}</div>`;
-    else html += `<div class="hint">${esc(t('Module I2C : la lumière s’allume ou s’éteint seulement. Le contraste se règle avec la petite vis bleue derrière l’écran.'))}</div>`;
+    else html += `<div class="hint">${esc(t('Module I2C : la lumière s’allume ou s’éteint seulement. Le contraste se règle avec la petite vis bleue derrière l’écran.'))}</div><button id="insp-lcd-mkdim" title="${esc(t('L’écran passe en branchement direct (16 broches), avec la broche A sur une broche ~ : le programme règle alors la lumière de 0 à 100 %.'))}">☀ ${esc(t('Rendre la lumière réglable'))}</button>`;
+    if (p.lcdBus === 'parallele' && p.lcdDim) {
+      const v = p.bright ?? 100;
+      html += `<label title="${esc(t('Lumière au démarrage du programme. Le bloc « lumière de l’écran » peut la changer ensuite.'))}">☀ ${esc(t('Lumière'))} <input type="range" id="insp-lcdlum" min="0" max="100" step="5" value="${v}"> <span id="insp-lcdlum-v">${v} %</span></label>`;
+    }
+    html += `<div class="insp-row"><button id="insp-menus2" class="primary">🧭 ${esc(t('Faire un menu sur cet écran'))}</button></div>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
     html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
@@ -1051,6 +1057,24 @@ ed.onSelect = (sel) => {
     refreshCode();
     ed.select({ part: p.id });
   });
+  document.getElementById('insp-lcd-mkdim')?.addEventListener('click', () => {
+    p.lcdBus = 'parallele';
+    p.lcdDim = true;
+    ed.applyAttrs(p);
+    ed.rewire(p);
+    ed.onChange();
+    refreshCode();
+    ed.select({ part: p.id });
+    setStatus(t('Écran en 16 broches, lumière réglable : utilise le curseur ou le bloc « lumière de l’écran »'), 'ok');
+  });
+  document.getElementById('insp-lcdlum')?.addEventListener('input', (e) => {
+    const v = Number((e.target as HTMLInputElement).value);
+    p.bright = v === 100 ? undefined : v;
+    $('#insp-lcdlum-v').textContent = v + ' %';
+    ed.onChange();
+    refreshCode();
+  });
+  document.getElementById('insp-menus2')?.addEventListener('click', () => document.getElementById('insp-menus')?.click());
   document.getElementById('insp-lcddim')?.addEventListener('change', (e) => {
     p.lcdDim = (e.target as HTMLInputElement).checked || undefined;
     ed.rewire(p);
@@ -1217,31 +1241,11 @@ addMore.onchange = () => {
 $('#open-drawings').onclick = () => openDrawings(drawingsChanged, insertDrawing);
 
 /* ---------------- Animations for the LCD text screen ---------------- */
-const LCD_ANIM_TEMPLATES: [string, string][] = [['chargement', 'Barre de chargement'], ['points', 'Chargement…'], ['roue', 'Roue qui tourne'], ['vaet', 'Va-et-vient'], ['compte', 'Compte à rebours 3-2-1']];
 /** A ready-made animation, as frames the user can then change (text and drawn cells). */
 function lcdAnimTemplate(id: string): LcdAnim | null {
-  const full = () => Array(8).fill(0x1f);
   const name = LCD_ANIM_TEMPLATES.find(([x]) => x === id)?.[1];
   if (!name) return null;
-  const frames: LcdAnim['frames'] = [];
-  const center = (s: string) => (' '.repeat(Math.max(0, Math.floor((16 - s.length) / 2))) + s).slice(0, 16);
-  if (id === 'chargement')
-    for (let i = 0; i <= 16; i++) {
-      const px: Record<number, number[]> = {};
-      for (let c = 0; c < i; c++) px[16 + c] = full();
-      frames.push({ l1: center(`Chargement ${Math.round((i * 100) / 16)}%`), l2: '', ms: 150, px });
-    }
-  else if (id === 'points') for (let i = 0; i < 4; i++) frames.push({ l1: center('Chargement') + '', l2: center('.'.repeat(i).padEnd(3)), ms: 300 });
-  else if (id === 'roue') for (let i = 0; i < 8; i++) frames.push({ l1: center('Patiente ' + '|/-*'[i % 4]), l2: '', ms: 150 });
-  else if (id === 'vaet')
-    for (let i = 0; i < 26; i++) {
-      const k = i < 13 ? i : 26 - i;
-      const px: Record<number, number[]> = {};
-      for (let c = k; c < k + 3 && c < 16; c++) px[16 + c] = full();
-      frames.push({ l1: center('Chargement'), l2: '', ms: 80, px });
-    }
-  else for (const s of ['3', '2', '1', 'GO !']) frames.push({ l1: center(s), l2: '', ms: 700 });
-  return { id: 'l' + Date.now().toString(36), name: t(name), frames };
+  return { id: 'l' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), name: t(name), frames: lcdTemplateFrames(id) };
 }
 function lcdAnimDialog() {
   document.getElementById('lcd-dlg')?.remove();
@@ -1269,11 +1273,11 @@ function lcdAnimDialog() {
   const render = () => {
     const a = cur;
     box.innerHTML = `<div class="dr-panel lcd-panel">
-      <div class="dr-head"><b>${esc(t('Animations pour l’écran LCD'))}</b><span class="dr-hint">${esc(t('Chaque image affiche 2 lignes de 16 lettres pendant le temps choisi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="dr-head"><b>${esc(t('Animations pour l’écran LCD'))}</b><span class="dr-hint">${esc(t('Chaque image affiche 2 lignes de 16 lettres pendant le temps choisi.'))}</span><button data-a="gomenus" title="${esc(t('Créer un menu de navigation sur cet écran'))}">🧭 ${esc(t('Menus'))}</button><button data-a="gopages" title="${esc(t('Placer textes, valeurs et barres sur l’écran'))}">🖼 ${esc(t('Page'))}</button><button data-a="close">${esc(t('Fermer'))}</button></div>
       <div class="insp-row">
         <select data-a="pick">${state.lcdAnims.map((x) => `<option value="${esc(x.id)}"${a?.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('') || '<option value="">—</option>'}</select>
         <button data-a="new">+ ${esc(t('Nouvelle animation'))}</button>
-        <select data-a="tplanim" title="${esc(t('Une animation toute prête, à modifier ensuite'))}"><option value="">✨ ${esc(t('Depuis un modèle…'))}</option>${LCD_ANIM_TEMPLATES.map(([id, name]) => `<option value="${id}">${esc(t(name))}</option>`).join('')}</select>
+        <select data-a="tplanim" title="${esc(t('Une animation toute prête, à modifier ensuite'))}"><option value="">✨ ${esc(t('Depuis un modèle…'))}</option>${LCD_ANIM_GROUPS.map(([g, l]) => `<optgroup label="${esc(t(g))}">${l.map(([id, name]) => `<option value="${id}">${esc(t(name))}</option>`).join('')}</optgroup>`).join('')}</select>
         ${a ? `<button data-a="dup" title="${esc(t('Une copie de cette animation, pour la modifier sans toucher à l’originale'))}">⧉ ${esc(t('Dupliquer'))}</button>` : ''}
         ${a ? `<input data-a="name" maxlength="30" value="${esc(a.name)}"><button data-a="del" class="danger">${esc(t('Supprimer'))}</button>` : ''}
       </div>
@@ -1281,7 +1285,7 @@ function lcdAnimDialog() {
         ${a.frames.map((f, i) => `<tr class="${i === sel ? 'lcd-sel' : ''}"><td><button data-a="sel" data-f="${i}" title="Dessiner sur cette image">${i + 1}</button></td>
           <td><input data-f="${i}" data-k="l1" maxlength="16" value="${esc(f.l1)}"></td>
           <td><input data-f="${i}" data-k="l2" maxlength="16" value="${esc(f.l2)}"></td>
-          <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms</td>
+          <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms <button data-a="msall" data-f="${i}" title="${esc(t('Mettre cette durée sur toutes les images'))}">⇅ ${esc(t('à toutes'))}</button></td>
           <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
         </table>
         <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button><button data-a="insert" class="primary" title="${esc(t('Ajouter au programme un bloc qui joue cette animation'))}">➕ ${esc(t('Ajouter au programme'))}</button></div>
@@ -1395,6 +1399,17 @@ function lcdAnimDialog() {
       cur = state.lcdAnims[0] ?? null;
     } else if (act === 'add' && cur) cur.frames.push({ l1: '', l2: '', ms: 500 });
     else if (act === 'rm' && cur) cur.frames.splice(Number(el.dataset.f), 1);
+    else if (act === 'gomenus' || act === 'gopages') {
+      stop();
+      box.remove();
+      if (act === 'gomenus') menuEditor();
+      else pageEditor();
+      return;
+    } else if (act === 'msall' && cur) {
+      const ms = cur.frames[Number(el.dataset.f)]?.ms ?? 500;
+      for (const f of cur.frames) f.ms = ms;
+      setStatus(t('Durée appliquée à toutes les images') + ` : ${ms} ms`, 'ok');
+    }
     else if (act === 'insert' && cur) {
       const lcd = screenPart('lcd');
       addToProgram({ type: 'comp_lcd_anim', fields: { PART: lcd.id, DRAWING: cur.id } }, 'LOOP');

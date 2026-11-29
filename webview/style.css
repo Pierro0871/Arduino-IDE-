@@ -474,3 +474,8 @@ body.dark .tb-menu, body.force-dark .tb-menu { background: #1c1f24; border-color
 body.dark #tabs button.active, body.force-dark #tabs button.active { background: var(--accent-soft); }
 body.dark #inspector, body.force-dark #inspector, body.dark #checks li, body.force-dark #checks li { background: #181a1e; }
 body.dark .pal-grid button:hover, body.force-dark .pal-grid button:hover { background: var(--accent-soft); }
+.dr-head button + button { margin-left: 0; }
+.lcd-frames td { white-space: nowrap; }
+.lcd-frames input[data-k=ms] { width: 64px; }
+.lcd-frames [data-a=msall] { padding: 2px 6px; font-size: 11px; opacity: .75; }
+.lcd-frames [data-a=msall]:hover { opacity: 1; }

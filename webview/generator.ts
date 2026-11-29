@@ -821,7 +821,10 @@ void lcdEcrire(String s, int colonne, int ligne) {
     lcdSend(c, 1);
   }
 }`);
-  g.setups.set('lcd', 'lcdInit();');
+  const lum = state.circuit.parts.find((p) => p.type === 'lcd' && p.lcdDim)?.bright ?? 100;
+  g.setups.set('lcd', par?.A !== undefined
+    ? `lcdInit();\n  pinMode(${pinName(par.A)}, OUTPUT);\n  analogWrite(${pinName(par.A)}, ${Math.round((lum * 255) / 100)});  // lumière de l'écran : ${lum} %`
+    : 'lcdInit();');
   useGlyphs(g);
 }
 
@@ -2260,31 +2263,70 @@ f['liste_texte_set'] = (b, g) => `${g.varName(b, 'LIST')}[${textIndex(b, g)}] = 
 f['liste_texte_get'] = (b, g) => [`${g.varName(b, 'LIST')}[${textIndex(b, g)}]`, Order.POSTFIX];
 
 /* ---- Animations pour l'écran LCD (texte, 16 lettres par ligne) ---- */
-/** The code that plays an LCD animation: each image clears the screen, writes its lines, then waits. */
-function lcdAnimCode(anim: LcdAnim, g: Gen): string {
-  return anim.frames
-    .map((fr) => {
-      // drawn cells: each different one takes one of the 8 screen characters, loaded before the image is shown
-      const cells = uniqueCells(fr).slice(0, MAX_CELLS);
-      let load = '';
-      if (cells.length) {
-        load = `{\n  const uint8_t m[${cells.length}][8] = {${cells.map((c) => '{' + c.bits.map((v) => '0x' + v.toString(16).padStart(2, '0')).join(', ') + '}').join(', ')}};\n  for (uint8_t n = 0; n < ${cells.length}; n++) {\n    lcdCmd(0x40 | (n << 3));\n    for (uint8_t r = 0; r < 8; r++) lcdSend(m[n][r], 1);\n  }\n}\n`;
-        for (const row of [0, 1]) {
-          const src = (row ? fr.l2 : fr.l1) ?? '';
-          let s = '';
-          for (let c = 0; c < 16; c++) {
-            const bits = fr.px?.[row * 16 + c];
-            const n = bits ? cells.findIndex((x) => x.key === bits.join(',')) : -1;
-            s += n >= 0 ? `{${n}}` : src[c] === '{' ? ' ' : (src[c] ?? ' ');
-          }
-          if (row) fr = { ...fr, l2: s.trimEnd() };
-          else fr = { ...fr, l1: s.trimEnd() };
+/** A character of an animation line, as the byte the LCD shows ({n} = drawn character n, accents removed). */
+function lcdBytes(src: string, cellAt: (c: number) => number): number[] {
+  const out: number[] = [];
+  const parts = src.split(/(\{[0-7]\})/);
+  for (const part of parts) {
+    const m = /^\{([0-7])\}$/.exec(part);
+    if (m) out.push(Number(m[1]));
+    else
+      for (const ch of part) {
+        if (ch === '°') out.push(0xdf);
+        else {
+          const a = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          const code = a.charCodeAt(0);
+          out.push(a.length && code >= 32 && code < 127 ? code : 32);
         }
       }
-      const line = (x: string) => `String(${glyphExpr(x, g)})` + (16 - visible(x).length > 0 ? ` + String(${g.quote_(' '.repeat(16 - visible(x).length))})` : '');
-      return `${load}lcdEffacer();\nlcdEcrire(${line(fr.l1)}, 1, 1);\nlcdEcrire(${line(fr.l2)}, 1, 2);\ndelay(${Math.max(20, Math.round(fr.ms))});\n`;
-    })
-    .join('');
+  }
+  const line = out.slice(0, 16);
+  while (line.length < 16) line.push(32);
+  return line.map((v, c) => { const n = cellAt(c); return n >= 0 ? n : v; });
+}
+/** The code that plays an LCD animation: the images are kept as data in flash memory (small),
+ * and one function shows them one after the other (drawn characters loaded first, then the 2 lines). */
+function lcdAnimCode(anim: LcdAnim, g: Gen): string {
+  const hex = (v: number) => '0x' + v.toString(16).padStart(2, '0');
+  const txt: number[] = [], cg: number[] = [], ms: number[] = [];
+  for (const fr of anim.frames) {
+    const cells = uniqueCells(fr).slice(0, MAX_CELLS);
+    cg.push(cells.length, ...cells.flatMap((c) => c.bits));
+    for (const row of [0, 1]) {
+      const cellAt = (c: number) => {
+        const bits = fr.px?.[row * 16 + c];
+        return bits ? cells.findIndex((x) => x.key === bits.join(',')) : -1;
+      };
+      txt.push(...lcdBytes((row ? fr.l2 : fr.l1) ?? '', cellAt));
+    }
+    ms.push(Math.min(65000, Math.max(20, Math.round(fr.ms))));
+  }
+  const name = 'anim_' + anim.id.replace(/[^A-Za-z0-9]/g, '');
+  const rows = (a: number[], w: number) => a.reduce((o, v, k) => o + (k % w ? ' ' : '\n  ') + hex(v) + ',', '');
+  g.definitions.set('lcdjouer', `// Joue une animation LCD gardée en mémoire flash : pour chaque image,
+// les dessins (8 au plus) sont envoyés à l’écran, puis les 2 lignes, puis on attend.
+void lcdJouer(const uint8_t *texte, const uint8_t *dessins, const uint16_t *durees, uint8_t nb) {
+  uint16_t k = 0;
+  for (uint8_t f = 0; f < nb; f++) {
+    uint8_t n = pgm_read_byte(dessins + k++);
+    for (uint8_t i = 0; i < n; i++) {
+      lcdCmd(0x40 | (i << 3));
+      for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(dessins + k++), 1);
+    }
+    for (uint8_t ligne = 0; ligne < 2; ligne++) {
+      lcdCmd(ligne ? 0xC0 : 0x80);
+      for (uint8_t c = 0; c < 16; c++) lcdSend(pgm_read_byte(texte + f * 32 + ligne * 16 + c), 1);
+    }
+    delay(pgm_read_word(durees + f));
+  }
+}`);
+  g.definitions.set(name, `// Animation LCD « ${anim.name.replace(/[\r\n]/g, ' ')} » : ${anim.frames.length} image${anim.frames.length > 1 ? 's' : ''}
+const uint8_t ${name}_texte[] PROGMEM = {${rows(txt, 16)}
+};
+const uint8_t ${name}_dessins[] PROGMEM = {${rows(cg, 16)}
+};
+const uint16_t ${name}_durees[] PROGMEM = {${ms.join(', ')}};`);
+  return `lcdJouer(${name}_texte, ${name}_dessins, ${name}_durees, ${anim.frames.length});\n`;
 }
 /** The animations chosen on the screens of the circuit (Inspector): they run in loop(). */
 function lcdPartsCode(g: Gen): string {
