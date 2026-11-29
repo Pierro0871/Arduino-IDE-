@@ -358,3 +358,27 @@ body.dark #stage-wrap .cpart, #stage-wrap.fond-sombre .cpart { filter: drop-shad
 .pg-grid.oled .pg-cell { color: #8cdcff; } .pg-grid.tft .pg-cell { color: #fff; }
 .pg-cell[data-el] { background: rgba(255,255,255,.14); }
 .pg-cell.on { outline: 2px solid var(--primary); }
+
+/* ---- Accueil ---- */
+#home { position: fixed; inset: 0; z-index: 190; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.home-panel { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 14px; padding: 18px 22px; width: min(980px, 100%); max-height: 92vh; overflow: auto; box-shadow: 0 20px 60px rgba(0,0,0,.35); }
+.home-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.home-head h2 { margin: 0 0 2px; font-size: 22px; }
+.home-panel h3 { margin: 16px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; opacity: .7; }
+.home-actions { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.home-big { display: flex; align-items: center; gap: 10px; padding: 12px 18px; font-size: 15px; border-radius: 10px; }
+.home-big span { font-size: 22px; }
+.home-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 8px; }
+.home-card { display: flex; align-items: center; gap: 10px; text-align: left; padding: 10px 12px; border-radius: 10px; min-height: 52px; transition: transform .08s ease, border-color .08s ease; }
+.home-card:hover { transform: translateY(-1px); border-color: var(--primary); }
+.home-emoji { font-size: 24px; line-height: 1; }
+.home-foot { display: flex; gap: 6px; align-items: center; margin-top: 16px; opacity: .8; }
+
+/* ---- Finitions ---- */
+button, select { border-radius: 6px; transition: background-color .1s ease, border-color .1s ease, filter .1s ease; }
+button:not(:disabled):hover, select:hover { filter: brightness(1.08); border-color: color-mix(in srgb, var(--primary) 55%, var(--border)); }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+#toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.04), 0 2px 6px rgba(0,0,0,.05); position: relative; z-index: 5; }
+.dr-panel { border-radius: 12px; box-shadow: 0 16px 50px rgba(0,0,0,.35); }
+body.force-dark { --bg: #16181c; --fg: #e3e6ea; --panel: #1f2227; --border: #31353c; --btn: #2a2e35; --btn-fg: #e6e8eb; --primary: #22a8ae; --primary-fg: #fff; --grid: rgba(255,255,255,.06); }
+body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4), 0 2px 8px rgba(0,0,0,.3); }

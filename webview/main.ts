@@ -12,6 +12,7 @@ import { openDrawings } from './drawings';
 import { openScreenWizard, ScreenTemplate } from './screenwizard';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
+import { openHome } from './home';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
@@ -53,6 +54,7 @@ const vscode =
 const app = document.getElementById('app')!;
 app.innerHTML = `
 <div id="toolbar">
+  <button id="home-open" title="Accueil : exemples, leçons, nouveau projet">🏠</button>
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
   <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
@@ -1724,6 +1726,7 @@ function loadProject(p: Project | undefined | null) {
     ws.scroll(-ct.left + 16 - (v.left - ws.scrollX), -ct.top + 16 - (v.top - ws.scrollY));
   });
   loading = false;
+  setTimeout(maybeHome, 0);
 }
 
 const examples = $<HTMLSelectElement>('#examples');
@@ -1740,6 +1743,43 @@ examples.onchange = () => {
   loadProject(ex.make());
   scheduleSave();
 };
+
+/* ---------------- Welcome page ---------------- */
+const homeOn = () => {
+  try {
+    return localStorage.getItem('blocs-accueil') !== 'off';
+  } catch {
+    return true;
+  }
+};
+function showHome() {
+  openHome(
+    {
+      example: (id) => {
+        examples.value = id;
+        examples.dispatchEvent(new Event('change'));
+      },
+      blank: () => {},
+      projects: () => $('#gallery-open').click(),
+      lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
+      showAtStart: homeOn(),
+      setShowAtStart: (on) => {
+        try {
+          localStorage.setItem('blocs-accueil', on ? 'on' : 'off');
+        } catch {
+          /* only for now */
+        }
+      },
+    },
+    new Set(Object.keys(EXAMPLES)),
+  );
+}
+/** An empty project (no parts, nothing in the program): the welcome page is shown, if wanted. */
+function maybeHome() {
+  const prog = ws.getBlocksByType('arduino_programme', false)[0];
+  const empty = ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
+  if (empty && homeOn()) showHome();
+}
 
 /** A random error on a sensor reading, in fraction (e.g. ±0.1 for 10 %). */
 function noiseOf(part: CPart): number {
@@ -3275,6 +3315,7 @@ function showGallery(items: any[]) {
   });
 }
 $('#gallery-open').onclick = () => vscode.postMessage({ type: 'gallery', op: 'list' });
+$('#home-open').onclick = () => showHome();
 
 /* ---------------- Messages from the extension ---------------- */
 window.addEventListener('message', (event) => {
