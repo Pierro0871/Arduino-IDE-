@@ -68,6 +68,10 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
   rgb: [
     { titre: 'Changer de couleur', quoi: 'La LED RGB passe du rouge au vert, puis au bleu.', blocs: 'régler la couleur RVB · attendre', code: '// bloc « couleur RVB » : une couleur à la fois' },
   ],
+  ir: [
+    { titre: 'Allumer à distance', quoi: 'La touche 1 allume la LED, la touche 0 l’éteint.', blocs: 'si touche 1 de la télécommande · allumer', code: 'if (irTouche(0x30)) digitalWrite(13, HIGH);' },
+    { titre: 'Menu à la télécommande', quoi: 'Les touches ⏮ ⏭ ▶ et retour pilotent un menu.', blocs: 'éditeur de menus · navigation télécommande', code: 'menuMettreAJour(irTouche(0x90), irTouche(0xE0), irTouche(0xA8), irTouche(0xC2));' },
+  ],
   tft: [
     { titre: 'Mon premier dessin couleur', quoi: 'Un fond, un rectangle et un texte.', blocs: 'effacer l’écran · rectangle plein · écrire un texte', code: 'tftRempli(0, 0, 240, 320, 0x0000);' },
     { titre: 'Jauge de température', quoi: 'Une barre de couleur qui suit la mesure.', blocs: 'barre de progression · écrire la valeur', code: 'tftBarre(valeur, 20, 100, 200, 30, 0x07E0);' },

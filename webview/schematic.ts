@@ -140,6 +140,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'dht': return 'Capteur de température et d’humidité DHT22';
       case 'rtc': return 'Module horloge DS1307 (avec pile)';
       case 'relay': return 'Module relais 5 V 1 canal';
+      case 'ir': return 'Récepteur infrarouge VS1838B et télécommande NEC';
       case 'tft': return 'Écran couleur TFT 2,8" ILI9341 (SPI)';
       case 'sound': return 'Module capteur de son';
       case 'gas': return 'Module capteur de gaz MQ';

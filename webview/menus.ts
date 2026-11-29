@@ -15,6 +15,7 @@ export const NAVS: [MenuApp['nav'], string][] = [
   ['enc', 'encodeur rotatif (tourner, appuyer, appui long = retour)'],
   ['joy', 'joystick (haut, bas, appui = OK, gauche = retour)'],
   ['key', 'clavier 4×4 (2 haut, 8 bas, 5 OK, * retour)'],
+  ['ir', 'télécommande infrarouge (⏮ ⏭ ▶ ↩)'],
 ];
 
 export function newSetting(name: string): MenuSetting {

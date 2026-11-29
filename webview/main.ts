@@ -106,7 +106,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -382,6 +382,10 @@ function insertMenu(app: MenuApp) {
     const [j] = need('joystick', 1);
     const axis = (a: string) => ({ block: { type: 'comp_joy', fields: { PART: j.id, AXIS: a } } });
     inputs = { PREV: cmp('GT', axis('VERT'), 50), NEXT: cmp('LT', axis('VERT'), -50), BACK: cmp('GT', axis('HORZ'), 50), OK: { block: { type: 'comp_joy_press', fields: { PART: j.id } } } };
+  } else if (app.nav === 'ir') {
+    const [r] = need('ir', 1);
+    const key = (c: string) => ({ block: { type: 'comp_ir_key', fields: { PART: r.id, KEY: c } } });
+    inputs = { PREV: key('0xE0'), NEXT: key('0x90'), OK: key('0xA8'), BACK: key('0xC2') };
   } else {
     const [k] = need('keypad', 1);
     const key = (c: string) => ({ block: { type: 'comp_key_is', fields: { PART: k.id, KEY: c } } });
@@ -1513,6 +1517,7 @@ const CATALOG: [PartType, string, string][] = [
   ['strip', 'Ruban LED', 'LEDs adressables NeoPixel sur une seule broche.'],
   ['keypad', 'Clavier 4×4', 'Clavier à membrane : 8 broches.'],
   ['joystick', 'Joystick', 'Manette 2 axes et bouton.'],
+  ['ir', 'Télécommande infrarouge', 'Un récepteur IR et sa télécommande : chaque touche envoie un code.'],
   ['tft', 'Écran couleur TFT', 'Écran 240×320 en couleur, branché en SPI (MOSI, SCK, CS, D/C, RST).'],
   ['sound', 'Capteur de son', 'Niveau de bruit (sortie analogique).'],
   ['gas', 'Capteur de gaz', 'Niveau de gaz ou de fumée (sortie analogique).'],
@@ -1925,6 +1930,7 @@ function maxCurrent(p: CPart): number {
     case 'relay': return 70;
     case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'gas': case 'flame': return 2;
     case 'tft': return 80;
+    case 'ir': return 2;
     default: return 0;
   }
 }
@@ -2258,6 +2264,30 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'ir': {
+        // NEC frame on the receiver's output (LOW when it sees infrared): 9 ms, 4.5 ms, then 32 bits, LSB first
+        r.setInput(P.DAT, true);
+        const remote = (el as any).remote as HTMLElement | null;
+        const send = (e: Event) => {
+          const code = (e as CustomEvent).detail?.irCode;
+          if (code === undefined || runner !== r) return;
+          const bits: number[] = [];
+          for (const byte of [0x00, 0xff, code, ~code & 0xff]) for (let i = 0; i < 8; i++) bits.push((byte >> i) & 1);
+          const edges: [number, boolean][] = [[9000, false], [4500, true]];
+          for (const bit of bits) edges.push([562, false], [bit ? 1687 : 562, true]);
+          edges.push([562, false]);
+          let t = 0;
+          for (const [us, high] of edges) {
+            const at = t;
+            r.cpu.addClockEvent(() => r.setInput(P.DAT, high), at * 16 + 1);
+            t += us;
+          }
+          r.cpu.addClockEvent(() => r.setInput(P.DAT, true), t * 16 + 1);
+        };
+        remote?.addEventListener('button-press', send);
+        cleanups.push(() => remote?.removeEventListener('button-press', send));
+        break;
+      }
       case 'tft': {
         const tft = new Ili9341();
         r.onPin(P['D/C'], (high) => (tft.dc = high));

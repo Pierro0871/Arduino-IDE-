@@ -2737,6 +2737,70 @@ ${restore.length ? `  switch (${P}Ecran) {\n${S.map((s) => {
   return `${P}MettreAJour(${val('NEXT')}, ${val('PREV')}, ${val('OK')}, ${val('BACK')});\n`;
 };
 
+/* ---- Télécommande infrarouge (protocole NEC), décodée par interruption ---- */
+function useIr(g: Gen, m: Record<string, string>) {
+  const pin = m.DAT;
+  const n = Number(pin.replace(/^A/, '')) + (pin.startsWith('A') ? (board.id === 'mega' ? 54 : 14) : 0);
+  const ext = board.id === 'esp32' || (board.id === 'mega' ? [2, 3, 18, 19, 20, 21].includes(n) : [2, 3].includes(n));
+  // Uno / Nano: pins 0-7 → PCINT2, 8-13 → PCINT0, A0-A5 → PCINT1 ; Mega: 10-13 and 50-53 → PCINT0, A8-A15 → PCINT2
+  const vec = ext ? '' : board.id === 'mega' ? ([10, 11, 12, 13, 50, 51, 52, 53].includes(n) ? 'PCINT0_vect' : n >= 62 && n <= 69 ? 'PCINT2_vect' : '') : n < 8 ? 'PCINT2_vect' : n < 14 ? 'PCINT0_vect' : 'PCINT1_vect';
+  g.definitions.set('ir', `// Télécommande infrarouge : récepteur sur la broche ${pin}. Le signal est décodé à chaque changement (interruption).
+const uint8_t IR_BROCHE = ${pin};
+volatile uint8_t irCode = 0;          // la dernière touche reçue
+volatile bool irNouveau = false;      // une touche pas encore lue
+volatile unsigned long irQuand = 0;
+void irChangement() {
+  static unsigned long avant = 0;
+  static uint8_t etat = 0, n = 0;
+  static uint32_t d = 0;
+  unsigned long t = micros(), duree = t - avant;
+  avant = t;
+  if (digitalRead(IR_BROCHE) == HIGH) {  // fin d'une impulsion (le récepteur met la sortie à 0 quand il voit l'infrarouge)
+    if (duree > 8000 && duree < 10000) etat = 1;  // l'annonce de 9 ms
+    return;
+  }
+  if (etat == 1) {
+    if (duree > 4000 && duree < 5000) { etat = 2; d = 0; n = 0; } else etat = 0;
+    return;
+  }
+  if (etat == 2) {
+    if (duree > 1200 && duree < 2000) d |= (1UL << n);
+    else if (duree > 2000) { etat = 0; return; }
+    if (++n == 32) {
+      uint8_t c = (d >> 16) & 0xFF;
+      if ((uint8_t)(d >> 24) == (uint8_t)~c) { irCode = c; irNouveau = true; irQuand = millis(); }
+      etat = 0;
+    }
+  }
+}
+${vec ? `ISR(${vec}) { irChangement(); }
+` : ''}
+// Vrai une fois quand cette touche vient d'être appuyée
+bool irTouche(uint8_t code) {
+  if (irNouveau && millis() - irQuand > 400) irNouveau = false;  // une touche que personne n'attendait
+  if (irNouveau && irCode == code) { irNouveau = false; return true; }
+  return false;
+}
+int irLire() {  // le code de la touche, ou -1
+  if (!irNouveau) return -1;
+  irNouveau = false;
+  return irCode;
+}`);
+  g.setups.set('ir', ext ? 'pinMode(IR_BROCHE, INPUT_PULLUP);\n  attachInterrupt(digitalPinToInterrupt(IR_BROCHE), irChangement, CHANGE);' : vec ? 'pinMode(IR_BROCHE, INPUT_PULLUP);\n  *digitalPinToPCICR(IR_BROCHE) |= _BV(digitalPinToPCICRbit(IR_BROCHE));\n  *digitalPinToPCMSK(IR_BROCHE) |= _BV(digitalPinToPCMSKbit(IR_BROCHE));' : 'pinMode(IR_BROCHE, INPUT_PULLUP);  // ⚠ cette broche ne peut pas interrompre : branche DAT sur la broche 2');
+}
+f['comp_ir_key'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useIr(g, m);
+  return [`irTouche(${b.getFieldValue('KEY')})`, Order.ATOMIC];
+};
+f['comp_ir_code'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useIr(g, m);
+  return ['irLire()', Order.ATOMIC];
+};
+
 /* ---- Animations prêtes pour les écrans ---- */
 f['comp_scr_anim'] = (b, g) => {
   const e = ecrOf(b, g);
