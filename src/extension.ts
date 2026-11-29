@@ -361,8 +361,9 @@ async function libRun(webview: vscode.Webview, msg: any) {
 async function restartIde(version: string) {
   const exe = process.execPath; // the IDE's program: this extension runs inside it
   const commands = await vscode.commands.getCommands(true);
-  // closing the last window ends the IDE on Windows and Linux: a fallback when « Quit » is not offered
-  const quit = ['workbench.action.quit', 'core.quit', 'close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
+  // « arduino-quit-app » is the Arduino IDE's own « Quit » (Ctrl+Q, Windows and Linux): the IDE removes Theia's « close.window ».
+  // The other names are for other IDEs built on the same base.
+  const quit = ['arduino-quit-app', 'workbench.action.quit', 'core.quit', 'close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
   // what happened, written next to the plugins: to find out why if the IDE does not come back
   const log = (line: string) => {
     try {
@@ -372,7 +373,7 @@ async function restartIde(version: string) {
     }
   };
   log(`version ${version} ; programme ${exe} ; processus ${process.pid}/${process.ppid} ; ${process.platform} ; commande ${quit ?? 'aucune'}`);
-  log(`commandes de fermeture : ${commands.filter((c) => /quit|exit|close\.?window/i.test(c)).slice(0, 15).join(', ') || 'aucune'}`);
+  log(`commandes de fermeture : ${commands.filter((c) => /quit|exit|close/i.test(c)).slice(0, 20).join(', ') || 'aucune'}`);
   const manual = (why: string) => {
     log('pas de redémarrage : ' + why);
     vscode.window.showInformationMessage(`Version ${version} installée. Redémarrage automatique impossible (${why}) : ferme puis rouvre l’Arduino IDE.`);
@@ -386,7 +387,8 @@ async function restartIde(version: string) {
     log('programme de relance lancé par l’IDE' + (process.platform === 'win32' ? ' (WMI refusé)' : ''));
   }
   log(`fermeture de l’IDE avec ${quit}`);
-  vscode.window.showInformationMessage(`Version ${version} installée : l’Arduino IDE redémarre…`);
+  vscode.window.showInformationMessage(`Version ${version} installée : l’Arduino IDE redémarre dans 3 secondes…`);
+  await new Promise((r) => setTimeout(r, 3000)); // the time to read the message
   await vscode.commands.executeCommand(quit);
 }
 
