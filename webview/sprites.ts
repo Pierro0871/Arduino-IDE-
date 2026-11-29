@@ -2,7 +2,7 @@ import { state } from './state';
 import type { Sprite, SpritePart } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { decodeFile, decodeText, toIndices, hexToRgb, Bitmap } from './imageimport';
-import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow } from './patterns';
+import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow, to565, css565, mix565 } from './patterns';
 
 /* Sprites: drawings made of named parts the user redraws (a gauge = a dial + a needle, a bar = empty + full…).
  * The same rules draw them here (preview) and on the board (generated code). */
@@ -20,6 +20,8 @@ export const PALETTES: Record<SpriteScreen, [string, number][]> = {
   tft: [['#000000', 0x0000], ['#ffffff', 0xffff], ['#ff0000', 0xf800], ['#00ff00', 0x07e0], ['#0000ff', 0x001f], ['#ffff00', 0xffe0], ['#ffa500', 0xfd20], ['#00ffff', 0x07ff], ['#ff00ff', 0xf81f], ['#7b00ff', 0x780f], ['#ffc0cb', 0xfe19], ['#808080', 0x8410], ['#404040', 0x4208], ['#8b4513', 0x8a22], ['#006400', 0x0320], ['#000080', 0x0010]],
   matrix: [['#202020', 0], ['#ff0000', 0xff0000], ['#00ff00', 0x00ff00], ['#0000ff', 0x0000ff], ['#ffb400', 0xffb400], ['#ffffff', 0xffffff], ['#a000ff', 0xa000ff], ['#ff6000', 0xff6000]],
 };
+/** Grey levels of an OLED sprite (shown by blinking fast on the screen). */
+export const GREYS: [string, number][] = [['#060a14', 0], ['#2e4a5a', 1], ['#5d9ab5', 2], ['#8cdcff', 3]];
 export const SCREENS: [SpriteScreen, string][] = [['oled', 'OLED'], ['tft', 'TFT couleur'], ['lcd', 'LCD (cases 5×8)'], ['matrix', 'matrice 8×8']];
 export const KINDS: [SpriteKind, string, string][] = [
   ['gauge', '🧭 Jauge', 'un cadran et une aiguille qui tourne selon la valeur'],
@@ -219,7 +221,9 @@ export function openSpriteEditor(changed: () => void) {
   const box = document.createElement('div');
   box.id = 'sprite-dlg';
   document.body.appendChild(box);
-  const pal = () => PALETTES[cur?.screen ?? 'oled'];
+  const pal = () => (cur?.grey ? GREYS : PALETTES[cur?.screen ?? 'oled']);
+  /** The CSS colour of a pixel value (palette index, or RGB 565 for free colours). */
+  const cssOf = (c: number) => (cur?.fullColor ? css565(c) : pal()[c]?.[0] ?? '#000');
   const P = () => cur?.parts[partIdx];
   const opt = (pairs: [string, string][], v: string) => pairs.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('');
   const save = () => changed();
@@ -255,10 +259,10 @@ export function openSpriteEditor(changed: () => void) {
             <select data-k="mpat">${opt(PATTERNS, mo.pattern)}</select>
             <select data-k="mgrad">${opt(GRADIENTS, mo.gradient)}</select>
             <label title="Combien de points (sans dégradé)">densité <input data-k="mdens" type="range" min="0" max="100" value="${Math.round(mo.density * 100)}"></label>
-            <label title="La couleur entre les points (et le début du dégradé)">fond <select data-k="mbg">${pal().map(([css], i) => `<option value="${i}"${i === mo.bg ? ' selected' : ''}>${i === 0 ? 'éteint' : 'couleur ' + i}</option>`).join('')}</select></label>
+            ${s.fullColor ? `<label title="La couleur entre les points (et le début du dégradé)">fond <input type="color" data-k="mbgc" value="${css565(mo.bg)}"></label>` : `<label title="La couleur entre les points (et le début du dégradé)">fond <select data-k="mbg">${pal().map(([css], i) => `<option value="${i}"${i === mo.bg ? ' selected' : ''}>${i === 0 ? 'éteint' : 'couleur ' + i}</option>`).join('')}</select></label>`}
             <button data-a="fillall" title="Toute la pièce avec le motif">▦ tout</button><button data-a="outline" title="Un contour de la couleur choisie autour du dessin">◌ contour</button><button data-a="shadow" title="Une ombre de la couleur choisie, en bas à droite">◢ ombre</button>
           </div>
-          <div class="sp-pal">${pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
+          <div class="sp-pal">${s.fullColor ? `<input type="color" data-k="fc" value="${css565(color)}" title="N’importe quelle couleur">${PALETTES.tft.map(([css, v]) => `<button class="${v === color ? 'on' : ''}" data-color565="${v}" style="background:${css}"></button>`).join('')}` : pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : s.grey ? 'gris ' + i : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
           ${importing ? `<div class="sp-import">
             <div class="insp-row"><button data-a="pickfile">📂 Choisir un fichier…</button><input type="file" id="sp-file" hidden accept="image/*,.xbm,.pbm,.h,.c,.txt,.bmp"><span class="hint">PNG, JPG, BMP, GIF, XBM, PBM ou tableau C</span></div>
             <textarea id="sp-paste" rows="3" spellcheck="false" placeholder="… ou colle ici un tableau C (0x00, 0x3C…), un XBM ou un PBM, puis « Importer le texte »"></textarea>
@@ -284,6 +288,8 @@ export function openSpriteEditor(changed: () => void) {
           ${s.kind === 'bar' && s.screen === 'lcd' ? `<label>Cases <input data-k="cells" type="number" min="1" max="20" value="${s.cells ?? 8}" style="width:55px"></label>` : ''}
           ${['button', 'game'].includes(s.kind) ? `<label>Image <input data-k="test" type="range" min="0" max="${s.parts.length - 1}" value="${Math.min(test, s.parts.length - 1)}"></label>` : ''}
           ${s.kind === 'digits' ? `<label>Texte <input data-k="text" value="12:45" style="width:80px"></label>` : ''}
+          ${s.screen === 'tft' ? `<label title="Chaque point peut prendre n’importe laquelle des 65 000 couleurs (prend plus de mémoire)"><input type="checkbox" data-k="full"${s.fullColor ? ' checked' : ''}> couleurs libres (65 000)</label>` : ''}
+          ${s.screen === 'oled' ? `<label title="4 niveaux : l’écran clignote très vite pour montrer les gris (bloc « faire briller … en gris »)"><input type="checkbox" data-k="grey"${s.grey ? ' checked' : ''}> 4 niveaux de gris</label>` : ''}
           <label>Taille de la pièce <input data-k="w" type="number" min="1" max="128" value="${P()?.w}" style="width:52px"> × <input data-k="h" type="number" min="1" max="128" value="${P()?.h}" style="width:52px"></label>
           <p class="hint">Dans les blocs (Mon montage) : « afficher le sprite … ». Ils apparaissent quand l’écran ${esc(s.screen.toUpperCase())} est dans le montage.</p>
         </div>` : '<div class="sp-main"><p class="hint">Choisis un type à gauche pour créer ton premier sprite.</p></div>'}
@@ -303,7 +309,7 @@ export function openSpriteEditor(changed: () => void) {
     const g = cv.getContext('2d')!;
     for (let j = 0; j < p.h; j++)
       for (let i = 0; i < p.w; i++) {
-        g.fillStyle = pal()[p.px[j * p.w + i]]?.[0] ?? '#000';
+        g.fillStyle = cssOf(p.px[j * p.w + i]);
         g.fillRect(i * k, j * k, k - (k > 5 ? 1 : 0), k - (k > 5 ? 1 : 0));
       }
     if (s.screen === 'lcd') {
@@ -320,7 +326,7 @@ export function openSpriteEditor(changed: () => void) {
     pg.fillStyle = pal()[0][0];
     pg.fillRect(0, 0, pv.width, pv.height);
     drawSprite(s, 2, 2, (x, y, c) => {
-      pg.fillStyle = pal()[c]?.[0] ?? '#000';
+      pg.fillStyle = cssOf(c);
       pg.fillRect(x * z, y * z, z, z);
     }, test, previewText);
   }
@@ -343,7 +349,7 @@ export function openSpriteEditor(changed: () => void) {
     const xs = zone.map(([a]) => a), ys = zone.map(([, b]) => b);
     const x0 = Math.min(...xs), y0 = Math.min(...ys);
     const w = Math.max(...xs) - x0 + 1, h = Math.max(...ys) - y0 + 1;
-    for (const [a, b] of zone) p.px[b * p.w + a] = fillColor({ ...mo, c1: mo.bg, c2: c }, a - x0, b - y0, w, h);
+    for (const [a, b] of zone) p.px[b * p.w + a] = fillColor({ ...mo, c1: mo.bg, c2: c, mix: cur?.fullColor ? mix565 : cur?.grey ? (x: number, y: number, t: number) => Math.round(x + (y - x) * t) : undefined }, a - x0, b - y0, w, h);
   };
   const shape = (p: SpritePart, x0: number, y0: number, x1: number, y1: number, c: number) => {
     if (tool === 'line') {
@@ -447,6 +453,10 @@ export function openSpriteEditor(changed: () => void) {
       partIdx = Number(d('part'));
       return render();
     }
+    if (d('color565')) {
+      color = Number(d('color565'));
+      return render();
+    }
     if (d('color')) {
       color = Number(d('color'));
       return render();
@@ -542,7 +552,18 @@ export function openSpriteEditor(changed: () => void) {
       }
     }
     const rgb = pal().map(([css]) => hexToRgb(css));
-    const px = toIndices(imported, w, h, s.screen === 'oled' || s.screen === 'lcd' ? rgb.slice(0, 2) : rgb, imo.dither, imo.invert, s.screen === 'oled' || s.screen === 'lcd' ? 1 : Math.max(1, color));
+    const mono = (s.screen === 'oled' && !s.grey) || s.screen === 'lcd';
+    let px: number[];
+    if (s.fullColor && imported.rgba) {
+      // free colours: each point keeps its own colour (transparent points become black)
+      px = [];
+      for (let y = 0; y < h; y++)
+        for (let x = 0; x < w; x++) {
+          const k = (Math.floor((y * imported.h) / h) * imported.w + Math.floor((x * imported.w) / w)) * 4;
+          const a = imported.rgba[k + 3] / 255;
+          px.push(a < 0.3 ? 0 : to565(imported.rgba[k], imported.rgba[k + 1], imported.rgba[k + 2]) || 0x0841);
+        }
+    } else px = toIndices(imported, w, h, mono ? rgb.slice(0, 2) : s.grey ? [[0, 0, 0], [85, 85, 85], [170, 170, 170], [255, 255, 255]] : rgb, imo.dither, imo.invert, mono ? 1 : s.fullColor ? color || 0xffff : Math.max(1, color));
     if (w !== p.w || h !== p.h) {
       for (const q of s.kind === 'gauge' ? [p] : s.parts) {
         const nq = new Array(w * h).fill(0);
@@ -600,6 +621,30 @@ export function openSpriteEditor(changed: () => void) {
     const t = e.target as HTMLInputElement;
     const k = t.dataset.k;
     const s = cur;
+    if (k === 'fc' || k === 'mbgc') {
+      const v = to565(parseInt(t.value.slice(1, 3), 16), parseInt(t.value.slice(3, 5), 16), parseInt(t.value.slice(5, 7), 16));
+      if (k === 'fc') color = v || 0x0841;
+      else mo.bg = v;
+      return;
+    }
+    if (k === 'full' && s) {
+      // palette ↔ free colours: the drawing keeps its colours
+      s.fullColor = t.checked || undefined;
+      const P16 = PALETTES.tft.map(([, v]) => v);
+      for (const q of s.parts) q.px = q.px.map((c) => (s.fullColor ? P16[c] ?? 0 : nearest565(c, P16)));
+      color = s.fullColor ? P16[color] ?? 0xffff : 1;
+      mo.bg = 0;
+      save();
+      return render();
+    }
+    if (k === 'grey' && s) {
+      s.grey = t.checked || undefined;
+      for (const q of s.parts) q.px = q.px.map((c) => (s.grey ? (c ? 3 : 0) : c >= 2 ? 1 : 0));
+      color = s.grey ? 3 : 1;
+      mo.bg = 0;
+      save();
+      return render();
+    }
     if (k === 'mpat' || k === 'mgrad' || k === 'mbg') {
       if (k === 'mpat') mo.pattern = t.value as PatternKind;
       else if (k === 'mgrad') mo.gradient = t.value as GradientKind;
@@ -636,4 +681,18 @@ export function openSpriteEditor(changed: () => void) {
     render();
   });
   render();
+}
+
+/** The palette index nearest to an RGB 565 colour. */
+function nearest565(c: number, pal: number[]): number {
+  if (!c) return 0;
+  const f = (v: number) => [(v >> 11) & 31, ((v >> 5) & 63) / 2, v & 31];
+  const [r, g, b] = f(c);
+  let best = 1, d = Infinity;
+  pal.forEach((p, i) => {
+    const [r2, g2, b2] = f(p);
+    const e = (r - r2) ** 2 + (g - g2) ** 2 + (b - b2) ** 2;
+    if (e < d) [d, best] = [e, i];
+  });
+  return best;
 }

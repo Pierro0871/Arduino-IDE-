@@ -110,7 +110,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecranim', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecranim', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -3434,15 +3434,29 @@ function useSpriteData(g: Gen, s: Sprite, kind: SprKind): string[] {
     const name = `${base}_${i}`;
     if (!g.definitions.has('sprdata:' + name)) {
       const bytes: number[] = [];
-      if (kind === 'oled') {
+      const plane = (min: number) => {
+        const out: number[] = [];
         const bpr = Math.ceil(p.w / 8);
         for (let y = 0; y < p.h; y++)
           for (let k = 0; k < bpr; k++) {
             let v = 0;
-            for (let bit = 0; bit < 8; bit++) if (k * 8 + bit < p.w && p.px[y * p.w + k * 8 + bit]) v |= 0x80 >> bit;
-            bytes.push(v);
+            for (let bit = 0; bit < 8; bit++) if (k * 8 + bit < p.w && p.px[y * p.w + k * 8 + bit] >= min) v |= 0x80 >> bit;
+            out.push(v);
           }
-      } else if (kind === 'lcd') {
+        return out;
+      };
+      const hexRows = (bs: number[]) => {
+        const rows: string[] = [];
+        for (let k = 0; k < bs.length; k += 16) rows.push('  ' + bs.slice(k, k + 16).map((v) => '0x' + v.toString(16).padStart(2, '0')).join(', '));
+        return rows.join(',\n');
+      };
+      if (kind === 'oled' && s.grey) {
+        // 4 grey levels: the « at least 2 » picture, plus « at least 1 » and « at least 3 » for the blinking
+        bytes.push(...plane(2));
+        g.definitions.set('sprdata:' + name + '_g', `const uint8_t ${name}_g1[] PROGMEM = {\n${hexRows(plane(1))}\n};\nconst uint8_t ${name}_g3[] PROGMEM = {\n${hexRows(plane(3))}\n};`);
+      } else if (kind === 'oled') bytes.push(...plane(1));
+      else if (kind === 'tft' && s.fullColor) for (const c of p.px) bytes.push((c >> 8) & 0xff, c & 0xff);
+      else if (kind === 'lcd') {
         // cell by cell (left to right, then top to bottom), 8 rows of 5 bits each
         for (let cy = 0; cy < Math.floor(p.h / 8); cy++)
           for (let cx = 0; cx < Math.floor(p.w / 5); cx++)
@@ -3553,12 +3567,30 @@ function sprCheck(b: Blockly.Block, g: Gen) {
   if (!s) return { err: '// ⚠ choisis un sprite (bouton « 👾 Sprites »)\n' };
   if (s.screen !== scr.kind) return { err: `// ⚠ le sprite « ${s.name} » est dessiné pour un écran ${s.screen.toUpperCase()}, pas ${scr.kind.toUpperCase()}\n` };
   useSpriteCode(g, scr.kind);
+  if (scr.kind === 'tft' && s.fullColor)
+    g.definitions.set('sprites16', `// Sprites en couleurs libres : 2 octets par point (rouge 5 bits, vert 6, bleu 5) ; 0 = noir, transparent pour l'aiguille et les personnages
+void sprPiece16(const uint8_t *d, int w, int h, int x, int y, bool transp, int colonnes) {
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w && i < colonnes; i++) {
+      uint16_t c = (pgm_read_byte(&d[(j * w + i) * 2]) << 8) | pgm_read_byte(&d[(j * w + i) * 2 + 1]);
+      if (c || !transp) tftPixel(x + i, y + j, c);
+    }
+}
+void sprAiguille16(const uint8_t *d, int w, int h, int cx, int cy, float part) {
+  float t = PI * (1 - constrain(part, 0, 1)), co = cos(t), si = sin(t);
+  for (int j = 0; j < h; j++)
+    for (int i = 0; i < w; i++) {
+      uint16_t c = (pgm_read_byte(&d[(j * w + i) * 2]) << 8) | pgm_read_byte(&d[(j * w + i) * 2 + 1]);
+      if (c) tftPixel(round(cx + i * co - (j - h / 2) * si), round(cy - i * si - (j - h / 2) * co), c);
+    }
+}`);
   const names = useSpriteData(g, s, scr.kind);
   const slot = scr.kind === 'lcd' ? lcdSlot(g, s) : 0;
   const end = scr.kind === 'lcd' ? lcdSlots.get(g)!.get(s.id + '#end')! : 0;
   const warn = scr.kind === 'lcd' && end > 8 ? `// ⚠ trop de cases dessinées sur l'écran LCD : ${end} au lieu de 8 au plus\n` : '';
   const draw = (i: number, x: string, y: string, transp = false, cols = '999') => {
     const p = s.parts[i];
+    if (scr.kind === 'tft' && s.fullColor) return `sprPiece16(${names[i]}, ${p.w}, ${p.h}, ${x}, ${y}, ${transp}, ${cols});`;
     if (scr.kind === 'lcd') return `sprLcd(${names[i]}, ${Math.floor(p.w / 5)}, ${Math.floor(p.h / 8)}, ${x}, ${y}, ${slot});`;
     if (scr.kind === 'matrix') return `sprMat(${scr.mx!.args}, ${names[i]}, ${p.w}, ${p.h}, ${x}, ${y}, ${transp}, ${cols});`;
     return `sprPiece(${names[i]}, ${p.w}, ${p.h}, ${x}, ${y}, ${transp}, ${cols});`;
@@ -3574,6 +3606,25 @@ f['sprite_draw'] = (b, g) => {
   const [x, y] = pos(b, g);
   const sw = s.parts.map((_, i) => `  case ${i}: ${draw(i, x, y, s.kind === 'game')} break;`).join('\n');
   return `${warn}switch ((int)constrain(${g.value(b, 'N', Order.NONE, '1')}, 1, ${s.parts.length}) - 1) {\n${sw}\n}\n${show}`;
+};
+f['sprite_grey'] = (b, g) => {
+  const r = sprCheck(b, g);
+  if ('err' in r) return r.err!;
+  const { s, scr, names } = r;
+  if (scr.kind !== 'oled' || !s.grey) return '// ⚠ ce bloc montre les sprites OLED en « 4 niveaux de gris »\n';
+  const [x, y] = pos(b, g);
+  g.definitions.set('sprgris', `// Faux gris : trois images montrées très vite l'une après l'autre ; un point « gris clair » est allumé 2 fois sur 3
+void sprGris(const uint8_t *g1, const uint8_t *g2, const uint8_t *g3, int w, int h, int x, int y, unsigned long duree) {
+  unsigned long debut = millis();
+  while (millis() - debut < duree) {
+    sprPiece(g1, w, h, x, y, false, 999); oledMontrer();
+    sprPiece(g2, w, h, x, y, false, 999); oledMontrer();
+    sprPiece(g3, w, h, x, y, false, 999); oledMontrer();
+  }
+  sprPiece(g2, w, h, x, y, false, 999); oledMontrer();
+}`);
+  const sw = names.map((nm, i) => `  case ${i}: sprGris(${nm}_g1, ${nm}, ${nm}_g3, ${s.parts[i].w}, ${s.parts[i].h}, ${x}, ${y}, ${g.value(b, 'MS', Order.NONE, '2000')}); break;`).join('\n');
+  return `switch ((int)constrain(${g.value(b, 'N', Order.NONE, '1')}, 1, ${names.length}) - 1) {\n${sw}\n}\n`;
 };
 f['sprite_button'] = (b, g) => {
   const r = sprCheck(b, g);
@@ -3591,7 +3642,7 @@ f['sprite_value'] = (b, g) => {
   const P = s.parts;
   if (s.kind === 'gauge') {
     if (scr.kind === 'lcd' || scr.kind === 'matrix') return '// ⚠ une jauge se dessine sur OLED ou TFT\n';
-    return `${draw(0, x, y)}\nsprAiguille(${names[1]}, ${P[1].w}, ${P[1].h}, ${x} + ${Math.floor(P[0].w / 2)}, ${y} + ${P[0].h - 1}, ${frac});\n${show}`;
+    return `${draw(0, x, y)}\nsprAiguille${scr.kind === 'tft' && s.fullColor ? '16' : ''}(${names[1]}, ${P[1].w}, ${P[1].h}, ${x} + ${Math.floor(P[0].w / 2)}, ${y} + ${P[0].h - 1}, ${frac});\n${show}`;
   }
   if (s.kind === 'bar') {
     if (scr.kind === 'lcd') {

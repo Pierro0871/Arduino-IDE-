@@ -70,6 +70,8 @@ export interface Sprite {
   min: number;
   max: number;
   cells?: number; // LCD bar: number of cells
+  fullColor?: boolean; // TFT: px holds RGB 565 colours (0 = black, transparent for the needle and characters)
+  grey?: boolean; // OLED: px holds 4 grey levels (0 to 3), shown by blinking fast
 }
 /** A page drawn with the visual page editor. */
 export interface PageEl {
