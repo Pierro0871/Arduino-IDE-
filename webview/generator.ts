@@ -2585,6 +2585,141 @@ f['comp_scr_splash'] = (b, g) => {
 };
 f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_text'] = (b, g) => (ecrOf(b, g) ? `ecrEcrire(${textOf(b, g, 'TEXT')}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
+/* ---- Graphique plein écran : titre et valeur en haut, le dessin en dessous ---- */
+const CHART_LCD = `// Graphique sur l'écran LCD : la ligne 1 montre le titre et la valeur, la ligne 2 le dessin
+uint8_t ecrGraphHisto[16];
+uint8_t ecrGraphNb = 0;
+int8_t ecrGraphJeu = -1;  // les 8 dessins chargés dans l'écran : 0 barres, 1 points, 2 barre fine
+void ecrGraphDessins(int8_t jeu) {
+  if (ecrGraphJeu == jeu) return;
+  ecrGraphJeu = jeu;
+  for (uint8_t n = 0; n < 8; n++) {
+    lcdCmd(0x40 | (n << 3));
+    for (uint8_t r = 0; r < 8; r++) {
+      uint8_t v;
+      if (jeu == 0) v = r >= 7 - n ? 0x1F : 0;       // barre haute de n+1 pixels
+      else if (jeu == 1) v = r == 7 - n ? 0x0E : 0;  // point à n+1 pixels du bas
+      else v = n < 5 ? (0x1F << (4 - n)) & 0x1F : 0; // barre fine : n+1 colonnes
+      lcdSend(v, 1);
+    }
+  }
+}
+void ecrGraphique(double v, double mini, double maxi, String titre, String unite, uint8_t style) {
+  double k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0.0, 1.0) : 0;
+  String val = texte(v) + (unite.length() ? " " + unite : String(""));
+  if (style == 4) {  // gros chiffres : le titre puis la valeur, au centre
+    ecrAligne(titre, 1, 1);
+    ecrAligne(val, 2, 1);
+    return;
+  }
+  int place = LCD_COLONNES - ecrLong(val) - 1;
+  while (ecrLong(titre) > max(place, 0)) titre.remove(titre.length() - 1);
+  while (titre.length() && ((uint8_t)titre[titre.length() - 1] & 0xC0) == 0xC0) titre.remove(titre.length() - 1);
+  String l1 = titre;
+  while (ecrLong(l1) < LCD_COLONNES - ecrLong(val)) l1 += ' ';
+  lcdEcrire(l1 + val, 1, 1);
+  if (style <= 1) {  // courbe ou barres : une mesure par case, la plus récente à droite
+    ecrGraphDessins(style == 0 ? 1 : 0);
+    if (ecrGraphNb == 16) { memmove(ecrGraphHisto, ecrGraphHisto + 1, 15); ecrGraphNb = 15; }
+    ecrGraphHisto[ecrGraphNb++] = (uint8_t)(k * 7 + 0.5);
+    lcdCmd(0xC0);
+    for (uint8_t c = 0; c < 16; c++) {
+      int i = (int)c - (16 - ecrGraphNb);
+      lcdSend(i >= 0 ? ecrGraphHisto[i] : ' ', 1);
+    }
+  } else if (style == 2) {  // cadran : un repère qui avance sur une règle
+    uint8_t pos = (uint8_t)(k * 15 + 0.5);
+    lcdCmd(0xC0);
+    for (uint8_t c = 0; c < 16; c++) lcdSend(c == pos ? 0xFF : (c == 0 || c == 15) ? '|' : '-', 1);
+  } else {  // barre fine : 80 pixels de large
+    ecrGraphDessins(2);
+    uint8_t px = (uint8_t)(k * 80 + 0.5);
+    lcdCmd(0xC0);
+    for (uint8_t c = 0; c < 16; c++) {
+      int reste = (int)px - c * 5;
+      lcdSend(reste >= 5 ? 4 : reste > 0 ? reste - 1 : ' ', 1);
+    }
+  }
+}`;
+const chartOled = (h: number) => `// Graphique sur l'écran OLED : titre et valeur en haut, le dessin en dessous
+uint8_t ecrBarresH[32];
+uint8_t ecrBarresNb = 0;
+void ecrGraphique(double v, double mini, double maxi, String titre, String unite, uint8_t style) {
+  double k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0.0, 1.0) : 0;
+  String val = texte(v) + (unite.length() ? " " + unite : String(""));
+  oledRectangle(0, 0, 128, ${h}, 2);  // on efface l'image
+  if (style == 4) {  // gros chiffres
+    oledTexteXY(titre, (128 - ecrLong(titre) * 6) / 2, 2, 1, false);
+    int t = ecrLong(val) * 18 <= 128 ? 3 : 2;
+    oledTexteXY(val, (128 - ecrLong(val) * 6 * t) / 2, ${h} / 2 - 4 * t + 5, t, false);
+    oledMontrer();
+    return;
+  }
+  oledTexteXY(titre, 0, 0, 1, false);
+  oledTexteXY(val, 128 - ecrLong(val) * 6, 0, 1, false);
+  if (style == 0) oledCourbe(v, mini, maxi, 0, 11, 128, ${h - 11});
+  else if (style == 1) {  // 32 barres de 3 pixels, la plus récente à droite
+    if (ecrBarresNb == 32) { memmove(ecrBarresH, ecrBarresH + 1, 31); ecrBarresNb = 31; }
+    ecrBarresH[ecrBarresNb++] = (uint8_t)(k * ${h - 13} + 0.5);
+    for (uint8_t i = 0; i < ecrBarresNb; i++) {
+      int x = (32 - ecrBarresNb + i) * 4;
+      oledRectangle(x, ${h - 1} - ecrBarresH[i], 3, ecrBarresH[i] + 1, 1);
+    }
+  } else if (style == 2) oledJauge(v, mini, maxi, 64, ${h - 2}, ${Math.min(h - 14, 46)});
+  else {
+    oledBarre(k * 100, 4, ${11 + Math.floor((h - 11 - 16) / 2)}, 120, 16);
+  }
+  oledMontrer();
+}`;
+const CHART_TFT = `// Graphique sur l'écran couleur : titre et valeur en haut, le dessin en dessous
+uint8_t ecrBarresH[22];
+uint8_t ecrBarresNb = 0;
+int8_t ecrGraphStyle = -1;
+void ecrGraphique(double v, double mini, double maxi, String titre, String unite, uint8_t style) {
+  double k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0.0, 1.0) : 0;
+  String val = texte(v) + (unite.length() ? " " + unite : String(""));
+  if (ecrGraphStyle != style) {  // nouveau graphique : écran noir
+    tftRempli(0, 0, 240, 320, 0x0000);
+    ecrGraphStyle = style;
+    tftNbPoints = 0;
+    ecrBarresNb = 0;
+  }
+  while (ecrLong(titre) < 20) titre += ' ';  // avec des espaces : l'ancien texte est recouvert
+  tftTexte(titre, 0, 4, 2, 0xFFFF, 0x0000);
+  if (style == 4) {  // gros chiffres
+    int t = ecrLong(val) <= 6 ? 6 : 4;
+    tftRempli(0, 140, 240, 8 * 6, 0x0000);
+    tftTexte(val, (240 - ecrLong(val) * 6 * t) / 2, 140, t, 0xFFE0, 0x0000);
+    return;
+  }
+  while (ecrLong(val) < 13) val += ' ';
+  tftTexte(val, 0, 28, 3, 0xFFE0, 0x0000);
+  if (style == 0) tftCourbe(v, mini, maxi, 10, 80, 220, 220, 0x07E0);
+  else if (style == 1) {  // 22 barres, la plus récente à droite
+    if (ecrBarresNb == 22) { memmove(ecrBarresH, ecrBarresH + 1, 21); ecrBarresNb = 21; }
+    ecrBarresH[ecrBarresNb++] = (uint8_t)(k * 219 + 0.5);
+    for (uint8_t i = 0; i < 22; i++) {
+      int x = 10 + i * 10;
+      int j = (int)i - (22 - ecrBarresNb);
+      uint8_t hh = j >= 0 ? ecrBarresH[j] : 0;
+      tftRempli(x, 80, 8, 220 - hh, 0x0000);
+      if (hh) tftRempli(x, 300 - hh, 8, hh, 0x07FF);
+    }
+  } else if (style == 2) tftJauge(v, mini, maxi, 120, 260, 110, 0xF800);
+  else tftBarre(k * 100, 10, 170, 220, 40, 0x07E0);
+}`;
+f['comp_scr_chart'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  if (e.kind === 'oled') {
+    useOledTampon(g);
+    g.definitions.set('ecrgraph', chartOled(oledRowsOf(b)));
+  } else if (e.kind === 'tft') {
+    useTftGraph(g);
+    g.definitions.set('ecrgraph', CHART_TFT);
+  } else g.definitions.set('ecrgraph', CHART_LCD);
+  return `ecrGraphique(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'MIN', Order.NONE, '0')}, ${g.value(b, 'MAX', Order.NONE, '100')}, ${textOf(b, g, 'TITLE')}, ${textOf(b, g, 'UNIT')}, ${b.getFieldValue('STYLE')});\n`;
+};
 f['comp_scr_value'] = (b, g) => (ecrOf(b, g) ? `ecrValeur(${textOf(b, g, 'LABEL')}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${textOf(b, g, 'UNIT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 f['comp_scr_blink'] = (b, g) => (ecrOf(b, g) ? `ecrClignote(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'COND', Order.NONE, 'false')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_icon'] = (b, g) => {

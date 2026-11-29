@@ -21,7 +21,7 @@ import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { SdCard, Ili9341, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
-  CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
+  Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
 } from './circuit';
 import { toWokwiDiagram } from './wokwi';
@@ -811,9 +811,75 @@ function afterCircuitChange() {
   ws.refreshToolboxSelection();
 }
 ed.onAdded = (part) => showIdeas(part);
+/** A small note that says which wires were added, removed or moved: the user always knows when the wiring changes. */
+function wiringNote(before: string | undefined, after: Circuit) {
+  let old: Circuit;
+  try {
+    old = JSON.parse(before ?? '');
+  } catch {
+    return;
+  }
+  if (!old?.wires) return;
+  const name = (c: Circuit, ref: string) => {
+    const [id, pin] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
+    const part = c.parts.find((x) => x.id === id);
+    const pinTxt = pin.replace(/\.\d+$/, '').replace(/\.l$/, '');
+    if (!part) return `Arduino ${/^(A?\d+)$/.test(pinTxt) ? t('broche') + ' ' : ''}${pinTxt}`;
+    return `${partLabel(c, part)} ${pinTxt}`;
+  };
+  const key = (w: { a: string; b: string }) => [w.a, w.b].sort().join('|');
+  const was = new Map(old.wires.map((w) => [key(w), w]));
+  const now = new Map(after.wires.map((w) => [key(w), w]));
+  const added = [...now.values()].filter((w) => !was.has(key(w)));
+  const removed = [...was.values()].filter((w) => !now.has(key(w)));
+  if (!added.length && !removed.length) return;
+  // a part removed or added: its wires go with it, one short line is enough
+  const partsGone = old.parts.filter((x) => !after.parts.some((y) => y.id === x.id));
+  const partsNew = after.parts.filter((x) => !old.parts.some((y) => y.id === x.id));
+  const lines: string[] = [];
+  const onPart = (w: { a: string; b: string }, ps: CPart[]) => ps.some((x) => w.a.startsWith(x.id + ':') || w.b.startsWith(x.id + ':'));
+  for (const x of partsNew) lines.push(`➕ ${partLabel(after, x)} : ${added.filter((w) => onPart(w, [x])).length} ${t('fil(s) branché(s)')}`);
+  for (const x of partsGone) lines.push(`➖ ${partLabel(old, x)} : ${t('ses fils sont enlevés')}`);
+  const add = added.filter((w) => !onPart(w, partsNew));
+  const rem = removed.filter((w) => !onPart(w, partsGone));
+  // the same pin of a part going somewhere else: « moved »
+  for (const r of [...rem]) {
+    for (const end of [r.a, r.b]) {
+      const other = end === r.a ? r.b : r.a;
+      const i = add.findIndex((w) => w.a === end || w.b === end);
+      if (i < 0 || !after.parts.some((x) => end.startsWith(x.id + ':')) || end.split(':')[0] === other.split(':')[0]) continue;
+      const w = add[i];
+      const to = w.a === end ? w.b : w.a;
+      lines.push(`↻ ${name(after, end)} : ${name(old, other)} → ${name(after, to)}`);
+      add.splice(i, 1);
+      rem.splice(rem.indexOf(r), 1);
+      break;
+    }
+  }
+  // a part whose wiring was redone (e.g. another way of connecting it): one line first
+  for (const x of after.parts) {
+    const na = add.filter((w) => onPart(w, [x])).length, nr = rem.filter((w) => onPart(w, [x])).length;
+    if (na && nr) lines.push(`↻ ${partLabel(after, x)} : ${t('câblage refait')} (${nr} ${t('enlevé(s)')}, ${na} ${t('branché(s)')})`);
+  }
+  for (const w of add) lines.push(`＋ ${name(after, w.a)} ↔ ${name(after, w.b)}`);
+  for (const w of rem) lines.push(`－ ${name(old, w.a)} ↔ ${name(old, w.b)}`);
+  let box = document.getElementById('wire-note');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'wire-note';
+    document.body.appendChild(box);
+  }
+  const more = lines.length > 6 ? `<details class="wn-more"><summary>… ${t('et')} ${lines.length - 6} ${t('autre(s)')}</summary>${lines.slice(6).map((l) => `<div>${esc(l)}</div>`).join('')}</details>` : '';
+  box.innerHTML = `<div class="wn-head">🔌 ${esc(t('Câblage modifié'))}<button title="${esc(t('Fermer'))}">✕</button></div>${lines.slice(0, 6).map((l) => `<div>${esc(l)}</div>`).join('')}${more}`;
+  box.querySelector('button')!.onclick = () => box!.remove();
+  box.classList.remove('wn-out');
+  clearTimeout((box as any)._t);
+  (box as any)._t = setTimeout(() => box?.classList.add('wn-out'), 7000);
+}
 ed.onChange = () => {
   const json = JSON.stringify(ed.circuit);
   if (json !== history.now) {
+    wiringNote(history.now, ed.circuit);
     history.past.push(history.now);
     if (history.past.length > 100) history.past.shift();
     history.future = [];

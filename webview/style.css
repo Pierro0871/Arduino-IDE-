@@ -479,3 +479,9 @@ body.dark .pal-grid button:hover, body.force-dark .pal-grid button:hover { backg
 .lcd-frames input[data-k=ms] { width: 64px; }
 .lcd-frames [data-a=msall] { padding: 2px 6px; font-size: 11px; opacity: .75; }
 .lcd-frames [data-a=msall]:hover { opacity: 1; }
+#wire-note { position: fixed; right: 16px; bottom: 16px; z-index: 190; max-width: 380px; background: var(--panel); border: 1px solid var(--border); border-left: 4px solid var(--primary); border-radius: 10px; padding: 8px 12px; font-size: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.25); display: flex; flex-direction: column; gap: 2px; animation: dlg-pop .16s ease-out; transition: opacity .4s; }
+#wire-note.wn-out { opacity: 0; pointer-events: none; }
+#wire-note .wn-head { display: flex; align-items: center; font-weight: 700; margin-bottom: 2px; }
+#wire-note .wn-head button { margin-left: auto; border: 0; background: transparent; padding: 0 4px; }
+#wire-note .wn-more { opacity: .7; }
+#wire-note details summary { cursor: pointer; } #wire-note:hover { opacity: 1 !important; }
