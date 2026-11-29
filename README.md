@@ -238,3 +238,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Télécommande infrarouge** (récepteur + télécommande cliquable dans la simulation) : touche appuyée, code reçu ; décodage NEC par interruption (toutes broches sur Uno/Nano) ; navigation des menus à la télécommande.
 - **Lecteur MP3 DFPlayer Mini** : jouer une piste, en boucle, un dossier, volume, pause/reprendre/stop/suivante/précédente ; simulé (le module affiche ce qu’il joue).
 - **Graphiques TFT** : jauge à aiguille, courbe qui défile, boutons dessinés (normal / sélectionné).
+- Menus : choix protégé par un **code secret**, **confirmation** « Sûr ? », plusieurs menus dans un même programme.

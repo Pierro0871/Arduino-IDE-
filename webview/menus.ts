@@ -72,6 +72,11 @@ export class MenuSim {
   stack: { screen: string; choice: number; top: number }[] = [];
   edit = false;
   before = 0;
+  mode: 0 | 2 | 3 = 0;
+  pending: MenuItem | null = null;
+  typed = '';
+  digit = 0;
+  yes = false;
   asleep = false;
   values = new Map<string, number>();
   log = '';
@@ -96,6 +101,31 @@ export class MenuSim {
   key(k: 'next' | 'prev' | 'ok' | 'back') {
     this.log = '';
     if (this.asleep) return void (this.asleep = false);
+    if (this.mode === 2 && this.pending) {
+      const code = (this.pending.code ?? '').replace(/\D/g, '');
+      if (k === 'next') this.digit = (this.digit + 1) % 10;
+      else if (k === 'prev') this.digit = (this.digit + 9) % 10;
+      else if (k === 'back') this.mode = 0;
+      else {
+        this.typed += String(this.digit);
+        this.digit = 0;
+        if (this.typed.length >= code.length) {
+          this.mode = 0;
+          if (this.typed === code) this.run(this.pending);
+          else this.log = 'Code faux !';
+        }
+      }
+      return;
+    }
+    if (this.mode === 3 && this.pending) {
+      if (k === 'next' || k === 'prev') this.yes = !this.yes;
+      else if (k === 'back') this.mode = 0;
+      else {
+        this.mode = 0;
+        if (this.yes) this.run(this.pending);
+      }
+      return;
+    }
     const s = this.cur;
     if (!s) return;
     if (s.kind === 'page') {
@@ -132,6 +162,20 @@ export class MenuSim {
     else if (k === 'prev') this.choice = (this.choice + n - 1) % n;
     else if (k === 'back') this.back();
     else if (it) {
+      if ((it.code ?? '').replace(/\D/g, '')) {
+        this.mode = 2;
+        this.pending = it;
+        this.typed = '';
+        this.digit = 0;
+      } else if (it.confirm) {
+        this.mode = 3;
+        this.pending = it;
+        this.yes = false;
+      } else this.run(it);
+    }
+  }
+  private run(it: MenuItem) {
+    {
       if (it.action === 'goto' && it.target) this.go(it.target);
       else if (it.action === 'back') this.back();
       else if (it.action === 'blocks') this.log = `→ les blocs « quand on choisit ${it.label} » tournent, puis le menu revient`;
@@ -148,6 +192,18 @@ export class MenuSim {
   lines(): string[] {
     const out: string[] = Array(this.rows).fill('');
     if (this.asleep) return out;
+    const lm = Math.max(0, Math.floor(this.rows / 2) - 1);
+    if (this.mode === 2 && this.pending) {
+      const code = (this.pending.code ?? '').replace(/\D/g, '');
+      out[lm] = center('Code secret ?', this.cols);
+      if (this.rows > 1) out[lm + 1] = center([...code].map((_, k) => (k < this.typed.length ? '*' : k === this.typed.length ? String(this.digit) : '_')).join(''), this.cols);
+      return out.map((l) => pad(l, this.cols));
+    }
+    if (this.mode === 3 && this.pending) {
+      out[lm] = center(this.pending.label + ' : sur ?', this.cols);
+      if (this.rows > 1) out[lm + 1] = center(this.yes ? ' Non   >Oui' : '>Non    Oui', this.cols);
+      return out.map((l) => pad(l, this.cols));
+    }
     const s = this.cur;
     if (!s) return out;
     let l0 = 0;
@@ -326,6 +382,8 @@ export function openMenuEditor(host: MenuEditorHost) {
           ${st.kind === 'list' ? `<label>Choix (séparés par ;) <input data-k="options" value="${esc(st.options.join(';'))}"></label>` : ''}
           <label><input type="checkbox" data-k="save"${st.save ? ' checked' : ''}> garder en mémoire (même éteint)</label>
           <p class="hint">Dans le programme, la variable « ${esc(st.var)} » contient la valeur${st.kind === 'list' ? ' : 0 pour le 1er choix, 1 pour le 2e…' : st.kind === 'bool' ? ' : 1 = oui, 0 = non' : ''}.</p>` : ''}
+        <label><input type="checkbox" data-k="confirm"${it.confirm ? ' checked' : ''}> demander « Sûr ? » avant</label>
+        <label>Code secret <input data-k="code" maxlength="8" inputmode="numeric" placeholder="aucun" value="${esc(it.code ?? '')}" style="width:80px"></label>
         <button data-a="delitem" class="danger">Supprimer ce choix</button>`;
     }
     if (!s) return '';
@@ -501,6 +559,8 @@ export function openMenuEditor(host: MenuEditorHost) {
       if (s.kind === 'page') s.items = [];
     } else if (it) {
       if (k === 'label') it.label = v.trim() || 'Choix';
+      else if (k === 'confirm') it.confirm = el.checked || undefined;
+      else if (k === 'code') it.code = v.replace(/\D/g, '').slice(0, 8) || undefined;
       else if (k === 'icon') it.icon = v === '' ? undefined : Number(v);
       else if (k === 'action') {
         it.action = v as any;

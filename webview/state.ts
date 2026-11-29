@@ -33,6 +33,8 @@ export interface MenuItem {
   action: 'goto' | 'blocks' | 'setting' | 'back';
   target?: string; // goto: id of the screen
   setting?: MenuSetting;
+  code?: string; // digits to type before the choice works (empty: none)
+  confirm?: boolean; // ask « Sûr ? » before
 }
 export interface MenuScreen {
   id: string;

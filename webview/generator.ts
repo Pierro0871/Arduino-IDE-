@@ -2565,7 +2565,7 @@ f['menu_app'] = (b, g) => {
   for (const s of S) for (const it of s.items) if (it.icon !== undefined) ecrUseIcon(b, g, it.icon);
   const ids = new Map<string, string>();
   S.forEach((s, k) => {
-    let n = 'ECRAN_' + cIdent(s.title);
+    let n = (P === 'menu' ? 'ECRAN_' : P.toUpperCase().replace('MENU', 'ECRAN') + '_') + cIdent(s.title);
     if ([...ids.values()].includes(n)) n += '_' + k;
     ids.set(s.id, n);
   });
@@ -2586,6 +2586,7 @@ f['menu_app'] = (b, g) => {
   };
   const q = (t: string) => g.quote_(t);
   const fmt = (n: number) => String(Number.isInteger(n) ? n : n.toFixed(2));
+  const guardCodes: string[] = [], guardConfirm: string[] = [];
   const lineCases: string[] = [], okCases: string[] = [], chgCases: string[] = [], iconCases: string[] = [], countCases: string[] = [], titleCases: string[] = [], pageCases: string[] = [];
   S.forEach((s, k) => {
     const sid = ids.get(s.id)!;
@@ -2598,6 +2599,9 @@ f['menu_app'] = (b, g) => {
     }
     const L: string[] = [], O: string[] = [], C: string[] = [], I: string[] = [];
     s.items.forEach((it, i) => {
+      const code = (it.code ?? '').replace(/\D/g, '').slice(0, 8);
+      if (code) guardCodes.push(`  if (e == ${sid} && i == ${i}) return "${code}";`);
+      if (it.confirm) guardConfirm.push(`  if (e == ${sid} && i == ${i}) return true;`);
       if (it.icon !== undefined) I.push(`        case ${i}: return ${it.icon};`);
       if (it.action === 'setting' && it.setting) {
         const st = it.setting;
@@ -2703,11 +2707,32 @@ void ${P}Retour() {
   ${P}Edition = false;
   ${P}Transition(-1);
 }
-void ${P}Valider(int e, int i) {
+void ${P}Faire(int e, int i) {
   switch (e) {
 ${okCases.join('\n')}
   }
   ${P}Redessiner = true;
+}
+// Un choix peut demander un code secret ou une confirmation avant de se faire
+const char *${P}CodeDe(int e, int i) {
+${guardCodes.join('\n')}
+  return 0;
+}
+bool ${P}ConfirmeDe(int e, int i) {
+${guardConfirm.join('\n')}
+  return false;
+}
+int ${P}Mode = 0;  // 0 : normal, 2 : code secret, 3 : « Sûr ? »
+int ${P}AttE = 0, ${P}AttI = 0, ${P}Chiffre = 0;
+bool ${P}Oui = false;
+String ${P}Saisie = "";
+void ${P}Valider(int e, int i) {
+  ${P}AttE = e;
+  ${P}AttI = i;
+  ${P}Redessiner = true;
+  if (${P}CodeDe(e, i)) { ${P}Mode = 2; ${P}Saisie = ""; ${P}Chiffre = 0; return; }
+  if (${P}ConfirmeDe(e, i)) { ${P}Mode = 3; ${P}Oui = false; return; }
+  ${P}Faire(e, i);
 }
 // sens : +1 ou -1 pour changer la valeur ; fin = true quand on valide (la valeur est alors enregistrée)
 void ${P}Changer(int e, int i, int sens, bool fin) {
@@ -2716,6 +2741,20 @@ ${chgCases.length ? `  switch (e) {\n${chgCases.join('\n')}\n  }\n` : ''}  ${P}R
 void ${P}Page(int e) {
 ${pageCases.length ? `  switch (e) {\n${pageCases.join('\n')}\n  }\n` : ''}}
 void ${P}Dessiner() {
+  int lm = max(1, ECR_LIG / 2);
+  if (${P}Mode == 2) {  // code secret : * pour les chiffres tapés, le chiffre en cours, _ pour la suite
+    const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
+    String s = "";
+    for (unsigned int k = 0; k < strlen(code); k++) s += k < ${P}Saisie.length() ? '*' : (k == ${P}Saisie.length() ? (char)('0' + ${P}Chiffre) : '_');
+    ecrAligne("Code secret ?", lm, 1);
+    if (ECR_LIG > 1) ecrAligne(s, lm + 1, 1);
+    return;
+  }
+  if (${P}Mode == 3) {
+    ecrAligne(${P}Ligne(${P}AttE, ${P}AttI) + " : sur ?", lm, 1);
+    if (ECR_LIG > 1) ecrAligne(${P}Oui ? " Non   >Oui" : ">Non    Oui", lm + 1, 1);
+    return;
+  }
   int l0 = 1;
   if (${app.title ? 'true' : 'false'}) {
     ecrAligne(${P}Titre(${P}Ecran), 1, 1);
@@ -2767,7 +2806,28 @@ ${app.idleAction === 'sleep' ? `    ${P}Dort = true;\n    ${sleepOn}` : `    ${P
   }
 ` : ''}  if (${P}Dort) return;
   int n = ${P}Nombre(${P}Ecran);
-  if (${P}Edition) {
+  if (${P}Mode == 2) {
+    if (eSuiv) ${P}Chiffre = (${P}Chiffre + 1) % 10;
+    if (ePrec) ${P}Chiffre = (${P}Chiffre + 9) % 10;
+    if (eRet) { ${P}Mode = 0; ecrEffacer(); }
+    if (eOk) {
+      const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
+      ${P}Saisie += (char)('0' + ${P}Chiffre);
+      ${P}Chiffre = 0;
+      if (${P}Saisie.length() >= strlen(code)) {
+        ${P}Mode = 0;
+        ecrEffacer();
+        if (${P}Saisie == code) ${P}Faire(${P}AttE, ${P}AttI);
+        else { ecrAligne("Code faux !", max(1, ECR_LIG / 2), 1); delay(1000); ecrEffacer(); }
+      }
+    }
+    if (appui) ${P}Redessiner = true;
+  } else if (${P}Mode == 3) {
+    if (eSuiv || ePrec) ${P}Oui = !${P}Oui;
+    if (eRet) { ${P}Mode = 0; ecrEffacer(); }
+    if (eOk) { ${P}Mode = 0; ecrEffacer(); if (${P}Oui) ${P}Faire(${P}AttE, ${P}AttI); }
+    if (appui) ${P}Redessiner = true;
+  } else if (${P}Edition) {
     if (eSuiv) ${P}Changer(${P}Ecran, ${P}ChoixActuel, 1, false);
     if (ePrec) ${P}Changer(${P}Ecran, ${P}ChoixActuel, -1, false);
     if (eOk) { ${P}Edition = false; ${P}Changer(${P}Ecran, ${P}ChoixActuel, 0, true); }
