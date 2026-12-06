@@ -24,7 +24,7 @@ import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { SdCard, Ili9341, Xpt2046, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { SdCard, Ili9341, Xpt2046, Mpu6050, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -123,7 +123,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -2491,6 +2491,7 @@ function maxCurrent(p: CPart): number {
     case 'ir': return 2;
     case 'dfplayer': return 100;
     case 'touch': return 2;
+    case 'mpu': return 4;
     case 'sd': return 50;
     default: return 0;
   }
@@ -3019,6 +3020,19 @@ function startSim(hex: string) {
       case 'dht':
         dht22(r, P.SDA, () => ({ t: part.sensor ?? 22, h: part.sensor2 ?? 50 }));
         break;
+      case 'mpu': {
+        // with a clock (0x68), the MPU6050 takes 0x69 (its AD0 pin on 5V)
+        const mpu = new Mpu6050();
+        r.i2c.set(ed.circuit.parts.some((x) => x.type === 'rtc') ? 0x69 : 0x68, mpu);
+        updaters.push(() => {
+          mpu.pitch = part.sensor ?? 0;
+          mpu.roll = part.sensor2 ?? 0;
+        });
+        const sh = () => (mpu.shakeUntil = performance.now() + 500);
+        el.addEventListener('mpu-shake', sh);
+        cleanups.push(() => el.removeEventListener('mpu-shake', sh));
+        break;
+      }
       case 'rtc':
         r.i2c.set(0x68, new Ds1307());
         break;
@@ -4210,7 +4224,7 @@ window.addEventListener('keydown', (e) => {
   const FAMILY: [string, string[]][] = [
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
     ['🎛 Entrées', ['button', 'pot', 'joystick', 'encoder', 'keypad', 'ir']],
-    ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'rtc']],
+    ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'mpu', 'rtc']],
     ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
     ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'custom']],

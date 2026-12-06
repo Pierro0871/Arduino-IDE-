@@ -560,6 +560,46 @@ f['comp_light'] = (b) => {
   // The module's output voltage goes down when there is more light.
   return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
+/* ---- Accéléromètre MPU6050 (I2C) ---- */
+function useMpu(g: Gen) {
+  const adr = state.circuit.parts.some((x) => x.type === 'rtc') ? '0x69' : '0x68';
+  g.definitions.set('mpu', `// Accéléromètre MPU6050 sur I2C (adresse ${adr}${adr === '0x69' ? ' : sa broche AD0 va au 5V, car l’horloge prend 0x68' : ''})
+#include <Wire.h>
+const uint8_t MPU_ADR = ${adr};
+float mpuAx = 0, mpuAy = 0, mpuAz = 1;  // en g (1 g = la pesanteur)
+void mpuLire() {
+  static unsigned long lu = 0;
+  static bool pret = false;
+  if (pret && millis() - lu < 15) return;  // une mesure toutes les 15 ms suffit
+  lu = millis();
+  if (!pret) {
+    Wire.begin();
+    Wire.beginTransmission(MPU_ADR); Wire.write(0x6B); Wire.write(0); Wire.endTransmission();  // réveil
+    pret = true;
+  }
+  Wire.beginTransmission(MPU_ADR);
+  Wire.write(0x3B);
+  Wire.endTransmission(false);
+  Wire.requestFrom(MPU_ADR, (uint8_t)6);
+  int16_t v[3];
+  for (uint8_t i = 0; i < 3; i++) { v[i] = Wire.read() << 8; v[i] |= Wire.read(); }
+  mpuAx = v[0] / 16384.0; mpuAy = v[1] / 16384.0; mpuAz = v[2] / 16384.0;
+}
+float mpuInclinaison(bool avant) {
+  mpuLire();
+  return avant ? atan2(-mpuAx, sqrt(mpuAy * mpuAy + mpuAz * mpuAz)) * 180 / PI : atan2(mpuAy, mpuAz) * 180 / PI;
+}
+float mpuTotale() { mpuLire(); return sqrt(mpuAx * mpuAx + mpuAy * mpuAy + mpuAz * mpuAz); }
+bool mpuSecoue() { float t = mpuTotale(); return t > 1.6 || t < 0.4; }`);
+}
+f['comp_mpu_tilt'] = (b, g) => (mod(b) ? (useMpu(g), [`mpuInclinaison(${b.getFieldValue('AXIS') === 'P'})`, Order.POSTFIX]) : notWiredVal(b));
+f['comp_mpu_shake'] = (b, g) => (mod(b) ? (useMpu(g), ['mpuSecoue()', Order.POSTFIX]) : ['false', Order.ATOMIC]);
+f['comp_mpu_acc'] = (b, g) => {
+  if (!mod(b)) return notWiredVal(b);
+  useMpu(g);
+  const a = b.getFieldValue('AXIS');
+  return [a === 'T' ? 'mpuTotale()' : `(mpuLire(), mpuA${a.toLowerCase()})`, Order.POSTFIX];
+};
 f['comp_soil'] = (b) => {
   const c = comp(b, 'lights');
   // the voltage of the sensor goes down when the soil is wetter

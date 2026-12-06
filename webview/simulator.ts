@@ -888,3 +888,52 @@ export class Xpt2046 {
     return r;
   }
 }
+
+/** MPU6050 accelerometer: registers 0x3B-0x48 give acceleration, temperature and rotation; the tilts come from the sliders. */
+export class Mpu6050 implements I2CDevice {
+  pitch = 0; // degrees, forward/backward
+  roll = 0; // degrees, left/right
+  shakeUntil = 0; // ms (performance.now): shaking until then
+  private ptr = 0;
+  private first = true;
+  private regs = new Uint8Array(128);
+  begin() {
+    this.first = true;
+  }
+  write(v: number) {
+    if (this.first) {
+      this.ptr = v & 0x7f;
+      this.first = false;
+      if (this.ptr === 0x3b) this.sample();
+      return;
+    }
+    this.regs[this.ptr] = v;
+    this.ptr = (this.ptr + 1) & 0x7f;
+  }
+  private sample() {
+    const p = (this.pitch * Math.PI) / 180, r = (this.roll * Math.PI) / 180;
+    let ax = -Math.sin(p), ay = Math.sin(r) * Math.cos(p), az = Math.cos(r) * Math.cos(p);
+    if (performance.now() < this.shakeUntil) {
+      ax += (Math.random() - 0.5) * 3;
+      ay += (Math.random() - 0.5) * 3;
+      az += (Math.random() - 0.5) * 3;
+    }
+    const put = (i: number, v: number) => {
+      const n = Math.max(-32768, Math.min(32767, Math.round(v))) & 0xffff;
+      this.regs[i] = n >> 8;
+      this.regs[i + 1] = n & 0xff;
+    };
+    put(0x3b, ax * 16384);
+    put(0x3d, ay * 16384);
+    put(0x3f, az * 16384);
+    put(0x41, (25 - 36.53) * 340); // 25 °C
+    for (const i of [0x43, 0x45, 0x47]) put(i, 0);
+    this.regs[0x75] = 0x68; // WHO_AM_I
+  }
+  read() {
+    if (this.ptr === 0x75) this.regs[0x75] = 0x68;
+    const v = this.regs[this.ptr];
+    this.ptr = (this.ptr + 1) & 0x7f;
+    return v;
+  }
+}

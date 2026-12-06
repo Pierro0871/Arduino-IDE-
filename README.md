@@ -282,3 +282,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Wi-Fi ESP32** (catégorie Wi-Fi) : se connecter, adresse de la carte, **page web** avec **boutons** (« quand on clique le bouton web… ») et **valeurs mises à jour toutes seules** à ouvrir sur le téléphone, **heure d’Internet** (Paris, été/hiver).
 - **Palette de commandes** (Ctrl+K) : tape « téléverser », « oled », « plaque », « vitesse 2 », « thème »… puis Entrée : toutes les commandes des menus et tous les composants.
 - **Capteur d’humidité du sol** (composant, bloc, réglage dans le simulateur) et projet **« Arrosage automatique »** dans l’assistant (capteur + pompe sur relais + écran).
+- **Accéléromètre MPU6050** : blocs **inclinaison** (avant/arrière, gauche/droite), **secoué ?** et **accélération** ; dans le simulateur, deux curseurs d’inclinaison et un bouton « secouer » (adresse 0x69 automatique s’il y a une horloge).

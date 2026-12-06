@@ -147,6 +147,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'touch': return 'Contrôleur tactile XPT2046 (sur l’écran TFT tactile)';
       case 'sound': return 'Module capteur de son';
       case 'gas': return 'Module capteur de gaz MQ';
+      case 'mpu': return 'Module accéléromètre MPU6050 (GY-521, I2C)';
       case 'soil': return 'Capteur d’humidité du sol (capacitif, sortie analogique)';
       case 'flame': return 'Module capteur de flamme';
       case 'encoder': return 'Encodeur rotatif KY-040 (avec bouton)';
