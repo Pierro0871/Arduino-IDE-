@@ -779,6 +779,60 @@ export function badgeProject(): Project {
   };
 }
 
+/* ---- Examples with the newer parts ---- */
+const W = (ms: number) => B('arduino_delay', {}, { MS: N(ms) });
+const cmpB = (op: string, a: Blk, b: Blk) => B('logic_compare', { OP: op }, { A: a, B: b });
+const ifB = (cond: Blk, yes: Blk, no?: Blk) => B('controls_if', {}, { IF0: cond, DO0: yes, ...(no ? { ELSE: no } : {}) }, no ? { hasElse: true } : undefined);
+const scrV = (scr: string, label: string, v: Blk, unit: string, row: number) => B('comp_scr_value', P(scr), { LABEL: T(label), VALUE: v, UNIT: T(unit), ROW: N(row) });
+const scrT = (scr: string, text: string, row: number) => B('comp_scr_align', P(scr, { ALIGN: '1' }), { TEXT: T(text), ROW: N(row) });
+const ws1 = (setup: Blk | null, loop: Blk | null, more: Blk[] = [], variables?: any[]) => ({ blocks: { languageVersion: 0, blocks: [programme(setup, loop), ...more] }, ...(variables ? { variables } : {}) });
+
+export function compteur7Project(): Project {
+  const n = get('v_n');
+  const plus = { ...B('event_button', P('plus'), { DO: seq(set('v_n', B('math_arithmetic', { OP: 'ADD' }, { A: n, B: N(1) })), ifB(cmpB('GT', get('v_n'), N(9)), set('v_n', N(0))), B('comp_seg7_digit', P('chiffre'), { NUM: get('v_n') })) }), x: 20, y: 160 };
+  const zero = { ...B('event_button', P('zero'), { DO: seq(set('v_n', N(0)), B('comp_seg7_digit', P('chiffre'), { NUM: N(0) })) }), x: 20, y: 330 };
+  return {
+    version: 1,
+    workspace: ws1(B('comp_seg7_digit', P('chiffre'), { NUM: N(0) }), null, [plus, zero], [{ name: 'compteur', id: 'v_n' }]),
+    circuit: [{ id: 'plus', type: 'button', name: '+1', color: 'green', pin: 2 }, { id: 'zero', type: 'button', name: 'Zéro', color: 'red', pin: 3 }, { id: 'chiffre', type: 'seg7', name: 'Chiffre' }],
+  };
+}
+export function de7Project(): Project {
+  const roll = { ...B('event_button', P('lancer'), { DO: B('controls_repeat_ext', {}, { TIMES: N(10), DO: seq(B('comp_seg7_digit', P('de'), { NUM: B('math_random_int', {}, { FROM: N(1), TO: N(6) }) }), W(70)) }) }), x: 20, y: 160 };
+  return {
+    version: 1,
+    workspace: ws1(seq(B('arduino_random_seed'), B('comp_seg7_digit', P('de'), { NUM: N(1) })), null, [roll]),
+    circuit: [{ id: 'lancer', type: 'button', name: 'Lancer', color: 'blue', pin: 2 }, { id: 'de', type: 'seg7', name: 'Dé' }],
+  };
+}
+export function arrosageProject(): Project {
+  const soil = () => B('comp_soil', P('terre'));
+  const loop = seq(scrV('ecran', 'Terre', soil(), '%', 1), ifB(cmpB('LT', soil(), N(30)), seq(B('comp_relay', P('pompe', { STATE: 'HIGH' })), scrT('ecran', 'Arrosage...', 2)), seq(B('comp_relay', P('pompe', { STATE: 'LOW' })), scrT('ecran', 'Terre OK', 2))), W(500));
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'terre', type: 'soil', name: 'Terre' }, { id: 'pompe', type: 'relay', name: 'Pompe' }, { id: 'ecran', type: 'lcd', name: 'Écran' }] };
+}
+export function balanceProject(): Project {
+  const loop = seq(scrV('ecran', 'Poids', B('comp_hx711', P('plateau')), 'g', 1), ifB(B('comp_button', P('tare')), seq(B('comp_hx711_tare', P('plateau')), scrT('ecran', 'Tare !', 2), W(600), scrT('ecran', '', 2))), W(200));
+  return { version: 1, workspace: ws1(scrT('ecran', 'Balance', 2), loop), circuit: [{ id: 'plateau', type: 'hx711', name: 'Plateau' }, { id: 'tare', type: 'button', name: 'Tare', color: 'blue', pin: 2 }, { id: 'ecran', type: 'lcd', name: 'Écran' }] };
+}
+export function niveauProject(): Project {
+  const tilt = (a: string) => B('comp_mpu_tilt', P('niveau', { AXIS: a }));
+  const flat = (a: string) => B('logic_operation', { OP: 'AND' }, { A: cmpB('GT', tilt(a), N(-3)), B: cmpB('LT', tilt(a), N(3)) });
+  const loop = seq(scrV('ecran', 'Av/Ar', tilt('P'), 'deg', 1), scrV('ecran', 'G/D', tilt('R'), 'deg', 2), ifB(B('logic_operation', { OP: 'AND' }, { A: flat('P'), B: flat('R') }), B('comp_led', P('ok', { STATE: 'HIGH' })), B('comp_led', P('ok', { STATE: 'LOW' }))), W(200));
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'niveau', type: 'mpu', name: 'Niveau' }, { id: 'ok', type: 'led', name: 'À plat', color: 'green', pin: 4 }, { id: 'ecran', type: 'lcd', name: 'Écran' }] };
+}
+export function fenetreProject(): Project {
+  const loop = seq(ifB(cmpB('GT', B('comp_rain', P('pluie')), N(30)), B('comp_servo', P('fenetre'), { ANGLE: N(0) }), B('comp_servo', P('fenetre'), { ANGLE: N(90) })), W(300));
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'pluie', type: 'rain', name: 'Pluie' }, { id: 'fenetre', type: 'servo', name: 'Fenêtre', pin: 9 }] };
+}
+export function thermoProject(): Project {
+  const loop = seq(B('comp_scr_chart', P('ecran', { STYLE: '0' }), { VALUE: B('comp_temp', P('thermo')), MIN: N(0), MAX: N(40), TITLE: T('Temperature'), UNIT: T('C') }), W(500));
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'thermo', type: 'temp', name: 'Thermomètre', pin: 14 }, { id: 'ecran', type: 'oled', name: 'Écran' }] };
+}
+export function carillonProject(): Project {
+  const ring = { ...B('event_button', P('sonnette'), { DO: seq(B('comp_led', P('lampe', { STATE: 'HIGH' })), B('music_play', { NOTES: 'mi5:4 do5:4 ré5:4 sol:2 - sol:4 ré5:4 mi5:4 do5:2', PART: 'bip' }, { TEMPO: N(140) }), B('comp_led', P('lampe', { STATE: 'LOW' }))) }), x: 20, y: 120 };
+  return { version: 1, workspace: ws1(null, null, [ring]), circuit: [{ id: 'sonnette', type: 'button', name: 'Sonnette', color: 'yellow', pin: 2 }, { id: 'bip', type: 'buzzer', name: 'Haut-parleur', pin: 8 }, { id: 'lampe', type: 'led', name: 'Lampe', color: 'yellow', pin: 4 }] };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -807,6 +861,14 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
   encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },
   menu: { label: 'Exemple : menu sur écran LCD (2 boutons, réglage)', make: menuProject },
+  compteur7: { label: 'Exemple : compteur sur afficheur 7 segments (2 boutons)', make: compteur7Project },
+  de7: { label: 'Exemple : dé sur afficheur 7 segments', make: de7Project },
+  arrosage: { label: 'Exemple : arrosage automatique (humidité du sol, relais, LCD)', make: arrosageProject },
+  balance: { label: 'Exemple : balance de cuisine (HX711, LCD, tare)', make: balanceProject },
+  niveau: { label: 'Exemple : niveau à bulle (MPU6050, LCD, LED)', make: niveauProject },
+  fenetre: { label: 'Exemple : fenêtre qui se ferme quand il pleut (pluie, servo)', make: fenetreProject },
+  thermo: { label: 'Exemple : courbe de température (OLED)', make: thermoProject },
+  carillon: { label: 'Exemple : sonnette à mélodie (bouton, buzzer)', make: carillonProject },
   badge: { label: 'Exemple : porte à badge (RFID RC522, servo, LCD)', make: badgeProject },
   telecommande: { label: 'Exemple : LED pilotée par Bluetooth (HC-05)', make: telecommandeProject },
 };
