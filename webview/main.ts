@@ -5376,6 +5376,35 @@ const pressKey = (k: string, ms = 600) => {
   document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
   setTimeout(() => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true })), ms);
 };
+/** Types a text letter by letter into a field (for the videos). */
+async function typeText(sel: string, text: string) {
+  const el = document.querySelector<HTMLInputElement>(sel);
+  if (!el) return;
+  el.focus();
+  el.value = '';
+  for (const ch of text) {
+    el.value += ch;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 45));
+  }
+}
+const loadEx = (id: string) => {
+  examples.value = id;
+  examples.dispatchEvent(new Event('change'));
+};
+const slide = (v: number) => {
+  const r = document.querySelector<HTMLInputElement>('.sensor-ctl input[type=range]');
+  if (!r) return;
+  r.value = String(v);
+  r.dispatchEvent(new Event('input', { bubbles: true }));
+  r.dispatchEvent(new Event('change', { bubbles: true }));
+};
+const btSay = (msg: string) => {
+  const inp = document.querySelector<HTMLInputElement>('.bt-in');
+  if (!inp) return;
+  inp.value = msg;
+  inp.closest('form')?.requestSubmit();
+};
 const DEMOS: Demo[] = [
   {
     id: 'led', title: 'Faire clignoter une LED', what: 'Ajouter une LED, prendre un modèle, simuler.',
@@ -5412,6 +5441,81 @@ const DEMOS: Demo[] = [
       { say: 'Le capteur DHT22 et l’écran sont câblés, les blocs écrits.', at: () => document.querySelector('wokwi-dht22'), wait: 2200 },
       { say: 'On simule, et on bouge les curseurs du capteur : l’écran suit.', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 4000 },
       { say: 'Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'servo', title: 'Ouvrir une porte avec un servo', what: 'Une phrase, un bouton, un servo qui tourne.',
+    steps: () => [
+      { say: 'Fichier › « Dis-moi ce que tu veux » : on écrit ce qu’on veut, en français.', at: () => $('#menubar .mb-top'), click: true, run: () => phraseAssistant() },
+      { say: '« ouvre la porte quand on appuie sur le bouton »', at: () => document.querySelector('#phrase-dlg .phrase-in'), run: () => typeText('#phrase-dlg .phrase-in', 'ouvre la porte quand on appuie sur le bouton'), wait: 2600 },
+      { say: 'Il a compris : un bouton, un servo. On crée le projet.', at: () => document.querySelector('#phrase-dlg [data-a=make]'), click: true, run: () => document.querySelector<HTMLElement>('#phrase-dlg [data-a=make]')?.click(), wait: 2400 },
+      { say: 'Le servo est câblé sur une broche, avec le + et le GND.', at: () => document.querySelector('wokwi-servo'), wait: 2200 },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 2500 },
+      { say: 'On appuie sur le bouton : le bras tourne à 90° (la porte s’ouvre).', at: () => document.querySelector('wokwi-pushbutton'), click: true, run: () => pressKey('1', 2000), wait: 3000 },
+      { say: 'On lâche : il revient à 0°. Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'oled', title: 'Afficher sur un écran OLED', what: 'Station météo sur un petit écran OLED.',
+    steps: () => [
+      { say: 'Fichier › Assistant de projet.', at: () => $('#menubar .mb-top'), click: true, run: () => projectWizard() },
+      { say: '« Station météo »…', at: () => document.querySelector('#wiz-dlg [data-p=meteo]'), click: true, run: () => document.querySelector<HTMLElement>('#wiz-dlg [data-p=meteo]')?.click() },
+      { say: '… avec un écran OLED (128×64 points, en I2C : 4 fils seulement).', at: () => document.querySelector('#wiz-dlg input[value=oled]'), click: true, run: () => document.querySelector<HTMLElement>('#wiz-dlg input[value=oled]')?.click() },
+      { say: 'On crée le projet.', at: () => document.querySelector('#wiz-dlg [data-a=make]'), click: true, run: () => document.querySelector<HTMLElement>('#wiz-dlg [data-a=make]')?.click(), wait: 2400 },
+      { say: 'L’OLED est branché sur SDA et SCL (A4 et A5 sur l’Uno).', at: () => document.querySelector('wokwi-ssd1306'), wait: 2400 },
+      { say: 'On simule : la température et l’humidité s’affichent.', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 4000 },
+      { say: 'Le menu « Écrans » a encore plein de choses : dessins, sprites, graphiques…', at: () => Array.from(document.querySelectorAll('#menubar .mb-top')).find((e) => /Écran/.test(e.textContent ?? '')) ?? null, wait: 2600 },
+      { say: 'Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'menus', title: 'Un menu sur l’écran LCD', what: 'Deux boutons pour choisir dans un menu.',
+    steps: () => [
+      { say: 'On ouvre l’exemple « menu sur écran LCD ».', at: () => $('#examples'), click: true, run: () => loadEx('menu'), wait: 2400 },
+      { say: 'Le bloc « menu » : une ligne par choix, et ce qu’on fait quand on le choisit.', at: () => document.querySelector('.blocklyMainBackground'), wait: 2600 },
+      { say: 'Bouton vert : choix suivant. Bouton rouge : OK.', at: () => document.querySelector('wokwi-pushbutton'), wait: 2400 },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
+      { say: 'Suivant…', at: () => document.querySelector('wokwi-pushbutton'), click: true, run: () => pressKey('1', 300), wait: 1500 },
+      { say: '… et OK : la LED s’éteint.', at: () => document.querySelectorAll('wokwi-pushbutton')[1] ?? null, click: true, run: () => pressKey('2', 300), wait: 2500 },
+      { say: 'Pour faire ton menu : Écrans › Menus (ou clic droit sur l’écran).', at: () => Array.from(document.querySelectorAll('#menubar .mb-top')).find((e) => /Écran/.test(e.textContent ?? '')) ?? null, wait: 2600 },
+      { say: 'Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'capteurs', title: 'Réagir à un capteur', what: 'Une LED qui s’allume quand il fait noir.',
+    steps: () => [
+      { say: 'Fichier › « Dis-moi ce que tu veux ».', at: () => $('#menubar .mb-top'), click: true, run: () => phraseAssistant() },
+      { say: '« allume la LED quand il fait noir »', at: () => document.querySelector('#phrase-dlg .phrase-in'), run: () => typeText('#phrase-dlg .phrase-in', 'allume la LED quand il fait noir'), wait: 2400 },
+      { say: 'Capteur de lumière + LED. On crée.', at: () => document.querySelector('#phrase-dlg [data-a=make]'), click: true, run: () => document.querySelector<HTMLElement>('#phrase-dlg [data-a=make]')?.click(), wait: 2200 },
+      { say: 'Le bloc « si … sinon » compare la lumière à 30 %.', at: () => document.querySelector('.blocklyMainBackground'), wait: 2400 },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 2500 },
+      { say: 'On baisse la lumière avec le curseur du capteur : la LED s’allume.', at: () => document.querySelector('.sensor-ctl input[type=range]'), click: true, run: () => slide(5), wait: 3000 },
+      { say: 'On remonte : elle s’éteint.', at: () => document.querySelector('.sensor-ctl input[type=range]'), click: true, run: () => slide(80), wait: 2500 },
+      { say: 'Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'bluetooth', title: 'Piloter par Bluetooth', what: 'Le téléphone envoie « on » ou « off » au module HC-05.',
+    steps: () => [
+      { say: 'On ouvre l’exemple « LED pilotée par Bluetooth ».', at: () => $('#examples'), click: true, run: () => loadEx('telecommande'), wait: 2400 },
+      { say: 'Le module HC-05 : TX et RX croisés avec l’Arduino, + et GND.', at: () => document.querySelector('ba-bluetooth'), wait: 2600 },
+      { say: 'Les blocs : « si le message Bluetooth = on, allumer la LED ».', at: () => document.querySelector('.blocklyMainBackground'), wait: 2400 },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
+      { say: 'On écrit « on » comme depuis le téléphone…', at: () => document.querySelector('.bt-in'), click: true, run: () => btSay('on'), wait: 2600 },
+      { say: '… puis « off ».', at: () => document.querySelector('.bt-in'), click: true, run: () => btSay('off'), wait: 2600 },
+      { say: 'Sur le vrai téléphone : une appli « terminal Bluetooth ». Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click(), wait: 2600 },
+    ],
+  },
+  {
+    id: 'jeux', title: 'Créer un jeu', what: 'Un vrai jeu sur l’écran OLED, en 3 clics.',
+    steps: () => [
+      { say: 'Fichier › Créateur de jeux.', at: () => $('#menubar .mb-top'), click: true, run: () => gameCreator() },
+      { say: 'On choisit un jeu…', at: () => document.querySelector('#game-dlg [data-g]'), click: true, run: () => document.querySelector<HTMLElement>('#game-dlg [data-g]')?.click() },
+      { say: '… on peut régler la vitesse, les sons et la commande.', at: () => document.querySelector('#game-dlg [data-k=speed]'), wait: 2200 },
+      { say: 'On crée le jeu.', at: () => document.querySelector('#game-dlg [data-a=make]'), click: true, run: () => document.querySelector<HTMLElement>('#game-dlg [data-a=make]')?.click(), wait: 2400 },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
+      { say: 'Les boutons (ou les touches 1 et 2) font bouger le joueur.', at: () => document.querySelector('wokwi-pushbutton'), click: true, run: () => { pressKey('1', 800); setTimeout(() => pressKey('2', 800), 1200); }, wait: 3500 },
+      { say: 'Le score et le record s’affichent. Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
     ],
   },
   {
@@ -5649,3 +5753,8 @@ function searchBlocks() {
   }
   bar.querySelector('input')!.focus();
 }
+
+/* Dialogs redraw their inside on each click: the « pop » animation only plays when they open. */
+new MutationObserver((muts) => {
+  for (const m of muts) for (const n of Array.from(m.addedNodes)) if (n instanceof HTMLElement && n.querySelector?.(':scope > .dr-panel')) setTimeout(() => n.classList.add('shown'), 250);
+}).observe(document.body, { childList: true });

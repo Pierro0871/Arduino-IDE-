@@ -424,15 +424,20 @@ export function openMenuEditor(host: MenuEditorHost) {
         <label>Sans appui pendant <input data-k="idle" type="number" min="0" value="${app.idle}" style="width:55px"> s :</label>
         <select data-k="idleAction">${opt([['home', 'retour au départ'], ['sleep', 'écran en veille']], app.idleAction)}</select>
       </div>
-      <div class="mn-body">
-        <div class="mn-left">
-          <div class="mn-tabs"><button data-a="tab" data-t="tree" class="${tab === 'tree' ? 'on' : ''}">🌳 Arbre</button><button data-a="tab" data-t="map" class="${tab === 'map' ? 'on' : ''}">🗺 Carte</button></div>
-          <div class="mn-view">${tab === 'tree' ? treeHtml() : mapHtml()}</div>
-          <div class="insp-row"><button data-a="addscreen" data-k="menu">+ écran menu</button><button data-a="addscreen" data-k="page">+ page d’information</button></div>
+      <div class="ps3">
+        <div class="ps-tools">
+          <button data-a="addscreen" data-k="menu" data-label="Nouvel écran menu" title="Nouvel écran menu">📋</button>
+          <button data-a="addscreen" data-k="page" data-label="Nouvelle page d’information" title="Nouvelle page d’information">📄</button>
+          ${scr()?.kind === 'menu' ? `<button data-a="additem" data-id="${scr().id}" data-label="Ajouter un choix" title="Ajouter un choix">➕</button>` : ''}
+          ${selItem ? `<button data-a="up" data-id="${selItem}" data-label="Monter le choix" title="Monter le choix">↑</button><button data-a="down" data-id="${selItem}" data-label="Descendre le choix" title="Descendre le choix">↓</button><button data-a="delitem" data-label="Supprimer le choix" title="Supprimer le choix">🗑</button>` : app.screens.length > 1 ? '<button data-a="delscreen" data-label="Supprimer l’écran" title="Supprimer l’écran">🗑</button>' : ''}
         </div>
-        <div class="mn-right">
-          <div class="mn-edit">${editorHtml()}</div>
-          <div class="mn-prev"><h4>Aperçu</h4>${previewHtml()}</div>
+        <div class="ps3-stage">
+          <div class="mn-tabs"><button data-a="tab" data-t="tree" class="${tab === 'tree' ? 'on' : ''}">▶ Aperçu</button><button data-a="tab" data-t="map" class="${tab === 'map' ? 'on' : ''}">🗺 Carte</button></div>
+          ${tab === 'tree' ? `<div class="mn-prev">${previewHtml()}</div>` : `<div class="mn-view">${mapHtml()}</div>`}
+        </div>
+        <div class="ps3-side">
+          <div class="ps3-pnl"><div class="ps3-h">Écrans et choix</div><div class="mn-view">${treeHtml()}</div></div>
+          <div class="ps3-pnl"><div class="ps3-h">Propriétés</div><div class="mn-edit">${editorHtml()}</div></div>
         </div>
       </div>
       ${warn.length ? `<div class="mn-warn">${warn.map((w) => `<div>⚠ ${esc(w)}</div>`).join('')}</div>` : ''}
@@ -445,7 +450,7 @@ export function openMenuEditor(host: MenuEditorHost) {
     const k2 = (e.target as HTMLElement).closest<HTMLElement>('[data-k2]');
     if (k2) {
       sim?.key(k2.dataset.k2 as any);
-      box.querySelector('.mn-prev')!.innerHTML = '<h4>Aperçu</h4>' + previewHtml();
+      box.querySelector('.mn-prev')!.innerHTML = previewHtml();
       return;
     }
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');

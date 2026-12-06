@@ -735,6 +735,24 @@ export function pommesProject(): Project {
   };
 }
 
+export function telecommandeProject(): Project {
+  const ifIs = (msg: string, ...blocks: Blk[]) => B('controls_if', {}, { IF0: B('comp_bt_is', P('tel'), { TEXT: T(msg) }), DO0: seq(...blocks) });
+  const setup = B('comp_bt_send', P('tel'), { TEXT: T('Bonjour ! Envoie on ou off') });
+  const loop = seq(
+    ifIs('on', B('comp_led', P('led', { STATE: 'HIGH' }))),
+    ifIs('off', B('comp_led', P('led', { STATE: 'LOW' }))),
+    B('arduino_delay', {}, { MS: N(50) }),
+  );
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, loop)] } },
+    circuit: [
+      { id: 'tel', type: 'bt', name: 'Téléphone' },
+      { id: 'led', type: 'led', pin: 9, color: 'blue' },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -763,4 +781,5 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
   encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },
   menu: { label: 'Exemple : menu sur écran LCD (2 boutons, réglage)', make: menuProject },
+  telecommande: { label: 'Exemple : LED pilotée par Bluetooth (HC-05)', make: telecommandeProject },
 };

@@ -77,8 +77,20 @@ export function openPageEditor(host: PageEditorHost) {
     box.innerHTML = `<div class="dr-panel pg-panel">
       <div class="dr-head"><b>🖼 Éditeur de page</b><span class="dr-hint">Écran du montage : ${size.kind.toUpperCase()} · ${size.cols} cases × ${size.rows} lignes</span><button data-a="close">Fermer</button></div>
       <div class="insp-row"><select data-a="pick">${opt(state.pages.map((p): [string, string] => [p.id, p.name]), page.id)}</select><button data-a="new">+ Nouvelle page</button><input data-k="name" maxlength="20" value="${esc(page.name)}"><button data-a="delpage" class="danger">Supprimer la page</button></div>
-      <div class="insp-row"><b>Ajouter :</b><button data-add="text">T Texte</button><button data-add="value"># Valeur</button><button data-add="bar">▬ Barre</button><button data-add="icon">☺ Icône</button></div>
-      <div class="pg-body"><div class="pg-left">${gridHtml()}</div><div class="pg-right mn-edit">${propsHtml()}</div></div>
+      <div class="ps3">
+        <div class="ps-tools">
+          <button data-add="text" data-label="Ajouter un texte" title="Ajouter un texte">T</button>
+          <button data-add="value" data-label="Ajouter une valeur (variable)" title="Ajouter une valeur (variable)">#</button>
+          <button data-add="bar" data-label="Ajouter une barre" title="Ajouter une barre">▬</button>
+          <button data-add="icon" data-label="Ajouter une icône" title="Ajouter une icône">☺</button>
+          ${sel ? '<button data-a="del" data-label="Supprimer l’élément" title="Supprimer l’élément">🗑</button>' : ''}
+        </div>
+        <div class="ps3-stage">${gridHtml()}<span class="hint">Clique un élément pour le régler · glisse-le pour le déplacer</span></div>
+        <div class="ps3-side">
+          <div class="ps3-pnl"><div class="ps3-h">Éléments</div><div class="pg-list">${page.els.map((e) => `<div class="mn-item${e.id === sel ? ' on' : ''}" data-pick="${e.id}">${{ text: 'T', value: '#', bar: '▬', icon: '☺' }[e.kind]} ${esc(e.kind === 'value' ? (e.text ?? '') + '[' + (e.varName ?? '') + ']' : e.kind === 'bar' ? 'barre ' + (e.varName ?? '') : e.kind === 'icon' ? 'icône' : e.text ?? '')} <small>col ${e.col}, ligne ${e.row}</small></div>`).join('') || '<span class="hint">Vide : ajoute un élément avec les outils à gauche.</span>'}</div></div>
+          <div class="ps3-pnl"><div class="ps3-h">Propriétés</div><div class="mn-edit">${propsHtml()}</div></div>
+        </div>
+      </div>
       <div class="insp-row"><label>Mettre les blocs <select data-k="where">${opt([['LOOP', 'dans « répéter indéfiniment »'], ['SETUP', 'dans « au démarrage »'], ...pageScreens().filter(([, v]) => v).map(([l, v]): [string, string] => [v, 'dans la page de menu ' + l])], where)}</select></label>
         <button class="primary" data-a="insert">➕ Ajouter au programme</button></div>
     </div>`;
@@ -92,6 +104,11 @@ export function openPageEditor(host: PageEditorHost) {
       page.els.push(e);
       sel = e.id;
       return changed();
+    }
+    const pick = t.closest<HTMLElement>('[data-pick]')?.dataset.pick;
+    if (pick) {
+      sel = pick;
+      return draw();
     }
     const cell = t.closest<HTMLElement>('.pg-cell');
     if (cell) {

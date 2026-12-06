@@ -300,3 +300,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Afficheur 7 segments (1 chiffre)** branché en direct (cathode commune, une résistance par segment) : blocs **afficher le chiffre** (0-9, A-F), **point** et **éteindre**, simulé.
 - Consommation : graphique du courant pendant la simulation, pic, et pile restante après 1 h / 8 h / 1 jour / 1 semaine.
 - Fichier › Dis-moi ce que tu veux : une phrase (« allume la LED quand il fait noir ») → montage + blocs.
+- 6 tutoriels vidéo en plus (servo, OLED, menus, capteurs, Bluetooth, jeux), exemple Bluetooth, éditeurs de menus et de pages façon Photoshop (outils, aperçu, panneaux).
