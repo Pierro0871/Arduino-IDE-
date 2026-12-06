@@ -778,3 +778,15 @@ body:not(.adobe) .sm-canvas { background: var(--bg); }
 .db-side label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .db-cols { display: inline-flex; gap: 3px; } .db-cols .sw { width: 18px; height: 18px; padding: 0; border-radius: 3px; border: 1px solid #555 !important; } .db-cols .sw.on { outline: 2px solid #378ef0; }
 .db-warn { color: #f29423; }
+/* edit windows: Photoshop-like tool column and stage */
+.ps-row { display: flex; gap: 0; align-items: stretch; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; max-width: 100%; }
+.ps-tools { display: flex; flex-direction: column; gap: 2px; padding: 5px 4px; background: #2c2c2c; border-right: 1px solid #1a1a1a; }
+body:not(.adobe) .ps-tools { background: var(--panel); border-color: var(--border); }
+.ps-tools > button { width: 32px; height: 30px; padding: 0 !important; display: flex; align-items: center; justify-content: center; font-size: 15px; border: 0 !important; border-radius: 4px !important; background: transparent !important; position: relative; }
+.ps-tools > button:hover { background: #444 !important; }
+.ps-tools > button.on { background: #378ef0 !important; color: #fff; }
+.ps-tools > button:hover::after { content: attr(data-label); position: absolute; left: 38px; top: 50%; transform: translateY(-50%); white-space: nowrap; background: #111; color: #fff; font-size: 11px; padding: 3px 7px; border-radius: 4px; z-index: 5; pointer-events: none; }
+.ps-stage { flex: 1; display: flex; align-items: center; justify-content: center; padding: 14px; min-width: 0; overflow: auto;
+  background-color: #1d1d1d; background-image: linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%), linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
+body:not(.adobe) .ps-stage { background-color: var(--bg); }
+.ps-stage canvas { box-shadow: 0 4px 18px rgba(0,0,0,.5); max-width: 100%; }

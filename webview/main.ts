@@ -4717,6 +4717,63 @@ function applySpace(sp: Space) {
   document.body.dataset.space = sel.value;
 }
 
+/* ---------------- Edit windows, Photoshop-like: tools in a column beside the canvas ---------------- */
+function photoshopify(dlg: HTMLElement) {
+  const loose = Array.from(dlg.querySelectorAll<HTMLElement>('[data-tool]')).filter((b) => !b.closest('.ps-tools'));
+  if (!loose.length) return;
+  // the main canvas: the biggest one of the window
+  const canvases = Array.from(dlg.querySelectorAll<HTMLCanvasElement>('canvas')).filter((c) => !c.closest('.ps-tools'));
+  const cv = canvases.sort((a, b) => b.width * b.height - a.width * a.height)[0];
+  if (!cv?.parentElement) return;
+  let row = cv.closest<HTMLElement>('.ps-row');
+  if (!row) {
+    row = document.createElement('div');
+    row.className = 'ps-row';
+    const stage = document.createElement('div');
+    stage.className = 'ps-stage';
+    cv.parentElement.insertBefore(row, cv);
+    stage.appendChild(cv);
+    row.appendChild(stage);
+  }
+  let col = row.querySelector<HTMLElement>(':scope > .ps-tools');
+  if (!col) {
+    col = document.createElement('div');
+    col.className = 'ps-tools';
+    row.insertBefore(col, row.firstChild);
+  }
+  for (const b of loose) {
+    const text = b.textContent?.trim() ?? '';
+    const ic = Array.from(text)[0] ?? '•';
+    if (!b.title) b.title = text.replace(/^\S+\s*/, '');
+    else if (!b.title.startsWith(text.replace(/^\S+\s*/, ''))) b.title = text.replace(/^\S+\s*/, '') + ' — ' + b.title;
+    b.dataset.label = text.replace(/^\S+\s*/, '');
+    b.textContent = ic;
+    col.appendChild(b);
+  }
+}
+{
+  const watched = new WeakSet<HTMLElement>();
+  const watch = (el: HTMLElement) => {
+    if (watched.has(el)) return;
+    watched.add(el);
+    let queued = false;
+    const run = () => {
+      queued = false;
+      photoshopify(el);
+    };
+    new MutationObserver(() => {
+      if (!queued) (queued = true), queueMicrotask(run);
+    }).observe(el, { childList: true, subtree: true });
+    run();
+  };
+  new MutationObserver(() => {
+    for (const id of ['drawings', 'sprite-dlg', 'lcd-dlg']) {
+      const el = document.getElementById(id);
+      if (el) watch(el);
+    }
+  }).observe(document.body, { childList: true });
+}
+
 /* ---------------- Status bar ---------------- */
 let lastFlash = '';
 function flashUse(hex: string) {
