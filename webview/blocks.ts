@@ -553,6 +553,10 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_touch_pressed', msg: 'écran touché (%1) ?', part: ['touch'], output: 'Boolean', tooltip: 'Vrai tant qu’un doigt touche l’écran couleur.' },
   { type: 'comp_touch_xy', msg: 'position %2 du doigt sur %1', part: ['touch'], output: 'Number', args: [{ type: 'field_dropdown', name: 'AXIS', options: [['x (0 à 239)', 'X'], ['y (0 à 319)', 'Y']] }], tooltip: 'Où le doigt touche l’écran, en pixels (approché : chaque écran est un peu différent).' },
   { type: 'comp_touch_zone', msg: 'zone touchée sur %1 : x %2 y %3 largeur %4 hauteur %5 ?', part: ['touch'], output: 'Boolean', args: [{ type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'W', check: 'Number' }, { type: 'input_value', name: 'H', check: 'Number' }], tooltip: 'Vrai si le doigt est dans ce rectangle : parfait pour un bouton dessiné avec « bouton sur l’écran couleur ».' },
+  { type: 'comp_bt_send', msg: 'envoyer par Bluetooth %1 : %2', part: ['bt'], args: [{ type: 'input_value', name: 'TEXT' }], tooltip: 'Envoie un message au téléphone (une ligne). Sur le téléphone : une appli « Serial Bluetooth Terminal ».' },
+  { type: 'comp_bt_text', msg: 'message Bluetooth de %1', part: ['bt'], output: null as any, tooltip: 'Le dernier message reçu du téléphone (texte).' },
+  { type: 'comp_bt_number', msg: 'message Bluetooth de %1 (nombre)', part: ['bt'], output: 'Number', tooltip: 'Le dernier message reçu, lu comme un nombre.' },
+  { type: 'comp_bt_is', msg: 'message Bluetooth de %1 = %2 ?', part: ['bt'], output: 'Boolean', args: [{ type: 'input_value', name: 'TEXT' }], tooltip: 'Vrai si le dernier message reçu est exactement ce texte (par exemple « on »).' },
   { type: 'comp_df_play', msg: 'jouer la piste %2 sur %1', part: ['dfplayer'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Joue le fichier 0001.mp3 (piste 1), 0002.mp3 (piste 2)… de la carte micro SD. Le programme continue pendant la musique.' },
   { type: 'comp_df_loop', msg: 'jouer en boucle la piste %2 sur %1', part: ['dfplayer'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }] },
   { type: 'comp_df_folder', msg: 'jouer le dossier %2 piste %3 sur %1', part: ['dfplayer'], args: [{ type: 'input_value', name: 'DIR', check: 'Number' }, { type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Joue 01/001.mp3 (dossier 1, piste 1)…' },
@@ -728,7 +732,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (d.type === 'comp_tft_button') { Object.assign(inputs, { X: num(20), Y: num(20), W: num(200), H: num(40), TEXT: { shadow: { type: 'text', fields: { TEXT: 'Jouer' } } } }); inputs.COLOR = col('0x07FF'); }
       }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
-      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_chart: { TITLE: 'Température', UNIT: '°C' }, comp_scr_font: { TEXT: 'Bonjour' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
+      const TX: Record<string, Record<string, string>> = { comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_chart: { TITLE: 'Température', UNIT: '°C' }, comp_scr_font: { TEXT: 'Bonjour' }, comp_bt_send: { TEXT: 'Bonjour !' }, comp_bt_is: { TEXT: 'on' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_setting: { LABEL: 'Réglage' } };
       for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
       if (d.type === 'comp_scr_pages' || d.type === 'comp_scr_menu') {
         const say = (s: string) => ({ block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt(s), ROW: num(1) } } });
@@ -770,6 +774,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     if (bz) items.push({ kind: 'block', type: 'music_preset', fields: { PART: bz.id } }, { kind: 'block', type: 'music_play', fields: { PART: bz.id }, inputs: { TEMPO: num(120) } });
     const btn = state.circuit.parts.find((p) => p.type === 'button');
     if (btn) items.unshift({ kind: 'block', type: 'event_button', fields: { PART: btn.id } });
+    if (types.has('bt')) items.push({ kind: 'block', type: 'event_bt' });
     if (types.has('oled')) items.push({ kind: 'button', text: t('🎨 Dessiner pour l’écran OLED…'), callbackKey: 'DESSINS' });
     if (types.has('lcd') || types.has('oled') || types.has('tft')) {
       items.unshift({ kind: 'button', text: t('🧭 Éditeur de menus…'), callbackKey: 'MENUS' });
@@ -840,6 +845,7 @@ defineBlocks([
   { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule toutes les 2 secondes.' },
   { type: 'web_on_button', message0: 'quand on clique le bouton web %1 %2 %3', args0: [{ type: 'field_input', name: 'LABEL', text: 'Allumer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Un bouton sur la page web ; les blocs se lancent quand on le touche sur le téléphone.' },
   { type: 'wifi_time', message0: 'heure d’Internet (HH:MM:SS)', output: null, colour: 200, tooltip: 'L’heure exacte, prise sur Internet (heure de Paris, été/hiver automatiques).' },
+  { type: 'event_bt', message0: 'quand un message Bluetooth arrive %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60, tooltip: 'Les blocs à lancer quand le téléphone envoie un message (une ligne).' },
   {
     type: 'event_serial', message0: 'quand un message arrive du moniteur série %1 %2',
     args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60,

@@ -126,7 +126,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -2583,6 +2583,7 @@ function maxCurrent(p: CPart): number {
     case 'dfplayer': return 100;
     case 'touch': return 2;
     case 'mpu': return 4;
+    case 'bt': return 40;
     case 'sd': return 50;
     default: return 0;
   }
@@ -2951,6 +2952,69 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'bt': {
+        // Arduino → phone: bytes rebuilt from the changes on RXD ; phone → Arduino: bits written on TXD at 9600 bauds
+        const bit = 16e6 / 9600;
+        let level = true, since = r.cpu.cycles, bits: number[] = [], line: number[] = [], ready = false;
+        const byteDone = (v: number) => {
+          if (v === 10) {
+            (el as any).log?.('🔌 ' + new TextDecoder().decode(new Uint8Array(line)));
+            line = [];
+          } else if (v !== 13 && line.length < 200) line.push(v);
+        };
+        const flush = (now: number) => {
+          const n = Math.round((now - since) / bit);
+          for (let i = 0; i < n && bits.length < 10; i++) if (bits.length || !level) bits.push(level ? 1 : 0);
+          if (bits.length >= 10 || (bits.length && level && n > 10)) {
+            while (bits.length < 10) bits.push(1);
+            let v = 0;
+            for (let i = 0; i < 8; i++) v |= bits[1 + i] << i;
+            byteDone(v);
+            bits = [];
+          }
+        };
+        let lastEvt = r.cpu.cycles;
+        r.onPin(P.RXD, (high) => {
+          // the line at rest (HIGH) is not always seen when the pin becomes an output: the first LOW after
+          // a long silence is the start bit of the first byte
+          const quiet = r.cpu.cycles - lastEvt > bit * 12;
+          lastEvt = r.cpu.cycles;
+          if (!ready) {
+            if (high || !quiet) return;
+            ready = true;
+            level = true;
+            since = r.cpu.cycles;
+          }
+          if (high === level) return;
+          flush(r.cpu.cycles);
+          level = high;
+          since = r.cpu.cycles;
+        });
+        updaters.push(() => {
+          if (level && bits.length && r.cpu.cycles - since > bit * 11) {
+            flush(r.cpu.cycles);
+            since = r.cpu.cycles;
+          }
+        });
+        r.setInput(P.TXD, true);
+        let busyUntil = 0;
+        const send = (ev: Event) => {
+          const bytes = [...new TextEncoder().encode((ev as CustomEvent).detail + '\n')];
+          let tc = Math.max(r.cpu.cycles, busyUntil) - r.cpu.cycles + 200;
+          for (const v of bytes) {
+            const frame = [0, ...Array.from({ length: 8 }, (_, i) => (v >> i) & 1), 1];
+            for (const b of frame) {
+              r.cpu.addClockEvent(() => r.setInput(P.TXD, !!b), Math.round(tc));
+              tc += bit;
+            }
+            tc += bit; // a little gap between bytes
+          }
+          busyUntil = r.cpu.cycles + tc;
+        };
+        el.addEventListener('bt-send', send);
+        cleanups.push(() => el.removeEventListener('bt-send', send));
+        break;
+      }
       case 'dfplayer': {
         // the Arduino talks to it at 9600 bauds: bytes are rebuilt from the times of the changes on RX
         const bit = 16e6 / 9600;
@@ -4318,7 +4382,7 @@ window.addEventListener('keydown', (e) => {
     ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'mpu', 'rtc']],
     ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
-    ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'custom']],
+    ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'bt', 'custom']],
   ];
   const names = new Map<string, string>();
   for (const b of quick) names.set(b.dataset.add!, b.textContent!.trim());

@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'custom';
 
 export interface CPart {
   id: string;
@@ -92,12 +92,13 @@ const TYPE_NAMES: Record<PartType, string> = {
   touch: 'Tactile XPT2046',
   soil: 'Capteur d’humidité du sol',
   mpu: 'Accéléromètre MPU6050',
+  bt: 'Bluetooth HC-05',
   pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', sd: 'Carte SD', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
-  touch: [140, 70], soil: [70, 150], mpu: [80, 70], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
+  touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
@@ -127,6 +128,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   gas: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   soil: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   mpu: { VCC: '5V', GND: 'GND', SCL: 'scl', SDA: 'sda' },
+  bt: { VCC: '5V', GND: 'GND', TXD: 'digital', RXD: 'digital' },
   flame: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   encoder: { CLK: 'digital', DT: 'digital', SW: 'digital', VCC: '5V', GND: 'GND' },
   dht: { VCC: '5V', SDA: 'digital', GND: 'GND' },
@@ -324,6 +326,40 @@ class TouchModule extends HTMLElement {
     return headerPins(this, TouchModule.PINS, 14, 66, 18);
   }
 }
+/** Bluetooth module HC-05 with a little phone next to it: type a message to send it to the program. */
+class BtModule extends HTMLElement {
+  connectedCallback() {
+    if (this.firstChild) return;
+    this.innerHTML = `<div class="mod bt-mod" style="width:150px;height:130px">
+      <div class="mod-board" style="left:0;top:0;width:150px;height:130px;background:#0b3d6e"></div>
+      <div style="position:absolute;left:8px;top:4px;color:#fff;font:700 10px sans-serif">HC-05 · 📱 téléphone</div>
+      <div class="bt-log" style="position:absolute;left:6px;top:20px;width:136px;height:68px;overflow:auto;background:#061b30;border-radius:4px;font:9px monospace;color:#bfe3ff;padding:2px 4px;box-sizing:border-box"></div>
+      <form class="bt-form" style="position:absolute;left:6px;top:92px;width:138px;display:flex;gap:2px"><input class="bt-in" placeholder="message…" style="flex:1;min-width:0;font-size:9px;padding:1px 3px"><button style="font-size:9px;padding:0 4px">➤</button></form>
+      <div class="mod-pins" style="left:20px;top:116px"><span>VCC</span><span>GND</span><span>TXD</span><span>RXD</span></div></div>`;
+    const form = this.querySelector('form')!;
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = this.querySelector<HTMLInputElement>('.bt-in')!;
+      if (!input.value) return;
+      this.dispatchEvent(new CustomEvent('bt-send', { detail: input.value }));
+      this.log('📱 ' + input.value);
+      input.value = '';
+    });
+    for (const ev of ['pointerdown', 'keydown', 'click']) form.addEventListener(ev, (e) => e.stopPropagation());
+  }
+  log(text: string) {
+    const l = this.querySelector<HTMLElement>('.bt-log');
+    if (!l) return;
+    const d = document.createElement('div');
+    d.textContent = text;
+    l.appendChild(d);
+    while (l.childElementCount > 30) l.firstElementChild!.remove();
+    l.scrollTop = l.scrollHeight;
+  }
+  get pinInfo() {
+    return headerPins(this, ['VCC', 'GND', 'TXD', 'RXD'], 30, 126, 28);
+  }
+}
 /** The MPU6050 accelerometer and gyroscope (I2C): it feels tilts and shakes. */
 class MpuModule extends HTMLElement {
   connectedCallback() {
@@ -414,7 +450,7 @@ class CustomModule extends HTMLElement {
     return this.names().map((name, i) => ({ name, x: 14 + i * 12, y: 66, signals: [] }));
   }
 }
-for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule], ['ba-tm1637', Tm1637Module], ['ba-ir', IrModule], ['ba-tactile', TouchModule], ['ba-sol', SoilModule], ['ba-mpu', MpuModule], ['ba-dfplayer', DfPlayerModule]] as const) {
+for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule], ['ba-tm1637', Tm1637Module], ['ba-ir', IrModule], ['ba-tactile', TouchModule], ['ba-sol', SoilModule], ['ba-mpu', MpuModule], ['ba-bluetooth', BtModule], ['ba-dfplayer', DfPlayerModule]] as const) {
   if (!customElements.get(tag)) customElements.define(tag, cls as any);
 }
 
@@ -892,7 +928,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -926,7 +962,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame' || p.type === 'soil') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
@@ -1491,7 +1527,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1584,7 +1620,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');

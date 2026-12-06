@@ -2392,6 +2392,39 @@ String heureInternet() {
   return ['heureInternet()', Order.POSTFIX];
 };
 
+/* ---- Bluetooth HC-05 (liaison série logicielle) ---- */
+function useBt(g: Gen): boolean {
+  const m = state.sim?.mods.find((x) => x.type === 'bt');
+  if (!m) return false;
+  const rx = pinName(m.pins.TXD), tx = pinName(m.pins.RXD);
+  g.definitions.set('bluetooth', `// Bluetooth HC-05 : son TXD va sur la broche ${rx}, son RXD sur la broche ${tx} (par un pont diviseur 1 kΩ / 2 kΩ : il accepte 3,3 V)
+#include <SoftwareSerial.h>
+SoftwareSerial bluetooth(${rx}, ${tx});  // (réception, émission) côté Arduino
+String btMessage = "", btLigne = "";
+bool btRecu() {  // vrai quand une ligne entière est arrivée
+  while (bluetooth.available()) {
+    char c = bluetooth.read();
+    if (c == '\\n') { btMessage = btLigne; btMessage.trim(); btLigne = ""; return true; }
+    if (c != '\\r' && btLigne.length() < 60) btLigne += c;
+  }
+  return false;
+}`);
+  g.setups.set('bluetooth', 'bluetooth.begin(9600);\n  delay(100);  // le module se prépare');
+  return true;
+}
+f['event_bt'] = (b, g) => {
+  if (!useBt(g)) return null;
+  g.events.push(g.prefixLines(`// quand un message Bluetooth arrive
+if (btRecu()) {
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+f['comp_bt_send'] = (b, g) => (useBt(g) ? (useTexte(g), `bluetooth.println(texte(${g.value(b, 'TEXT', Order.NONE, '""')}));\n`) : notWired(b));
+f['comp_bt_text'] = (b, g) => (useBt(g) ? ['btMessage', Order.ATOMIC] : ['String("")', Order.ATOMIC]);
+f['comp_bt_number'] = (b, g) => (useBt(g) ? ['btMessage.toFloat()', Order.POSTFIX] : notWiredVal(b));
+f['comp_bt_is'] = (b, g) => (useBt(g) ? [`(btMessage == texte(${g.value(b, 'TEXT', Order.NONE, '""')}))`, Order.ATOMIC] : ['false', Order.ATOMIC]);
+
 f['event_serial'] = (b, g) => {
   useSerialIn(g);
   g.events.push(g.prefixLines(`// quand un message arrive du moniteur série
