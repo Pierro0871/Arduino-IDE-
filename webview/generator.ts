@@ -1,3 +1,4 @@
+import { GAME_FN, gameCode, gameCommon } from './games';
 import { FONT_CHARS } from './fonts';
 import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
@@ -2622,6 +2623,20 @@ f['comp_scr_splash'] = (b, g) => {
 };
 f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_text'] = (b, g) => (ecrOf(b, g) ? `ecrEcrire(${textOf(b, g, 'TEXT')}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
+/* ---- Jeux tout faits sur l'écran OLED ---- */
+f['game_play'] = (b, g) => {
+  if (!comp(b, 'oleds')) return notWired(b);
+  const h = oledRowsOf(b);
+  useOled(g, h);
+  useOledTampon(g);
+  const id = String(b.getFieldValue('GAME'));
+  const buz = state.sim?.buzzers[0];
+  g.definitions.set('jeux', gameCommon(h, buz ? pinName(buz.pin) : null));
+  g.definitions.set('jeu_' + id, gameCode(id, h));
+  const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
+  return `${GAME_FN[id]}(${fn('B1')}, ${fn('B2')}, constrain(${g.value(b, 'SPEED', Order.NONE, '5')}, 1, 10));  // le jeu ne s'arrête pas\n`;
+};
+
 /* ---- Polices dessinées par l'utilisateur ---- */
 function useUserFont(g: Gen, f: UserFont): string {
   const name = 'police_' + f.id.replace(/[^A-Za-z0-9]/g, '');

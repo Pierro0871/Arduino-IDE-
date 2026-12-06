@@ -709,3 +709,4 @@ body:not(.adobe) .hm-main h2 { color: var(--fg); }
 #font-cv { cursor: crosshair; touch-action: none; border-radius: 4px; }
 #font-prev { image-rendering: pixelated; border-radius: 4px; max-width: 100%; }
 .font-cur { font-weight: 700; }
+#game-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }

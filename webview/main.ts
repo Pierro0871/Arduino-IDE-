@@ -1,3 +1,4 @@
+import { GAMES } from './games';
 import { openFonts } from './fonts';
 import { WIZ_PROJECTS, WizOpts } from './wizard';
 import { icon, setIcon } from './icons';
@@ -2140,6 +2141,7 @@ function showHome() {
       projects: () => $('#gallery-open').click(),
       askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
       wizard: () => projectWizard(),
+      games: () => gameCreator(),
       openRecent: (id) => vscode.postMessage({ type: 'gallery', op: 'open', id }),
       lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
       showAtStart: homeOn(),
@@ -3937,7 +3939,7 @@ vscode.postMessage({ type: 'ready' });
   const later = (id: string) => () => setTimeout(() => (byId(id) as HTMLElement | null)?.click(), 0);
   const MENUS: [string, MItem[]][] = [
     ['Fichier', [
-      { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, '-',
+      { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, { label: 'Créateur de jeux…', run: () => setTimeout(gameCreator, 0) }, '-',
       { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
       { label: 'Versions précédentes…', run: click('history') }, '-',
       { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
@@ -4664,6 +4666,60 @@ function projectWizard() {
     refreshCode();
     scheduleSave();
     setStatus(`${t('Projet créé')} : ${t(P.title)} — ${t('clique sur Simuler pour l’essayer')}`, 'ok');
+  });
+}
+
+/* ---------------- Game creator ---------------- */
+function gameCreator() {
+  document.getElementById('game-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'game-dlg';
+  let pick = GAMES[0][0], speed = 5, sound = true;
+  const render = () => {
+    box.innerHTML = `<div class="dr-panel" style="width:min(720px,96vw)"><div class="dr-head"><b>🎮 ${esc(t('Créateur de jeux'))}</b><span class="dr-hint">${esc(t('Un vrai jeu sur l’écran OLED, avec score et record. Le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="wiz-grid">${GAMES.map(([id, emo, name, how]) => `<button class="wiz-card${id === pick ? ' on' : ''}" data-g="${id}"><span class="wiz-emo">${emo}</span><b>${esc(t(name))}</b><small>${esc(t(how))}</small></button>`).join('')}</div>
+      <div class="insp-row wiz-opts"><label>${esc(t('Vitesse'))} <input type="range" min="1" max="10" value="${speed}" data-k="speed"> <b>${speed}</b></label><label><input type="checkbox" data-k="sound"${sound ? ' checked' : ''}> ${esc(t('avec des sons (buzzer)'))}</label></div>
+      <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t('Écran OLED, 2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+  };
+  render();
+  document.body.appendChild(box);
+  box.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.k === 'speed') {
+      speed = Number(el.value);
+      el.nextElementSibling!.textContent = String(speed);
+    }
+  });
+  box.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.k === 'sound') (sound = el.checked), render();
+  });
+  box.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
+    const gm = el.closest<HTMLElement>('[data-g]')?.dataset.g;
+    if (e.target === box || a === 'close') return box.remove();
+    if (gm) return (pick = gm), render();
+    if (a !== 'make' || !newProject(true)) return;
+    box.remove();
+    loading = true;
+    let oled: CPart, b1: CPart, b2: CPart;
+    try {
+      oled = ed.addFunction('oled', undefined, undefined, true);
+      b1 = ed.addFunction('button', undefined, 'green', true);
+      b2 = ed.addFunction('button', undefined, 'blue', true);
+      if (sound) ed.addFunction('buzzer', undefined, undefined, true);
+    } finally {
+      loading = false;
+    }
+    state.circuit = ed.circuit;
+    ws.clear();
+    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { LOOP: { block: { type: 'game_play', fields: { PART: oled.id, GAME: pick }, inputs: { B1: { block: { type: 'comp_button', fields: { PART: b1.id } } }, B2: { block: { type: 'comp_button', fields: { PART: b2.id } } }, SPEED: { block: { type: 'math_number', fields: { NUM: speed } } } } } } } }] } }, ws);
+    ed.fit();
+    afterCircuitChange();
+    refreshCode();
+    scheduleSave();
+    setStatus(t('Jeu créé : clique sur Simuler, puis sur les boutons du montage (touches 1 et 2)'), 'ok');
   });
 }
 
