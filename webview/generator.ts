@@ -113,7 +113,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecranim', 'ecrgraph', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecranim', 'ecrgraph', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -2868,6 +2868,94 @@ f['comp_scr_font'] = (b, g) => {
   void bpr;
   useTexte(g);
   return `policeTft(&${name}[0][0], ${font.w}, ${font.h}, texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${x}, ${y}, ${t}, ${tftCol(b, g, 'COLOR', '0xFFFF')});\n`;
+};
+
+/* ---- Transitions entre deux pages ---- */
+const TRANS_OLED = `// Transitions de l'écran OLED : la nouvelle image est dessinée en mémoire, puis dévoilée
+void oledBloc(uint8_t p, uint8_t c, uint8_t n) {  // envoie n colonnes de la page p
+  oledZone(c, c + n - 1, p, p);
+  Wire.beginTransmission(OLED_ADRESSE);
+  Wire.write(0x40);
+  for (uint8_t k = 0; k < n; k++) Wire.write(oledTampon[p * 128 + c + k]);
+  Wire.endTransmission();
+}
+void oledTransition(uint8_t effet, int ms) {
+  oledCache = false;
+  int pause = max(0, ms / 16);
+  switch (effet) {
+    case 0: oledEntree(1); break;   // arrive par la droite
+    case 1: oledEntree(-1); break;  // arrive par la gauche
+    case 2:                          // balayage de gauche à droite
+      for (uint8_t c = 0; c < 128; c += 8) { for (uint8_t p = 0; p < OLED_PAGES; p++) oledBloc(p, c, 8); delay(pause); }
+      break;
+    case 3:                          // rideau qui s'ouvre au milieu
+      for (uint8_t i = 0; i < 64; i += 8) { for (uint8_t p = 0; p < OLED_PAGES; p++) { oledBloc(p, 56 - i, 8); oledBloc(p, 64 + i, 8); } delay(pause * 2); }
+      break;
+    case 4:                          // volet de haut en bas
+      for (uint8_t p = 0; p < OLED_PAGES; p++) { for (uint8_t c = 0; c < 128; c += 16) oledBloc(p, c, 16); delay(ms / OLED_PAGES); }
+      break;
+    case 5: {                        // dissolution : des carrés au hasard
+      uint16_t n = OLED_PAGES * 16;
+      for (uint16_t k = 0; k < n; k++) {
+        uint16_t t = (k * 37 + 11) % n;
+        oledBloc(t / 16, (t % 16) * 8, 8);
+        if (k % 8 == 7) delay(pause / 2);
+      }
+      break;
+    }
+    default:                         // fondu : la lumière baisse, l'image change, la lumière revient
+      for (int v = 100; v >= 0; v -= 20) { oledLuminosite(v); delay(ms / 12); }
+      oledMontrer();
+      for (int v = 0; v <= 100; v += 20) { oledLuminosite(v); delay(ms / 12); }
+  }
+}`;
+const TRANS_TFT = `// Transitions de l'écran couleur : l'ancienne page s'efface avec l'effet, puis la nouvelle est dessinée
+void tftTransition(uint8_t effet, int ms) {
+  int pause = max(0, ms / 20);
+  switch (effet) {
+    case 0: case 1: tftSortie(); break;  // la page glisse et s'en va
+    case 2: for (int x = 0; x < 240; x += 12) { tftRempli(x, 0, 12, 320, 0x0000); delay(pause); } break;
+    case 3: for (int i = 0; i < 120; i += 6) { tftRempli(i, 0, 6, 320, 0x0000); tftRempli(234 - i, 0, 6, 320, 0x0000); delay(pause); } break;
+    case 4: for (int y = 0; y < 320; y += 16) { tftRempli(0, y, 240, 16, 0x0000); delay(pause); } break;
+    default:                             // dissolution (et fondu) : des carreaux au hasard
+      for (uint16_t k = 0; k < 192; k++) {
+        uint16_t t = (k * 37 + 11) % 192;
+        tftRempli((t % 12) * 20, (t / 12) * 20, 20, 20, 0x0000);
+        if (k % 8 == 7) delay(pause / 2);
+      }
+  }
+}`;
+const TRANS_LCD = `// Transitions de l'écran LCD : l'ancienne page s'en va avec l'effet, puis la nouvelle est écrite
+void lcdTransition(uint8_t effet, int ms) {
+  int pause = max(0, ms / 16);
+  if (effet <= 1) {                      // tout l'écran glisse
+    for (uint8_t i = 0; i < 16; i++) { lcdCmd(effet == 0 ? 0x18 : 0x1C); delay(pause); }
+  } else {                               // des cases pleines recouvrent l'écran
+    for (uint8_t i = 0; i < 16; i++) {
+      uint8_t c = effet == 3 ? (i % 2 ? 8 + i / 2 : 7 - i / 2) : effet == 5 ? (i * 7 + 3) % 16 : i;
+      for (uint8_t l = 0; l < LCD_LIGNES; l++) {
+        uint8_t pos[4] = {0x00, 0x40, 0x14, 0x54};
+        lcdCmd(0x80 | (pos[l] + c));
+        lcdSend(0xFF, 1);
+      }
+      delay(pause);
+    }
+  }
+  lcdEffacer();  // efface aussi le décalage
+}`;
+f['comp_scr_transition'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  const fx = String(b.getFieldValue('FX') ?? '2');
+  const ms = g.value(b, 'MS', Order.NONE, '600');
+  const body = g.statementToCode(b, 'DO');
+  if (e.kind === 'oled') {
+    useOledTampon(g);
+    g.definitions.set('transoled', TRANS_OLED);
+    return `{  // nouvelle page dessinée en mémoire, puis dévoilée\n  oledCache = true;\n${body}  oledTransition(${fx}, ${ms});\n}\n`;
+  }
+  g.definitions.set(e.kind === 'tft' ? 'transtft' : 'translcd', e.kind === 'tft' ? TRANS_TFT : TRANS_LCD);
+  return `${e.kind === 'tft' ? 'tftTransition' : 'lcdTransition'}(${fx}, ${ms});\n${body}`;
 };
 
 /* ---- Graphique plein écran : titre et valeur en haut, le dessin en dessous ---- */

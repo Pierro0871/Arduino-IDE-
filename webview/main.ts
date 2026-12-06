@@ -321,6 +321,11 @@ const ws = Blockly.inject('blockly', {
   toolbox: toolbox as any,
   theme,
   sounds: false,
+  // the pictures of Blockly are in the extension (next to this script), not on the Internet
+  media: (() => {
+    const src = document.querySelector<HTMLScriptElement>('script[src*="webview.js"]')?.src;
+    return src ? new URL('media/', src).href : 'media/';
+  })(),
   trashcan: true,
   zoom: { controls: true, wheel: true, startScale: 0.85 },
   grid: { spacing: 24, length: 2, colour: dark ? '#333' : '#dde', snap: true },
