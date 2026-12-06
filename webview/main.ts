@@ -24,7 +24,7 @@ import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { SdCard, Ili9341, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { SdCard, Ili9341, Xpt2046, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -123,7 +123,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -2490,6 +2490,7 @@ function maxCurrent(p: CPart): number {
     case 'tft': return 80;
     case 'ir': return 2;
     case 'dfplayer': return 100;
+    case 'touch': return 2;
     case 'sd': return 50;
     default: return 0;
   }
@@ -2934,6 +2935,43 @@ function startSim(hex: string) {
         };
         remote?.addEventListener('button-press', send);
         cleanups.push(() => remote?.removeEventListener('button-press', send));
+        break;
+      }
+      case 'touch': {
+        // the mouse on the colour screen is the finger
+        const touch = new Xpt2046();
+        spiDevs.push({ cs: P.T_CS, xfer: (v) => touch.transfer(v) });
+        r.setInput(P.T_IRQ, true);
+        const tftPart = ed.circuit.parts.find((x) => x.type === 'tft');
+        const scr = tftPart ? (ed.elementFor(tftPart.id) as any) : null;
+        const target: HTMLElement | null = scr?.canvas ?? scr;
+        if (!target) break;
+        const at = (e: PointerEvent) => {
+          const rc = target.getBoundingClientRect();
+          touch.x = Math.max(0, Math.min(239, Math.round(((e.clientX - rc.left) / rc.width) * 240)));
+          touch.y = Math.max(0, Math.min(319, Math.round(((e.clientY - rc.top) / rc.height) * 320)));
+        };
+        const down = (e: PointerEvent) => {
+          e.stopPropagation();
+          at(e);
+          touch.pressed = true;
+          r.setInput(P.T_IRQ, false);
+        };
+        const move = (e: PointerEvent) => touch.pressed && at(e);
+        const up = () => {
+          touch.pressed = false;
+          r.setInput(P.T_IRQ, true);
+        };
+        target.addEventListener('pointerdown', down);
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+        target.style.cursor = 'pointer';
+        cleanups.push(() => {
+          target.removeEventListener('pointerdown', down);
+          window.removeEventListener('pointermove', move);
+          window.removeEventListener('pointerup', up);
+          target.style.cursor = '';
+        });
         break;
       }
       case 'sd': {
@@ -4101,7 +4139,7 @@ vscode.postMessage({ type: 'ready' });
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
     ['🎛 Entrées', ['button', 'pot', 'joystick', 'encoder', 'keypad', 'ir']],
     ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'rtc']],
-    ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft']],
+    ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
     ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'custom']],
   ];

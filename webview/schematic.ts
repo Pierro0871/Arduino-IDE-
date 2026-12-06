@@ -144,6 +144,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'dfplayer': return 'Lecteur MP3 DFPlayer Mini (+ carte micro SD, haut-parleur 3 W)';
       case 'ir': return 'Récepteur infrarouge VS1838B et télécommande NEC';
       case 'tft': return 'Écran couleur TFT 2,8" ILI9341 (SPI)';
+      case 'touch': return 'Contrôleur tactile XPT2046 (sur l’écran TFT tactile)';
       case 'sound': return 'Module capteur de son';
       case 'gas': return 'Module capteur de gaz MQ';
       case 'flame': return 'Module capteur de flamme';

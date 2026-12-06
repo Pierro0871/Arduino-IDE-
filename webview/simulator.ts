@@ -870,3 +870,21 @@ export class SdCard {
     return out;
   }
 }
+
+/** The touch controller XPT2046 on the SPI bus: a command byte (0xD0 = x, 0x90 = y) then two bytes of answer (12 bits << 3). */
+export class Xpt2046 {
+  pressed = false;
+  x = 0; // pixels of the screen, 0-239
+  y = 0; // 0-319
+  private out: number[] = [];
+  transfer(v: number): number {
+    const r = this.out.length ? this.out.shift()! : 0;
+    if (v & 0x80) {
+      const ch = (v >> 4) & 7;
+      const raw = !this.pressed ? 0 : ch === 5 ? Math.round(200 + (this.x / 239) * 3700) : ch === 1 ? Math.round(200 + (this.y / 319) * 3700) : 0;
+      const w = (raw & 0xfff) << 3;
+      this.out = [(w >> 8) & 0xff, w & 0xff];
+    }
+    return r;
+  }
+}

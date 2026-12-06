@@ -3512,6 +3512,51 @@ f['comp_df_cmd'] = (b, g) => {
 };
 
 /* ---- Carte micro SD (bibliothèque SD fournie avec l'Arduino IDE) ---- */
+/* ---- Tactile de l'écran couleur (XPT2046, sur le même bus SPI) ---- */
+function useTouch(g: Gen, m: Record<string, string>) {
+  g.definitions.set('tactile', `// Écran tactile XPT2046 : T_CS sur la broche ${m.T_CS}, T_IRQ sur la broche ${m.T_IRQ} (T_DIN, T_DO, T_CLK sur MOSI, MISO, SCK)
+#include <SPI.h>
+const uint8_t TOUCHE_CS = ${m.T_CS}, TOUCHE_IRQ = ${m.T_IRQ};
+uint16_t toucheLire(uint8_t cmd) {  // une mesure de 12 bits (0 à 4095)
+  SPI.beginTransaction(SPISettings(2000000, MSBFIRST, SPI_MODE0));
+  digitalWrite(TOUCHE_CS, LOW);
+  SPI.transfer(cmd);
+  uint16_t v = (uint16_t)SPI.transfer(0) << 8;
+  v |= SPI.transfer(0);
+  digitalWrite(TOUCHE_CS, HIGH);
+  SPI.endTransaction();
+  return v >> 3;
+}
+bool toucheAppui() { return digitalRead(TOUCHE_IRQ) == LOW; }  // T_IRQ passe à LOW quand on touche
+// Les mesures vont d'environ 200 à 3900 d'un bord à l'autre : à ajuster si ton écran est décalé
+int toucheX() { return constrain(map(toucheLire(0xD0), 200, 3900, 0, 239), 0, 239); }
+int toucheY() { return constrain(map(toucheLire(0x90), 200, 3900, 0, 319), 0, 319); }
+bool toucheZone(int x, int y, int l, int h) {
+  if (!toucheAppui()) return false;
+  int tx = toucheX(), ty = toucheY();
+  return tx >= x && tx < x + l && ty >= y && ty < y + h;
+}`);
+  g.setups.set('tactile', 'SPI.begin();\n  pinMode(TOUCHE_CS, OUTPUT);\n  digitalWrite(TOUCHE_CS, HIGH);\n  pinMode(TOUCHE_IRQ, INPUT_PULLUP);');
+}
+f['comp_touch_pressed'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return ['false', Order.ATOMIC];
+  useTouch(g, m);
+  return ['toucheAppui()', Order.ATOMIC];
+};
+f['comp_touch_xy'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return ['0', Order.ATOMIC];
+  useTouch(g, m);
+  return [b.getFieldValue('AXIS') === 'Y' ? 'toucheY()' : 'toucheX()', Order.ATOMIC];
+};
+f['comp_touch_zone'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return ['false', Order.ATOMIC];
+  useTouch(g, m);
+  return [`toucheZone(${['X', 'Y', 'W', 'H'].map((k) => g.value(b, k, Order.NONE, '0')).join(', ')})`, Order.ATOMIC];
+};
+
 function useSd(g: Gen, m: Record<string, string>) {
   g.definitions.set('sd', `// Carte micro SD : CS sur la broche ${m.CS} (MOSI, MISO et SCK sont les broches SPI de la carte)
 #include <SPI.h>
