@@ -734,3 +734,6 @@ body:not(.adobe) .cp-panel { background: var(--panel); color: var(--fg); border-
 .ex-lines td { border-top: 1px solid var(--border); padding: 5px 6px; vertical-align: top; }
 .ex-lines td:first-child { width: 45%; } .ex-lines code { white-space: pre-wrap; word-break: break-word; font-size: 11.5px; }
 .ex-defs { max-height: 240px; overflow: auto; font-size: 11px; background: var(--bg); padding: 6px; border-radius: 4px; }
+#ask-dlg, #blib-dlg { position: fixed; inset: 0; z-index: 260; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+.blib { width: 100%; border-collapse: collapse; } .blib td { padding: 4px; border-top: 1px solid var(--border); } .blib input { width: 100%; box-sizing: border-box; }
+.btn-like { display: inline-flex; align-items: center; padding: 4px 9px; border-radius: 4px; background: var(--btn); cursor: pointer; font-size: 12px; }

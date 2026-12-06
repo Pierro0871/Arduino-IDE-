@@ -1,3 +1,4 @@
+import { askName, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
@@ -714,6 +715,25 @@ function explainBlock(b: Blockly.Block) {
   document.body.appendChild(box);
   box.onclick = (e) => (e.target === box || (e.target as HTMLElement).closest('[data-a=close]')) && box.remove();
 }
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_keep',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => '⭐ ' + t('Garder dans ma bibliothèque'),
+  preconditionFn: (scope) => (scope.block && !scope.block.isInFlyout && scope.block.type !== 'arduino_programme' ? 'enabled' : 'hidden'),
+  callback: (scope) => {
+    const b = scope.block;
+    if (!b) return;
+    askName(t('Nom dans ma bibliothèque'), b.toString().slice(0, 30), (name) => {
+      keepBlock(b, name);
+      ws.refreshToolboxSelection();
+      setStatus(t('Gardé dans « Ma bibliothèque » : tu le retrouves dans tous tes projets'), 'ok');
+    });
+  },
+  weight: -9,
+});
+ws.registerButtonCallback('BIBLIO', () =>
+  manageLibrary(() => ws.refreshToolboxSelection(), (name, content) => vscode.postMessage({ type: 'saveFile', name, content })),
+);
 Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_explain',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
