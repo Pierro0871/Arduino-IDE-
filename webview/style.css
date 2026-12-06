@@ -866,3 +866,46 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .bus-n { color: #e68619; font-style: normal; font-weight: 600; }
 .sb-slow { color: #e68619; white-space: nowrap; }
 #sb-sim { white-space: nowrap; }
+
+/* ---- Screen editors: one common frame (tools | work area | panels) ---- */
+.dr-panel.ed3 { width: min(1180px, 97vw); height: min(760px, 94vh); font-size: 12px; overflow: hidden; }
+.ed3 > .ps3 { flex: 1; min-height: 0; margin: 0; grid-template-columns: auto minmax(0, 1fr) 280px; }
+.ed3 .ps3-stage { justify-content: flex-start; }
+.ed3 .ps3-stage > canvas { max-width: 100%; box-shadow: 0 6px 24px rgba(0,0,0,.45); cursor: crosshair; touch-action: none; image-rendering: pixelated; }
+.ed3-opts { align-self: stretch; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.ed3-opts:empty { display: none; }
+.ed3 .ps-tools { overflow: auto; }
+.ed3 .ps-tools .ps-sep { height: 1px; background: var(--border); margin: 6px 3px; flex-shrink: 0; }
+.ed3 .ps-tools button[disabled] { opacity: .3; }
+.ed3 .ps3-side .insp-row { flex-wrap: wrap; gap: 4px; margin: 0; }
+.ed3 .ps3-side label { display: inline-flex; align-items: center; gap: 4px; }
+.ed3-list { display: flex; flex-direction: column; gap: 2px; max-height: 200px; overflow: auto; }
+.ed3-list > button { text-align: left; border-color: transparent; background: transparent; }
+.ed3-list > button:hover { background: var(--btn); }
+.ed3-list > button.on { background: var(--primary); color: var(--primary-fg); }
+.ed3-list small { opacity: .6; }
+.ed3-foot { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.ed3 .ps3-side canvas { max-width: 100%; image-rendering: pixelated; }
+.ed3 .hint { margin: 0; }
+.ed3 .ps3-pnl.ed3-grow { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ed3 .ps3-pnl.ed3-grow > div:last-child { flex: 1; min-height: 0; overflow: auto; }
+.ed3 .font-chars { max-height: none; min-width: 0; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr)); }
+.ed3 .glyph-grid { margin: 10px auto; }
+.ed3 .glyph-grid .gcell { width: 44px; height: 44px; }
+.glyph-list { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; }
+.glyph-list > button { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 4px; }
+.glyph-list > button.on { background: var(--primary); color: var(--primary-fg); }
+.gmini { display: flex; flex-direction: column; gap: 1px; }
+.gmini i { display: flex; gap: 1px; } .gmini b { width: 4px; height: 4px; background: #23402a; } .gmini b.on { background: #b9f5a2; }
+.gbig { display: flex; gap: 6px; padding: 10px 14px; background: #1f5a2c; border-radius: 6px; } .gbig .gmini b { width: 7px; height: 7px; }
+.ed3 .lcd-frames { align-self: stretch; } .ed3 .lcd-frames input:not([type=number]) { width: 100%; font-family: monospace; }
+.ed3 .lcd-frames input[type=number] { width: 62px; }
+#lcd-dlg .lcd-panel.ed3 { width: min(1180px, 97vw); } .ed3 .lcd-cv { width: 100%; max-width: 720px; }
+.ed3 .sp-parts { display: flex; flex-wrap: wrap; gap: 3px; }
+.ed3 .sp-pal { align-self: stretch; }
+.ed3 .ps-sep-v { width: 1px; align-self: stretch; background: var(--border); margin: 0 4px; }
+.sp-newgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; }
+.sp-newgrid > button { text-align: left; }
+.ed3 .sp-import { align-self: stretch; }
+.ed3 #sp-cv { align-self: center; }
+.ed3 #dr-frames { max-width: none; align-self: stretch; } .ed3 .dr-frames-head, .ed3 .dr-fx, .ed3 .dr-guide { align-self: stretch; }

@@ -3,6 +3,7 @@ import type { Sprite, SpritePart } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { decodeFile, decodeText, toIndices, hexToRgb, Bitmap } from './imageimport';
 import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow, to565, css565, mix565 } from './patterns';
+import { History, Tool, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
 
 /* Sprites: drawings made of named parts the user redraws (a gauge = a dial + a needle, a bar = empty + full…).
  * The same rules draw them here (preview) and on the board (generated code). */
@@ -228,39 +229,36 @@ export function openSpriteEditor(changed: () => void) {
   const opt = (pairs: [string, string][], v: string) => pairs.map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('');
   const save = () => changed();
 
+  const hist = new History<string>(
+    () => JSON.stringify({ sprites: state.sprites, cur: cur?.id, partIdx }),
+    (v) => {
+      const o = JSON.parse(v);
+      state.sprites = o.sprites;
+      cur = state.sprites.find((x) => x.id === o.cur) ?? state.sprites[0] ?? null;
+      partIdx = Math.min(o.partIdx ?? 0, (cur?.parts.length ?? 1) - 1);
+      save();
+      render();
+    },
+  );
+  const TOOLS: Tool[] = [
+    { id: 'pen', icon: '✏', label: 'Crayon' },
+    { id: 'line', icon: '╱', label: 'Trait' },
+    { id: 'rect', icon: '▭', label: 'Rectangle' },
+    { id: 'fill', icon: '🪣', label: 'Remplir' },
+    { id: 'brush', icon: '🖌', label: 'Brosse motif' },
+    { id: 'pfill', icon: '▦', label: 'Remplir avec le motif' },
+  ];
   function render() {
     const s = cur;
-    box.innerHTML = `<div class="dr-panel sp-panel">
-      <div class="dr-head"><b>👾 Sprites</b><span class="dr-hint">Chaque sprite est fait de pièces que tu redessines : la jauge = un fond et une aiguille, la barre = vide et pleine…</span><button data-a="close">Fermer</button></div>
-      <div class="sp-body">
-        <div class="sp-list">
-          ${state.sprites.map((x) => `<button class="${x === cur ? 'on' : ''}" data-pick="${x.id}">${esc(KINDS.find(([k]) => k === x.kind)![1].split(' ')[0])} ${esc(x.name)}<small> · ${esc(x.screen.toUpperCase())}</small></button>`).join('')}
-          <div class="sp-new"><b>Nouveau sprite</b>
-            <select data-k="newscreen">${opt(SCREENS, newScreen)}</select>
-            ${KINDS.filter(([k]) => kindsFor(newScreen).includes(k)).map(([k, l, info]) => `<button data-new="${k}" title="${esc(info)}">${esc(l)}</button>`).join('')}
-          </div>
-          <div class="sp-new"><b>Ma bibliothèque</b>
-            ${s ? '<button data-a="tolib">⭐ Garder ce sprite</button>' : ''}
-            ${libraryList().map((x, i) => `<button data-lib="${i}" title="Copier dans ce projet">📥 ${esc(x.name)}</button>`).join('') || '<span class="hint">Vide : « ⭐ Garder ce sprite » le range ici pour tes autres projets.</span>'}
-            <button data-a="share">⇄ Exporter / importer</button>
-            ${sharing ? `<textarea id="sp-share" rows="5" spellcheck="false" placeholder="Colle ici des sprites exportés">${esc(JSON.stringify(libraryList()))}</textarea><button data-a="import">Importer ce texte</button><span class="hint">Pour donner tes sprites : copie ce texte (Ctrl+A, Ctrl+C) et envoie-le. Pour en recevoir : colle le texte reçu puis « Importer ».</span>` : ''}
-          </div>
-        </div>
-        ${s ? `<div class="sp-main">
-          <div class="insp-row"><input data-k="name" maxlength="24" value="${esc(s.name)}"><button data-a="dup">⧉ Dupliquer</button><button data-a="del" class="danger">Supprimer</button></div>
-          <div class="sp-parts">${s.parts.map((p, i) => `<button class="${i === partIdx ? 'on' : ''}" data-part="${i}">${esc(p.name)}</button>`).join('')}
+    box.innerHTML = `<div class="dr-panel ed3 sp-panel">${head('👾 Sprites', 'Chaque sprite est fait de pièces que tu redessines : la jauge = un fond et une aiguille, la barre = vide et pleine…')}
+      <div class="ps3">
+        ${toolColumn(TOOLS, tool, `<button data-a="importimg" class="${importing ? 'on' : ''}" data-label="Importer une image" title="Importer une image">📥</button>`)}
+        <div class="ps3-stage">
+        ${s ? `<div class="ed3-opts">
+            <div class="sp-parts">${s.parts.map((p, i) => `<button class="${i === partIdx ? 'on' : ''}" data-part="${i}">${esc(p.name)}</button>`).join('')}
             ${['states', 'game'].includes(s.kind) ? '<button data-a="addpart">+ image</button>' : ''}${['states', 'game'].includes(s.kind) && s.parts.length > 1 ? '<button data-a="rmpart">− image</button>' : ''}</div>
-          <div class="insp-row">
-            ${(['pen', 'fill', 'line', 'rect', 'brush', 'pfill'] as const).map((tl) => `<button class="${tool === tl ? 'on' : ''}" data-tool="${tl}" title="${tl === 'brush' ? 'Peindre avec le motif choisi en dessous' : tl === 'pfill' ? 'Remplir une zone avec le motif ou le dégradé choisi en dessous' : ''}">${{ pen: '✏ crayon', fill: '🪣 remplir', line: '╱ trait', rect: '▭ rectangle', brush: '🖌 brosse motif', pfill: '▦ remplir motif' }[tl]}</button>`).join('')}
-            <button data-a="importimg" class="${importing ? 'on' : ''}">📥 Importer une image…</button>
-            <button data-a="clear">effacer</button><button data-a="invert">inverser</button><button data-a="mirror">⇋ miroir</button>${partIdx > 0 ? '<button data-a="copyprev">copier l’image d’avant</button>' : ''}
-          </div>
-          <div class="insp-row sp-motif"><b>Motif</b>
-            <select data-k="mpat">${opt(PATTERNS, mo.pattern)}</select>
-            <select data-k="mgrad">${opt(GRADIENTS, mo.gradient)}</select>
-            <label title="Combien de points (sans dégradé)">densité <input data-k="mdens" type="range" min="0" max="100" value="${Math.round(mo.density * 100)}"></label>
-            ${s.fullColor ? `<label title="La couleur entre les points (et le début du dégradé)">fond <input type="color" data-k="mbgc" value="${css565(mo.bg)}"></label>` : `<label title="La couleur entre les points (et le début du dégradé)">fond <select data-k="mbg">${pal().map(([css], i) => `<option value="${i}"${i === mo.bg ? ' selected' : ''}>${i === 0 ? 'éteint' : 'couleur ' + i}</option>`).join('')}</select></label>`}
-            <button data-a="fillall" title="Toute la pièce avec le motif">▦ tout</button><button data-a="outline" title="Un contour de la couleur choisie autour du dessin">◌ contour</button><button data-a="shadow" title="Une ombre de la couleur choisie, en bas à droite">◢ ombre</button>
+            <span class="ps-sep-v"></span>
+            <button data-a="clear">Effacer</button><button data-a="invert">Inverser</button><button data-a="mirror">⇋ Miroir</button>${partIdx > 0 ? '<button data-a="copyprev">Copier l’image d’avant</button>' : ''}
           </div>
           <div class="sp-pal">${s.fullColor ? `<input type="color" data-k="fc" value="${css565(color)}" title="N’importe quelle couleur">${PALETTES.tft.map(([css, v]) => `<button class="${v === color ? 'on' : ''}" data-color565="${v}" style="background:${css}"></button>`).join('')}` : pal().map(([css], i) => `<button class="${i === color ? 'on' : ''}" data-color="${i}" style="background:${css}" title="${i === 0 ? 'éteint / fond' : s.grey ? 'gris ' + i : 'couleur ' + i}"></button>`).join('')}<span class="hint">clic droit = éteint</span></div>
           ${importing ? `<div class="sp-import">
@@ -280,20 +278,37 @@ export function openSpriteEditor(changed: () => void) {
             </div>
           </div>` : ''}
           <canvas id="sp-cv"></canvas>
-          ${s.kind === 'gauge' && partIdx === 1 ? '<p class="hint">L’aiguille se dessine couchée, pointe vers la droite : son pixel du milieu à gauche est l’axe, au milieu du bas du fond.</p>' : ''}
+          ${s.kind === 'gauge' && partIdx === 1 ? '<span class="hint">L’aiguille se dessine couchée, pointe vers la droite : son pixel du milieu à gauche est l’axe, au milieu du bas du fond.</span>' : ''}
+          ${tool === 'brush' || tool === 'pfill' ? `<div class="ed3-opts sp-motif" style="border:0"><b>Motif</b>
+            <select data-k="mpat">${opt(PATTERNS, mo.pattern)}</select>
+            <select data-k="mgrad">${opt(GRADIENTS, mo.gradient)}</select>
+            <label title="Combien de points (sans dégradé)">densité <input data-k="mdens" type="range" min="0" max="100" value="${Math.round(mo.density * 100)}"></label>
+            ${s.fullColor ? `<label title="La couleur entre les points (et le début du dégradé)">fond <input type="color" data-k="mbgc" value="${css565(mo.bg)}"></label>` : `<label title="La couleur entre les points (et le début du dégradé)">fond <select data-k="mbg">${pal().map(([css], i) => `<option value="${i}"${i === mo.bg ? ' selected' : ''}>${i === 0 ? 'éteint' : 'couleur ' + i}</option>`).join('')}</select></label>`}
+            <button data-a="fillall" title="Toute la pièce avec le motif">▦ tout</button></div>` : ''}
+          <div class="ed3-opts" style="border:0"><button data-a="outline" title="Un contour de la couleur choisie autour du dessin">◌ Contour</button><button data-a="shadow" title="Une ombre de la couleur choisie, en bas à droite">◢ Ombre</button></div>`
+          : '<p class="hint">Choisis un type à droite (« Nouveau sprite ») pour créer ton premier sprite.</p>'}
         </div>
-        <div class="sp-side">
-          <h4>Aperçu</h4><canvas id="sp-prev"></canvas>
-          ${['gauge', 'bar', 'states'].includes(s.kind) ? `<label>Valeur <input data-k="test" type="range" min="${s.min}" max="${s.max}" value="${test}"></label><label>De <input data-k="min" type="number" value="${s.min}" style="width:60px"></label><label>à <input data-k="max" type="number" value="${s.max}" style="width:60px"></label>` : ''}
-          ${s.kind === 'bar' && s.screen === 'lcd' ? `<label>Cases <input data-k="cells" type="number" min="1" max="20" value="${s.cells ?? 8}" style="width:55px"></label>` : ''}
-          ${['button', 'game'].includes(s.kind) ? `<label>Image <input data-k="test" type="range" min="0" max="${s.parts.length - 1}" value="${Math.min(test, s.parts.length - 1)}"></label>` : ''}
-          ${s.kind === 'digits' ? `<label>Texte <input data-k="text" value="12:45" style="width:80px"></label>` : ''}
-          ${s.screen === 'tft' ? `<label title="Chaque point peut prendre n’importe laquelle des 65 000 couleurs (prend plus de mémoire)"><input type="checkbox" data-k="full"${s.fullColor ? ' checked' : ''}> couleurs libres (65 000)</label>` : ''}
-          ${s.screen === 'oled' ? `<label title="4 niveaux : l’écran clignote très vite pour montrer les gris (bloc « faire briller … en gris »)"><input type="checkbox" data-k="grey"${s.grey ? ' checked' : ''}> 4 niveaux de gris</label>` : ''}
-          <label>Taille de la pièce <input data-k="w" type="number" min="1" max="128" value="${P()?.w}" style="width:52px"> × <input data-k="h" type="number" min="1" max="128" value="${P()?.h}" style="width:52px"></label>
-          <p class="hint">Dans les blocs (Mon montage) : « afficher le sprite … ». Ils apparaissent quand l’écran ${esc(s.screen.toUpperCase())} est dans le montage.</p>
-        </div>` : '<div class="sp-main"><p class="hint">Choisis un type à gauche pour créer ton premier sprite.</p></div>'}
+        <div class="ps3-side">
+          ${panel('Sprites', `<div class="ed3-list">${state.sprites.map((x) => `<button class="${x === cur ? 'on' : ''}" data-pick="${x.id}">${esc(KINDS.find(([k]) => k === x.kind)![1].split(' ')[0])} ${esc(x.name)}<small> · ${esc(x.screen.toUpperCase())}</small></button>`).join('') || '<span class="hint">Aucun sprite.</span>'}</div>`)}
+          ${s ? panel('Aperçu', `<canvas id="sp-prev"></canvas>
+            ${['gauge', 'bar', 'states'].includes(s.kind) ? `<div class="insp-row"><label>Valeur <input data-k="test" type="range" min="${s.min}" max="${s.max}" value="${test}"></label></div><div class="insp-row"><label>De <input data-k="min" type="number" value="${s.min}" style="width:60px"></label><label>à <input data-k="max" type="number" value="${s.max}" style="width:60px"></label></div>` : ''}
+            ${['button', 'game'].includes(s.kind) ? `<div class="insp-row"><label>Image <input data-k="test" type="range" min="0" max="${s.parts.length - 1}" value="${Math.min(test, s.parts.length - 1)}"></label></div>` : ''}
+            ${s.kind === 'digits' ? `<div class="insp-row"><label>Texte <input data-k="text" value="12:45" style="width:80px"></label></div>` : ''}`) : ''}
+          ${s ? panel('Propriétés', `<div class="insp-row"><label>Nom <input data-k="name" maxlength="24" value="${esc(s.name)}"></label></div>
+            <div class="insp-row"><label>Taille de la pièce <input data-k="w" type="number" min="1" max="128" value="${P()?.w}" style="width:52px"> × <input data-k="h" type="number" min="1" max="128" value="${P()?.h}" style="width:52px"></label></div>
+            ${s.kind === 'bar' && s.screen === 'lcd' ? `<div class="insp-row"><label>Cases <input data-k="cells" type="number" min="1" max="20" value="${s.cells ?? 8}" style="width:55px"></label></div>` : ''}
+            ${s.screen === 'tft' ? `<div class="insp-row"><label title="Chaque point peut prendre n’importe laquelle des 65 000 couleurs (prend plus de mémoire)"><input type="checkbox" data-k="full"${s.fullColor ? ' checked' : ''}> couleurs libres (65 000)</label></div>` : ''}
+            ${s.screen === 'oled' ? `<div class="insp-row"><label title="4 niveaux : l’écran clignote très vite pour montrer les gris (bloc « faire briller … en gris »)"><input type="checkbox" data-k="grey"${s.grey ? ' checked' : ''}> 4 niveaux de gris</label></div>` : ''}
+            <div class="insp-row"><button data-a="dup">⧉ Dupliquer</button><button data-a="tolib">⭐ Garder</button><button data-a="del" class="danger">Supprimer</button></div>
+            <span class="hint">Dans les blocs (Mon montage) : « afficher le sprite … ». Ils apparaissent quand l’écran ${esc(s.screen.toUpperCase())} est dans le montage.</span>`) : ''}
+          ${panel('Nouveau sprite', `<div class="insp-row"><select data-k="newscreen">${opt(SCREENS, newScreen)}</select></div>
+            <div class="sp-newgrid">${KINDS.filter(([k]) => kindsFor(newScreen).includes(k)).map(([k, l, info]) => `<button data-new="${k}" title="${esc(info)}">${esc(l)}</button>`).join('')}</div>`)}
+          ${panel('Ma bibliothèque', `<div class="ed3-list">${libraryList().map((x, i) => `<button data-lib="${i}" title="Copier dans ce projet">📥 ${esc(x.name)}</button>`).join('') || '<span class="hint">Vide : « ⭐ Garder » range un sprite ici pour tes autres projets.</span>'}</div>
+            <div class="insp-row"><button data-a="share">⇄ Exporter / importer</button></div>
+            ${sharing ? `<textarea id="sp-share" rows="5" spellcheck="false" placeholder="Colle ici des sprites exportés">${esc(JSON.stringify(libraryList()))}</textarea><div class="insp-row"><button data-a="import">Importer ce texte</button></div><span class="hint">Pour donner tes sprites : copie ce texte et envoie-le. Pour en recevoir : colle le texte reçu puis « Importer ».</span>` : ''}`)}
+        </div>
       </div></div>`;
+    syncUndo(box, hist);
     paint();
   }
 
@@ -303,7 +318,7 @@ export function openSpriteEditor(changed: () => void) {
     const p = P();
     if (!s || !p) return;
     const cv = box.querySelector<HTMLCanvasElement>('#sp-cv')!;
-    const k = Math.max(4, Math.min(16, Math.floor(420 / Math.max(p.w, p.h * 1.2))));
+    const k = Math.max(4, Math.min(20, Math.floor(560 / Math.max(p.w, p.h * 1.3))));
     cv.width = p.w * k;
     cv.height = p.h * k;
     const g = cv.getContext('2d')!;
@@ -319,7 +334,7 @@ export function openSpriteEditor(changed: () => void) {
     // preview of the whole sprite
     const pv = box.querySelector<HTMLCanvasElement>('#sp-prev')!;
     const [w, h] = spriteSize(s);
-    const z = Math.max(2, Math.min(6, Math.floor(220 / Math.max(w, h))));
+    const z = Math.max(2, Math.min(6, Math.floor(240 / Math.max(w, h))));
     pv.width = (w + 4) * z;
     pv.height = (h + 4) * z;
     const pg = pv.getContext('2d')!;
@@ -363,6 +378,7 @@ export function openSpriteEditor(changed: () => void) {
     const p = P()!;
     const [x, y] = cell(e);
     const c = e.button === 2 ? 0 : color;
+    hist.push();
     if (tool === 'pfill') {
       // the zone of the same colour as the clicked pixel, filled with the pattern / gradient
       const from = p.px[y * p.w + x];
@@ -432,6 +448,7 @@ export function openSpriteEditor(changed: () => void) {
       return render();
     }
     if (d('new')) {
+      hist.push();
       cur = newSprite(d('new') as SpriteKind, newScreen, state.sprites.length + 1);
       state.sprites.push(cur);
       partIdx = 0;
@@ -440,6 +457,7 @@ export function openSpriteEditor(changed: () => void) {
       return render();
     }
     if (d('lib')) {
+      hist.push();
       const src = libraryList()[Number(d('lib'))];
       if (src) {
         cur = { ...JSON.parse(JSON.stringify(src)), id: uid() };
@@ -465,8 +483,11 @@ export function openSpriteEditor(changed: () => void) {
       tool = d('tool') as any;
       return render();
     }
+    const ed = d('ed');
+    if (ed === 'close' || e.target === box) return close();
+    if (ed === 'undo') return hist.undo();
+    if (ed === 'redo') return hist.redo();
     const a = d('a');
-    if (a === 'close') return box.remove();
     if (a === 'importimg') {
       importing = !importing;
       return render();
@@ -496,6 +517,7 @@ export function openSpriteEditor(changed: () => void) {
     }
     if (!s) return;
     const p = P()!;
+    if (['dup', 'del', 'addpart', 'rmpart', 'fillall', 'outline', 'shadow', 'clear', 'invert', 'mirror', 'copyprev'].includes(a ?? '')) hist.push();
     if (a === 'dup') {
       cur = { ...JSON.parse(JSON.stringify(s)), id: uid(), name: (s.name + ' copie').slice(0, 24) };
       state.sprites.push(cur!);
@@ -540,6 +562,7 @@ export function openSpriteEditor(changed: () => void) {
     const s = cur;
     const p = P();
     if (!s || !p || !imported) return;
+    hist.push();
     let w = p.w, h = p.h;
     if (imo.fit) {
       const max = s.screen === 'matrix' ? [8, 8] : s.screen === 'lcd' ? [40, 16] : s.screen === 'tft' ? [160, 160] : [128, 64];
@@ -627,6 +650,7 @@ export function openSpriteEditor(changed: () => void) {
       else mo.bg = v;
       return;
     }
+    if (s && ['full', 'grey', 'name', 'min', 'max', 'cells', 'w', 'h'].includes(k ?? '')) hist.push();
     if (k === 'full' && s) {
       // palette ↔ free colours: the drawing keeps its colours
       s.fullColor = t.checked || undefined;
@@ -680,7 +704,14 @@ export function openSpriteEditor(changed: () => void) {
     save();
     render();
   });
+  const close = () => box.remove();
   render();
+  bindKeys(box, {
+    undo: () => hist.undo(),
+    redo: () => hist.redo(),
+    close,
+    tool: (id) => ((tool = id as typeof tool), render()),
+  });
 }
 
 /** The palette index nearest to an RGB 565 colour. */

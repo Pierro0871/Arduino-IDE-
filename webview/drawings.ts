@@ -1,3 +1,4 @@
+import { History, Tool, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
 import { fontA00 } from '@wokwi/elements';
 import { state, Drawing } from './state';
 import { makeEffect, EffectKind, Direction } from './effects';
@@ -57,36 +58,63 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   H = drawing.h ?? 64;
   let frame = 0;
   let tool: 'pen' | 'eraser' | 'text' | 'line' | 'rect' | 'circle' | 'fill' | 'brush' | 'pfill' = 'pen';
-  const undo: string[] = [];
-  const redo: string[] = [];
+  // undo / redo: all the drawings (pixels, images of the animation, new or deleted drawings)
+  const hist = new History<string>(
+    () => {
+      drawing.frames[frame] = toB64(pixels);
+      return JSON.stringify({ drawings: state.drawings, id: drawing.id, frame });
+    },
+    (v) => {
+      const o = JSON.parse(v);
+      state.drawings = o.drawings;
+      drawing = state.drawings.find((d) => d.id === o.id) ?? state.drawings[0];
+      H = drawing.h ?? 64;
+      canvas.height = H * 4;
+      frame = Math.min(o.frame, drawing.frames.length - 1);
+      pixels = fromB64(drawing.frames[frame]);
+      draw();
+      thumbs();
+      list();
+      onChange();
+      syncUndo(box, hist);
+    },
+  );
   const remember = () => {
-    undo.push(toB64(pixels));
-    if (undo.length > 50) undo.shift();
-    redo.length = 0;
+    hist.push();
+    syncUndo(box, hist);
   };
   let playing: number | null = null;
 
   const box = document.createElement('div');
   box.id = 'drawings';
+  const TOOLS: Tool[] = [
+    { id: 'pen', icon: '✏', label: 'Crayon' },
+    { id: 'eraser', icon: '⌫', label: 'Gomme' },
+    { id: 'line', icon: '╱', label: 'Trait' },
+    { id: 'rect', icon: '▭', label: 'Rectangle' },
+    { id: 'circle', icon: '◯', label: 'Cercle' },
+    { id: 'fill', icon: '🪣', label: 'Remplir' },
+    { id: 'brush', icon: '🖌', label: 'Brosse motif' },
+    { id: 'pfill', icon: '▦', label: 'Remplir avec le motif' },
+    { id: 'text', icon: 'T', label: 'Texte' },
+  ];
   box.innerHTML = `
-  <div class="dr-panel">
-    <div class="dr-head"><b>Dessins pour l’écran OLED</b><span class="dr-hint" id="dr-hint">Clic gauche : dessiner · clic droit : effacer · écran 128×64</span><button id="dr-close">Fermer</button></div>
-    <div class="dr-body">
-      <div class="dr-list"><div id="dr-items"></div><select id="dr-new-size" title="Taille de l’écran pour ce dessin"><option value="64">128×64</option><option value="32">128×32</option></select><button id="dr-new">+ Nouveau dessin</button><button id="dr-dupdraw" title="Une copie de ce dessin (ou de cette animation), pour la modifier sans toucher à l’original">⧉ Dupliquer</button></div>
-      <div class="dr-main">
-        <div class="dr-tools">
-          <label>Nom <input id="dr-name" maxlength="20"></label>
-          <button data-tool="pen" class="on">✏ Crayon</button><button data-tool="eraser">⌫ Gomme</button><button data-tool="line" title="Glisse pour tracer un trait droit">╱ Trait</button><button data-tool="rect" title="Glisse pour tracer un rectangle">▭ Rectangle</button><button data-tool="circle" title="Glisse depuis le centre pour tracer un cercle">◯ Cercle</button><button data-tool="fill" title="Clique dans une zone fermée pour la remplir">🪣 Remplir</button><button data-tool="brush" title="Peindre avec le motif choisi (points, trame…)">🖌 Brosse motif</button><button data-tool="pfill" title="Remplir une zone avec le motif ou le dégradé choisi">▦ Remplir motif</button><button data-tool="text">T Texte</button><label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label><button id="dr-undo" title="Annuler (Ctrl+Z)">↶</button><button id="dr-redo" title="Refaire (Ctrl+Y)">↷</button><button id="dr-help" title="Comment ça marche ?">? Aide</button>
+  <div class="dr-panel ed3">
+    ${head('🎨 Dessins pour l’écran OLED', '<span id="dr-hint">Clic gauche : dessiner · clic droit : effacer · écran 128×64</span>').replace('data-ed="close"', 'id="dr-close"')}
+    <div class="ps3">
+      ${toolColumn(TOOLS, 'pen', '<button id="dr-help" data-label="Comment ça marche ?" title="Comment ça marche ?">?</button>').replace('data-ed="undo"', 'id="dr-undo"').replace('data-ed="redo"', 'id="dr-redo"')}
+      <div class="ps3-stage">
+        <div class="ed3-opts">
+          <label title="Formes remplies"><input id="dr-filled" type="checkbox"> plein</label>
           <input id="dr-text" value="Bonjour" maxlength="21" hidden><select id="dr-size" hidden><option value="1">petit</option><option value="2">grand</option></select>
-          <button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*,.xbm,.pbm,.h,.c,.txt" hidden>
-          <span class="dr-motif">Motif <select id="dr-mpat">${PATTERNS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><select id="dr-mgrad">${GRADIENTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><label title="Combien de points (sans dégradé)">densité <input id="dr-mdens" type="range" min="0" max="100" value="50"></label><button id="dr-outline" title="Un contour autour du dessin">◌ Contour</button><button id="dr-shadow" title="Une ombre en bas à droite">◢ Ombre</button></span>
-          <select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button>
-          <select id="dr-tpl" title="Animation toute prête, à modifier ensuite">${MODELES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-tpl-go" title="Crée un nouveau dessin avec cette animation">✨ Animation toute prête</button><span class="dr-move" title="Décaler tout le dessin d’un pixel (ou flèches du clavier)"><button data-move="-1,0">←</button><button data-move="1,0">→</button><button data-move="0,-1">↑</button><button data-move="0,1">↓</button></span>
-          <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-del" class="danger">Supprimer le dessin</button>
+          <span class="dr-motif">Motif <select id="dr-mpat">${PATTERNS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><select id="dr-mgrad">${GRADIENTS.map(([k, l]) => `<option value="${k}">${l}</option>`).join('')}</select><label title="Combien de points (sans dégradé)">densité <input id="dr-mdens" type="range" min="0" max="100" value="50"></label></span>
+          <span class="ps-sep-v"></span>
+          <span class="dr-move" title="Décaler tout le dessin d’un pixel (ou flèches du clavier)"><button data-move="-1,0">←</button><button data-move="1,0">→</button><button data-move="0,-1">↑</button><button data-move="0,1">↓</button></span>
+          <button id="dr-clear">Tout effacer</button><button id="dr-invert">Inverser</button><button id="dr-outline" title="Un contour autour du dessin">◌ Contour</button><button id="dr-shadow" title="Une ombre en bas à droite">◢ Ombre</button>
         </div>
         <canvas id="dr-canvas" width="512" height="256"></canvas>
         <div class="dr-frames-head">Images de l’animation <button id="dr-add">+ Image vide</button><button id="dr-dup">⧉ Dupliquer</button><button id="dr-fx-toggle" title="Créer des images d’animation à partir de celle-ci : glissement, clignotement, rideau…">✨ Effets</button><button id="dr-rmf">Supprimer l’image</button><label title="Montre en transparence l’image d’avant, pour bien placer le mouvement"><input id="dr-onion" type="checkbox" checked> voir l’image d’avant</label>
-          <button id="dr-play">▶ Aperçu</button><button id="dr-insert" class="primary" title="Ajouter au programme un bloc qui affiche ce dessin (ou le joue, s’il a plusieurs images)">➕ Ajouter au programme</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label></div>
+          <button id="dr-play">▶ Aperçu</button><label><input id="dr-ms" type="number" value="150" min="20" step="10"> ms par image</label><button id="dr-insert" class="primary" title="Ajouter au programme un bloc qui affiche ce dessin (ou le joue, s’il a plusieurs images)">➕ Ajouter au programme</button></div>
         <div class="dr-fx" id="dr-fx-panel" hidden>
           <label>Effet <select id="dr-fx-kind"><option value="glisser">Glisser</option><option value="clignoter">Clignoter (image et négatif)</option><option value="rideau">Rideau qui se lève</option><option value="dissolution">Apparition pixel par pixel</option></select></label>
           <label id="dr-fx-dirlab">Sens <select id="dr-fx-dir"><option value="gauche">← gauche</option><option value="droite">→ droite</option><option value="haut">↑ haut</option><option value="bas">↓ bas</option><option value="haut-gauche">↖ haut-gauche</option><option value="haut-droite">↗ haut-droite</option><option value="bas-gauche">↙ bas-gauche</option><option value="bas-droite">↘ bas-droite</option></select></label>
@@ -98,9 +126,10 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
         <div id="dr-frames"></div>
         <div class="dr-guide" id="dr-guide" hidden>
           <b>Faire un dessin</b>
-          <ol><li>Choisis un outil : ✏ crayon, ╱ trait, ▭ rectangle, ◯ cercle, 🪣 remplir, T texte. Clic droit = effacer.</li>
-          <li>Pas d’idée ? Prends une <b>icône</b> ou une <b>animation toute prête</b>, puis modifie-la.</li>
-          <li>Une photo ? <b>🖼 Importer une image</b> : elle devient noir et blanc.</li></ol>
+          <ol><li>Choisis un outil à gauche : ✏ crayon (B), ╱ trait (L), ▭ rectangle (U), ◯ cercle (O), 🪣 remplir (G), T texte (T). Clic droit = effacer.</li>
+          <li>Pas d’idée ? Prends une <b>icône</b> ou une <b>animation toute prête</b> (à droite), puis modifie-la.</li>
+          <li>Une photo ? <b>🖼 Importer une image</b> : elle devient noir et blanc.</li>
+          <li>Une erreur ? <b>Ctrl+Z</b> annule, <b>Ctrl+Y</b> refait.</li></ol>
           <b>Faire une animation</b>
           <ol><li>Clique <b>⧉ Dupliquer</b> : tu as une 2ᵉ image identique.</li>
           <li>Change un peu la 2ᵉ image (décale avec ← → ↑ ↓). L’image d’avant se voit en transparence.</li>
@@ -111,6 +140,14 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
           <li>Teste avec <b>▶ Simuler</b>, puis téléverse sur la carte.</li></ol>
           <p>Astuce : un écran OLED a 128×64 pixels. Les traits d’1 pixel sont fins : fais-les de 2 pixels pour bien les voir.</p>
         </div>
+      </div>
+      <div class="ps3-side">
+        ${panel('Dessins', `<div id="dr-items" class="ed3-list"></div>
+          <div class="insp-row"><select id="dr-new-size" title="Taille de l’écran pour ce dessin"><option value="64">128×64</option><option value="32">128×32</option></select><button id="dr-new">+ Nouveau</button><button id="dr-dupdraw" title="Une copie de ce dessin (ou de cette animation), pour la modifier sans toucher à l’original">⧉ Dupliquer</button></div>`)}
+        ${panel('Propriétés', `<div class="insp-row"><label>Nom <input id="dr-name" maxlength="20"></label></div><div class="insp-row"><button id="dr-del" class="danger">Supprimer le dessin</button></div>`)}
+        ${panel('Ajouter', `<div class="insp-row"><select id="dr-icon" title="Dessin prêt à insérer au centre de l’image">${ICONES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-stamp">+ Insérer l’icône</button></div>
+          <div class="insp-row"><select id="dr-tpl" title="Animation toute prête, à modifier ensuite">${MODELES.map(([n], i) => `<option value="${i}">${n}</option>`).join('')}</select><button id="dr-tpl-go" title="Crée un nouveau dessin avec cette animation">✨ Animation toute prête</button></div>
+          <div class="insp-row"><button id="dr-import" title="Charger une image (PNG, JPG…) et la convertir en noir et blanc pour l’écran">🖼 Importer une image</button><select id="dr-dither" title="Comment transformer les gris en noir et blanc"><option value="1">dégradés (tramé)</option><option value="0">net (seuil)</option></select><input type="file" id="dr-file" accept="image/*,.xbm,.pbm,.h,.c,.txt" hidden></div>`)}
       </div>
     </div>
   </div>`;
@@ -180,7 +217,6 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   }
 
   function selectFrame(i: number) {
-    undo.length = redo.length = 0;
     drawing.frames[frame] = toB64(pixels);
     frame = i;
     pixels = fromB64(drawing.frames[i]);
@@ -396,6 +432,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     thumbs();
   };
   $('dr-dupdraw').onclick = () => {
+    remember();
     drawing.frames[frame] = toB64(pixels);
     const d: Drawing = { ...JSON.parse(JSON.stringify(drawing)), id: 'd' + Date.now().toString(36), name: (drawing.name + ' copie').slice(0, 20) };
     state.drawings.push(d);
@@ -403,6 +440,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     selectDrawing(d);
   };
   $('dr-new').onclick = () => {
+    remember();
     const h = Number($<HTMLSelectElement>('dr-new-size').value) === 32 ? 32 : 64;
     const d: Drawing = { id: 'd' + Date.now().toString(36), name: 'dessin ' + (state.drawings.length + 1), frames: [toB64(new Uint8Array((W * h) / 8))], h };
     state.drawings.push(d);
@@ -410,6 +448,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     selectDrawing(d);
   };
   $('dr-del').onclick = () => {
+    remember();
     if (state.drawings.length < 2) {
       pixels.fill(0);
       drawing.frames = [toB64(pixels)];
@@ -426,12 +465,14 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     list();
   };
   $('dr-add').onclick = () => {
+    remember();
     drawing.frames.splice(frame + 1, 0, toB64(new Uint8Array((W * H) / 8)));
     onChange();
     selectFrame(frame + 1);
     list();
   };
   $('dr-dup').onclick = () => {
+    remember();
     drawing.frames[frame] = toB64(pixels);
     drawing.frames.splice(frame + 1, 0, drawing.frames[frame]);
     onChange();
@@ -439,6 +480,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     list();
   };
   $('dr-rmf').onclick = () => {
+    remember();
     if (drawing.frames.length < 2) return;
     drawing.frames.splice(frame, 1);
     frame = Math.min(frame, drawing.frames.length - 1);
@@ -474,6 +516,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     $('dr-fx-panel').hidden = !$('dr-fx-panel').hidden;
   };
   $('dr-fx-go').onclick = () => {
+    remember();
     drawing.frames[frame] = toB64(pixels);
     const made = makeEffect(fromB64(drawing.frames[frame]), {
       kind: fxKind(),
@@ -501,17 +544,8 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     onInsert?.(drawing, Math.max(20, Number($<HTMLInputElement>('dr-ms').value) || 150));
     $('dr-hint').textContent = `« ${drawing.name} » est dans le programme : regarde les blocs.`;
   };
-  const restore = (from: string[], to: string[]) => {
-    const s = from.pop();
-    if (!s) return;
-    to.push(toB64(pixels));
-    pixels = fromB64(s);
-    draw();
-    save();
-    thumbs();
-  };
-  $('dr-undo').onclick = () => restore(undo, redo);
-  $('dr-redo').onclick = () => restore(redo, undo);
+  $('dr-undo').onclick = () => hist.undo();
+  $('dr-redo').onclick = () => hist.redo();
   const shift = (dx: number, dy: number) => {
     remember();
     const old = pixels.slice();
@@ -525,19 +559,17 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     const [dx, dy] = b.dataset.move!.split(',').map(Number);
     b.onclick = () => shift(dx, dy);
   });
-  const keys = (e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).tagName === 'INPUT') return;
-    const k = e.key.toLowerCase();
-    if ((e.ctrlKey || e.metaKey) && k === 'z') restore(undo, redo);
-    else if ((e.ctrlKey || e.metaKey) && k === 'y') restore(redo, undo);
-    else if (e.key.startsWith('Arrow')) shift(e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0, e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0);
-    else return;
-    e.preventDefault();
-  };
-  document.addEventListener('keydown', keys);
+  bindKeys(box, {
+    undo: () => hist.undo(),
+    redo: () => hist.redo(),
+    close: () => $('dr-close').click(),
+    tool: (id) => box.querySelector<HTMLButtonElement>(`.ps-tools [data-tool="${id}"]`)?.click(),
+    arrow: (dx, dy) => shift(dx, dy),
+  });
   $('dr-onion').onchange = () => draw();
   $('dr-help').onclick = () => ($('dr-guide').hidden = !$('dr-guide').hidden);
   $('dr-tpl-go').onclick = () => {
+    remember();
     const i = Number($<HTMLSelectElement>('dr-tpl').value) || 0;
     const [name, make] = MODELES[i];
     const d: Drawing = { id: 'd' + Date.now().toString(36), name: name.toLowerCase().slice(0, 20), frames: make(H, $<HTMLInputElement>('dr-text').value || 'Bonjour').map(toB64), h: H as 32 | 64 };
@@ -548,7 +580,6 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     $('dr-hint').textContent = `« ${name} » créé (${d.frames.length} images). Clique ▶ Aperçu, puis ➕ Ajouter au programme.`;
   };
   $('dr-close').onclick = () => {
-    document.removeEventListener('keydown', keys);
     if (playing !== null) clearInterval(playing);
     drawing.frames[frame] = toB64(pixels);
     onChange();
@@ -558,6 +589,7 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
   draw();
   thumbs();
   list();
+  syncUndo(box, hist);
 }
 
 /** An image as the screen shows it: 128×64, black and white. Dithering spreads the grey between the dots. */

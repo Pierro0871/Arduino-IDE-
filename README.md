@@ -309,3 +309,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Erreurs de compilation plus claires : ~30 cas expliqués avec exemple avant / après, la ligne fautive affichée, boutons « Voir le bloc » et « Copier le message ».
 - Analyseur logique décodé (Moniteur série › 🔎 Analyseur) : échanges I2C, SPI et série en clair (texte du LCD, heure lue, registres du RC522…), ligne du temps, figer, copier.
 - Simulation plus rapide : les minuteries de la carte ne se réveillent plus qu'aux moments utiles (2× moins de calcul), et l'écran reste fluide même en ×10 ; la barre du bas montre la vitesse réelle si l'ordinateur ne suit pas.
+- Éditeurs d'écran unifiés : dessins, sprites, polices, animations LCD et caractères LCD ont la même disposition (outils à gauche, dessin au centre, panneaux à droite), les mêmes raccourcis (B crayon, E gomme, L trait, U rectangle, O cercle, G remplir, T texte, flèches, Échap) et annuler / refaire partout (Ctrl+Z, Ctrl+Y).

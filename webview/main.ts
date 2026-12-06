@@ -20,6 +20,7 @@ import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
+import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
@@ -1615,35 +1616,51 @@ function lcdAnimDialog() {
     const cv = box.querySelector<HTMLCanvasElement>('#lcd-cv');
     if (cv && cur) paintFrame(cv.getContext('2d')!, cur.frames[frame % Math.max(1, cur.frames.length)], 8);
   };
+  const hist = new History<string>(
+    () => JSON.stringify({ anims: state.lcdAnims, cur: cur?.id, sel }),
+    (v) => {
+      const o = JSON.parse(v);
+      state.lcdAnims = o.anims;
+      cur = state.lcdAnims.find((x) => x.id === o.cur) ?? state.lcdAnims[0] ?? null;
+      sel = o.sel ?? 0;
+      stop();
+      changed();
+      render();
+    },
+  );
   const render = () => {
     const a = cur;
-    box.innerHTML = `<div class="dr-panel lcd-panel">
-      <div class="dr-head"><b>${esc(t('Animations pour l’écran LCD'))}</b><span class="dr-hint">${esc(t('Chaque image affiche 2 lignes de 16 lettres pendant le temps choisi.'))}</span><button data-a="gomenus" title="${esc(t('Créer un menu de navigation sur cet écran'))}">🧭 ${esc(t('Menus'))}</button><button data-a="gopages" title="${esc(t('Placer textes, valeurs et barres sur l’écran'))}">🖼 ${esc(t('Page'))}</button><button data-a="close">${esc(t('Fermer'))}</button></div>
-      <div class="insp-row">
-        <select data-a="pick">${state.lcdAnims.map((x) => `<option value="${esc(x.id)}"${a?.id === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('') || '<option value="">—</option>'}</select>
-        <button data-a="new">+ ${esc(t('Nouvelle animation'))}</button>
-        <select data-a="tplanim" title="${esc(t('Une animation toute prête, à modifier ensuite'))}"><option value="">✨ ${esc(t('Depuis un modèle…'))}</option>${LCD_ANIM_GROUPS.map(([g, l]) => `<optgroup label="${esc(t(g))}">${l.map(([id, name]) => `<option value="${id}">${esc(t(name))}</option>`).join('')}</optgroup>`).join('')}</select>
-        ${a ? `<button data-a="dup" title="${esc(t('Une copie de cette animation, pour la modifier sans toucher à l’originale'))}">⧉ ${esc(t('Dupliquer'))}</button>` : ''}
-        ${a ? `<input data-a="name" maxlength="30" value="${esc(a.name)}"><button data-a="del" class="danger">${esc(t('Supprimer'))}</button>` : ''}
+    box.innerHTML = `<div class="dr-panel ed3 lcd-panel">${edHead(esc(t('Animations pour l’écran LCD')), esc(t('Chaque image affiche 2 lignes de 16 lettres pendant le temps choisi.')), `<button data-a="gomenus" title="${esc(t('Créer un menu de navigation sur cet écran'))}">🧭 ${esc(t('Menus'))}</button><button data-a="gopages" title="${esc(t('Placer textes, valeurs et barres sur l’écran'))}">🖼 ${esc(t('Page'))}</button>`)}
+      <div class="ps3">
+        ${toolColumn([{ id: 'pen', icon: '✏', label: t('Crayon : allumer') }, { id: 'eraser', icon: '⌫', label: t('Gomme : éteindre') }], tool)}
+        <div class="ps3-stage">
+        ${a ? `<div class="ed3-opts"><b>${esc(t('Image'))} ${sel + 1} / ${a.frames.length}</b>
+            <button data-a="clearpx" title="${esc(t('Enlève les pixels dessinés de cette image'))}">${esc(t('Effacer le dessin'))}</button>
+            <select data-a="tpl"><option value="">${esc(t('Modèle…'))}</option><option value="menu">${esc(t('Menu à 2 choix'))}</option><option value="title">${esc(t('Titre centré'))}</option><option value="bar">${esc(t('Barre de chargement'))}</option><option value="heart">${esc(t('Cœur'))}</option><option value="arrow">${esc(t('Flèches'))}</option></select>
+            <span id="lcd-count" class="hint"></span></div>
+          <canvas id="lcd-cv" width="640" height="128" class="lcd-cv"></canvas>
+          <span class="hint">${esc(t('Clic gauche : dessiner avec l’outil choisi · clic droit : éteindre. Les lettres tapées sont dessinées aussi : tu peux les modifier pixel par pixel. 8 cases dessinées différentes au plus par image.'))}</span>
+          <table class="lcd-frames"><tr><th>#</th><th>${esc(t('Ligne 1'))}</th><th>${esc(t('Ligne 2'))}</th><th>${esc(t('Durée'))}</th><th></th></tr>
+          ${a.frames.map((f, i) => `<tr class="${i === sel ? 'lcd-sel' : ''}"><td><button data-a="sel" data-f="${i}" title="Dessiner sur cette image">${i + 1}</button></td>
+            <td><input data-f="${i}" data-k="l1" maxlength="16" value="${esc(f.l1)}"></td>
+            <td><input data-f="${i}" data-k="l2" maxlength="16" value="${esc(f.l2)}"></td>
+            <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms <button data-a="msall" data-f="${i}" title="${esc(t('Mettre cette durée sur toutes les images'))}">⇅</button></td>
+            <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
+          </table>
+          <div class="ed3-foot"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play">▶ ${esc(t('Aperçu'))}</button><button data-a="insert" class="primary" title="${esc(t('Ajouter au programme un bloc qui joue cette animation'))}">➕ ${esc(t('Ajouter au programme'))}</button></div>`
+          : `<p class="hint">${esc(t('Crée une animation à droite pour commencer.'))}</p>`}
+        </div>
+        <div class="ps3-side">
+          ${panel(t('Animations'), `<div class="ed3-list">${state.lcdAnims.map((x) => `<button data-a="pickb" data-id="${esc(x.id)}" class="${x === a ? 'on' : ''}">${esc(x.name)} <small>${x.frames.length} ${esc(t('images'))}</small></button>`).join('') || `<span class="hint">${esc(t('Aucune animation.'))}</span>`}</div>
+            <div class="insp-row"><button data-a="new">+ ${esc(t('Nouvelle animation'))}</button>
+            <select data-a="tplanim" title="${esc(t('Une animation toute prête, à modifier ensuite'))}"><option value="">✨ ${esc(t('Depuis un modèle…'))}</option>${LCD_ANIM_GROUPS.map(([g, l]) => `<optgroup label="${esc(t(g))}">${l.map(([id, name]) => `<option value="${id}">${esc(t(name))}</option>`).join('')}</optgroup>`).join('')}</select></div>`)}
+          ${a ? panel(t('Propriétés'), `<div class="insp-row"><label>${esc(t('Nom'))} <input data-a="name" maxlength="30" value="${esc(a.name)}"></label></div>
+            <div class="insp-row"><button data-a="dup" title="${esc(t('Une copie de cette animation, pour la modifier sans toucher à l’originale'))}">⧉ ${esc(t('Dupliquer'))}</button><button data-a="del" class="danger">${esc(t('Supprimer'))}</button></div>`) : ''}
+          ${panel(t('Dans les blocs'), `<span class="hint">${esc(t('« animation … sur l’écran » affiche ces images dans l’ordre. « faire défiler … » fait glisser un texte.'))}</span>`)}
+        </div>
       </div>
-      ${a ? `<table class="lcd-frames"><tr><th>#</th><th>${esc(t('Ligne 1'))}</th><th>${esc(t('Ligne 2'))}</th><th>${esc(t('Durée'))}</th><th></th></tr>
-        ${a.frames.map((f, i) => `<tr class="${i === sel ? 'lcd-sel' : ''}"><td><button data-a="sel" data-f="${i}" title="Dessiner sur cette image">${i + 1}</button></td>
-          <td><input data-f="${i}" data-k="l1" maxlength="16" value="${esc(f.l1)}"></td>
-          <td><input data-f="${i}" data-k="l2" maxlength="16" value="${esc(f.l2)}"></td>
-          <td><input data-f="${i}" data-k="ms" type="number" min="20" step="50" value="${f.ms}"> ms <button data-a="msall" data-f="${i}" title="${esc(t('Mettre cette durée sur toutes les images'))}">⇅ ${esc(t('à toutes'))}</button></td>
-          <td><button data-a="rm" data-f="${i}" title="Supprimer cette image">✕</button></td></tr>`).join('')}
-        </table>
-        <div class="insp-row"><button data-a="add">+ ${esc(t('Ajouter une image'))}</button><button data-a="play" class="primary">▶ ${esc(t('Aperçu'))}</button><button data-a="insert" class="primary" title="${esc(t('Ajouter au programme un bloc qui joue cette animation'))}">➕ ${esc(t('Ajouter au programme'))}</button></div>
-        <div class="insp-row"><b>${esc(t('Dessiner sur l’image'))} ${sel + 1}</b>
-          <button data-a="tool" data-tool="pen" class="${tool === 'pen' ? 'on' : ''}">✏ ${esc(t('Crayon'))}</button><button data-a="tool" data-tool="eraser" class="${tool === 'eraser' ? 'on' : ''}">⌫ ${esc(t('Gomme'))}</button>
-          <button data-a="clearpx" title="${esc(t('Enlève les pixels dessinés de cette image'))}">${esc(t('Effacer le dessin'))}</button>
-          <select data-a="tpl"><option value="">${esc(t('Modèle…'))}</option><option value="menu">${esc(t('Menu à 2 choix'))}</option><option value="title">${esc(t('Titre centré'))}</option><option value="bar">${esc(t('Barre de chargement'))}</option><option value="heart">${esc(t('Cœur'))}</option><option value="arrow">${esc(t('Flèches'))}</option></select>
-          <span id="lcd-count" class="hint"></span></div>
-        <canvas id="lcd-cv" width="640" height="128" class="lcd-cv"></canvas>
-        <p class="hint">${esc(t('Clic gauche : allumer · clic droit : éteindre. Les lettres tapées au-dessus sont dessinées aussi : tu peux les modifier pixel par pixel. L’écran ne sait afficher que 8 cases dessinées différentes à la fois.'))}</p>
-        <p class="hint">${esc(t('Dans les blocs : « animation … sur l’écran » affiche ces images dans l’ordre. « faire défiler … » fait glisser un texte.'))}</p>`
-        : `<p class="hint">${esc(t('Crée une animation pour commencer.'))}</p>`}
     </div>`;
+    syncUndo(box, hist);
     setupCanvas();
   };
   function setupCanvas() {
@@ -1693,6 +1710,7 @@ function lcdAnimDialog() {
     cv.onpointerdown = (e) => {
       e.preventDefault();
       cv.setPointerCapture(e.pointerId);
+      hist.push();
       paint = e.button !== 2 && tool === 'pen';
       put(e, paint);
     };
@@ -1707,23 +1725,32 @@ function lcdAnimDialog() {
     if (timer !== undefined) clearInterval(timer);
     timer = undefined;
   };
+  const closeDlg = () => {
+    stop();
+    box.remove();
+  };
   box.onclick = (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (e.target === box) return closeDlg();
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a],[data-ed],[data-tool]');
     if (!el) return;
-    const act = el.dataset.a;
-    if (act === 'close') {
-      stop();
-      box.remove();
-      return;
+    if (el.dataset.ed === 'close') return closeDlg();
+    if (el.dataset.ed === 'undo') return hist.undo();
+    if (el.dataset.ed === 'redo') return hist.redo();
+    if (el.dataset.tool) {
+      tool = el.dataset.tool === 'eraser' ? 'eraser' : 'pen';
+      return render();
     }
+    const act = el.dataset.a;
+    if (act === 'pickb') {
+      cur = state.lcdAnims.find((x) => x.id === el.dataset.id) ?? cur;
+      sel = 0;
+      stop();
+      return render();
+    }
+    if (['clearpx', 'new', 'dup', 'del', 'add', 'rm', 'msall'].includes(act ?? '')) hist.push();
     if (act === 'sel') {
       sel = Number(el.dataset.f) || 0;
       stop();
-      render();
-      return;
-    }
-    if (act === 'tool') {
-      tool = el.dataset.tool === 'eraser' ? 'eraser' : 'pen';
       render();
       return;
     }
@@ -1776,6 +1803,7 @@ function lcdAnimDialog() {
   };
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.a === 'tplanim' || el.dataset.a === 'tpl' || el.dataset.a === 'name' || el.dataset.f !== undefined) hist.push();
     if (el.dataset.a === 'tplanim') {
       const made = lcdAnimTemplate(el.value);
       if (made) {
@@ -1817,8 +1845,12 @@ function lcdAnimDialog() {
     render();
   };
   render();
-  const close = () => stop();
-  box.addEventListener('remove', close);
+  bindKeys(box, {
+    undo: () => hist.undo(),
+    redo: () => hist.redo(),
+    close: closeDlg,
+    tool: (id) => ((tool = id === 'eraser' ? 'eraser' : 'pen'), render()),
+  });
 }
 $('#open-lcd-anims').onclick = lcdAnimDialog;
 $('#open-menus').onclick = () => menuEditor();
@@ -2023,49 +2055,104 @@ function glyphDialog() {
   box.id = 'glyph-dlg';
   document.body.appendChild(box);
   let cur = 0;
+  let tool: 'pen' | 'eraser' = 'pen';
+  const saved = () => (scheduleSave(), refreshCode());
+  const hist = new History<string>(
+    () => JSON.stringify(state.lcdGlyphs),
+    (v) => {
+      state.lcdGlyphs = JSON.parse(v);
+      saved();
+      render();
+    },
+  );
+  const close = () => (box.remove(), saved());
   const render = () => {
     const g = state.lcdGlyphs[cur];
-    const cell = (r: number, x: number) => {
-      const on = (g[r] >> (4 - x)) & 1;
-      return `<button class="gcell${on ? ' on' : ''}" data-r="${r}" data-x="${x}" aria-label="ligne ${r + 1} colonne ${x + 1}"></button>`;
-    };
-    box.innerHTML = `<div class="dr-panel glyph-panel">
-      <div class="dr-head"><b>${esc(t('Caractères de l’écran LCD'))}</b><span class="dr-hint">${esc(t('Clique sur les cases pour dessiner. Dans un texte ou une animation, écris {0} à {7} pour afficher le caractère.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
-      <div class="insp-row">${state.lcdGlyphs.map((_, i) => `<button data-a="pick" data-i="${i}" class="${i === cur ? 'primary' : ''}">{${i}}</button>`).join('')}
-        <button data-a="import" title="Charger une image et la convertir en caractère 5×8">🖼 ${esc(t('Importer une image'))}</button><button data-a="clear">${esc(t('Effacer'))}</button><button data-a="invert">${esc(t('Inverser'))}</button></div>
-      <div class="glyph-edit">
-        <div class="glyph-grid">${g.map((_, r) => `<div class="grow">${[0, 1, 2, 3, 4].map((x) => cell(r, x)).join('')}</div>`).join('')}</div>
-        <div class="glyph-preview"><div class="lcd-screen" style="width:max-content">${Array.from({ length: 16 }, (_, k) => (k === 0 ? `{${cur}}` : '')).join('').padEnd(16, ' ').slice(0, 16).replace(/ /g, '&nbsp;')}</div>
-          <p class="hint">${esc(t('Aperçu : le caractère {n} tel qu’il sera envoyé à l’écran.'))}</p></div>
+    const cell = (r: number, x: number) => `<button class="gcell${(g[r] >> (4 - x)) & 1 ? ' on' : ''}" data-r="${r}" data-x="${x}" aria-label="ligne ${r + 1} colonne ${x + 1}"></button>`;
+    const mini = (i: number) => `<span class="gmini">${state.lcdGlyphs[i].map((v) => `<i>${[4, 3, 2, 1, 0].map((k) => `<b class="${(v >> k) & 1 ? 'on' : ''}"></b>`).join('')}</i>`).join('')}</span>`;
+    box.innerHTML = `<div class="dr-panel ed3 glyph-panel">${edHead(esc(t('Caractères de l’écran LCD')), esc(t('Dans un texte ou une animation, écris {0} à {7} pour afficher le caractère.')))}
+      <div class="ps3">
+        ${toolColumn([{ id: 'pen', icon: '✏', label: t('Crayon : allumer') }, { id: 'eraser', icon: '⌫', label: t('Gomme : éteindre') }], tool)}
+        <div class="ps3-stage">
+          <div class="ed3-opts"><b>${esc(t('Caractère'))} {${cur}}</b><button data-a="clear">${esc(t('Effacer'))}</button><button data-a="invert">${esc(t('Inverser'))}</button>
+            <span title="${esc(t('Décaler (ou flèches du clavier)'))}"><button data-a="mv" data-d="l">←</button><button data-a="mv" data-d="r">→</button><button data-a="mv" data-d="u">↑</button><button data-a="mv" data-d="d">↓</button></span></div>
+          <div class="glyph-grid">${g.map((_, r) => `<div class="grow">${[0, 1, 2, 3, 4].map((x) => cell(r, x)).join('')}</div>`).join('')}</div>
+          <span class="hint">${esc(t('Clic ou glisser : dessiner avec l’outil choisi · clic droit : éteindre.'))}</span>
+          <div class="gbig">${mini(cur)}${mini(cur)}${mini(cur)}</div>
+          <span class="hint">${esc(t('Aperçu : le caractère tel qu’il sera envoyé à l’écran.'))}</span>
+        </div>
+        <div class="ps3-side">
+          ${panel(t('Caractères'), `<div class="glyph-list">${state.lcdGlyphs.map((_, i) => `<button data-a="pick" data-i="${i}" class="${i === cur ? 'on' : ''}" title="{${i}}">${mini(i)}<small>{${i}}</small></button>`).join('')}</div>`)}
+          ${panel(t('Importer'), `<div class="insp-row"><button data-a="import" title="${esc(t('Charger une image et la convertir en caractère 5×8'))}">🖼 ${esc(t('Importer une image'))}</button></div>`)}
+        </div>
       </div></div>`;
+    syncUndo(box, hist);
   };
-  box.onclick = (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a],[data-r]');
-    if (!el) return;
+  const move = (d: string) => {
+    hist.push();
     const g = state.lcdGlyphs[cur];
-    if (el.dataset.r !== undefined) {
-      const r = Number(el.dataset.r), x = Number(el.dataset.x);
-      g[r] ^= 1 << (4 - x);
-    } else if (el.dataset.a === 'close') {
-      box.remove();
-      scheduleSave();
-      refreshCode();
-      return;
-    } else if (el.dataset.a === 'import') {
-      importGlyph(cur, () => {
-        scheduleSave();
-        refreshCode();
-        render();
-      });
-      return;
-    } else if (el.dataset.a === 'pick') cur = Number(el.dataset.i);
-    else if (el.dataset.a === 'clear') g.fill(0);
-    else if (el.dataset.a === 'invert') for (let r = 0; r < 8; r++) g[r] ^= 0x1f;
-    scheduleSave();
-    refreshCode();
+    if (d === 'l') g.forEach((v, i) => (g[i] = (v << 1) & 0x1f));
+    if (d === 'r') g.forEach((v, i) => (g[i] = v >> 1));
+    if (d === 'u') g.push(g.shift()!);
+    if (d === 'd') g.unshift(g.pop()!);
+    saved();
+    render();
+  };
+  // painting: down on a cell, then over the others
+  let painting: boolean | null = null;
+  const put = (el: HTMLElement | null) => {
+    if (!el?.dataset.r || painting === null) return;
+    const r = Number(el.dataset.r), x = Number(el.dataset.x);
+    const g = state.lcdGlyphs[cur];
+    g[r] = painting ? g[r] | (1 << (4 - x)) : g[r] & ~(1 << (4 - x));
+    el.classList.toggle('on', painting);
+  };
+  box.addEventListener('pointerdown', (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('.gcell');
+    if (!el) return;
+    e.preventDefault();
+    hist.push();
+    painting = e.button !== 2 && tool === 'pen';
+    put(el);
+  });
+  box.addEventListener('pointerover', (e) => put((e.target as HTMLElement).closest<HTMLElement>('.gcell')));
+  window.addEventListener('pointerup', () => {
+    if (painting === null) return;
+    painting = null;
+    saved();
+    render();
+  });
+  box.addEventListener('contextmenu', (e) => (e.target as HTMLElement).closest('.gcell') && e.preventDefault());
+  box.onclick = (e) => {
+    if (e.target === box) return close();
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a],[data-ed],[data-tool]');
+    if (!el) return;
+    if (el.dataset.ed === 'close') return close();
+    if (el.dataset.ed === 'undo') return hist.undo();
+    if (el.dataset.ed === 'redo') return hist.redo();
+    if (el.dataset.tool) return (tool = el.dataset.tool as typeof tool), render();
+    const g = state.lcdGlyphs[cur];
+    const a = el.dataset.a;
+    if (a === 'import') {
+      hist.push();
+      return importGlyph(cur, () => (saved(), render()));
+    }
+    if (a === 'mv') return move(el.dataset.d!);
+    if (a === 'pick') cur = Number(el.dataset.i);
+    else if (a === 'clear') (hist.push(), g.fill(0));
+    else if (a === 'invert') (hist.push(), g.forEach((v, r) => (g[r] = v ^ 0x1f)));
+    else return;
+    saved();
     render();
   };
   render();
+  bindKeys(box, {
+    undo: () => hist.undo(),
+    redo: () => hist.redo(),
+    close,
+    tool: (id) => ((tool = id as typeof tool), render()),
+    arrow: (dx, dy) => move(dx < 0 ? 'l' : dx > 0 ? 'r' : dy < 0 ? 'u' : 'd'),
+  });
 }
 $('#open-glyphs').onclick = glyphDialog;
 

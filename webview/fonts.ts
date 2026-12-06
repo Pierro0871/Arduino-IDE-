@@ -1,6 +1,7 @@
 /* Font editor: the user draws each character of a font for the OLED and colour screens. */
 import { fontA00 } from '@wokwi/elements';
 import { state, UserFont } from './state';
+import { History, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 export const FONT_CHARS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).concat(['°']);
@@ -58,26 +59,41 @@ export function openFonts(changed: () => void) {
   let cur: UserFont | null = state.fonts[0] ?? null;
   let ch = 'A';
   let preview = 'Bonjour 123';
-  const undo: number[][] = [];
+  let tool: 'pen' | 'eraser' = 'pen';
+  // undo / redo: the whole list of fonts (a letter, a new font, a deletion…)
+  const hist = new History<string>(
+    () => JSON.stringify({ fonts: state.fonts, cur: cur?.id }),
+    (v) => {
+      const o = JSON.parse(v);
+      state.fonts = o.fonts;
+      cur = state.fonts.find((x) => x.id === o.cur) ?? state.fonts[0] ?? null;
+      changed();
+      render();
+    },
+  );
+  const close = () => box.remove();
   const render = () => {
     const f = cur;
-    box.innerHTML = `<div class="dr-panel font-panel"><div class="dr-head"><b>🔤 Mes polices</b><span class="dr-hint">Redessine les lettres : elles servent avec le bloc « écrire avec ma police » (OLED, écran couleur).</span><button data-a="close">Fermer</button></div>
-      <div class="insp-row">
-        <select data-a="pick">${state.fonts.map((x) => `<option value="${x.id}"${x === f ? ' selected' : ''}>${esc(x.name)} (${x.w}×${x.h})</option>`).join('') || '<option>—</option>'}</select>
-        <select data-a="new"><option value="">+ Nouvelle police…</option>${FONT_SIZES.map(([l, w, h]) => `<option value="${w}x${h}">${l}</option>`).join('')}</select>
-        ${f ? `<input data-a="name" maxlength="20" value="${esc(f.name)}"><button data-a="del" class="danger">Supprimer</button>` : ''}
-      </div>
-      ${f ? `<div class="font-body">
-        <div class="font-chars">${FONT_CHARS.map((c) => `<button class="fc${c === ch ? ' on' : ''}" data-ch="${esc(c)}" title="${c === ' ' ? 'espace' : esc(c)}"><canvas width="${f.w}" height="${f.h}"></canvas><span>${c === ' ' ? '␣' : esc(c)}</span></button>`).join('')}</div>
-        <div class="font-edit">
-          <div class="font-cur">Lettre « ${ch === ' ' ? 'espace' : esc(ch)} »</div>
+    box.innerHTML = `<div class="dr-panel ed3 font-panel">${head('🔤 Mes polices', 'Redessine les lettres : elles servent avec le bloc « écrire avec ma police » (OLED, écran couleur).')}
+      <div class="ps3">
+        ${toolColumn([{ id: 'pen', icon: '✏', label: 'Crayon : allumer' }, { id: 'eraser', icon: '⌫', label: 'Gomme : éteindre' }], tool)}
+        <div class="ps3-stage">
+          ${f ? `<div class="ed3-opts"><b>Lettre « ${ch === ' ' ? 'espace' : esc(ch)} »</b><button data-a="clear">Effacer</button><button data-a="invert">Inverser</button><button data-a="reset" title="Reprendre la lettre de base">Lettre de base</button>
+            <span title="Décaler la lettre (ou flèches du clavier)"><button data-a="mv" data-d="l">←</button><button data-a="mv" data-d="r">→</button><button data-a="mv" data-d="u">↑</button><button data-a="mv" data-d="d">↓</button></span></div>
           <canvas id="font-cv"></canvas>
-          <div class="insp-row"><button data-a="clear">Effacer</button><button data-a="invert">Inverser</button><button data-a="reset" title="Reprendre la lettre de base">Lettre de base</button><button data-a="undo">↶</button></div>
-          <div class="insp-row"><button data-a="mv" data-d="l">←</button><button data-a="mv" data-d="r">→</button><button data-a="mv" data-d="u">↑</button><button data-a="mv" data-d="d">↓</button><button data-a="bold" title="Épaissir toute la police">Gras (tout)</button></div>
-          <p class="hint">Clic : allumer · clic droit : éteindre · glisser pour peindre.</p>
-        </div></div>
-      <div class="insp-row"><b>Aperçu</b><input data-a="preview" value="${esc(preview)}" maxlength="24"></div>
-      <canvas id="font-prev"></canvas>` : '<p>Crée une police : elle part des lettres de base, que tu redessines.</p>'}</div>`;
+          <span class="hint">Clic : dessiner avec l’outil choisi · clic droit : éteindre · glisser pour peindre.</span>
+          <div class="ed3-opts" style="border:0"><b>Aperçu</b><input data-a="preview" value="${esc(preview)}" maxlength="24"></div>
+          <canvas id="font-prev"></canvas>` : '<p class="hint">Crée une police à droite : elle part des lettres de base, que tu redessines.</p>'}
+        </div>
+        <div class="ps3-side">
+          ${panel('Polices', `<div class="ed3-list">${state.fonts.map((x) => `<button data-pick="${x.id}" class="${x === f ? 'on' : ''}">${esc(x.name)} <small>${x.w}×${x.h}</small></button>`).join('') || '<span class="hint">Aucune police.</span>'}</div>
+            <div class="insp-row"><select data-a="new"><option value="">+ Nouvelle police…</option>${FONT_SIZES.map(([l, w, h]) => `<option value="${w}x${h}">${l}</option>`).join('')}</select></div>`)}
+          ${f ? panel('Propriétés', `<div class="insp-row"><label>Nom <input data-a="name" maxlength="20" value="${esc(f.name)}"></label></div>
+            <div class="insp-row"><button data-a="bold" title="Épaissir toutes les lettres">Gras (toute la police)</button><button data-a="del" class="danger">Supprimer</button></div>`) : ''}
+          ${f ? panel('Lettres', `<div class="font-chars">${FONT_CHARS.map((c) => `<button class="fc${c === ch ? ' on' : ''}" data-ch="${esc(c)}" title="${c === ' ' ? 'espace' : esc(c)}"><canvas width="${f.w}" height="${f.h}"></canvas><span>${c === ' ' ? '␣' : esc(c)}</span></button>`).join('')}</div>`, 'ed3-grow') : ''}
+        </div>
+      </div></div>`;
+    syncUndo(box, hist);
     if (!f) return;
     box.querySelectorAll<HTMLElement>('.fc').forEach((b) => {
       const cv = b.querySelector('canvas')!;
@@ -103,9 +119,8 @@ export function openFonts(changed: () => void) {
     };
     cv.oncontextmenu = (e) => e.preventDefault();
     cv.onpointerdown = (e) => {
-      undo.push([...(f.g[ch] ?? [])]);
-      const [x, y] = at(e);
-      painting = e.button === 2 ? false : !isOn(f, ch, x, y);
+      hist.push();
+      painting = e.button !== 2 && tool === 'pen';
       cv.setPointerCapture(e.pointerId);
       set(e);
     };
@@ -120,7 +135,7 @@ export function openFonts(changed: () => void) {
     const f = cur!;
     const cv = box.querySelector<HTMLCanvasElement>('#font-cv');
     if (!cv) return;
-    const s = Math.floor(Math.min(240 / f.w, 300 / f.h));
+    const s = Math.floor(Math.min(300 / f.w, 340 / f.h));
     cv.width = f.w * s;
     cv.height = f.h * s;
     const g = cv.getContext('2d')!;
@@ -132,11 +147,39 @@ export function openFonts(changed: () => void) {
         g.fillRect(x * s + 1, y * s + 1, s - 2, s - 2);
       }
   };
+  const move = (d: string) => {
+    const f = cur;
+    if (!f) return;
+    hist.push();
+    const rows = f.g[ch] ?? (f.g[ch] = Array(f.h).fill(0));
+    const full = (1 << f.w) - 1;
+    if (d === 'l') rows.forEach((v, i) => (rows[i] = (v << 1) & full));
+    if (d === 'r') rows.forEach((v, i) => (rows[i] = v >> 1));
+    if (d === 'u') rows.push(rows.shift()!);
+    if (d === 'd') rows.unshift(rows.pop()!);
+    changed();
+    render();
+  };
   render();
   document.body.appendChild(box);
+  bindKeys(box, {
+    undo: () => hist.undo(),
+    redo: () => hist.redo(),
+    close,
+    tool: (id) => ((tool = id as typeof tool), render()),
+    arrow: (dx, dy) => move(dx < 0 ? 'l' : dx > 0 ? 'r' : dy < 0 ? 'u' : 'd'),
+  });
   box.addEventListener('click', (e) => {
     const el = e.target as HTMLElement;
-    if (e.target === box) return box.remove();
+    if (e.target === box) return close();
+    const ed = el.closest<HTMLElement>('[data-ed]')?.dataset.ed;
+    if (ed === 'close') return close();
+    if (ed === 'undo') return hist.undo();
+    if (ed === 'redo') return hist.redo();
+    const tl = el.closest<HTMLElement>('[data-tool]')?.dataset.tool;
+    if (tl) return (tool = tl as typeof tool), render();
+    const pick = el.closest<HTMLElement>('[data-pick]')?.dataset.pick;
+    if (pick) return (cur = state.fonts.find((x) => x.id === pick) ?? cur), render();
     const c = el.closest<HTMLElement>('[data-ch]')?.dataset.ch;
     if (c !== undefined) {
       ch = c;
@@ -144,40 +187,35 @@ export function openFonts(changed: () => void) {
     }
     const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
     const f = cur;
-    if (a === 'close') return box.remove();
     if (!f) return;
+    if (a === 'mv') return move(el.closest<HTMLElement>('[data-d]')!.dataset.d!);
+    if (!['clear', 'invert', 'reset', 'bold', 'del'].includes(a ?? '')) return;
+    if (a === 'del' && !confirm(`Supprimer la police « ${f.name} » ?`)) return;
+    hist.push();
     const rows = f.g[ch] ?? (f.g[ch] = Array(f.h).fill(0));
     const full = (1 << f.w) - 1;
-    if (['clear', 'invert', 'reset', 'mv'].includes(a ?? '')) undo.push([...rows]);
     if (a === 'clear') rows.fill(0);
     else if (a === 'invert') rows.forEach((v, i) => (rows[i] = ~v & full));
     else if (a === 'reset') f.g[ch] = baseGlyph(ch, f.w, f.h);
-    else if (a === 'undo' && undo.length) f.g[ch] = undo.pop()!;
-    else if (a === 'mv') {
-      const d = el.closest<HTMLElement>('[data-d]')!.dataset.d;
-      if (d === 'l') rows.forEach((v, i) => (rows[i] = (v << 1) & full));
-      if (d === 'r') rows.forEach((v, i) => (rows[i] = v >> 1));
-      if (d === 'u') rows.push(rows.shift()!);
-      if (d === 'd') rows.unshift(rows.pop()!);
-    } else if (a === 'bold') for (const k of Object.keys(f.g)) f.g[k] = f.g[k].map((v) => (v | (v >> 1)) & full);
+    else if (a === 'bold') for (const k of Object.keys(f.g)) f.g[k] = f.g[k].map((v) => (v | (v >> 1)) & full);
     else if (a === 'del') {
-      if (!confirm(`Supprimer la police « ${f.name} » ?`)) return;
       state.fonts = state.fonts.filter((x) => x !== f);
       cur = state.fonts[0] ?? null;
-    } else return;
+    }
     changed();
     render();
   });
   box.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement & HTMLSelectElement;
     const a = el.dataset.a;
-    if (a === 'pick') cur = state.fonts.find((x) => x.id === el.value) ?? cur;
-    else if (a === 'new' && el.value) {
+    if (a === 'new' && el.value) {
+      hist.push();
       const [w, h] = el.value.split('x').map(Number);
       cur = newFont(`Police ${state.fonts.length + 1}`, w, h);
       state.fonts.push(cur);
       changed();
     } else if (a === 'name' && cur) {
+      hist.push();
       cur.name = el.value.trim() || 'Police';
       changed();
     } else if (a === 'preview') preview = el.value;
