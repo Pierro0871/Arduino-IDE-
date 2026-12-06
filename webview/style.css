@@ -850,3 +850,10 @@ body:not(.adobe) .ps3-stage { background: var(--bg); }
 .mem-leg { display: flex; gap: 14px; font-size: 11px; } .mem-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 #mem-dlg .warn { color: #e5a03a; }
 button#sb-mem { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0 8px; }
+.err-code { font: 12px/1.45 monospace; background: rgba(0,0,0,.06); border-radius: 4px; padding: 4px 0; overflow-x: auto; }
+.err-code > div { white-space: pre; padding: 0 8px; } .err-code span { display: inline-block; width: 34px; opacity: .55; }
+.err-code .err-at { background: rgba(217,52,43,.18); border-left: 3px solid #d9342b; }
+.err-ex { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; } .err-ex pre { margin: 2px 0 0; padding: 4px 6px; border-radius: 4px; font-size: 11px; white-space: pre-wrap; }
+.err-ex > div:first-child pre { background: rgba(217,52,43,.12); } .err-ex > div:last-child pre { background: rgba(47,182,124,.15); }
+body.adobe #err-box { background: #3a2120; color: #f3d6d3; border-color: #8f2d27; }
+body.adobe .err-code { background: rgba(0,0,0,.3); }

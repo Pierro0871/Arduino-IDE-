@@ -306,3 +306,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Jauge mémoire : Flash et RAM (variables + pile mesurée en direct pendant la simulation), clic sur la barre d’état ou Simulation › Mémoire de la carte.
 - Recherche de blocs : synonymes (lampe, son, pause…), fautes de frappe (« alumer » → allumer, « Tu voulais dire ? »), blocs du montage en premier.
 - Consommation plus juste : chaque composant compté selon ce qu’il fait (RGB, 7 segments, moteurs, OLED selon les points allumés, capteur de gaz…), et nouveau bloc « dormir … secondes » (veille profonde, simulée).
+- Erreurs de compilation plus claires : ~30 cas expliqués avec exemple avant / après, la ligne fautive affichée, boutons « Voir le bloc » et « Copier le message ».

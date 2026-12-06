@@ -2575,6 +2575,7 @@ $('#step').onclick = () => {
   step.on = true;
   step.mode = 'pause';
   setStatus('Compilation…', 'busy');
+  lastCompiledCode = code;
   vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
 };
 const resume = () => {
@@ -3644,25 +3645,40 @@ window.addEventListener('keyup', (e) => {
 
 /* ---------------- Compile errors in plain words ---------------- */
 let compiledMap = new Map<string, [number, number]>();
+let lastCompiledCode = '';
 function showCompileError(message: string) {
   const ex = explainError(message);
   const box = $('#err-box');
   box.hidden = false;
-  box.innerHTML = `<b>${esc(t('Le programme ne compile pas'))}</b><p>${linkTerms(esc(ex.text))}</p>${
-    ex.line ? `<p class="hint">${esc(t('Ligne'))} ${ex.line}</p>` : ''}<details><summary>${esc(t('Message du compilateur'))}</summary><pre>${esc(message)}</pre></details>
-    <button id="err-close">${esc(t('Fermer'))}</button>`;
-  $('#err-close').onclick = () => (box.hidden = true);
+  // the faulty line, with the one before (the mistake is often just above)
+  const lines = lastCompiledCode.split('\n');
+  const near = ex.line && lines[ex.line - 1] !== undefined
+    ? [ex.line - 1, ex.line].filter((n) => n >= 1 && lines[n - 1] !== undefined).map((n) => `<div class="${n === ex.line ? 'err-at' : ''}"><span>${n}</span>${esc(lines[n - 1].replace(/[\u0001-\u0003]/g, '')) || ' '}</div>`).join('')
+    : '';
+  // the smallest block that contains the line is the one to look at
+  let best: string | null = null;
   if (ex.line) {
-    // the smallest block that contains the line is the one to look at
-    let best: string | null = null;
     let size = Infinity;
-    for (const [id, [a, b2]] of compiledMap) {
-      if (ex.line - 1 >= a && ex.line - 1 <= b2 && b2 - a < size) [best, size] = [id, b2 - a];
-    }
-    if (best) {
-      lastLit = best;
-      ws.highlightBlock(best);
-    }
+    for (const [id, [a, b2]] of compiledMap) if (ex.line - 1 >= a && ex.line - 1 <= b2 && b2 - a < size) [best, size] = [id, b2 - a];
+  }
+  box.innerHTML = `<b>⛔ ${esc(t('Le programme ne compile pas'))}</b><p>${linkTerms(esc(t(ex.text)))}</p>
+    ${near ? `<div class="err-code">${near}</div>` : ''}
+    ${ex.before ? `<div class="err-ex"><div><small>✗ ${esc(t('avant'))}</small><pre>${esc(ex.before)}</pre></div><div><small>✓ ${esc(t('après'))}</small><pre>${esc(ex.after ?? '')}</pre></div></div>` : ''}
+    ${ex.tip ? `<p class="hint">💡 ${esc(t(ex.tip))}</p>` : ''}
+    <details><summary>${esc(t('Message du compilateur'))}</summary><pre>${esc(message)}</pre></details>
+    <div class="insp-row">${best ? `<button id="err-block" class="primary">${esc(t('Voir le bloc'))}</button>` : ''}<button id="err-copy">${esc(t('Copier le message'))}</button><button id="err-close">${esc(t('Fermer'))}</button></div>`;
+  $('#err-close').onclick = () => (box.hidden = true);
+  $('#err-copy').onclick = () => void navigator.clipboard?.writeText(message).then(() => setStatus(t('Message copié'), 'ok')).catch(() => undefined);
+  if (best) {
+    lastLit = best;
+    ws.highlightBlock(best);
+    $('#err-block').onclick = () => {
+      const blk = ws.getBlockById(best!) as Blockly.BlockSvg | null;
+      if (!blk) return;
+      ws.centerOnBlock(best!);
+      blk.select();
+      blk.addSelect?.();
+    };
   }
   $('#tabs button[data-tab=sim]').click();
 }
@@ -3711,6 +3727,7 @@ $('#run').onclick = () => {
   compiledMap = new Map(arduino.lineMap);
   setStatus('Compilation…', 'busy');
   $<HTMLButtonElement>('#run').disabled = true;
+  lastCompiledCode = code;
   vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
 };
 $('#stop').onclick = () => {
