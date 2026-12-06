@@ -576,6 +576,13 @@ function findCli(): string | undefined {
   return undefined;
 }
 
+/** « Sketch uses 924 bytes (2%)… Maximum is 32256 bytes. Global variables use 9 bytes (0%)… Maximum is 2048 bytes. » → numbers. */
+export function parseSizes(out: string) {
+  const f = /uses (\d+) bytes[^]*?Maximum is (\d+) bytes/i.exec(out);
+  const r = /Global variables use (\d+) bytes[^]*?Maximum is (\d+) bytes/i.exec(out);
+  return { flash: f ? [Number(f[1]), Number(f[2])] : null, ram: r ? [Number(r[1]), Number(r[2])] : null };
+}
+let lastSizes: ReturnType<typeof parseSizes> = { flash: null, ram: null };
 function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
   return new Promise((resolve, reject) => {
     const cli = findCli();
@@ -613,6 +620,7 @@ function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
         reject(new Error('Compilation terminée mais fichier .hex introuvable.'));
         return;
       }
+      lastSizes = parseSizes(stdout);
       resolve(fs.readFileSync(hex, 'utf8'));
     });
   });
@@ -694,7 +702,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       case 'compile':
         try {
           const hex = await compile(msg.code, msg.fqbn);
-          webview.postMessage({ type: 'compiled', hex });
+          webview.postMessage({ type: 'compiled', hex, sizes: lastSizes });
         } catch (e) {
           webview.postMessage({ type: 'compileError', message: (e as Error).message });
         }

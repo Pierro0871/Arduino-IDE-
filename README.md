@@ -303,3 +303,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - 6 tutoriels vidéo en plus (servo, OLED, menus, capteurs, Bluetooth, jeux), exemple Bluetooth, éditeurs de menus et de pages façon Photoshop (outils, aperçu, panneaux).
 - Lecteur de badges RFID RC522 : badges cliquables en simulation, blocs « badge posé », « numéro du badge », « le badge est … », exemple porte à badge.
 - 8 exemples en plus : compteur et dé 7 segments, arrosage, balance, niveau à bulle, fenêtre contre la pluie, courbe de température OLED, sonnette à mélodie.
+- Jauge mémoire : Flash et RAM (variables + pile mesurée en direct pendant la simulation), clic sur la barre d’état ou Simulation › Mémoire de la carte.

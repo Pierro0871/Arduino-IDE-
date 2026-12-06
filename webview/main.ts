@@ -2763,6 +2763,19 @@ function startSim(hex: string) {
   runChecks();
   const r = new AVRRunner(hex);
   r.speed = simSpeed;
+  {
+    // the deepest point of the stack: sampled every 1000 cycles (63 µs)
+    const end = RAM_END[board.id];
+    if (end) {
+      const sample = () => {
+        if (runner !== r) return;
+        const peak = end - r.cpu.SP;
+        if (peak > mem.stackPeak && peak < 9000) (mem.stackPeak = peak), memText();
+        r.cpu.addClockEvent(sample, 1000);
+      };
+      r.cpu.addClockEvent(sample, 20000); // after the start-up code sets the stack
+    }
+  }
   simStart = performance.now();
   serialAtStart = true;
   runner = r;
@@ -4239,7 +4252,7 @@ window.addEventListener('message', (event) => {
       break;
     case 'compiled':
       $<HTMLButtonElement>('#run').disabled = false;
-      flashUse(msg.hex);
+      flashUse(msg.hex, msg.sizes);
       lastCompileError = '';
       startSim(msg.hex);
       break;
@@ -4430,7 +4443,8 @@ window.addEventListener('keydown', (e) => {
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
-      { label: 'Vitesse', sub: fromSelect('sim-speed') },
+      { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Mémoire de la carte…', run: () => setTimeout(memoryDialog, 0) },
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
@@ -4537,9 +4551,10 @@ window.addEventListener('keydown', (e) => {
   // ---- status bar at the bottom: messages, board, memory, zoom, simulation, problems
   const sb = document.createElement('div');
   sb.id = 'statusbar';
-  sb.innerHTML = `<span class="sb-msg"></span><span class="sb-fill"></span><span id="sb-board" class="sb-it"></span><span id="sb-mem" class="sb-it" title="${esc(t('Place prise par le programme dans la mémoire de la carte (dernière simulation)'))}"></span><span id="sb-zoom" class="sb-it" title="${esc(t('Zoom du montage'))}"></span><span id="sb-sim" class="sb-it"></span><button id="sb-issues" class="sb-it" title="${esc(t('Problèmes du montage : clic pour les voir'))}"></button>`;
+  sb.innerHTML = `<span class="sb-msg"></span><span class="sb-fill"></span><span id="sb-board" class="sb-it"></span><button id="sb-mem" class="sb-it" title="${esc(t('Mémoire de la carte (programme et RAM) : clic pour le détail'))}"></button><span id="sb-zoom" class="sb-it" title="${esc(t('Zoom du montage'))}"></span><span id="sb-sim" class="sb-it"></span><button id="sb-issues" class="sb-it" title="${esc(t('Problèmes du montage : clic pour les voir'))}"></button>`;
   app.appendChild(sb);
   sb.querySelector('.sb-msg')!.appendChild(statusEl0);
+  sb.querySelector<HTMLElement>('#sb-mem')!.onclick = () => memoryDialog();
   sb.querySelector<HTMLElement>('#sb-issues')!.onclick = () => {
     document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
     document.getElementById('checks')?.scrollIntoView({ behavior: 'smooth' });
@@ -4909,13 +4924,51 @@ function photoshopify(dlg: HTMLElement) {
 
 /* ---------------- Status bar ---------------- */
 let lastFlash = '';
-function flashUse(hex: string) {
+/** Memory of the board: flash (program), RAM (variables + stack). From the compiler, and the stack measured during the simulation. */
+const mem = { flash: 0, flashMax: 32256, ram: -1, ramMax: 2048, stackPeak: 0 };
+const RAM_END: Record<string, number> = { uno: 0x8ff, nano: 0x8ff, mega: 0x21ff };
+function flashUse(hex: string, sizes?: { flash: number[] | null; ram: number[] | null }) {
   // bytes of program in the Intel HEX file, against the flash memory of the board
   let n = 0;
   for (const line of hex.split(/\r?\n/)) if (line.startsWith(':') && line.slice(7, 9) === '00') n += parseInt(line.slice(1, 3), 16);
   const max: Record<string, number> = { uno: 32256, nano: 30720, mega: 253952, esp32: 1310720 };
-  const pc = Math.round((n * 100) / (max[board.id] ?? 32256));
-  lastFlash = `Flash ${pc} %`;
+  mem.flash = sizes?.flash?.[0] ?? n;
+  mem.flashMax = sizes?.flash?.[1] ?? max[board.id] ?? 32256;
+  mem.ram = sizes?.ram?.[0] ?? -1;
+  mem.ramMax = sizes?.ram?.[1] ?? (board.id === 'mega' ? 8192 : 2048);
+  mem.stackPeak = 0;
+  memText();
+}
+function memText() {
+  const pc = (a: number, b: number) => Math.round((a * 100) / b);
+  const used = mem.ram >= 0 ? mem.ram + mem.stackPeak : mem.stackPeak;
+  lastFlash = `Flash ${pc(mem.flash, mem.flashMax)} %` + (mem.ram >= 0 || mem.stackPeak ? ` · RAM ${pc(used, mem.ramMax)} %` : '');
+}
+/** The memory window: two gauges and what to do when it is full. */
+function memoryDialog() {
+  document.getElementById('mem-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'mem-dlg';
+  const pc = (a: number, b: number) => Math.min(100, Math.round((a * 100) / b));
+  const bar = (parts: [number, string, string][], max: number) => `<div class="mem-bar">${parts.map(([v, c, ti]) => `<i style="width:${pc(v, max)}%;background:${c}" title="${esc(ti)}"></i>`).join('')}</div>`;
+  const kb = (n: number) => (n >= 2048 ? (n / 1024).toFixed(1).replace('.', ',') + ' ko' : n + ' octets');
+  const fp = pc(mem.flash, mem.flashMax);
+  const ram = Math.max(0, mem.ram), rp = pc(ram + mem.stackPeak, mem.ramMax);
+  const tips: string[] = [];
+  if (fp > 85) tips.push(t('Le programme est presque trop gros : enlève des dessins, des sprites ou des polices que tu n’utilises pas, ou prends une carte Mega.'));
+  if (rp > 75) tips.push(t('La RAM est presque pleine : la carte peut redémarrer toute seule ou faire n’importe quoi. Raccourcis les textes, les listes et les tableaux, et évite les gros sprites sur l’écran OLED (il prend déjà 1 ko de RAM).'));
+  if (rp > 50 && ed.circuit.parts.some((p) => p.type === 'oled')) tips.push(t('L’écran OLED peut garder son image en RAM : jusqu’à 1 ko sur les 2 ko de l’Uno.'));
+  if (!tips.length) tips.push(t('Tout va bien : il reste de la place.'));
+  box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧠 ${esc(t('Mémoire de la carte'))}</b><span class="dr-hint">${esc(board.label ?? board.id)}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${mem.flash ? `<div><b>Flash</b> (${esc(t('le programme'))}) : ${kb(mem.flash)} / ${kb(mem.flashMax)} — <b>${fp} %</b></div>${bar([[mem.flash, fp > 85 ? '#e5484d' : '#378ef0', 'programme']], mem.flashMax)}
+    <div><b>RAM</b> (${esc(t('les variables pendant que ça tourne'))}) : ${mem.ram >= 0 ? `${kb(ram)} ${esc(t('de variables'))} + ` : ''}${kb(mem.stackPeak)} ${esc(t('de pile au plus haut'))}${runner ? ' (' + esc(t('mesuré en direct')) + ')' : ''} / ${kb(mem.ramMax)} — <b>${rp} %</b></div>
+    ${bar([[ram, '#8e6cef', 'variables'], [mem.stackPeak, rp > 75 ? '#e5484d' : '#2fb67c', 'pile']], mem.ramMax)}
+    <div class="mem-leg"><span><i style="background:#8e6cef"></i>${esc(t('variables (textes, listes, écran…)'))}</span><span><i style="background:#2fb67c"></i>${esc(t('pile : les fonctions en cours'))}</span></div>
+    ${tips.map((x) => `<div class="${rp > 75 || fp > 85 ? 'warn' : 'hint'}">${esc(x)}</div>`).join('')}` : `<div class="hint">${esc(t('Lance une simulation pour mesurer la mémoire.'))}</div>`}</div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    if (e.target === box || (e.target as HTMLElement).closest('[data-a=close]')) box.remove();
+  };
 }
 function updateStatusBar() {
   const sel = document.getElementById('board') as HTMLSelectElement | null;

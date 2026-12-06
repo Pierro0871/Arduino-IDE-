@@ -843,3 +843,10 @@ body:not(.adobe) .ps3-stage { background: var(--bg); }
 .ps3-side .mn-view { max-height: 300px; overflow: auto; }
 @media (max-width: 760px) { .ps3 { grid-template-columns: auto 1fr; } .ps3-side { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--border); } }
 .shown > .dr-panel { animation: none !important; }
+#mem-dlg { position: fixed; inset: 0; z-index: 190; background: rgba(8,10,14,.55); display: flex; align-items: center; justify-content: center; }
+#mem-dlg .dr-panel { font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.mem-bar { display: flex; height: 16px; border-radius: 4px; overflow: hidden; background: rgba(127,127,127,.18); margin-bottom: 6px; }
+.mem-bar i { display: block; height: 100%; }
+.mem-leg { display: flex; gap: 14px; font-size: 11px; } .mem-leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+#mem-dlg .warn { color: #e5a03a; }
+button#sb-mem { background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0 8px; }
