@@ -1,3 +1,4 @@
+import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
 import { openFonts } from './fonts';
@@ -658,6 +659,68 @@ $('#code').addEventListener('click', (e) => {
     Blockly.common.setSelected(block as Blockly.BlockSvg);
     ws.centerOnBlock(block.id);
   }
+});
+
+/* ---- What a line of C++ does: a bubble when the mouse is over it ---- */
+{
+  const tip = document.createElement('div');
+  tip.id = 'code-tip';
+  tip.hidden = true;
+  document.body.appendChild(tip);
+  let lastL = -1;
+  $('#code').addEventListener('mousemove', (e) => {
+    const span = (e.target as HTMLElement).closest<HTMLElement>('span[data-l]');
+    if (!span) return void (tip.hidden = true);
+    const l = Number(span.dataset.l);
+    if (l !== lastL) {
+      lastL = l;
+      const text = explainLine(span.textContent ?? '');
+      let best: string | null = null, size = Infinity;
+      for (const [id, [a, b]] of arduino.lineMap) if (l >= a && l <= b && b - a < size) [best, size] = [id, b - a];
+      const blk = best ? ws.getBlockById(best) : null;
+      const from = blk ? `<div class="ct-from">${esc(t('Écrit par le bloc'))} « ${esc(blk.toString().slice(0, 50))} »</div>` : '';
+      tip.innerHTML = (text ? `<div>${esc(t(text))}</div>` : '') + from;
+      tip.hidden = !tip.innerHTML;
+    }
+    tip.style.left = Math.min(e.clientX + 14, innerWidth - 330) + 'px';
+    tip.style.top = Math.min(e.clientY + 16, innerHeight - 90) + 'px';
+  });
+  $('#code').addEventListener('mouseleave', () => ((tip.hidden = true), (lastL = -1)));
+}
+
+/* ---- « ❓ Que fait ce bloc ? » in the right-click menu of every block ---- */
+function explainBlock(b: Blockly.Block) {
+  document.getElementById('explain-dlg')?.remove();
+  let code = '';
+  try {
+    state.circuit = ed.circuit;
+    state.sim = analyze(ed.circuit, null).sim;
+    arduino.init(ws);
+    const c = arduino.blockToCode(b, true);
+    code = (Array.isArray(c) ? c[0] : c).replace(/[\u0001-\u0003][^\u0002]*\u0002/g, '').replace(/[\u0001-\u0003]/g, '');
+  } catch {
+    code = '';
+  }
+  const defs = [...arduino.definitions.values()].join('\n\n');
+  const lines = code.split('\n').filter((l) => l.trim());
+  const box = document.createElement('div');
+  box.id = 'explain-dlg';
+  const tip = typeof b.tooltip === 'function' ? (b.tooltip as () => string)() : String(b.tooltip ?? '');
+  box.innerHTML = `<div class="dr-panel" style="width:min(640px,95vw)"><div class="dr-head"><b>❓ ${esc(t('Que fait ce bloc ?'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="ex-block">« ${esc(b.toString())} »</div>
+    ${tip ? `<p>${esc(tip)}</p>` : ''}
+    ${lines.length ? `<div class="section-head">${esc(t('Le code C++ qu’il écrit, ligne par ligne'))}</div><table class="ex-lines">${lines.map((l) => `<tr><td><code>${esc(l.trim())}</code></td><td>${esc(t(explainLine(l)))}</td></tr>`).join('')}</table>` : `<p class="hint">${esc(t('Ce bloc donne une valeur à un autre bloc : regarde le bloc où il est placé.'))}</p>`}
+    ${defs ? `<details><summary>${esc(t('Les fonctions prêtes qu’il utilise'))} (${arduino.definitions.size})</summary><pre class="ex-defs">${esc(defs.slice(0, 6000))}${defs.length > 6000 ? '\n…' : ''}</pre></details>` : ''}</div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => (e.target === box || (e.target as HTMLElement).closest('[data-a=close]')) && box.remove();
+}
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_explain',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => '❓ ' + t('Que fait ce bloc ?'),
+  preconditionFn: () => 'enabled',
+  callback: (scope) => scope.block && explainBlock(scope.block),
+  weight: -10,
 });
 
 let saveTimer: number | undefined;
