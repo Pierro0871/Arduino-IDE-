@@ -18,6 +18,7 @@ const chain = (...blocks: any[]) => {
 interface Sensor { role: string; type: PartType; words: RegExp; label: string; read: (id: string) => any; op?: 'LT' | 'GT'; def?: number; unit: string; bool?: boolean; extra?: Record<string, string> }
 // order matters: the first that matches wins (« bouton » before « son »…)
 const SENSORS: (Sensor & { lowWords?: RegExp; lowDef?: number })[] = [
+  { role: 'rfid', type: 'rfid', words: /badge|rfid|carte sans contact/, label: 'on pose un badge', read: (id) => ({ type: 'comp_rfid_read', fields: { PART: id } }), unit: '', bool: true },
   { role: 'button', type: 'button', words: /bouton|appui|appuie|presse|clique/, label: 'on appuie sur le bouton', read: (id) => ({ type: 'comp_button', fields: { PART: id } }), unit: '', bool: true },
   { role: 'pir', type: 'pir', words: /mouvement|bouge|(?<![a-zé])passe|quelqu.un|intrus|pr[ée]sence/, label: 'un mouvement est détecté', read: (id) => ({ type: 'comp_pir', fields: { PART: id } }), unit: '', bool: true },
   { role: 'dist', type: 'ultrasonic', words: /distance|proche|pr[eè]s|obstacle|approche|cm\b|recul/, label: 'la distance', read: (id) => ({ type: 'comp_distance', fields: { PART: id } }), op: 'LT', def: 20, unit: 'cm' },

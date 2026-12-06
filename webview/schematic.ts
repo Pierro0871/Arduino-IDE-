@@ -151,6 +151,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'rain': return 'Capteur de pluie (plaque + module comparateur)';
       case 'slide': return 'Potentiomètre à glissière 10 kΩ';
       case 'hx711': return 'Module HX711 + capteur de force (cellule de charge 5 kg)';
+      case 'rfid': return 'Module lecteur RFID RC522 (13,56 MHz, 3,3 V) + badges MIFARE';
       case 'bt': return 'Module Bluetooth HC-05 (+ résistances 1 kΩ et 2 kΩ pour RXD)';
       case 'mpu': return 'Module accéléromètre MPU6050 (GY-521, I2C)';
       case 'soil': return 'Capteur d’humidité du sol (capacitif, sortie analogique)';

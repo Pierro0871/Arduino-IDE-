@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rain' | 'slide' | 'hx711' | 'seg7' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rfid' | 'rain' | 'slide' | 'hx711' | 'seg7' | 'custom';
 
 export interface CPart {
   id: string;
@@ -94,6 +94,7 @@ const TYPE_NAMES: Record<PartType, string> = {
   soil: 'Capteur d’humidité du sol',
   mpu: 'Accéléromètre MPU6050',
   bt: 'Bluetooth HC-05',
+  rfid: 'Lecteur de badges RC522',
   rain: 'Capteur de pluie',
   slide: 'Potentiomètre à glissière',
   hx711: 'Balance HX711',
@@ -103,14 +104,14 @@ const TYPE_NAMES: Record<PartType, string> = {
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
-  touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rain: [90, 110], slide: [160, 50], hx711: [150, 90], seg7: [50, 75], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
+  touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rfid: [190, 140], rain: [90, 110], slide: [160, 50], hx711: [150, 90], seg7: [50, 75], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
   p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
 
 /** Pins of the modules and what each must reach on the Arduino. */
-type Need = 'GND' | '5V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'miso' | 'sck';
+type Need = 'GND' | '5V' | '3.3V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'miso' | 'sck';
 const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   servo: { PWM: 'digital', 'V+': '5V', GND: 'GND' },
   ultrasonic: { VCC: '5V', TRIG: 'digital', ECHO: 'digital', GND: 'GND' },
@@ -134,6 +135,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   soil: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   mpu: { VCC: '5V', GND: 'GND', SCL: 'scl', SDA: 'sda' },
   bt: { VCC: '5V', GND: 'GND', TXD: 'digital', RXD: 'digital' },
+  rfid: { SDA: 'digital', SCK: 'sck', MOSI: 'mosi', MISO: 'miso', RST: 'digital', GND: 'GND', '3.3V': '3.3V' },
   rain: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   slide: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   hx711: { VCC: '5V', GND: 'GND', DT: 'digital', SCK: 'digital' },
@@ -146,7 +148,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   tm1637: { CLK: 'digital', DIO: 'digital', VCC: '5V', GND: 'GND' },
 };
 const NEED_TEXT: Record<Need, string> = {
-  GND: 'GND', '5V': '5V', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
+  GND: 'GND', '5V': '5V', '3.3V': '3,3V (pas 5V !)', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
 };
 export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { rain: 0, slide: 50, hx711: 0, mpu: 0, soil: 40, sound: 10, gas: 5, flame: 0, ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
 
@@ -382,6 +384,35 @@ class Hx711Module extends HTMLElement {
     return headerPins(this, ['VCC', 'GND', 'DT', 'SCK'], 12, 86, 20);
   }
 }
+/** RC522 badge reader with 3 badges next to it: click one to put it on the reader, click again to take it off. */
+export const RFID_BADGES: [string, string, string][] = [['A1 B2 C3 D4', '🔵', 'porte-clés bleu'], ['12 34 56 78', '⬜', 'carte blanche'], ['DE AD BE EF', '🔴', 'badge rouge']];
+class RfidModule extends HTMLElement {
+  static PINS = ['SDA', 'SCK', 'MOSI', 'MISO', 'RST', 'GND', '3.3V'];
+  badge: string | null = null;
+  get pinInfo() {
+    return headerPins(this, RfidModule.PINS, 14, 138, 27);
+  }
+  connectedCallback() {
+    if (this.firstChild) return;
+    this.innerHTML = `<div class="mod" style="width:190px;height:140px">
+      <div class="mod-board" style="left:0;top:0;width:190px;height:140px;background:#1f4fa3"></div>
+      <div style="position:absolute;left:8px;top:4px;color:#fff;font:700 10px sans-serif">RC522 · RFID 13,56 MHz</div>
+      <div class="rfid-zone" style="position:absolute;left:50px;top:20px;width:90px;height:56px;border:2px dashed #9cc3ff;border-radius:8px;display:flex;align-items:center;justify-content:center;color:#cfe2ff;font:9px sans-serif;text-align:center">pose un badge ici</div>
+      <div class="rfid-badges" style="position:absolute;left:26px;top:82px;width:138px;display:flex;gap:3px;justify-content:center">${RFID_BADGES.map(([id, ic, n]) => `<button data-uid="${id}" title="${n} : ${id}" style="font-size:13px;padding:0 5px">${ic}</button>`).join('')}</div>
+      <div class="mod-pins" style="left:1px;top:124px">${RfidModule.PINS.map((n) => `<span style="width:27px;font-size:7px">${n}</span>`).join('')}</div></div>`;
+    const bx = this.querySelector<HTMLElement>('.rfid-badges')!;
+    for (const ev of ['pointerdown', 'keydown']) bx.addEventListener(ev, (e) => e.stopPropagation());
+    bx.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const uid = (e.target as HTMLElement).closest<HTMLElement>('[data-uid]')?.dataset.uid;
+      if (!uid) return;
+      this.badge = this.badge === uid ? null : uid;
+      const b = RFID_BADGES.find((x) => x[0] === this.badge);
+      this.querySelector('.rfid-zone')!.innerHTML = b ? `<span style="font-size:22px">${b[1]}</span><br>${b[0]}` : 'pose un badge ici';
+      this.dispatchEvent(new CustomEvent('rfid-badge', { detail: this.badge }));
+    });
+  }
+}
 /** Bluetooth module HC-05 with a little phone next to it: type a message to send it to the program. */
 class BtModule extends HTMLElement {
   connectedCallback() {
@@ -506,7 +537,7 @@ class CustomModule extends HTMLElement {
     return this.names().map((name, i) => ({ name, x: 14 + i * 12, y: 66, signals: [] }));
   }
 }
-for (const [tag, cls] of [['ba-module', CustomModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule], ['ba-tm1637', Tm1637Module], ['ba-ir', IrModule], ['ba-tactile', TouchModule], ['ba-sol', SoilModule], ['ba-mpu', MpuModule], ['ba-bluetooth', BtModule], ['ba-pluie', RainModule], ['ba-glissiere', SlideModule], ['ba-balance', Hx711Module], ['ba-dfplayer', DfPlayerModule]] as const) {
+for (const [tag, cls] of [['ba-module', CustomModule], ['ba-rfid', RfidModule], ['ba-moteur', MotorModule], ['ba-pasapas', StepperModule], ['ba-ruban', StripModule], ['ba-relais', RelayModule], ['ba-tm1637', Tm1637Module], ['ba-ir', IrModule], ['ba-tactile', TouchModule], ['ba-sol', SoilModule], ['ba-mpu', MpuModule], ['ba-bluetooth', BtModule], ['ba-pluie', RainModule], ['ba-glissiere', SlideModule], ['ba-balance', Hx711Module], ['ba-dfplayer', DfPlayerModule]] as const) {
   if (!customElements.get(tag)) customElements.define(tag, cls as any);
 }
 
@@ -742,6 +773,7 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
       const ok =
         need === 'GND' ? sigs.includes('GND') :
         need === '5V' ? sigs.includes('5V') || sigs.includes('3.3V') :
+        need === '3.3V' ? sigs.includes('3.3V') :
         need === 'analog' ? d !== undefined && d >= A :
         need === 'pwm' ? d !== undefined && board.pwm.has(d) :
         need === 'sda' ? d === board.sda :
@@ -985,7 +1017,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
+      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -996,6 +1028,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           const ok =
             need === 'GND' ? sigs.includes('GND') :
             need === '5V' ? sigs.includes('5V') || (p.type === 'oled' && sigs.includes('3.3V')) :
+            need === '3.3V' ? sigs.includes('3.3V') :
             need === 'digital' ? d !== undefined && !board.analogOnly.includes(d) :
             need === 'pwm' ? d !== undefined && board.pwm.has(d) :
             need === 'analog' ? d !== undefined && d >= A :
@@ -1019,7 +1052,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame' || p.type === 'soil' || p.type === 'rain' || p.type === 'slide') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'hx711', 'seg7'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'rfid', 'hx711', 'seg7'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
@@ -1584,7 +1617,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
+      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1601,7 +1634,7 @@ export class CircuitEditor {
             const ok = chosen !== undefined && (need === 'analog') === chosen >= A;
             target = pinName(ok ? chosen! : (need === 'analog' ? freeA : freeD).shift() ?? (need === 'analog' ? A : 7));
             chosen = undefined;
-          } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === 'sda' ? board.sdaPin : need === 'mosi' ? pinName(board.mosi) : need === 'miso' ? pinName(board.miso) : need === 'sck' ? pinName(board.sck) : board.sclPin;
+          } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === '3.3V' ? '3.3V' : need === 'sda' ? board.sdaPin : need === 'mosi' ? pinName(board.mosi) : need === 'miso' ? pinName(board.miso) : need === 'sck' ? pinName(board.sck) : board.sclPin;
           const n = pinNumber(target);
           if (n !== null) for (const list of [freeD, freeA, freePwm]) if (list.includes(n)) list.splice(list.indexOf(n), 1); // taken now
           this.addWire(P(name), U(target));
@@ -1677,7 +1710,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', seg7: 'wokwi-7segment', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rfid: 'ba-rfid', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', seg7: 'wokwi-7segment', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');

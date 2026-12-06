@@ -937,3 +937,50 @@ export class Mpu6050 implements I2CDevice {
     return v;
   }
 }
+
+/** MFRC522 badge reader on the SPI bus: enough registers for « wake up » (REQA/WUPA) and the anticollision that gives the badge number. */
+export class Mfrc522 {
+  uid: number[] | null = null; // the badge on the reader (4 bytes) or none
+  private regs = new Uint8Array(64);
+  private fifo: number[] = [];
+  private addr = -1; // the register of the current SPI exchange, -1 = waiting for the address byte
+  private read = false;
+  end() {
+    this.addr = -1;
+  }
+  transfer(v: number): number {
+    if (this.addr < 0) {
+      this.addr = (v >> 1) & 0x3f;
+      this.read = !!(v & 0x80);
+      return 0;
+    }
+    const reg = this.addr;
+    this.addr = -1;
+    if (this.read) return this.get(reg);
+    this.set(reg, v);
+    return 0;
+  }
+  private get(reg: number): number {
+    if (reg === 0x09) return this.fifo.shift() ?? 0;
+    if (reg === 0x0a) return this.fifo.length;
+    if (reg === 0x06 || reg === 0x0c) return 0; // no error, all bits received
+    if (reg === 0x37) return 0x92; // version 2.0
+    return this.regs[reg];
+  }
+  private set(reg: number, v: number) {
+    if (reg === 0x09) return void (this.fifo.length < 64 && this.fifo.push(v));
+    if (reg === 0x0a) return void (v & 0x80 && (this.fifo = []));
+    if (reg === 0x04) return void (v & 0x80 ? (this.regs[4] |= v & 0x7f) : (this.regs[4] &= ~v & 0x7f));
+    if (reg === 0x01 && (v & 0x0f) === 0x0f) return void (this.regs = new Uint8Array(64), (this.fifo = []));
+    this.regs[reg] = v;
+    if (reg === 0x0d && v & 0x80 && (this.regs[1] & 0x0f) === 0x0c) this.transceive();
+  }
+  private transceive() {
+    const d = this.fifo;
+    this.fifo = [];
+    const answer = (bytes: number[]) => ((this.fifo = bytes), (this.regs[4] |= 0x30));
+    if (this.uid && (d[0] === 0x26 || d[0] === 0x52) && d.length === 1) answer([0x04, 0x00]);
+    else if (this.uid && d[0] === 0x93 && d[1] === 0x20) answer([...this.uid, this.uid.reduce((a, b) => a ^ b, 0)]);
+    else this.regs[4] |= 0x01; // timer: no badge answered
+  }
+}

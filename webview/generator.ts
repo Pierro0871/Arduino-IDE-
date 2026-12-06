@@ -2471,6 +2471,104 @@ String heureInternet() {
   return ['heureInternet()', Order.POSTFIX];
 };
 
+/* ---- Lecteur de badges RFID RC522 (SPI, sans bibliothèque) ---- */
+function useRfid(g: Gen): boolean {
+  const m = state.sim?.mods.find((x) => x.type === 'rfid');
+  if (!m || m.pins.SDA === undefined) return false;
+  const rst = m.pins.RST !== undefined ? pinName(m.pins.RST) : '-1';
+  g.definitions.set('rfid', `// Lecteur RFID RC522 : SDA sur la broche ${pinName(m.pins.SDA)}, RST sur ${rst} (SCK, MOSI, MISO : broches SPI). Alimentation 3,3 V !
+#include <SPI.h>
+const int RFID_SS = ${pinName(m.pins.SDA)}, RFID_RST = ${rst};
+String rfidNumero = "";
+void rfidEcrire(byte reg, byte v) {
+  digitalWrite(RFID_SS, LOW); SPI.transfer((reg << 1) & 0x7E); SPI.transfer(v); digitalWrite(RFID_SS, HIGH);
+}
+byte rfidLire(byte reg) {
+  digitalWrite(RFID_SS, LOW); SPI.transfer(((reg << 1) & 0x7E) | 0x80); byte v = SPI.transfer(0); digitalWrite(RFID_SS, HIGH);
+  return v;
+}
+void rfidDemarrer() {
+  pinMode(RFID_SS, OUTPUT); digitalWrite(RFID_SS, HIGH);
+  if (RFID_RST >= 0) { pinMode(RFID_RST, OUTPUT); digitalWrite(RFID_RST, HIGH); }
+  SPI.begin();
+  delay(50);
+  rfidEcrire(0x01, 0x0F);  // remise à zéro
+  delay(50);
+  rfidEcrire(0x2A, 0x8D); rfidEcrire(0x2B, 0x3E); rfidEcrire(0x2D, 30); rfidEcrire(0x2C, 0);  // minuterie : 25 ms
+  rfidEcrire(0x15, 0x40); rfidEcrire(0x11, 0x3D);
+  byte a = rfidLire(0x14);
+  if ((a & 3) != 3) rfidEcrire(0x14, a | 3);  // antenne allumée
+}
+// Envoie des octets au badge, range la réponse ; donne le nombre d'octets reçus (-1 = pas de réponse)
+int rfidEchange(const byte *envoi, byte n, byte bits, byte *rep) {
+  rfidEcrire(0x01, 0x00); rfidEcrire(0x04, 0x7F); rfidEcrire(0x0A, 0x80);
+  for (byte i = 0; i < n; i++) rfidEcrire(0x09, envoi[i]);
+  rfidEcrire(0x0D, bits); rfidEcrire(0x01, 0x0C); rfidEcrire(0x0D, 0x80 | bits);
+  int lus = -1;
+  for (int k = 0; k < 150; k++) {
+    byte irq = rfidLire(0x04);
+    if (irq & 0x30) {
+      if (!(rfidLire(0x06) & 0x13)) {
+        lus = rfidLire(0x0A);
+        for (int i = 0; i < lus && i < 10; i++) rep[i] = rfidLire(0x09);
+      }
+      break;
+    }
+    if (irq & 0x01) break;
+    delayMicroseconds(200);
+  }
+  rfidEcrire(0x0D, 0);
+  return lus;
+}
+// Vrai si un badge est sur le lecteur ; son numéro va dans rfidNumero (« A1 B2 C3 D4 »)
+bool rfidBadge() {
+  byte rep[10];
+  for (byte essai = 0; essai < 2; essai++) {
+    byte reveil = 0x52;  // « réveillez-vous » (même les badges déjà lus)
+    if (rfidEchange(&reveil, 1, 7, rep) != 2) continue;
+    byte anticollision[2] = {0x93, 0x20};
+    if (rfidEchange(anticollision, 2, 0, rep) != 5) continue;
+    if ((rep[0] ^ rep[1] ^ rep[2] ^ rep[3]) != rep[4]) continue;
+    String n = "";
+    for (byte i = 0; i < 4; i++) {
+      if (i) n += ' ';
+      if (rep[i] < 16) n += '0';
+      n += String(rep[i], HEX);
+    }
+    n.toUpperCase();
+    if (n != rfidNumero) { Serial.print(F("Badge : ")); Serial.println(n); }
+    rfidNumero = n;
+    return true;
+  }
+  return false;
+}
+bool rfidAvant = false;
+bool rfidNouveau() {  // vrai une seule fois quand on pose un badge
+  bool la = rfidBadge();
+  bool nouveau = la && !rfidAvant;
+  rfidAvant = la;
+  return nouveau;
+}`);
+  g.setups.set('serial', 'Serial.begin(9600);');
+  g.setups.set('rfid', 'rfidDemarrer();');
+  return true;
+}
+f['event_rfid'] = (b, g) => {
+  if (!useRfid(g)) return null;
+  g.events.push(g.prefixLines(`// quand un badge est posé sur le lecteur
+if (rfidNouveau()) {
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+f['comp_rfid_read'] = (b, g) => (useRfid(g) ? ['rfidBadge()', Order.POSTFIX] : ['false', Order.ATOMIC]);
+f['comp_rfid_uid'] = (b, g) => (useRfid(g) ? ['rfidNumero', Order.ATOMIC] : ['String("")', Order.ATOMIC]);
+f['comp_rfid_is'] = (b, g) => {
+  if (!useRfid(g)) return ['false', Order.ATOMIC];
+  useTexte(g);
+  return [`rfidNumero.equalsIgnoreCase(texte(${g.value(b, 'TEXT', Order.NONE, '""')}))`, Order.POSTFIX];
+};
+
 /* ---- Bluetooth HC-05 (liaison série logicielle) ---- */
 function useBt(g: Gen): boolean {
   const m = state.sim?.mods.find((x) => x.type === 'bt');

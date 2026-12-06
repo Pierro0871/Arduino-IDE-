@@ -753,6 +753,32 @@ export function telecommandeProject(): Project {
   };
 }
 
+export function badgeProject(): Project {
+  const led = (id: string, on: boolean) => B('comp_led', P(id, { STATE: on ? 'HIGH' : 'LOW' }));
+  const wait = (ms: number) => B('arduino_delay', {}, { MS: N(ms) });
+  const ok = seq(B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T('Bienvenue !'), ROW: N(2) }), led('verte', true), B('comp_servo', P('porte'), { ANGLE: N(90) }), B('comp_tone', P('bip'), { FREQ: N(1200), DURATION: N(150) }), wait(3000), B('comp_servo', P('porte'), { ANGLE: N(0) }), led('verte', false));
+  const no = seq(B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T('Badge inconnu'), ROW: N(2) }), led('rouge', true), B('comp_tone', P('bip'), { FREQ: N(300), DURATION: N(600) }), wait(1500), led('rouge', false));
+  const ev = { ...B('event_rfid', {}, { DO: seq(
+    B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: B('comp_rfid_uid', P('lecteur')), ROW: N(1) }),
+    B('controls_if', {}, { IF0: B('comp_rfid_is', P('lecteur'), { TEXT: T('A1 B2 C3 D4') }), DO0: ok, ELSE: no }, { hasElse: true }),
+    B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T('Pose ton badge'), ROW: N(1) }),
+    B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T(''), ROW: N(2) }),
+  ) }), x: 20, y: 300 };
+  const setup = seq(B('comp_servo', P('porte'), { ANGLE: N(0) }), B('comp_scr_align', P('ecran', { ALIGN: '1' }), { TEXT: T('Pose ton badge'), ROW: N(1) }));
+  return {
+    version: 1,
+    workspace: { blocks: { languageVersion: 0, blocks: [programme(setup, null), ev] } },
+    circuit: [
+      { id: 'lecteur', type: 'rfid', name: 'Lecteur' },
+      { id: 'porte', type: 'servo', pin: 3 },
+      { id: 'verte', type: 'led', pin: 4, color: 'green' },
+      { id: 'rouge', type: 'led', pin: 5, color: 'red' },
+      { id: 'bip', type: 'buzzer', pin: 8 },
+      { id: 'ecran', type: 'lcd', name: 'Écran' },
+    ],
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -781,5 +807,6 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   alarme: { label: 'Exemple : alarme gaz (capteur, LCD, buzzer)', make: alarmeProject },
   encodeur: { label: 'Exemple : volume à la molette (encodeur, LCD)', make: encodeurProject },
   menu: { label: 'Exemple : menu sur écran LCD (2 boutons, réglage)', make: menuProject },
+  badge: { label: 'Exemple : porte à badge (RFID RC522, servo, LCD)', make: badgeProject },
   telecommande: { label: 'Exemple : LED pilotée par Bluetooth (HC-05)', make: telecommandeProject },
 };

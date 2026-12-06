@@ -301,3 +301,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Consommation : graphique du courant pendant la simulation, pic, et pile restante après 1 h / 8 h / 1 jour / 1 semaine.
 - Fichier › Dis-moi ce que tu veux : une phrase (« allume la LED quand il fait noir ») → montage + blocs.
 - 6 tutoriels vidéo en plus (servo, OLED, menus, capteurs, Bluetooth, jeux), exemple Bluetooth, éditeurs de menus et de pages façon Photoshop (outils, aperçu, panneaux).
+- Lecteur de badges RFID RC522 : badges cliquables en simulation, blocs « badge posé », « numéro du badge », « le badge est … », exemple porte à badge.
