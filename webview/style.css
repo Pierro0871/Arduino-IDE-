@@ -808,3 +808,14 @@ body:not(.adobe) .ps-stage { background-color: var(--bg); }
 .preup li { display: flex; gap: 8px; padding: 6px 9px; border-radius: 5px; background: var(--panel-2, var(--btn)); }
 .preup li.ok span:first-child { color: #2b8a3e; } .preup li.bad span:first-child { color: #f29423; font-weight: 700; }
 .preup button { padding: 0 7px; font-size: 11px; margin-left: 4px; }
+#mel-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+#mel-dlg button.on { background: var(--primary) !important; color: #fff; }
+.piano { position: relative; display: flex; height: 130px; margin: 6px 0; user-select: none; }
+.pk.white { width: 34px; height: 130px; background: #f4f4f4 !important; color: #333 !important; border: 1px solid #888 !important; border-radius: 0 0 5px 5px !important; display: flex; align-items: flex-end; justify-content: center; padding: 0 0 6px !important; font-size: 10px; }
+.pk.white:active, .pk.white:hover { background: #dbe9ff !important; }
+.pk.black { position: absolute; top: 0; width: 22px; height: 80px; background: #222 !important; border: 1px solid #000 !important; border-radius: 0 0 4px 4px !important; padding: 0 !important; z-index: 2; }
+.pk.black:hover { background: #3b5a8c !important; }
+.mel-notes { display: flex; flex-wrap: wrap; gap: 4px; min-height: 40px; padding: 6px; border: 1px solid var(--border); border-radius: 6px; }
+.mel-n { display: flex; flex-direction: column; align-items: center; min-width: 38px; padding: 3px 6px !important; line-height: 1.1; }
+.mel-n small { font-size: 14px; } .mel-n.rest { opacity: .7; }
+.mel-text code { font-size: 12px; opacity: .8; word-break: break-word; }

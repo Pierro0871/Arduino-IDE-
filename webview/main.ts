@@ -1,3 +1,4 @@
+import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
 import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
 import { Demo, playDemo } from './demos';
@@ -725,6 +726,35 @@ function explainBlock(b: Blockly.Block) {
   document.body.appendChild(box);
   box.onclick = (e) => (e.target === box || (e.target as HTMLElement).closest('[data-a=close]')) && box.remove();
 }
+/* ---- Melody editor: right-click on « jouer la mélodie », or Montage › Éditeur de mélodie ---- */
+function editMelody(b: Blockly.Block | null) {
+  const tempoBlock = b?.getInputTargetBlock('TEMPO');
+  const tempo = Number(tempoBlock?.getFieldValue('NUM') ?? 120);
+  openMelodyEditor(b ? String(b.getFieldValue('NOTES') ?? '') : 'do ré mi do', tempo, (text) => {
+    if (b && !b.isDeadOrDying()) b.setFieldValue(text || 'do', 'NOTES');
+    else {
+      const bz = ed.circuit.parts.find((p) => p.type === 'buzzer');
+      if (!bz) return setStatus(t('Ajoute un buzzer au montage pour jouer la mélodie'), 'err');
+      const prog = ws.getBlocksByType('arduino_programme', false)[0];
+      const nb = Blockly.serialization.blocks.append({ type: 'music_play', fields: { NOTES: text || 'do', PART: bz.id }, inputs: { TEMPO: { block: { type: 'math_number', fields: { NUM: 120 } } } } }, ws);
+      const loop = prog?.getInput('LOOP')?.connection;
+      if (loop) {
+        let last = loop.targetBlock();
+        while (last?.getNextBlock()) last = last.getNextBlock();
+        (last ? last.nextConnection! : loop).connect(nb.previousConnection!);
+      }
+    }
+    setStatus(t('Mélodie mise dans le bloc'), 'ok');
+  });
+}
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_melody',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => '🎹 ' + t('Éditer la mélodie'),
+  preconditionFn: (scope) => (scope.block?.type === 'music_play' && !scope.block.isInFlyout ? 'enabled' : 'hidden'),
+  callback: (scope) => editMelody(scope.block ?? null),
+  weight: -11,
+});
 Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_keep',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
@@ -4329,6 +4359,7 @@ window.addEventListener('keydown', (e) => {
     ['Montage', [
       { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
+      { label: 'Éditeur de mélodie…', run: () => setTimeout(() => editMelody(null), 0) },
       { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
