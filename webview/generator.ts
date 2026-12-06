@@ -560,6 +560,11 @@ f['comp_light'] = (b) => {
   // The module's output voltage goes down when there is more light.
   return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
+f['comp_soil'] = (b) => {
+  const c = comp(b, 'lights');
+  // the voltage of the sensor goes down when the soil is wetter
+  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+};
 for (const k of ['comp_sound', 'comp_gas', 'comp_flame']) {
   // these modules' output voltage goes up with the level
   f[k] = (b) => {

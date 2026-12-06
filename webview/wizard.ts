@@ -77,6 +77,14 @@ export const WIZ_PROJECTS: WizProject[] = [
     }),
   },
   {
+    id: 'arrosage', emoji: '🪴', title: 'Arrosage automatique', what: 'La pompe (relais) arrose 3 s quand la terre est sèche, puis attend.',
+    parts: (o) => [['soil', 'soil'], ['relay', 'relay'], ...screenPart(o)],
+    program: (p, o) => ({
+      loop: chain(show(p, o, 'Humid sol', { type: 'comp_soil', fields: { PART: p.soil } }, '%', 1),
+        ifElse(cmp('LT', { type: 'comp_soil', fields: { PART: p.soil } }, 30), chain(say(p, o, 'Arrosage...', 2), { type: 'comp_relay', fields: { PART: p.relay, STATE: 'HIGH' } }, wait(3000), { type: 'comp_relay', fields: { PART: p.relay, STATE: 'LOW' } }, say(p, o, 'Fait', 2), wait(5000)), say(p, o, 'Terre OK', 2)), wait(1000)),
+    }),
+  },
+  {
     id: 'horloge', emoji: '🕰', title: 'Horloge', what: 'L’heure de l’horloge DS1307, chaque seconde.',
     parts: (o) => [['rtc', 'rtc'], ...(o.screen === 'none' ? [] : screenPart(o))],
     program: (p, o) => ({ loop: chain(o.screen === 'none' ? { type: 'arduino_serial_print', inputs: { TEXT: { block: { type: 'comp_rtc_text', fields: { PART: p.rtc } } } } } : { type: 'comp_scr_align', fields: { PART: p.screen, ALIGN: '1' }, inputs: { TEXT: { block: { type: 'comp_rtc_text', fields: { PART: p.rtc } } }, ROW: num(1) } }, wait(1000)) }),

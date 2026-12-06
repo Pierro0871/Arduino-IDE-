@@ -281,3 +281,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Écran tactile** : composant « Tactile XPT2046 » (broches T_ de l’écran TFT), blocs **écran touché ?**, **position du doigt** et **zone touchée** (pour des boutons dessinés) ; dans le simulateur, clique sur l’écran couleur avec la souris.
 - **Wi-Fi ESP32** (catégorie Wi-Fi) : se connecter, adresse de la carte, **page web** avec **boutons** (« quand on clique le bouton web… ») et **valeurs mises à jour toutes seules** à ouvrir sur le téléphone, **heure d’Internet** (Paris, été/hiver).
 - **Palette de commandes** (Ctrl+K) : tape « téléverser », « oled », « plaque », « vitesse 2 », « thème »… puis Entrée : toutes les commandes des menus et tous les composants.
+- **Capteur d’humidité du sol** (composant, bloc, réglage dans le simulateur) et projet **« Arrosage automatique »** dans l’assistant (capteur + pompe sur relais + écran).
