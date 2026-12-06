@@ -275,3 +275,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Accueil façon Adobe** : colonne à gauche (Nouveau projet, Ouvrir, Accueil, Récents, Apprendre, Exemples), démarrage rapide, **projets récents en vignettes**, leçons et exemples en cartes.
 - Correction : l’accueil ne passe plus au-dessus des fenêtres d’édition.
 - **Moniteur série graphique** : bloc « 📈 tracer les courbes » (jusqu’à 3 valeurs nommées, compatible avec le Traceur série de l’Arduino IDE sur la vraie carte), courbes avec **min / moyenne / max**, boutons **Figer**, **Effacer** et **Copier en CSV**.
+- **Assistant de projet** (Fichier › Assistant, ou l’accueil) : station météo, veilleuse, alarme de mouvement, ventilateur automatique, radar de recul, détecteur de gaz, horloge, sonomètre, compteur ; au choix sans écran, LCD ou OLED, avec ou sans buzzer : le montage est câblé et les blocs écrits. **Nouveau projet** démarre vraiment un projet vide.

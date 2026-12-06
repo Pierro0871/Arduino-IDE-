@@ -20,6 +20,7 @@ export interface HomeHost {
   setShowAtStart: (on: boolean) => void;
   /** Asks for the saved projects; setRecent is called when they arrive. */
   askRecent?: () => void;
+  wizard?: () => void;
   openRecent?: (id: string) => void;
 }
 
@@ -53,6 +54,7 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
       <p>Assemble des blocs, câble ton montage, simule-le, puis envoie-le sur ta carte.</p>
       <div class="hm-quick">
         <button data-a="blank"><span class="hm-q-ic">＋</span><b>Partir de zéro</b><small>Un projet vide, à toi de jouer</small></button>
+        ${host.wizard ? '<button data-a="wizard"><span class="hm-q-ic">🧙</span><b>Assistant de projet</b><small>Station météo, alarme, radar… montage et blocs faits pour toi</small></button>' : ''}
         ${lessons.length ? '<button data-go="hm-learn"><span class="hm-q-ic">🎓</span><b>Suivre une leçon</b><small>Pas à pas, avec des bulles d’aide</small></button>' : ''}
         <button data-go="hm-examples"><span class="hm-q-ic">⚡</span><b>Partir d’un exemple</b><small>Un montage qui marche déjà</small></button>
       </div>
@@ -98,6 +100,9 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
     else if (a === 'blank') {
       close();
       host.blank();
+    } else if (a === 'wizard') {
+      close();
+      host.wizard?.();
     } else if (a === 'projects') {
       close();
       host.projects();

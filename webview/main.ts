@@ -1,3 +1,4 @@
+import { WIZ_PROJECTS, WizOpts } from './wizard';
 import { icon, setIcon } from './icons';
 import { diagnosticProgramme } from './diagnostic';
 import { LCD_ANIM_GROUPS, LCD_ANIM_TEMPLATES, lcdTemplateFrames } from './lcdanims';
@@ -2132,9 +2133,10 @@ function showHome() {
         examples.value = id;
         examples.dispatchEvent(new Event('change'));
       },
-      blank: () => {},
+      blank: () => newProject(),
       projects: () => $('#gallery-open').click(),
       askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
+      wizard: () => projectWizard(),
       openRecent: (id) => vscode.postMessage({ type: 'gallery', op: 'open', id }),
       lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
       showAtStart: homeOn(),
@@ -3932,6 +3934,7 @@ vscode.postMessage({ type: 'ready' });
   const later = (id: string) => () => setTimeout(() => (byId(id) as HTMLElement | null)?.click(), 0);
   const MENUS: [string, MItem[]][] = [
     ['Fichier', [
+      { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, '-',
       { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
       { label: 'Versions précédentes…', run: click('history') }, '-',
       { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
@@ -4593,6 +4596,74 @@ function focusBlockSearch() {
     });
   }
 }
+/* ---------------- New project, and the project wizard ---------------- */
+function projectIsEmpty() {
+  const prog = ws.getBlocksByType('arduino_programme', false)[0];
+  return ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
+}
+/** Starts from an empty project (the current one stays in « Versions précédentes »). */
+function newProject(ask = true): boolean {
+  if (ask && !projectIsEmpty() && !confirm(t('Commencer un nouveau projet ? Le projet actuel reste dans Fichier › Versions précédentes.'))) return false;
+  loadProject(emptyProject());
+  return true;
+}
+function projectWizard() {
+  document.getElementById('wiz-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'wiz-dlg';
+  let pick = WIZ_PROJECTS[0].id;
+  const opts: WizOpts = { screen: 'lcd', sound: true };
+  const render = () => {
+    const P = WIZ_PROJECTS.find((x) => x.id === pick)!;
+    const parts = P.parts(opts).map(([, ty]) => label0(ty));
+    box.innerHTML = `<div class="dr-panel" style="width:min(760px,96vw)"><div class="dr-head"><b>🧙 ${esc(t('Assistant de projet'))}</b><span class="dr-hint">${esc(t('Choisis ce que tu veux construire : le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="wiz-grid">${WIZ_PROJECTS.map((x) => `<button class="wiz-card${x.id === pick ? ' on' : ''}" data-p="${x.id}"><span class="wiz-emo">${x.emoji}</span><b>${esc(t(x.title))}</b><small>${esc(t(x.what))}</small></button>`).join('')}</div>
+      <div class="insp-row wiz-opts"><b>${esc(t('Écran'))}</b>${(['none', 'lcd', 'oled'] as const).map((v) => `<label><input type="radio" name="wiz-scr" value="${v}"${opts.screen === v ? ' checked' : ''}> ${esc(t({ none: 'aucun (courbes sur l’ordinateur)', lcd: 'LCD 16×2', oled: 'OLED' }[v]))}</label>`).join('')}
+        <label><input type="checkbox" data-k="sound"${opts.sound ? ' checked' : ''}> ${esc(t('avec un buzzer'))}</label></div>
+      <div class="wiz-sum">${esc(t('Composants'))} : ${parts.map(esc).join(', ')}</div>
+      <div class="insp-row"><button data-a="make" class="primary">✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+  };
+  render();
+  document.body.appendChild(box);
+  box.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.name === 'wiz-scr') opts.screen = el.value as WizOpts['screen'];
+    if (el.dataset.k === 'sound') opts.sound = el.checked;
+    render();
+  });
+  box.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
+    const p = el.closest<HTMLElement>('[data-p]')?.dataset.p;
+    if (e.target === box || a === 'close') return box.remove();
+    if (p) {
+      pick = p;
+      return render();
+    }
+    if (a !== 'make') return;
+    const P = WIZ_PROJECTS.find((x) => x.id === pick)!;
+    if (!newProject(true)) return;
+    box.remove();
+    // the parts, wired by the editor, then the blocks that use them
+    const ids: Record<string, string> = {};
+    loading = true; // no « idées » or « câblage modifié » bubbles for each part
+    try {
+      for (const [role, ty] of P.parts(opts)) ids[role] = ed.addFunction(ty, undefined, undefined, true).id;
+    } finally {
+      loading = false;
+    }
+    state.circuit = ed.circuit;
+    const prog = P.program(ids, opts);
+    ws.clear();
+    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { ...(prog.setup ? { SETUP: { block: prog.setup } } : {}), LOOP: { block: prog.loop } } }] } }, ws);
+    ed.fit();
+    afterCircuitChange();
+    refreshCode();
+    scheduleSave();
+    setStatus(`${t('Projet créé')} : ${t(P.title)} — ${t('clique sur Simuler pour l’essayer')}`, 'ok');
+  });
+}
+
 /* ---------------- « Tester ma carte » ---------------- */
 function boardTest() {
   state.circuit = ed.circuit;
