@@ -2234,6 +2234,119 @@ f['serial_number'] = (_b, g) => {
   useSerialIn(g);
   return ['serieMessage.toFloat()', Order.POSTFIX];
 };
+/* ---- Wi-Fi et page web (ESP32) ---- */
+const NOT_ESP = '// ⚠ Wi-Fi : choisis la carte ESP32 (Carte › Modèle de carte)\n';
+function useWifi(g: Gen) {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  g.definitions.set('wifi', `// Wi-Fi de l'ESP32
+#include <WiFi.h>
+void wifiConnecter(const char *nom, const char *mdp) {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(nom, mdp);
+  Serial.print("Connexion au Wi-Fi ");
+  Serial.println(nom);
+  unsigned long debut = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - debut < 15000) delay(250);
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Wi-Fi OK. Dans le navigateur : http://");
+    Serial.println(WiFi.localIP().toString());
+  } else Serial.println("Pas de Wi-Fi : vérifie le nom et le mot de passe (Wi-Fi 2,4 GHz seulement).");
+}`);
+}
+function useWeb(g: Gen, ws: Blockly.Workspace) {
+  useWifi(g);
+  const labels = ws.getBlocksByType('web_on_button', false).filter((x) => x.isEnabled()).map((x) => String(x.getFieldValue('LABEL')));
+  const cstr = (s2: string) => '"' + s2.replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ') + '"';
+  g.definitions.set('web', `// La page web de la carte : des valeurs qui se mettent à jour et des boutons
+#include <WebServer.h>
+WebServer serveurWeb(80);
+String webTitre = "Ma carte";
+const uint8_t WEB_MAX = 10;
+String webNoms[WEB_MAX], webValeurs[WEB_MAX];
+uint8_t webNb = 0;
+int webClic = -1;  // le bouton touché sur la page, en attente
+const char *WEB_BOUTONS[] = {${labels.map(cstr).join(', ') || '""'}};
+const uint8_t WEB_NB_BOUTONS = ${labels.length};
+void webMontrer(const String &nom, const String &valeur) {
+  for (uint8_t i = 0; i < webNb; i++)
+    if (webNoms[i] == nom) { webValeurs[i] = valeur; return; }
+  if (webNb < WEB_MAX) { webNoms[webNb] = nom; webValeurs[webNb++] = valeur; }
+}
+String webLesValeurs() {
+  String h = "";
+  for (uint8_t i = 0; i < webNb; i++) h += "<div class=v>" + webNoms[i] + " : <b>" + webValeurs[i] + "</b></div>";
+  return h;
+}
+void webPage() {
+  String h = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>" + webTitre + "</title>"
+    "<style>body{font-family:sans-serif;background:#1e1e1e;color:#eee;padding:16px;max-width:520px;margin:auto}h1{font-size:24px}"
+    ".v{font-size:22px;margin:8px 0}button{font-size:20px;margin:6px 6px 0 0;padding:14px 22px;border:0;border-radius:12px;background:#378ef0;color:#fff}button:active{background:#1d5fbf}</style>"
+    "<h1>" + webTitre + "</h1><div id=v>" + webLesValeurs() + "</div>";
+  for (uint8_t i = 0; i < WEB_NB_BOUTONS; i++) h += "<button onclick=\\"fetch('/b?n=" + String(i) + "')\\">" + String(WEB_BOUTONS[i]) + "</button>";
+  h += "<script>setInterval(()=>fetch('/v').then(r=>r.text()).then(t=>document.getElementById('v').innerHTML=t),2000)</script>";
+  serveurWeb.send(200, "text/html", h);
+}
+void webValeursSeules() { serveurWeb.send(200, "text/html", webLesValeurs()); }
+void webBouton() {
+  webClic = serveurWeb.arg("n").toInt();
+  serveurWeb.send(200, "text/plain", "ok");
+}
+void webDemarrer(const String &titre) {
+  webTitre = titre;
+  serveurWeb.on("/", webPage);
+  serveurWeb.on("/v", webValeursSeules);
+  serveurWeb.on("/b", webBouton);
+  serveurWeb.begin();
+}`);
+  if (!g.events.some((e) => e.includes('serveurWeb.handleClient'))) g.events.unshift(g.INDENT + 'serveurWeb.handleClient();  // répond au téléphone\n');
+  return labels;
+}
+f['wifi_connect'] = (b, g) => {
+  if (board.id !== 'esp32') return NOT_ESP;
+  useWifi(g);
+  return `wifiConnecter(${g.quote_(String(b.getFieldValue('SSID')))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
+};
+f['wifi_ok'] = (b, g) => (board.id !== 'esp32' ? ['false', Order.ATOMIC] : (useWifi(g), ['(WiFi.status() == WL_CONNECTED)', Order.ATOMIC]));
+f['wifi_ip'] = (b, g) => (board.id !== 'esp32' ? ['""', Order.ATOMIC] : (useWifi(g), ['WiFi.localIP().toString()', Order.POSTFIX]));
+f['web_start'] = (b, g) => {
+  if (board.id !== 'esp32') return NOT_ESP;
+  useWeb(g, b.workspace);
+  return `webDemarrer(${g.quote_(String(b.getFieldValue('TITLE')))});\n`;
+};
+f['web_value'] = (b, g) => {
+  if (board.id !== 'esp32') return NOT_ESP;
+  useWeb(g, b.workspace);
+  useTexte(g);
+  return `webMontrer(${g.quote_(String(b.getFieldValue('LABEL')))}, texte(${g.value(b, 'VALUE', Order.NONE, '""')}));\n`;
+};
+f['web_on_button'] = (b, g) => {
+  if (board.id !== 'esp32') return null;
+  const labels = useWeb(g, b.workspace);
+  const i = b.workspace.getBlocksByType('web_on_button', false).filter((x) => x.isEnabled()).indexOf(b);
+  g.events.push(g.prefixLines(`// quand on clique le bouton web « ${String(labels[i] ?? '').replace(/[\r\n]/g, ' ')} »
+if (webClic == ${i}) {
+  webClic = -1;
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+f['wifi_time'] = (b, g) => {
+  if (board.id !== 'esp32') return ['""', Order.ATOMIC];
+  useWifi(g);
+  g.definitions.set('heureinternet', `// L'heure d'Internet (serveurs NTP), heure de Paris avec l'heure d'été
+#include <time.h>
+String heureInternet() {
+  static bool pret = false;
+  if (!pret) { configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org"); pret = true; }
+  struct tm t;
+  if (!getLocalTime(&t, 200)) return "--:--:--";
+  char b[9];
+  strftime(b, sizeof b, "%H:%M:%S", &t);
+  return String(b);
+}`);
+  return ['heureInternet()', Order.POSTFIX];
+};
+
 f['event_serial'] = (b, g) => {
   useSerialIn(g);
   g.events.push(g.prefixLines(`// quand un message arrive du moniteur série

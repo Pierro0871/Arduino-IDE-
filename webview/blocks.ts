@@ -321,6 +321,14 @@ export const toolbox = translateBlockJson({
         { kind: 'block', type: 'serial_number' },
       ],
     },
+    {
+      kind: 'category', name: 'Wi-Fi (ESP32)', colour: 200, contents: [
+        { kind: 'label', text: 'Pour la carte ESP32 (Carte › Modèle de carte)' },
+        { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' },
+        { kind: 'block', type: 'web_start' }, { kind: 'block', type: 'web_value', inputs: { VALUE: num(0) } }, { kind: 'block', type: 'web_on_button' },
+        { kind: 'block', type: 'wifi_time' },
+      ],
+    },
     { kind: 'sep' },
     {
       kind: 'category', name: 'Logique', categorystyle: 'logic_category', contents: [
@@ -817,6 +825,13 @@ defineBlocks([
   { type: 'serial_received', message0: 'un message est arrivé du moniteur série ?', output: 'Boolean', colour: C_SERIAL, tooltip: 'Vrai quand une ligne complète a été tapée dans le moniteur série (touche Entrée).' },
   { type: 'serial_text', message0: 'message reçu (texte)', output: null, colour: C_SERIAL },
   { type: 'serial_number', message0: 'message reçu (nombre)', output: 'Number', colour: C_SERIAL },
+  { type: 'wifi_connect', message0: '📶 se connecter au Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MaBox' }, { type: 'field_input', name: 'PASS', text: 'motdepasse' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. Attend la connexion 15 secondes au plus, puis écrit l’adresse de la carte dans le moniteur série (à taper dans le navigateur du téléphone, sur le même Wi-Fi).' },
+  { type: 'wifi_ok', message0: 'Wi-Fi connecté ?', output: 'Boolean', colour: 200 },
+  { type: 'wifi_ip', message0: 'adresse de la carte (IP)', output: null, colour: 200, tooltip: 'Par exemple 192.168.1.42 : tape-la dans le navigateur du téléphone.' },
+  { type: 'web_start', message0: '🌐 ouvrir la page web %1', args0: [{ type: 'field_input', name: 'TITLE', text: 'Ma maison' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Après la connexion Wi-Fi : la carte devient un petit site, avec tes boutons et tes valeurs.' },
+  { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule toutes les 2 secondes.' },
+  { type: 'web_on_button', message0: 'quand on clique le bouton web %1 %2 %3', args0: [{ type: 'field_input', name: 'LABEL', text: 'Allumer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Un bouton sur la page web ; les blocs se lancent quand on le touche sur le téléphone.' },
+  { type: 'wifi_time', message0: 'heure d’Internet (HH:MM:SS)', output: null, colour: 200, tooltip: 'L’heure exacte, prise sur Internet (heure de Paris, été/hiver automatiques).' },
   {
     type: 'event_serial', message0: 'quand un message arrive du moniteur série %1 %2',
     args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60,
