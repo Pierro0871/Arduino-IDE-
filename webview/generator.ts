@@ -1,3 +1,5 @@
+import { FONT_CHARS } from './fonts';
+import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
@@ -2620,6 +2622,81 @@ f['comp_scr_splash'] = (b, g) => {
 };
 f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${ecrAlign(b)});\n` : notWired(b));
 f['comp_scr_text'] = (b, g) => (ecrOf(b, g) ? `ecrEcrire(${textOf(b, g, 'TEXT')}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
+/* ---- Polices dessinées par l'utilisateur ---- */
+function useUserFont(g: Gen, f: UserFont): string {
+  const name = 'police_' + f.id.replace(/[^A-Za-z0-9]/g, '');
+  const bpr = f.w > 8 ? 2 : 1;
+  const rows = FONT_CHARS.map((ch) => {
+    const r = f.g[ch] ?? [];
+    const bytes: number[] = [];
+    for (let y = 0; y < f.h; y++) {
+      const v = (r[y] ?? 0) & ((1 << f.w) - 1);
+      if (bpr === 2) bytes.push(v >> 8, v & 0xff);
+      else bytes.push(v);
+    }
+    return '  {' + bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(', ') + '},  // ' + (ch === ' ' ? 'espace' : ch === '\\' ? 'barre' : ch);
+  });
+  g.definitions.set(name, `// Police « ${f.name.replace(/[\r\n]/g, ' ')} » (${f.w}×${f.h}), dessinée dans l’éditeur de polices
+const uint8_t ${name}[96][${f.h * bpr}] PROGMEM = {
+${rows.join('\n')}
+};`);
+  useSansAccent(g);
+  g.definitions.set('policeperso', `// Écrire avec une police dessinée : chaque lettre est une petite image en mémoire flash
+uint8_t policeIndex(const String &s, unsigned int &i) {
+  uint8_t c = s[i];
+  if (c == 0xC2 && i + 1 < s.length() && (uint8_t)s[i + 1] == 0xB0) { i++; return 95; }  // °
+  if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+  if (c < 32 || c > 126) c = '?';
+  return c - 32;
+}
+uint16_t policeLigne(const uint8_t *lettre, uint8_t r, uint8_t larg) {
+  if (larg <= 8) return pgm_read_byte(lettre + r);
+  return (pgm_read_byte(lettre + 2 * r) << 8) | pgm_read_byte(lettre + 2 * r + 1);
+}`);
+  return name;
+}
+f['comp_scr_font'] = (b, g) => {
+  const font = state.fonts.find((x) => x.id === b.getFieldValue('FONT'));
+  if (!font) return '// ⚠ choisis une police (Écrans › Mes polices)\n';
+  const name = useUserFont(g, font);
+  const x = g.value(b, 'X', Order.NONE, '0'), y = g.value(b, 'Y', Order.NONE, '0'), t = g.value(b, 'SIZE', Order.NONE, '1');
+  const bpr = font.w > 8 ? 2 : 1;
+  if (comp(b, 'oleds')) {
+    useOled(g, oledRowsOf(b));
+    useOledTampon(g); // oledPixel first: the font code uses it
+    g.definitions.set('policeoled', `void policeOled(const uint8_t *police, uint8_t larg, uint8_t haut, String s, int x, int y, uint8_t t) {
+  uint8_t octets = (larg > 8 ? 2 : 1) * haut;
+  for (unsigned int i = 0; i < s.length(); i++) {
+    const uint8_t *lettre = police + (uint16_t)policeIndex(s, i) * octets;
+    for (uint8_t r = 0; r < haut; r++) {
+      uint16_t ligne = policeLigne(lettre, r, larg);
+      for (uint8_t c = 0; c < larg; c++)
+        for (uint8_t dx = 0; dx < t; dx++)
+          for (uint8_t dy = 0; dy < t; dy++) oledPixel(x + c * t + dx, y + r * t + dy, ligne & (1 << (larg - 1 - c)));
+    }
+    x += (larg + 1) * t;
+  }
+}`);
+    return oledDraw(b, g, `policeOled(&${name}[0][0], ${font.w}, ${font.h}, texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${x}, ${y}, ${t})`);
+  }
+  if (!useTft(b, g)) return notWired(b);
+  g.definitions.delete('policetft');
+  g.definitions.set('policetft', `void policeTft(const uint8_t *police, uint8_t larg, uint8_t haut, String s, int x, int y, uint8_t t, uint16_t coul) {
+  uint8_t octets = (larg > 8 ? 2 : 1) * haut;
+  for (unsigned int i = 0; i < s.length(); i++) {
+    const uint8_t *lettre = police + (uint16_t)policeIndex(s, i) * octets;
+    for (uint8_t r = 0; r < haut; r++) {
+      uint16_t ligne = policeLigne(lettre, r, larg);
+      for (uint8_t c = 0; c < larg; c++) tftRempli(x + c * t, y + r * t, t, t, (ligne & (1 << (larg - 1 - c))) ? coul : 0x0000);
+    }
+    x += (larg + 1) * t;
+  }
+}`);
+  void bpr;
+  useTexte(g);
+  return `policeTft(&${name}[0][0], ${font.w}, ${font.h}, texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${x}, ${y}, ${t}, ${tftCol(b, g, 'COLOR', '0xFFFF')});\n`;
+};
+
 /* ---- Graphique plein écran : titre et valeur en haut, le dessin en dessous ---- */
 const CHART_LCD = `// Graphique sur l'écran LCD : la ligne 1 montre le titre et la valeur, la ligne 2 le dessin
 uint8_t ecrGraphHisto[16];

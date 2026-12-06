@@ -1,6 +1,6 @@
 import type { Part } from './simulator';
 import type { Circuit } from './circuit';
-import type { Drawing, LcdAnim, MenuApp, ScreenPage, Sprite } from './state';
+import type { Drawing, LcdAnim, MenuApp, ScreenPage, Sprite, UserFont } from './state';
 
 export interface Project {
   version: 1;
@@ -12,6 +12,7 @@ export interface Project {
   pages?: ScreenPage[];
   sprites?: Sprite[];
   lcdGlyphs?: number[][];
+  fonts?: UserFont[];
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
 }
 

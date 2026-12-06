@@ -1,3 +1,4 @@
+import { openFonts } from './fonts';
 import { WIZ_PROJECTS, WizOpts } from './wizard';
 import { icon, setIcon } from './icons';
 import { diagnosticProgramme } from './diagnostic';
@@ -129,6 +130,7 @@ app.innerHTML = `
         <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
+        <button id="open-fonts" title="Dessiner tes propres lettres pour l’écran OLED ou couleur">🔤 Mes polices</button>
         <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
         <button id="open-library" title="Liste des composants prêts à l’emploi, avec leur brochage">📦 Bibliothèque</button>
         <button id="measure" title="Cliquer deux points sur le montage pour mesurer la distance en cm (touche M)">📏 Mesurer</button>
@@ -660,7 +662,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, wiredRef };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, wiredRef };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -2072,6 +2074,7 @@ function loadProject(p: Project | undefined | null) {
   state.pages = Array.isArray(project.pages) ? project.pages : [];
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
+  state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -3746,7 +3749,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, wiredRef };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, wiredRef };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -3948,7 +3951,7 @@ vscode.postMessage({ type: 'ready' });
     ]],
     ['Montage', [
       { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
-      { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
+      { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
       { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
@@ -4140,7 +4143,7 @@ vscode.postMessage({ type: 'ready' });
   });
   menus.push(pal);
   const screens = document.createElement('div');
-  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs']);
+  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
   const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
   modes.querySelectorAll('button').forEach((b) => { b.title = b.textContent!.trim() + ' — ' + b.title; b.textContent = b.textContent!.trim().split(' ')[0]; });
   const cundo = document.createElement('div');
@@ -4157,7 +4160,7 @@ vscode.postMessage({ type: 'ready' });
     ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
     ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
     ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
-    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'],
+    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'],
     ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
   ];
   for (const [id, name, label] of IC) setIcon(byId(id), name, label);
@@ -4724,6 +4727,7 @@ function boardTest() {
   };
 }
 $('#board-test').onclick = () => boardTest();
+$('#open-fonts').onclick = () => openFonts(() => (scheduleSave(), refreshCode(), ws.refreshToolboxSelection()));
 $('#bb-mount').onclick = () => {
   if (runner) stopSim();
   const { placed, skipped } = ed.mountOnBreadboard();

@@ -697,3 +697,15 @@ body:not(.adobe) .hm-main h2 { color: var(--fg); }
 .wiz-emo { font-size: 24px; } .wiz-card small { opacity: .7; font-size: 11px; line-height: 1.3; }
 .wiz-opts { gap: 12px; flex-wrap: wrap; } .wiz-opts label { display: inline-flex; gap: 4px; align-items: center; }
 .wiz-sum { font-size: 12px; opacity: .8; }
+#font-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+.font-panel { width: min(900px, 96vw); max-height: 94vh; overflow: auto; }
+.font-body { display: flex; gap: 12px; flex-wrap: wrap; }
+.font-chars { flex: 1; min-width: 300px; display: grid; grid-template-columns: repeat(auto-fill, minmax(38px, 1fr)); gap: 3px; max-height: 360px; overflow: auto; align-content: start; }
+.fc { display: flex; flex-direction: column; align-items: center; gap: 1px; padding: 3px 2px !important; }
+.fc canvas { width: 20px; height: 28px; image-rendering: pixelated; background: #0b1020; object-fit: contain; }
+.fc span { font-size: 10px; opacity: .7; }
+.fc.on { outline: 2px solid var(--primary); }
+.font-edit { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+#font-cv { cursor: crosshair; touch-action: none; border-radius: 4px; }
+#font-prev { image-rendering: pixelated; border-radius: 4px; max-width: 100%; }
+.font-cur { font-weight: 700; }

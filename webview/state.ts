@@ -61,6 +61,15 @@ export interface SpritePart {
   h: number;
   px: number[];
 }
+/** A font drawn by the user: one picture per character (rows of w bits, the left column is the high bit). */
+export interface UserFont {
+  id: string;
+  name: string;
+  w: number;
+  h: number;
+  g: Record<string, number[]>;
+}
+
 export interface Sprite {
   id: string;
   name: string;
@@ -105,6 +114,7 @@ export const state = {
   menus: [] as MenuApp[],
   pages: [] as ScreenPage[],
   sprites: [] as Sprite[],
+  fonts: [] as UserFont[],
   pageVars: (): string[] => [],
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],
