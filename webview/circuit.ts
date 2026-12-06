@@ -4,7 +4,7 @@
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rain' | 'slide' | 'hx711' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rain' | 'slide' | 'hx711' | 'seg7' | 'custom';
 
 export interface CPart {
   id: string;
@@ -97,12 +97,13 @@ const TYPE_NAMES: Record<PartType, string> = {
   rain: 'Capteur de pluie',
   slide: 'Potentiomètre à glissière',
   hx711: 'Balance HX711',
+  seg7: 'Afficheur 7 segments',
   pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', sd: 'Carte SD', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
-  touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rain: [90, 110], slide: [160, 50], hx711: [150, 90], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
+  touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rain: [90, 110], slide: [160, 50], hx711: [150, 90], seg7: [50, 75], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
 const sizeOf = (p: CPart): [number, number] =>
@@ -136,6 +137,7 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   rain: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   slide: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   hx711: { VCC: '5V', GND: 'GND', DT: 'digital', SCK: 'digital' },
+  seg7: { A: 'digital', B: 'digital', C: 'digital', D: 'digital', E: 'digital', F: 'digital', G: 'digital', DP: 'digital', 'COM.1': 'GND' },
   flame: { VCC: '5V', GND: 'GND', AOUT: 'analog' },
   encoder: { CLK: 'digital', DT: 'digital', SW: 'digital', VCC: '5V', GND: 'GND' },
   dht: { VCC: '5V', SDA: 'digital', GND: 'GND' },
@@ -747,7 +749,8 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
         need === 'mosi' ? d === board.mosi :
         need === 'miso' ? d === board.miso :
         need === 'sck' ? d === board.sck : d !== undefined;
-      const lcdNote = p.type === 'lcd' && pin === 'V0' && need === 'GND' ? ' par une résistance de 1 à 2,2 kΩ (sinon toutes les cases s’allument et le texte se voit mal)' : '';
+      const segNote = p.type === 'seg7' && need === 'digital' ? ' par une résistance de 220 Ω' : '';
+      const lcdNote = segNote || (p.type === 'lcd' && pin === 'V0' && need === 'GND' ? ' par une résistance de 1 à 2,2 kΩ (sinon toutes les cases s’allument et le texte se voit mal)' : '');
       const label = p.type === 'buzzer' ? (pin === '2' ? '+' : '−') : p.type === 'led' || p.type === 'button' ? PIN_LABEL[pin] ?? pin : pin;
       const now = sigs.length ? sigs.map((x) => (typeof x === 'number' ? pinName(x) : x)).join(', ') + (viaResistor ? ' (par une résistance)' : '') : 'rien';
       return { pin: label, raw: pin, now, need: NEED_TEXT[need] + (note ? ' ' + note : '') + lcdNote, ok };
@@ -982,7 +985,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -1016,7 +1019,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame' || p.type === 'soil' || p.type === 'rain' || p.type === 'slide') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'hx711'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'hx711', 'seg7'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
@@ -1581,7 +1584,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': {
+      case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': {
         const used = this.usedPins(part);
         const freePwm = [...board.pwm].filter((n) => !used.has(n)).reverse();
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1674,7 +1677,7 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', seg7: 'wokwi-7segment', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');

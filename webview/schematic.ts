@@ -147,6 +147,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'touch': return 'Contrôleur tactile XPT2046 (sur l’écran TFT tactile)';
       case 'sound': return 'Module capteur de son';
       case 'gas': return 'Module capteur de gaz MQ';
+      case 'seg7': return 'Afficheur 7 segments 1 chiffre à cathode commune (5161AS) + 8 résistances de 220 Ω';
       case 'rain': return 'Capteur de pluie (plaque + module comparateur)';
       case 'slide': return 'Potentiomètre à glissière 10 kΩ';
       case 'hx711': return 'Module HX711 + capteur de force (cellule de charge 5 kg)';
