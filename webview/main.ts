@@ -1,3 +1,4 @@
+import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
 import { openFonts } from './fonts';
 import { WIZ_PROJECTS, WizOpts } from './wizard';
@@ -156,6 +157,7 @@ app.innerHTML = `
       <div id="inspector" hidden></div>
       <div class="section-head">Vérification du montage <span id="checks-count"></span></div>
       <ul id="checks"></ul>
+      <ul id="block-issues"></ul>
       <details id="livevars"><summary>📊 Variables en direct</summary><table id="lv-table"></table></details>
       <div id="stepbar" hidden>
         <div class="insp-row"><b>Pas à pas</b><button id="st-next" class="primary">▶| Bloc suivant</button><button id="st-auto">⏵ Lent</button><button id="st-run">⏩ Continuer</button><button id="st-pause">⏸ Pause</button></div>
@@ -820,6 +822,7 @@ $<HTMLSelectElement>('#wire-style').onchange = (e) => (ed.wireStyle = (e.target 
 
 function afterCircuitChange() {
   if (runner) stopSim();
+  setTimeout(() => runBlockLint(), 0);
   blockIndex = null;
   updateWiringBadge();
   if (document.getElementById('tab-cablage')?.classList.contains('active')) renderWiringPage();
@@ -4437,7 +4440,7 @@ function setPanel(id: string, open: boolean) {
   const lv = q('#livevars') as HTMLDetailsElement | null;
   const lvTable = q('#lv-table');
   make('props', 'Propriétés', 'gear', [q('#help'), q('#inspector')]);
-  make('checks', 'Vérification', 'check', [q('#checks')], [q('#checks-count')]);
+  make('checks', 'Vérification', 'check', [q('#checks'), q('#block-issues')], [q('#checks-count')]);
   make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], [], false);
   lv?.remove();
   const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
@@ -4530,7 +4533,7 @@ function updateStatusBar() {
   set('sb-zoom', icon('zoom', 13) + Math.round(ed.zoomLevel * 100) + ' %');
   const st = runner ? (runner.paused ? `⏸ ${t('Pause')}` : `<span class="sb-dot"></span>${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`) : t('Arrêtée');
   set('sb-sim', st);
-  const n = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
+  const n = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length + blockIssues.length;
   set('sb-issues', n ? icon('warn', 13) + n : icon('check', 13) + '0');
   document.getElementById('sb-issues')?.classList.toggle('bad', n > 0);
 }
@@ -4846,6 +4849,60 @@ function gameCreator() {
     setStatus(t('Jeu créé : clique sur Simuler, puis sur les boutons du montage (touches 1 et 2)'), 'ok');
   });
 }
+
+/* ---------------- Clear block errors ---------------- */
+let blockIssues: BlockIssue[] = [];
+const warned = new Set<string>();
+function runBlockLint() {
+  try {
+    state.circuit = ed.circuit;
+    state.sim = analyze(ed.circuit, null).sim;
+    arduino.init(ws);
+    blockIssues = lintBlocks(ws, (b) => {
+      const c = arduino.blockToCode(b, true);
+      return Array.isArray(c) ? c[0] : c;
+    }, (id) => {
+      const part = ed.circuit.parts.find((x) => x.id === id);
+      if (part) ed.rewire(part);
+      ed.onChange();
+    });
+  } catch {
+    blockIssues = [];
+  }
+  const now = new Set(blockIssues.map((i) => i.block.id));
+  for (const id of warned) if (!now.has(id)) (ws.getBlockById(id) as Blockly.BlockSvg | null)?.setWarningText(null);
+  warned.clear();
+  for (const i of blockIssues) {
+    i.block.setWarningText(i.text);
+    warned.add(i.block.id);
+  }
+  const list = document.getElementById('block-issues');
+  if (!list) return;
+  list.innerHTML = blockIssues.length
+    ? blockIssues.map((i, k) => `<li class="warn"><span class="ico">!</span><span>${esc(i.text)}<span class="bi-acts"><button data-show="${k}">${esc(t('Montrer'))}</button>${i.fix ? `<button data-fix="${k}" class="primary">🔧 ${esc(t(i.fixLabel ?? 'Réparer'))}</button>` : ''}</span></span></li>`).join('')
+    : '';
+}
+document.getElementById('block-issues')?.addEventListener('click', (e) => {
+  const el = e.target as HTMLElement;
+  const show = el.closest<HTMLElement>('[data-show]')?.dataset.show, fix = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;
+  const it = blockIssues[Number(show ?? fix)];
+  if (!it) return;
+  if (show !== undefined) {
+    ws.centerOnBlock(it.block.id);
+    it.block.select();
+  } else if (it.fix) {
+    Blockly.Events.setGroup(true);
+    it.fix();
+    Blockly.Events.setGroup(false);
+    setStatus(t('Réparé (Ctrl+Z pour annuler)'), 'ok');
+  }
+});
+let lintTimer = 0;
+ws.addChangeListener((e) => {
+  if ((e as Blockly.Events.Abstract).isUiEvent) return;
+  clearTimeout(lintTimer);
+  lintTimer = window.setTimeout(runBlockLint, 400);
+});
 
 /* ---------------- « Tester ma carte » ---------------- */
 function boardTest() {

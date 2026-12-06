@@ -720,3 +720,8 @@ body:not(.adobe) .cp-panel { background: var(--panel); color: var(--fg); border-
 .cp-it.on, .cp-it:hover { background: #378ef0; color: #fff; } .cp-it.on small, .cp-it:hover small { opacity: .85; }
 .cp-none { padding: 10px 14px; opacity: .6; }
 #stage-wrap:has(#tool-col) #lock-note { left: 54px; right: 8px; }
+#block-issues { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+#block-issues li { display: flex; gap: 6px; padding: 5px 7px; border-radius: 4px; border-left: 3px solid #f29423; background: color-mix(in srgb, #f29423 10%, transparent); }
+#block-issues .ico { font-weight: 700; color: #f29423; }
+.bi-acts { display: flex; gap: 4px; margin-top: 4px; flex-wrap: wrap; }
+.bi-acts button { padding: 1px 7px; font-size: 11px; }

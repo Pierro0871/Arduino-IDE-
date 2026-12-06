@@ -283,3 +283,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Palette de commandes** (Ctrl+K) : tape « téléverser », « oled », « plaque », « vitesse 2 », « thème »… puis Entrée : toutes les commandes des menus et tous les composants.
 - **Capteur d’humidité du sol** (composant, bloc, réglage dans le simulateur) et projet **« Arrosage automatique »** dans l’assistant (capteur + pompe sur relais + écran).
 - **Accéléromètre MPU6050** : blocs **inclinaison** (avant/arrière, gauche/droite), **secoué ?** et **accélération** ; dans le simulateur, deux curseurs d’inclinaison et un bouton « secouer » (adresse 0x69 automatique s’il y a une horloge).
+- **Erreurs de blocs claires** : les blocs à problème ont une icône « ! » et une phrase simple (bloc hors du programme, valeur manquante, composant absent ou pas branché…), listés dans Vérification avec **Montrer** et **🔧 Réparer** (accrocher, valeur par défaut, câbler automatiquement).
