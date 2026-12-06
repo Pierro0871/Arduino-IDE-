@@ -52,6 +52,7 @@ const P: Record<string, string> = {
   trash: '<path d="M4 6h12M8 6V4h4v2M5.5 6l1 11h7l1-11"/>',
   tidy: '<path d="M3 5h14M3 10h9M3 15h12"/>',
   test: '<path d="M7 3v5a3 3 0 0 0 6 0V3M10 11v2.5a3.5 3.5 0 0 0 7 0V12"/><circle cx="17" cy="10.5" r="1.5"/>',
+  chart: '<path d="M3 17h14"/><rect x="4.5" y="10" width="3" height="6"/><rect x="9" y="6" width="3" height="10"/><rect x="13.5" y="8" width="3" height="8"/>',
   check: '<path d="M4 10.5 8 14.5 16 5.5"/>',
   warn: '<path d="M10 3 18 17H2z"/><path d="M10 8v4M10 14.5v.5"/>',
 };

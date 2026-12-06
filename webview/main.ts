@@ -1,3 +1,4 @@
+import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
 import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
 import { Demo, playDemo } from './demos';
 import { askName, keepBlock, manageLibrary } from './blocklib';
@@ -136,6 +137,7 @@ app.innerHTML = `
         <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
+        <button id="open-dash" title="Placer à la souris des valeurs, cadrans, courbes et boutons tactiles sur l’écran couleur">📊 Tableau de bord TFT</button>
         <button id="open-fonts" title="Dessiner tes propres lettres pour l’écran OLED ou couleur">🔤 Mes polices</button>
         <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
         <button id="open-library" title="Liste des composants prêts à l’emploi, avec leur brochage">📦 Bibliothèque</button>
@@ -755,7 +757,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, wiredRef };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -2176,6 +2178,7 @@ function loadProject(p: Project | undefined | null) {
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
   machine = project.machine && Array.isArray(project.machine.states) ? project.machine : null;
+  dashboard = project.dashboard && Array.isArray(project.dashboard.widgets) ? project.dashboard : null;
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -4005,7 +4008,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, wiredRef };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -4278,6 +4281,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Montage', [
       { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
+      { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
       { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
@@ -4473,7 +4477,7 @@ window.addEventListener('keydown', (e) => {
   });
   menus.push(pal);
   const screens = document.createElement('div');
-  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
+  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
   const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
   modes.querySelectorAll('button').forEach((b) => { b.title = b.textContent!.trim() + ' — ' + b.title; b.textContent = b.textContent!.trim().split(' ')[0]; });
   const cundo = document.createElement('div');
@@ -4490,7 +4494,7 @@ window.addEventListener('keydown', (e) => {
     ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
     ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
     ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
-    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'],
+    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
     ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
   ];
   for (const [id, name, label] of IC) setIcon(byId(id), name, label);
@@ -5236,6 +5240,26 @@ function demoPicker() {
   };
 }
 
+/* ---------------- Dashboard of the colour screen ---------------- */
+let dashboard: Dashboard | null = null;
+function dashboardEditor() {
+  dashboard ??= newDashboard();
+  const vars = ws.getAllVariables().filter((v) => !v.type).map((v) => v.name);
+  openDashboard(dashboard, ed.circuit, vars, (p) => partLabel(ed.circuit, p), () => scheduleSave(), (d) => {
+    state.circuit = ed.circuit;
+    const { setup, loop } = dashboardBlocks(d, ed.circuit);
+    const prog = ws.getBlocksByType('arduino_programme', false)[0];
+    if (!prog || !setup) return setStatus(t('Ajoute d’abord un écran couleur TFT au montage'), 'err');
+    Blockly.Events.setGroup(true);
+    for (const name of ['SETUP', 'LOOP']) prog.getInputTargetBlock(name)?.dispose(false);
+    prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws).previousConnection!);
+    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws).previousConnection!);
+    Blockly.Events.setGroup(false);
+    ws.cleanUp();
+    setStatus(t('Blocs du tableau de bord écrits : clique sur Simuler'), 'ok');
+  });
+}
+
 /* ---------------- State machine ---------------- */
 let machine: StateMachine | null = null;
 function machineEditor() {
@@ -5315,6 +5339,7 @@ function boardTest() {
   };
 }
 $('#board-test').onclick = () => boardTest();
+$('#open-dash').onclick = () => dashboardEditor();
 $('#open-fonts').onclick = () => openFonts(() => (scheduleSave(), refreshCode(), ws.refreshToolboxSelection()));
 $('#bb-mount').onclick = () => {
   if (runner) stopSim();

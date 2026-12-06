@@ -14,6 +14,7 @@ export interface Project {
   lcdGlyphs?: number[][];
   fonts?: UserFont[];
   machine?: any; // the state machine of the editor
+  dashboard?: any; // the dashboard of the colour screen
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
 }
 
