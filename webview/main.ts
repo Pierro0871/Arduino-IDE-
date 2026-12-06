@@ -4995,11 +4995,14 @@ function gameCreator() {
   document.getElementById('game-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'game-dlg';
-  let pick = GAMES[0][0], speed = 5, sound = true;
+  let pick = GAMES[0][0], speed = 5, sound = true, ctrl: 'buttons' | 'pot' | 'tilt' = 'buttons', player = '', thing = '';
+  const oledSprites = () => state.sprites.filter((x) => x.screen === 'oled');
   const render = () => {
     box.innerHTML = `<div class="dr-panel" style="width:min(720px,96vw)"><div class="dr-head"><b>🎮 ${esc(t('Créateur de jeux'))}</b><span class="dr-hint">${esc(t('Un vrai jeu sur l’écran OLED, avec score et record. Le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
       <div class="wiz-grid">${GAMES.map(([id, emo, name, how]) => `<button class="wiz-card${id === pick ? ' on' : ''}" data-g="${id}"><span class="wiz-emo">${emo}</span><b>${esc(t(name))}</b><small>${esc(t(how))}</small></button>`).join('')}</div>
       <div class="insp-row wiz-opts"><label>${esc(t('Vitesse'))} <input type="range" min="1" max="10" value="${speed}" data-k="speed"> <b>${speed}</b></label><label><input type="checkbox" data-k="sound"${sound ? ' checked' : ''}> ${esc(t('avec des sons (buzzer)'))}</label></div>
+      <div class="insp-row wiz-opts"><b>${esc(t('Commande'))}</b>${([['buttons', '2 boutons'], ['pot', 'potentiomètre'], ['tilt', 'inclinaison (MPU6050)']] as const).map(([v, l]) => `<label><input type="radio" name="g-ctrl" value="${v}"${ctrl === v ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</div>
+      <div class="insp-row wiz-opts"><b>${esc(t('Mes sprites'))}</b>${oledSprites().length ? (['player', 'thing'] as const).map((k) => `<label>${esc(t(k === 'player' ? 'joueur' : 'objet'))} <select data-k="${k}"><option value="">${esc(t('forme simple'))}</option>${oledSprites().map((x) => `<option value="${esc(x.id)}"${(k === 'player' ? player : thing) === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('') : `<span class="hint">${esc(t('Dessine des sprites OLED (Écrans › Sprites) pour remplacer le joueur et l’objet.'))}</span>`}</div>
       <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t('Écran OLED, 2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
   };
   render();
@@ -5014,6 +5017,9 @@ function gameCreator() {
   box.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
     if (el.dataset.k === 'sound') (sound = el.checked), render();
+    if (el.name === 'g-ctrl') (ctrl = el.value as typeof ctrl), render();
+    if (el.dataset.k === 'player') player = el.value;
+    if (el.dataset.k === 'thing') thing = el.value;
   });
   box.addEventListener('click', (e) => {
     const el = e.target as HTMLElement;
@@ -5021,21 +5027,31 @@ function gameCreator() {
     const gm = el.closest<HTMLElement>('[data-g]')?.dataset.g;
     if (e.target === box || a === 'close') return box.remove();
     if (gm) return (pick = gm), render();
-    if (a !== 'make' || !newProject(true)) return;
+    if (a !== 'make') return;
+    const keepSprites = state.sprites; // the sprites drawn for the game go into the new project
+    if (!newProject(true)) return;
+    if (player || thing) state.sprites = keepSprites.filter((x) => x.id === player || x.id === thing);
     box.remove();
     loading = true;
-    let oled: CPart, b1: CPart, b2: CPart;
+    let oled: CPart, b1: CPart, b2: CPart, extra: CPart | null = null;
     try {
       oled = ed.addFunction('oled', undefined, undefined, true);
       b1 = ed.addFunction('button', undefined, 'green', true);
       b2 = ed.addFunction('button', undefined, 'blue', true);
       if (sound) ed.addFunction('buzzer', undefined, undefined, true);
+      if (ctrl === 'pot') extra = ed.addFunction('pot', undefined, undefined, true);
+      if (ctrl === 'tilt') extra = ed.addFunction('mpu', undefined, undefined, true);
     } finally {
       loading = false;
     }
+    // position: the potentiometer, or the tilt left/right (-45° to 45°), as 0 to 100
+    const num = (n: number) => ({ block: { type: 'math_number', fields: { NUM: n } } });
+    const posBlock = !extra ? null : extra.type === 'pot'
+      ? { block: { type: 'math_map', inputs: { VALUE: { block: { type: 'comp_pot', fields: { PART: extra.id } } }, FROM_LOW: num(0), FROM_HIGH: num(1023), TO_LOW: num(0), TO_HIGH: num(100) } } }
+      : { block: { type: 'math_map', inputs: { VALUE: { block: { type: 'comp_mpu_tilt', fields: { PART: extra.id, AXIS: 'R' } } }, FROM_LOW: num(-45), FROM_HIGH: num(45), TO_LOW: num(0), TO_HIGH: num(100) } } };
     state.circuit = ed.circuit;
     ws.clear();
-    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { LOOP: { block: { type: 'game_play', fields: { PART: oled.id, GAME: pick }, inputs: { B1: { block: { type: 'comp_button', fields: { PART: b1.id } } }, B2: { block: { type: 'comp_button', fields: { PART: b2.id } } }, SPEED: { block: { type: 'math_number', fields: { NUM: speed } } } } } } } }] } }, ws);
+    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { LOOP: { block: { type: 'game_play', fields: { PART: oled.id, GAME: pick, PLAYER: player, THING: thing }, inputs: { B1: { block: ctrl === 'tilt' && pick === 'course' ? { type: 'comp_mpu_shake', fields: { PART: extra!.id } } : { type: 'comp_button', fields: { PART: b1.id } } }, B2: { block: { type: 'comp_button', fields: { PART: b2.id } } }, SPEED: { block: { type: 'math_number', fields: { NUM: speed } } }, ...(posBlock && pick !== 'course' && pick !== 'serpent' ? { POS: posBlock } : {}) } } } } }] } }, ws);
     ed.fit();
     afterCircuitChange();
     refreshCode();

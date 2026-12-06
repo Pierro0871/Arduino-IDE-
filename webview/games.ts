@@ -58,36 +58,51 @@ void jeuFin(unsigned long score, uint8_t n, bool (*b1)()) {
 }`;
 }
 
+/** The player and the object: a simple shape by default, or the user's sprites (code given by the generator). */
+export function gameHooks(id: string, player: { w: number; h: number; code: string } | null, thing: { w: number; h: number; code: string } | null): string {
+  const dflt: Record<string, [number, number, string, number, number, string]> = {
+    course: [8, 10, 'oledRectangle(x, y, 8, 10, 1); oledPixel(x + 5, y + 2, false);', 6, 10, 'oledRectangle(x, y, l, h, 1);'],
+    attrape: [20, 5, 'oledRectangle(x, y, 20, 4, 0); oledLigne(x, y + 4, x + 19, y + 4, true);', 5, 5, 'oledCercle(x + 2, y + 2, 2, 1);'],
+  };
+  const d = dflt[id] ?? [8, 8, 'oledRectangle(x, y, 8, 8, 1);', 6, 6, 'oledRectangle(x, y, l, h, 1);'];
+  return `// Le joueur et l'objet du jeu ${player || thing ? '(tes sprites)' : '(formes simples)'}
+const int JOUEUR_L = ${player?.w ?? d[0]}, JOUEUR_H = ${player?.h ?? d[1]};
+const int OBJET_L = ${thing?.w ?? d[3]}, OBJET_H = ${thing?.h ?? d[4]};
+const bool OBJET_DESSIN = ${thing ? 'true' : 'false'};  // vrai : l'objet a toujours la taille de ton sprite
+void jeuJoueur(int x, int y) { ${player?.code ?? d[2]} }
+void jeuObjet(int x, int y, int l, int h) { ${thing?.code ?? d[5]} }`;
+}
+
 /** The C++ function of one game. h = height of the screen (32 or 64). */
 export function gameCode(id: string, h: number): string {
   const sol = h - 3;
   switch (id) {
     case 'course':
       return `// Course d'obstacles : saute par-dessus les cactus
-void jeuCourse(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
+void jeuCourse(bool (*b1)(), bool (*b2)(), uint8_t vitesse, int (*pos)()) {
   jeuDebut("COURSE", 0, b1);
   while (true) {
     int y = 0, vy = 0, ox = 128, ow = 6, oh = 10, pas = 2;
     unsigned long score = 0;
     while (true) {
-      if (b1() && y == 0) { vy = ${h > 32 ? 7 : 5}; jeuBip(880, 25); }
+      if ((b1() || (pos && pos() > 70)) && y == 0) { vy = ${h > 32 ? 7 : 5}; jeuBip(880, 25); }
       y += vy; vy -= 1;
       if (y <= 0) { y = 0; vy = 0; }
       ox -= pas;
       if (ox < -ow) {
-        ox = 128 + random(0, 50); oh = random(${h > 32 ? '8, 15' : '5, 9'}); ow = random(4, 9);
+        ox = 128 + random(0, 50);
+        if (OBJET_DESSIN) { oh = OBJET_H; ow = OBJET_L; } else { oh = random(${h > 32 ? '8, 15' : '5, 9'}); ow = random(4, 9); }
         score++;
         jeuBip(1320, 15);
         if (score % 5 == 0 && pas < 7) pas++;
       }
       oledRectangle(0, 0, 128, ${h}, 2);
       oledLigne(0, ${sol}, 127, ${sol}, true);
-      oledRectangle(10, ${sol} - 10 - y, 8, 10, 1);          // le coureur
-      oledPixel(15, ${sol} - 8 - y, false);                     // son œil
-      oledRectangle(ox, ${sol} - oh, ow, oh, 1);                // le cactus
+      jeuJoueur(10, ${sol} - JOUEUR_H - y);                    // le coureur
+      jeuObjet(ox, ${sol} - oh, ow, oh);                        // le cactus
       oledTexteXY(String(score), 100, 0, 1, false);
       oledMontrer();
-      if (ox < 18 && ox + ow > 10 && y < oh) break;           // touché
+      if (ox < 10 + JOUEUR_L - 1 && ox + ow > 11 && y < oh - 1) break;  // touché
       delay(max(5, 40 - vitesse * 3));
     }
     jeuFin(score, 0, b1);
@@ -95,25 +110,27 @@ void jeuCourse(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
 }`;
     case 'attrape':
       return `// Attrape les pommes : le panier rattrape ce qui tombe
-void jeuAttrape(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
+void jeuAttrape(bool (*b1)(), bool (*b2)(), uint8_t vitesse, int (*pos)()) {
   jeuDebut("POMMES", 1, b1);
   while (true) {
     int px = 54, fx = random(4, 120), fy = 0, vies = 3;
     float chute = 1;
     unsigned long score = 0;
     while (vies > 0) {
-      if (b1() && px > 0) px -= 4;
-      if (b2() && px < 108) px += 4;
+      if (pos) px = constrain(pos() * (128L - JOUEUR_L) / 100, 0, 128 - JOUEUR_L);  // potentiomètre ou inclinaison
+      else {
+        if (b1() && px > 0) px -= 4;
+        if (b2() && px < 128 - JOUEUR_L) px += 4;
+      }
       fy += (int)chute;
-      if (fy >= ${sol - 6}) {
-        if (fx + 3 >= px && fx <= px + 20) { score++; jeuBip(1046, 40); chute += 0.15; }
+      if (fy >= ${sol} - JOUEUR_H - OBJET_H) {
+        if (fx + OBJET_L >= px && fx <= px + JOUEUR_L) { score++; jeuBip(1046, 40); chute += 0.15; }
         else { vies--; jeuBip(196, 200); }
         fx = random(4, 120); fy = 0;
       }
       oledRectangle(0, 0, 128, ${h}, 2);
-      oledCercle(fx + 2, fy + 2, 2, 1);                        // la pomme
-      oledRectangle(px, ${sol - 4}, 20, 5, 0);                  // le panier
-      oledLigne(px, ${sol}, px + 19, ${sol}, true);
+      jeuObjet(fx, fy, OBJET_L, OBJET_H);                       // la pomme
+      jeuJoueur(px, ${sol} - JOUEUR_H + 1);                     // le panier
       oledTexteXY(String(score), 0, 0, 1, false);
       for (int v = 0; v < vies; v++) oledRectangle(122 - v * 6, 1, 4, 4, 1);
       oledMontrer();
@@ -124,7 +141,7 @@ void jeuAttrape(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
 }`;
     case 'serpent':
       return `// Serpent : mange les points, grandis, évite les murs et ta queue
-void jeuSerpent(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
+void jeuSerpent(bool (*b1)(), bool (*b2)(), uint8_t vitesse, int (*pos)()) {
   const uint8_t L = 32, H = ${h / 4};
   static uint8_t sx[120], sy[120];
   jeuDebut("SERPENT", 2, b1);
@@ -164,7 +181,7 @@ void jeuSerpent(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
 }`;
     default:
       return `// Casse-briques : renvoie la balle avec la raquette et casse toutes les briques
-void jeuCasse(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
+void jeuCasse(bool (*b1)(), bool (*b2)(), uint8_t vitesse, int (*pos)()) {
   const uint8_t C = 8, R = ${h > 32 ? 3 : 2};
   bool brique[R][C];
   jeuDebut("BRIQUES", 3, b1);
@@ -174,8 +191,11 @@ void jeuCasse(bool (*b1)(), bool (*b2)(), uint8_t vitesse) {
     int px = 50, vies = 3, reste = R * C;
     unsigned long score = 0;
     while (vies > 0) {
-      if (b1() && px > 0) px -= 4;
-      if (b2() && px < 104) px += 4;
+      if (pos) px = constrain(pos() * 104L / 100, 0, 104);
+      else {
+        if (b1() && px > 0) px -= 4;
+        if (b2() && px < 104) px += 4;
+      }
       bx += dx; by += dy;
       if (bx <= 1 || bx >= 126) { dx = -dx; jeuBip(660, 10); }
       if (by <= 1) { dy = -dy; jeuBip(660, 10); }

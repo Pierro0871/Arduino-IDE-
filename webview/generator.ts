@@ -1,4 +1,4 @@
-import { GAME_FN, gameCode, gameCommon } from './games';
+import { GAME_FN, gameCode, gameCommon, gameHooks } from './games';
 import { FONT_CHARS } from './fonts';
 import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
@@ -113,7 +113,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecranim', 'ecrgraph', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -2871,9 +2871,20 @@ f['game_play'] = (b, g) => {
   const id = String(b.getFieldValue('GAME'));
   const buz = state.sim?.buzzers[0];
   g.definitions.set('jeux', gameCommon(h, buz ? pinName(buz.pin) : null));
+  // the user's sprites for the player and the object (first picture of each)
+  const spr = (field: string) => {
+    const sp = state.sprites.find((x) => x.id === b.getFieldValue(field) && x.screen === 'oled');
+    if (!sp || !sp.parts.length) return null;
+    useSpriteCode(g, 'oled');
+    const names = useSpriteData(g, sp, 'oled');
+    const p0 = sp.parts[0];
+    return { w: p0.w, h: p0.h, code: `sprPiece(${names[0]}, ${p0.w}, ${p0.h}, x, y, true, 999);` };
+  };
+  g.definitions.set('jeuhooks', gameHooks(id, spr('PLAYER'), spr('THING')));
   g.definitions.set('jeu_' + id, gameCode(id, h));
   const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
-  return `${GAME_FN[id]}(${fn('B1')}, ${fn('B2')}, constrain(${g.value(b, 'SPEED', Order.NONE, '5')}, 1, 10));  // le jeu ne s'arrête pas\n`;
+  const pos = b.getInputTargetBlock('POS') ? `[]() -> int { return constrain((int)(${g.value(b, 'POS', Order.NONE, '50')}), 0, 100); }` : 'nullptr';
+  return `${GAME_FN[id]}(${fn('B1')}, ${fn('B2')}, constrain(${g.value(b, 'SPEED', Order.NONE, '5')}, 1, 10), ${pos});  // le jeu ne s'arrête pas\n`;
 };
 
 /* ---- Polices dessinées par l'utilisateur ---- */
