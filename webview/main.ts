@@ -126,7 +126,7 @@ app.innerHTML = `
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="rain">Capteur de pluie</option><option value="slide">Potentiomètre à glissière</option><option value="hx711">Balance HX711 (poids)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
           <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
@@ -1219,6 +1219,7 @@ ed.onSelect = (sel) => {
     html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
   }
   if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
+  if (p.type === 'servo') html += `<label title="${esc(t('Un servo 360° tourne en continu : le bloc « vitesse » règle sa vitesse et son sens au lieu d’un angle.'))}"><input type="checkbox" id="insp-servo360"${p.servo360 ? ' checked' : ''}> ${esc(t('rotation continue (servo 360°)'))}</label>`;
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
     html += `<label>${esc(t('Branchement'))} ${select([['i2c', t('module I2C (4 fils)')], ['parallele', t('direct, 16 broches')]], p.lcdBus ?? 'i2c', 'insp-lcdbus')}</label>`;
@@ -1339,6 +1340,11 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
     ed.select({ part: p.id });
+  });
+  document.getElementById('insp-servo360')?.addEventListener('change', (e) => {
+    p.servo360 = (e.target as HTMLInputElement).checked || undefined;
+    ed.onChange();
+    ws.refreshToolboxSelection();
   });
   document.getElementById('insp-lcd-mkdim')?.addEventListener('click', () => {
     p.lcdBus = 'parallele';
@@ -2584,6 +2590,8 @@ function maxCurrent(p: CPart): number {
     case 'touch': return 2;
     case 'mpu': return 4;
     case 'bt': return 40;
+    case 'rain': case 'slide': return 2;
+    case 'hx711': return 2;
     case 'sd': return 50;
     default: return 0;
   }
@@ -2818,7 +2826,19 @@ function startSim(hex: string) {
   for (const sv of sim.servos) {
     const el = ed.elementFor(sv.id);
     const m = new ServoMeter(r, sv.pin);
-    updaters.push(() => (el.angle = m.angle));
+    const sp = ed.circuit.parts.find((x) => x.id === sv.id);
+    if (sp?.servo360) {
+      // continuous servo: 90 = stop, 0 and 180 = full speed (about 1 turn per second)
+      let a = 0, t0 = performance.now();
+      updaters.push(() => {
+        const now = performance.now();
+        const v = Math.abs(m.angle - 90) < 3 ? 0 : (m.angle - 90) / 90;
+        a = (a + v * 360 * ((now - t0) / 1000) * simSpeed) % 360;
+        t0 = now;
+        el.angle = (a + 360) % 360 > 180 ? 360 - ((a + 360) % 360) : (a + 360) % 360;
+        (el as HTMLElement).style.transform = '';
+      });
+    } else updaters.push(() => (el.angle = m.angle));
   }
   for (const us of sim.ultrasonics) {
     const part = ed.circuit.parts.find((p) => p.id === us.id)!;
@@ -2834,9 +2854,13 @@ function startSim(hex: string) {
   for (const l of sim.lights) {
     const part = ed.circuit.parts.find((p) => p.id === l.id)!;
     // light and soil: the voltage goes down when there is more ; sound, gas, flame: it goes up with the level
-    const apply = () => (r.adc.channelValues[l.channel] = (part.type === 'light' || part.type === 'soil' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
+    const apply = () => (r.adc.channelValues[l.channel] = (part.type === 'light' || part.type === 'soil' || part.type === 'rain' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
     apply(); // already right for the first reading in setup()
     updaters.push(apply);
+    if (part.type === 'slide') {
+      const knob = ed.elementFor(part.id) as any;
+      updaters.push(() => (knob.level = part.sensor ?? 50));
+    }
   }
   for (const t of sim.temps) {
     const part = ed.circuit.parts.find((p) => p.id === t.id)!;
@@ -2952,6 +2976,24 @@ function startSim(hex: string) {
       case 'pir':
         updaters.push(() => r.setInput(P.OUT, !!part.sensor));
         break;
+      case 'hx711': {
+        // HX711: DT goes LOW when a measure is ready; then 24 pulses on SCK give the bits (MSB first), a 25th chooses the gain
+        let bitsLeft = 0, word = 0;
+        r.setInput(P.DT, false);
+        const scale = 420; // raw units per gram (like a 5 kg cell)
+        r.onPin(P.SCK, (high) => {
+          if (!high) return;
+          if (bitsLeft === 0) {
+            word = (Math.round((part.sensor ?? 0) * scale + 8000) & 0xffffff) >>> 0;
+            bitsLeft = 25;
+          }
+          bitsLeft--;
+          if (bitsLeft >= 1) r.setInput(P.DT, !!((word >> (bitsLeft - 1)) & 1));
+          else r.setInput(P.DT, false); // ready again for the next measure
+        });
+        updaters.push(() => ((el as any).weight = part.sensor ?? 0));
+        break;
+      }
       case 'bt': {
         // Arduino → phone: bytes rebuilt from the changes on RXD ; phone → Arduino: bits written on TXD at 9600 bauds
         const bit = 16e6 / 9600;
@@ -4378,8 +4420,8 @@ window.addEventListener('keydown', (e) => {
   // the palette of parts, by family
   const FAMILY: [string, string[]][] = [
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
-    ['🎛 Entrées', ['button', 'pot', 'joystick', 'encoder', 'keypad', 'ir']],
-    ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'mpu', 'rtc']],
+    ['🎛 Entrées', ['button', 'pot', 'slide', 'joystick', 'encoder', 'keypad', 'ir']],
+    ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'rain', 'hx711', 'mpu', 'rtc']],
     ['🖥 Écrans', ['display', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
     ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'bt', 'custom']],

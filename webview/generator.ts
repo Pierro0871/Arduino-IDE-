@@ -600,6 +600,48 @@ f['comp_mpu_acc'] = (b, g) => {
   const a = b.getFieldValue('AXIS');
   return [a === 'T' ? 'mpuTotale()' : `(mpuLire(), mpuA${a.toLowerCase()})`, Order.POSTFIX];
 };
+f['comp_rain'] = (b) => {
+  const c = comp(b, 'lights');
+  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+};
+f['comp_slide'] = (b) => {
+  const c = comp(b, 'lights');
+  return c ? [`analogRead(A${c.channel})`, Order.POSTFIX] : notWiredVal(b);
+};
+function useHx711(g: Gen, m: Record<string, string>) {
+  g.definitions.set('hx711', `// Balance HX711 : DT sur la broche ${m.DT}, SCK sur la broche ${m.SCK}
+const uint8_t HX_DT = ${m.DT}, HX_SCK = ${m.SCK};
+const float HX_ECHELLE = 420.0;  // unités par gramme : à ajuster avec un poids connu
+long hxZero = 0;
+long hxBrut() {
+  unsigned long debut = millis();
+  while (digitalRead(HX_DT) == HIGH) if (millis() - debut > 500) return hxZero;  // pas prêt
+  long v = 0;
+  for (uint8_t i = 0; i < 24; i++) {
+    digitalWrite(HX_SCK, HIGH); delayMicroseconds(1);
+    v = (v << 1) | digitalRead(HX_DT);
+    digitalWrite(HX_SCK, LOW); delayMicroseconds(1);
+  }
+  digitalWrite(HX_SCK, HIGH); delayMicroseconds(1); digitalWrite(HX_SCK, LOW);  // gain 128
+  if (v & 0x800000) v |= 0xFF000000;  // nombre négatif
+  return v;
+}
+void hxTare() { long s = 0; for (uint8_t i = 0; i < 5; i++) s += hxBrut(); hxZero = s / 5; }
+float hxPoids() { return (hxBrut() - hxZero) / HX_ECHELLE; }`);
+  g.setups.set('hx711', 'pinMode(HX_DT, INPUT);\n  pinMode(HX_SCK, OUTPUT);\n  hxTare();  // ce qui est posé au démarrage fait zéro');
+}
+f['comp_hx711'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWiredVal(b);
+  useHx711(g, m);
+  return ['hxPoids()', Order.POSTFIX];
+};
+f['comp_hx711_tare'] = (b, g) => {
+  const m = mod(b);
+  if (!m) return notWired(b);
+  useHx711(g, m);
+  return 'hxTare();\n';
+};
 f['comp_soil'] = (b) => {
   const c = comp(b, 'lights');
   // the voltage of the sensor goes down when the soil is wetter
@@ -709,7 +751,13 @@ void servoWrite(uint8_t broche, float angle) {
 }`);
   const pin = pinName(c.pin);
   g.setups.set('servo' + pin, `servoAttach(${pin});`);
-  return `servoWrite(${pin}, ${g.value(b, 'ANGLE', Order.NONE, '90')});\n`;
+  return `servoWrite(${pin}, ${b.getInput('ANGLE') ? g.value(b, 'ANGLE', Order.NONE, '90') : '90'});\n`;
+};
+
+f['comp_servo_speed'] = (b, g) => {
+  const code = f['comp_servo'](b, g) as string;  // the servo code, with a stop position
+  if (!code.startsWith('servoWrite(')) return code;
+  return code.replace(/, [^;]*\);\n$/, `, 90 + constrain(${g.value(b, 'SPEED', Order.NONE, '0')}, -100, 100) * 0.9);  // 90 = arrêt\n`);
 };
 
 /* ---- Capteur ultrason HC-SR04 ---- */
