@@ -13,6 +13,7 @@ export interface Project {
   sprites?: Sprite[];
   lcdGlyphs?: number[][];
   fonts?: UserFont[];
+  machine?: any; // the state machine of the editor
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
 }
 

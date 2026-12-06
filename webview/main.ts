@@ -1,3 +1,4 @@
+import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
 import { Demo, playDemo } from './demos';
 import { askName, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
@@ -754,7 +755,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, wiredRef };
+    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, wiredRef };
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
@@ -2174,6 +2175,7 @@ function loadProject(p: Project | undefined | null) {
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
+  machine = project.machine && Array.isArray(project.machine.states) ? project.machine : null;
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
   ed.load(migrateCircuit(project.circuit, ed)); // before the blocks: their menus list the circuit's parts
   resetHistory();
@@ -4003,7 +4005,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, wiredRef };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, wiredRef };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -4282,6 +4284,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
     ]],
     ['Blocs', [
+      { label: 'Machine à états…', run: () => setTimeout(machineEditor, 0) },
       { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Nouvelle fonction…', run: click('new-fn') }, '-',
       { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden },
       { label: 'Écrire en C++ (mode code)', run: click('mode-code') },
@@ -5231,6 +5234,25 @@ function demoPicker() {
     const d = DEMOS.find((x) => x.id === el.closest<HTMLElement>('[data-d]')?.dataset.d);
     if (d) startDemo(d);
   };
+}
+
+/* ---------------- State machine ---------------- */
+let machine: StateMachine | null = null;
+function machineEditor() {
+  machine ??= newMachine();
+  openMachineEditor(machine, ed.circuit, (p) => partLabel(ed.circuit, p), () => scheduleSave(), (m) => {
+    state.circuit = ed.circuit;
+    const { setup, loop } = machineBlocks(m, ed.circuit);
+    const prog = ws.getBlocksByType('arduino_programme', false)[0];
+    if (!prog) return;
+    Blockly.Events.setGroup(true); // one Ctrl+Z puts the old program back
+    for (const name of ['SETUP', 'LOOP']) prog.getInputTargetBlock(name)?.dispose(false);
+    if (setup) prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws).previousConnection!);
+    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws).previousConnection!);
+    Blockly.Events.setGroup(false);
+    ws.cleanUp();
+    setStatus(t('Blocs de la machine à états écrits : complète les actions si besoin, puis Simuler'), 'ok');
+  });
 }
 
 /* ---------------- « Tester ma carte » ---------------- */

@@ -749,3 +749,18 @@ body:not(.adobe) .cp-panel { background: var(--panel); color: var(--fg); border-
 .demo-btns { display: flex; gap: 6px; justify-content: flex-end; }
 .demo-hl { outline: 3px solid #378ef0 !important; outline-offset: 2px; border-radius: 4px; transition: outline .2s; }
 #demo-pick { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+#sm-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+.sm-panel { width: min(1000px, 96vw); max-height: 94vh; overflow: auto; }
+.sm-body { display: flex; gap: 12px; flex-wrap: wrap; }
+.sm-canvas { flex: 1; min-width: 420px; max-height: 60vh; overflow: auto; background: #1b1b1b; border: 1px solid var(--border); border-radius: 6px; }
+body:not(.adobe) .sm-canvas { background: var(--bg); }
+.sm-canvas svg { display: block; user-select: none; }
+.sm-state rect { fill: #2d3b52; stroke: #5d7fb0; stroke-width: 1.5; cursor: grab; }
+.sm-state.on rect { stroke: #378ef0; stroke-width: 3; }
+.sm-name { fill: #fff; font: 700 13px sans-serif; pointer-events: none; } .sm-sub { fill: #a9c4e8; font: 10px sans-serif; pointer-events: none; }
+.sm-arrow path { stroke: #9ecbff; stroke-width: 2; fill: none; } .sm-arrow.on path { stroke: #ffb347; stroke-width: 3; }
+.sm-arrow .sm-hit { stroke: transparent; stroke-width: 14; cursor: pointer; }
+.sm-cond { fill: #ffd28a; font: 11px sans-serif; cursor: pointer; paint-order: stroke; stroke: #1b1b1b; stroke-width: 3px; }
+.sm-side { width: 280px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.sm-side label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.sm-act { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; padding: 4px; border: 1px solid var(--border); border-radius: 4px; }
