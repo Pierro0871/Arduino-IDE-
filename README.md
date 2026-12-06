@@ -308,3 +308,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Consommation plus juste : chaque composant compté selon ce qu’il fait (RGB, 7 segments, moteurs, OLED selon les points allumés, capteur de gaz…), et nouveau bloc « dormir … secondes » (veille profonde, simulée).
 - Erreurs de compilation plus claires : ~30 cas expliqués avec exemple avant / après, la ligne fautive affichée, boutons « Voir le bloc » et « Copier le message ».
 - Analyseur logique décodé (Moniteur série › 🔎 Analyseur) : échanges I2C, SPI et série en clair (texte du LCD, heure lue, registres du RC522…), ligne du temps, figer, copier.
+- Simulation plus rapide : les minuteries de la carte ne se réveillent plus qu'aux moments utiles (2× moins de calcul), et l'écran reste fluide même en ×10 ; la barre du bas montre la vitesse réelle si l'ordinateur ne suit pas.

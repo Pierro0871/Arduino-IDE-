@@ -10,6 +10,56 @@ const PORT_CONFIGS: Record<string, any> = {
   A: portAConfig, B: portBConfig, C: portCConfig, D: portDConfig, E: portEConfig, F: portFConfig,
   G: portGConfig, H: portHConfig, J: portJConfig, K: portKConfig, L: portLConfig,
 };
+/**
+ * Faster timers. avr8js wakes each timer at every step of its counter (every 64 cycles with the Arduino settings),
+ * even timers nobody uses. Here a timer wakes only at its next useful moment: a compare match, the overflow,
+ * or the turn of a phase-correct PWM. Flags and PWM pins change at the same cycle as before; reading TCNT catches up
+ * on its own, and writing a setting (OCR, mode, interrupts) catches up then plans again.
+ */
+function lazyTimer(timer: AVRTimer, config: typeof timer0Config, cpu: CPU) {
+  const t = timer as any;
+  if ((globalThis as any).__noLazyTimers) return;
+  const orig: (reschedule?: boolean, external?: boolean) => void = t.count;
+  const steps = (): number => {
+    const v: number = t.tcnt, TOP: number = t.TOP;
+    const ocrs: number[] = [t.ocrA, t.ocrB];
+    if (t.hasOCRC) ocrs.push(t.ocrC);
+    const phase = t.timerMode === 1 || t.timerMode === 4; // PWMPhaseCorrect, PWMPhaseFrequencyCorrect
+    let n: number;
+    if (phase && !t.countingUp) {
+      n = v > 0 ? v : 1; // down to 0
+      for (const o of ocrs) if (o < v) n = Math.min(n, v - o);
+    } else if (phase) {
+      n = TOP > v ? TOP - v : 1; // up to TOP
+      for (const o of ocrs) if (o > v && o <= TOP) n = Math.min(n, o - v);
+    } else {
+      n = TOP + 1 - v; // the overflow
+      for (const o of ocrs) if (o > v && o <= TOP) n = Math.min(n, o - v);
+    }
+    return Math.max(1, Math.min(n, 0x10000));
+  };
+  const plan = () => {
+    if (t.divider) cpu.addClockEvent(t.count, t.lastCycle + steps() * t.divider - cpu.cycles);
+  };
+  t.count = (reschedule = true, external = false) => {
+    if (t.updateDivider) return orig(reschedule, external); // a new prescaler: avr8js plans the next tick itself
+    orig(false, external);
+    if (reschedule) plan();
+  };
+  // a setting changes: catch up with the old one, apply, then plan again
+  const regs = [config.OCRA, config.OCRB, config.TCCRA, config.TIMSK, (config as any).OCRC, (config as any).ICR].filter((a) => a);
+  for (const addr of regs) {
+    const hook = cpu.writeHooks[addr];
+    cpu.writeHooks[addr] = (value, old, a, mask) => {
+      if (t.updateDivider) return hook ? hook(value, old, a, mask) : undefined;
+      orig(false);
+      const r = hook ? hook(value, old, a, mask) : undefined;
+      if (cpu.clearClockEvent(t.count)) plan();
+      return r;
+    };
+  }
+}
+
 /** ATmega2560: same registers as the 328P for timers 0-2, USART0, ADC and TWI, but other interrupt vectors. */
 const megaTimer = (base: any, v: number[], pins: [string, number][], regs: any = {}) =>
   Object.assign({}, base, {
@@ -78,7 +128,7 @@ export class AVRRunner {
       return false;
     };
     const mega = board.id === 'mega';
-    for (const t of mega ? MEGA_TIMERS() : [timer0Config, timer1Config, timer2Config]) new AVRTimer(this.cpu, t);
+    for (const t of mega ? MEGA_TIMERS() : [timer0Config, timer1Config, timer2Config]) lazyTimer(new AVRTimer(this.cpu, t), t, this.cpu);
     for (const n of boardPins()) {
       const po = portOf(n);
       if (po && !this.ports.has(po[0])) this.ports.set(po[0], new AVRIOPort(this.cpu, PORT_CONFIGS[po[0]]));
@@ -177,7 +227,9 @@ export class AVRRunner {
     this.portFor(pin)?.[0].setPin(this.portFor(pin)![1], high);
   }
 
-  /** Runs the CPU in real time, calling onFrame after each slice. */
+  /** Achieved speed (1 = real time), measured over the last frames: lower than speed when the computer cannot keep up. */
+  realSpeed = 1;
+  /** Runs the CPU in real time, calling onFrame after each slice. At most ~12 ms of computing per frame, so the screen stays smooth even when the computer cannot keep up. */
   start(onFrame: (elapsedCycles: number) => void) {
     let last = performance.now();
     const frame = () => {
@@ -188,10 +240,16 @@ export class AVRRunner {
       const start = this.cpu.cycles;
       const target = start + Math.floor(ms * this.speed * (CPU_HZ / 1000));
       const cpu = this.cpu;
+      const deadline = now + 12;
       while (cpu.cycles < target && !this.paused) {
-        avrInstruction(cpu);
-        cpu.tick();
+        const stop = Math.min(target, cpu.cycles + 4000);
+        while (cpu.cycles < stop) {
+          avrInstruction(cpu);
+          cpu.tick();
+        }
+        if (performance.now() > deadline) break;
       }
+      if (!this.paused && ms > 0) this.realSpeed = this.realSpeed * 0.9 + 0.1 * Math.min(this.speed, (cpu.cycles - start) / (ms * (CPU_HZ / 1000)));
       onFrame(cpu.cycles - start);
       requestAnimationFrame(frame);
     };

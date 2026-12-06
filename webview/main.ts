@@ -2817,6 +2817,7 @@ function startSim(hex: string) {
   stopSim();
   runChecks();
   const r = new AVRRunner(hex);
+  (window as any).__runner = r; // for the tests and the console
   r.speed = simSpeed;
   {
     // the deepest point of the stack: sampled every 1000 cycles (63 µs)
@@ -5086,7 +5087,7 @@ function updateStatusBar() {
   set('sb-board', icon('board', 13) + esc(sel?.selectedOptions[0]?.textContent ?? ''));
   set('sb-mem', lastFlash ? icon('chip', 13) + esc(lastFlash) : '');
   set('sb-zoom', icon('zoom', 13) + Math.round(ed.zoomLevel * 100) + ' %');
-  const st = runner ? (runner.paused ? `⏸ ${t('Pause')}` : `<span class="sb-dot"></span>${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`) : t('Arrêtée');
+  const st = runner ? (runner.paused ? `⏸ ${t('Pause')}` : `<span class="sb-dot"></span>${t('Simulation')} ×${String(simSpeed).replace('.', ',')}${runner.realSpeed < simSpeed * 0.9 ? ` <span class="sb-slow" title="${esc(t('L’ordinateur n’arrive pas à suivre : la simulation va moins vite que demandé'))}">(${t('réel')} ×${runner.realSpeed.toFixed(1).replace('.', ',')})</span>` : ''}`) : t('Arrêtée');
   set('sb-sim', st);
   const n = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length + blockIssues.length;
   set('sb-issues', n ? icon('warn', 13) + n : icon('check', 13) + '0');
