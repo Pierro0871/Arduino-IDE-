@@ -2636,7 +2636,36 @@ function maxCurrent(p: CPart): number {
     default: return 0;
   }
 }
-const power = { now: 0, sum: 0, n: 0 };
+const power = { now: 0, sum: 0, n: 0, peak: 0, hist: [] as number[] };
+/** Graph of the current during the simulation (last ~20 s) + the battery draining at that pace. */
+function drawPowerGraph(mAh: number) {
+  const c = document.querySelector<HTMLCanvasElement>('#power-graph');
+  const g = c?.getContext('2d');
+  if (!c || !g) return;
+  const W = (c.width = c.clientWidth * 2 || 560), H = (c.height = 160);
+  const cs = getComputedStyle(document.body);
+  const fg = cs.getPropertyValue('--fg').trim() || '#ddd', acc = cs.getPropertyValue('--primary').trim() || '#2d8cff';
+  g.clearRect(0, 0, W, H);
+  const h = power.hist, top = Math.max(50, ...h) * 1.15;
+  g.strokeStyle = fg; g.globalAlpha = 0.15; g.lineWidth = 1;
+  for (let i = 1; i < 4; i++) { g.beginPath(); g.moveTo(0, (H * i) / 4); g.lineTo(W, (H * i) / 4); g.stroke(); }
+  g.globalAlpha = 1;
+  if (h.length > 1) {
+    g.beginPath();
+    h.forEach((v, i) => { const x = (i / 299) * W, y = H - (v / top) * H; i ? g.lineTo(x, y) : g.moveTo(x, y); });
+    g.strokeStyle = acc; g.lineWidth = 3; g.stroke();
+    g.lineTo(((h.length - 1) / 299) * W, H); g.lineTo(0, H); g.closePath(); g.fillStyle = acc; g.globalAlpha = 0.15; g.fill(); g.globalAlpha = 1;
+  }
+  g.fillStyle = fg; g.font = '20px sans-serif';
+  g.fillText(`${Math.round(top)} mA`, 6, 22);
+  // battery bar: how much is left after 1 h, 1 day, 1 week at the average pace
+  const b = document.querySelector<HTMLElement>('#power-batt');
+  if (!b) return;
+  const avg = power.n ? power.sum / power.n : 0;
+  if (!mAh || !avg) return void (b.innerHTML = '');
+  const left = (hours: number) => Math.max(0, Math.round(100 - ((avg * hours) / mAh) * 100));
+  b.innerHTML = [[1, '1 h'], [8, '8 h'], [24, '1 jour'], [168, '1 semaine']].map(([hr, l]) => { const v = left(hr as number); return `<div class="bar-row"><span>${t('Après')} ${l}</span><span class="bar"><i style="width:${v}%;${v < 20 ? 'background:#e5484d' : ''}"></i></span><span>${v} %</span></div>`; }).join('');
+}
 function renderPower() {
   const supply = $<HTMLSelectElement>('#supply').value;
   const max = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + maxCurrent(p), 0);
@@ -2646,7 +2675,7 @@ function renderPower() {
     const h = mAh / Math.max(1, mA);
     return h >= 48 ? `${Math.round(h / 24)} jours` : `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
   };
-  const lines = [runner ? `${t('Maintenant')} : <b>${Math.round(power.now)} mA</b> · ${t('moyenne')} : ${Math.round(avg)} mA` : t('Lance la simulation pour mesurer la consommation.'), `${t('Au maximum (tout allumé)')} : ${Math.round(max)} mA`];
+  const lines = [runner ? `${t('Maintenant')} : <b>${Math.round(power.now)} mA</b> · ${t('moyenne')} : ${Math.round(avg)} mA · ${t('pic')} : ${Math.round(power.peak)} mA` : t('Lance la simulation pour mesurer la consommation.'), `${t('Au maximum (tout allumé)')} : ${Math.round(max)} mA`];
   if (mAh) lines.push(`${t('Autonomie sur')} ${name} : ≈ <b>${life(runner && avg ? avg : max)}</b>${runner && avg ? '' : ' (' + t('au maximum') + ')'}`);
   else lines.push(t('Sur l’USB, l’ordinateur donne au plus 500 mA.'));
   // Which power supply the project needs, from what it draws at most (max)
@@ -2681,7 +2710,8 @@ function renderPower() {
   const parts = ed.circuit.parts.map((p) => ({ name: partLabel(ed.circuit, p), mA: maxCurrent(p) })).filter((x) => x.mA > 0).sort((a, b) => b.mA - a.mA);
   const top = parts[0]?.mA ?? 1;
   const bilan = parts.length ? `<details class="bilan"><summary>${esc(t('Qui consomme le plus ?'))}</summary>${parts.map((x) => `<div class="bar-row"><span>${esc(x.name)}</span><span class="bar"><i style="width:${Math.round((x.mA / top) * 100)}%"></i></span><span>${Math.round(x.mA)} mA</span></div>`).join('')}</details>` : '';
-  $('#power').innerHTML = lines.map((l) => `<div>${l}</div>`).join('') + warn.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('') + bilan;
+  $('#power').innerHTML = lines.map((l) => `<div>${l}</div>`).join('') + warn.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('') + (power.hist.length ? `<canvas id="power-graph" title="${esc(t('Courant pendant la simulation'))}"></canvas>${mAh ? `<div class="hint">${esc(t('Pile restante à ce rythme'))} :</div><div id="power-batt"></div>` : ''}` : '') + bilan;
+  if (power.hist.length) drawPowerGraph(mAh);
 }
 $('#supply').onchange = () => renderPower();
 $('#weak').onchange = () => renderPower();
@@ -3351,7 +3381,8 @@ function startSim(hex: string) {
   });
 
   // Power measurement: sum of what each part draws right now
-  power.now = power.sum = power.n = 0;
+  power.now = power.sum = power.n = power.peak = 0;
+  power.hist = [];
   const ledMeters = sim.leds.filter((l) => l.pin !== null).map((l) => {
     const part = ed.circuit.parts.find((p) => p.id === l.id)!;
     const mA = Math.min(40, maxCurrent(part));
@@ -3380,6 +3411,8 @@ function startSim(hex: string) {
     power.now = mA;
     power.sum += mA;
     power.n++;
+    power.peak = Math.max(power.peak, mA);
+    if (powerTick % 4 === 0) (power.hist.push(mA), power.hist.length > 300 && power.hist.shift());
     if (powerTick++ % 20 === 0) renderPower();
   });
 

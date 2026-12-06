@@ -819,3 +819,4 @@ body:not(.adobe) .ps-stage { background-color: var(--bg); }
 .mel-n { display: flex; flex-direction: column; align-items: center; min-width: 38px; padding: 3px 6px !important; line-height: 1.1; }
 .mel-n small { font-size: 14px; } .mel-n.rest { opacity: .7; }
 .mel-text code { font-size: 12px; opacity: .8; word-break: break-word; }
+#power-graph { width: 100%; height: 80px; background: rgba(127,127,127,.08); border-radius: 4px; margin: 4px 0; }
