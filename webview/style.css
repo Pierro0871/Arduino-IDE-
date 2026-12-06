@@ -790,3 +790,16 @@ body:not(.adobe) .ps-tools { background: var(--panel); border-color: var(--borde
   background-color: #1d1d1d; background-image: linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%), linear-gradient(45deg, #232323 25%, transparent 25%, transparent 75%, #232323 75%); background-size: 16px 16px; background-position: 0 0, 8px 8px; }
 body:not(.adobe) .ps-stage { background-color: var(--bg); }
 .ps-stage canvas { box-shadow: 0 4px 18px rgba(0,0,0,.5); max-width: 100%; }
+/* « Vue photo » of the montage: a desk, thick shiny wires with a shadow, parts with shadows, no pin dots */
+#stage-wrap.photo { background-color: #6b4f37 !important; background-image:
+  repeating-linear-gradient(90deg, rgba(255,255,255,.035) 0 2px, transparent 2px 9px),
+  repeating-linear-gradient(90deg, rgba(0,0,0,.06) 0 1px, transparent 1px 23px),
+  linear-gradient(180deg, #7a5a3e, #5d432e) !important; }
+#stage-wrap.photo #stage { background: radial-gradient(ellipse at 50% 30%, rgba(255,240,210,.18), transparent 70%); }
+#stage-wrap.photo .world .part-layer > * { filter: drop-shadow(3px 5px 4px rgba(0,0,0,.55)); }
+#stage-wrap.photo .wires .wire .halo { stroke: rgba(0,0,0,.35) !important; stroke-width: 9px !important; transform: translate(2px, 3px); filter: blur(1.5px); }
+#stage-wrap.photo .wires .wire .core { stroke-width: 5px !important; stroke-linecap: round; filter: drop-shadow(0 0 .6px rgba(255,255,255,.7)) brightness(1.08) saturate(1.2); }
+#stage-wrap.photo .pin-layer .pin:not(.from) { opacity: 0; }
+#stage-wrap.photo .pin-layer .wend { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-width: 2px; background: #c9ccd1; box-shadow: 0 1px 2px rgba(0,0,0,.6); }
+#stage-wrap.photo .badge { display: none !important; }
+#stage-wrap.photo .sensor-ctl { opacity: .92; }

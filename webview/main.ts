@@ -145,6 +145,7 @@ app.innerHTML = `
         <label title="Si décoché, tu tires les fils toi-même et la vérification te dit ce qu’il manque"><input type="checkbox" id="autowire" checked> câbler tout seul</label>
         <select id="wire-style" title="Forme des nouveaux fils"><option value="courbe">fils courbes</option><option value="droit">fils à angles droits</option></select>
         <span class="mode-btns" role="group" aria-label="Mode d’édition"><button id="m-normal" class="on" aria-pressed="true" title="Cliquer et tirer les fils, comme avant">✋ Normal</button><button id="m-select" aria-pressed="false" title="Glisse un cadre pour prendre plusieurs éléments ; Maj + clic pour en ajouter ; glisse le groupe pour le déplacer ; Suppr efface tout ce qui est sélectionné">▭ Sélection</button><button id="m-pencil" aria-pressed="false" title="Glisse depuis une broche : le fil suit ton crayon jusqu’à une autre broche">✎ Crayon</button></span>
+        <button id="photo-view" title="Voir le montage comme une photo de ta table : fils épais et brillants, ombres, sans les points de broches">📷 Vue photo</button>
         <button id="bb-mount" title="Placer les petits composants sur une plaque d’essai, comme sur ta table, avec les fils qui partent des trous">🍞 Monter sur une plaque d’essai</button>
         <button id="c-tidy" title="Range les composants en lignes à droite de la carte (annulable avec Ctrl+Z)">⊞ Ranger</button>
         <button id="c-clear" title="Tout supprimer (Ctrl+Z pour revenir)">🗑 Tout effacer</button>
@@ -4283,6 +4284,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
       { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
+      { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
       { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
@@ -4486,7 +4488,7 @@ window.addEventListener('keydown', (e) => {
   const more = document.createElement('div');
   more.className = 'tb-end';
   const auto = byId('autowire')!.closest('label')!;
-  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'bb-mount', 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
+  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'photo-view', 'bb-mount', 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
   cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
 
   // ---- line icons instead of emoji (label kept, or icon only with the label as tooltip)
@@ -5397,6 +5399,22 @@ function boardTest() {
 }
 $('#board-test').onclick = () => boardTest();
 $('#open-dash').onclick = () => dashboardEditor();
+/* « Vue photo » : the montage drawn like a photo of the table (only the look changes) */
+function setPhotoView(on: boolean) {
+  $('#stage-wrap').classList.toggle('photo', on);
+  $('#photo-view').classList.toggle('primary', on);
+  try {
+    localStorage.setItem('blocs-photo', on ? '1' : '0');
+  } catch {
+    /* only for now */
+  }
+}
+$('#photo-view').onclick = () => setPhotoView(!$('#stage-wrap').classList.contains('photo'));
+try {
+  if (localStorage.getItem('blocs-photo') === '1') setPhotoView(true);
+} catch {
+  /* default view */
+}
 $('#open-fonts').onclick = () => openFonts(() => (scheduleSave(), refreshCode(), ws.refreshToolboxSelection()));
 $('#bb-mount').onclick = () => {
   if (runner) stopSim();
