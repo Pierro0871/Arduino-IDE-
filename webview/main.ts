@@ -3906,6 +3906,76 @@ window.addEventListener('message', (event) => {
 new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
 vscode.postMessage({ type: 'ready' });
 
+/* ---------------- Command palette (Ctrl+K): every menu command, by typing ---------------- */
+let allMenus: [string, any[]][] = [];
+function commandPalette() {
+  document.getElementById('cmd-pal')?.remove();
+  type Cmd = { label: string; path: string; key?: string; run: () => void };
+  const cmds: Cmd[] = [];
+  const walk = (items: any[], path: string) => {
+    for (const it of items) {
+      if (it === '-') continue;
+      if (it.sub) walk(it.sub(), path + ' › ' + t(it.label));
+      else if (it.run && !it.off?.()) cmds.push({ label: t(it.label), path, key: it.key, run: it.run });
+    }
+  };
+  for (const [name, items] of allMenus) walk(items, t(name));
+  // the parts of the palette « Ajouter »
+  document.querySelectorAll<HTMLElement>('.palette [data-pal]').forEach((b) => cmds.push({ label: t('Ajouter') + ' : ' + b.textContent!.trim(), path: t('Montage'), run: () => b.click() }));
+  const box = document.createElement('div');
+  box.id = 'cmd-pal';
+  box.innerHTML = `<div class="cp-panel"><input placeholder="${esc(t('Tape une commande : téléverser, oled, plaque, thème…'))}"><div class="cp-list"></div></div>`;
+  document.body.appendChild(box);
+  const input = box.querySelector('input')!, list = box.querySelector<HTMLElement>('.cp-list')!;
+  let shown: Cmd[] = [], sel = 0;
+  const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const render = () => {
+    const words = fold(input.value).split(/\s+/).filter(Boolean);
+    // best first: a word typed that is a whole word of the command, then the start of a word, then anywhere
+    const score = (c: Cmd) => {
+      const toks = fold(c.label).split(/[^a-z0-9]+/).filter(Boolean);
+      let n = 0;
+      for (const w of words) n += toks.includes(w) ? 4 : toks.some((x) => x.startsWith(w)) ? 2 : 0;
+      return n + (c.label.startsWith(t('Ajouter')) ? 1 : 0);
+    };
+    shown = cmds
+      .filter((c) => words.every((w) => fold(c.label + ' ' + c.path).includes(w)))
+      .map((c, i) => ({ c, i, k: score(c) }))
+      .sort((a, b) => b.k - a.k || a.i - b.i)
+      .map((x) => x.c)
+      .slice(0, 12);
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.innerHTML = shown.map((c, i) => `<div class="cp-it${i === sel ? ' on' : ''}" data-i="${i}"><span>${esc(c.label)}</span><small>${esc(c.path)}</small>${c.key ? `<kbd>${esc(c.key)}</kbd>` : ''}</div>`).join('') || `<div class="cp-none">${esc(t('Aucune commande'))}</div>`;
+  };
+  const go = (i: number) => {
+    const c = shown[i];
+    box.remove();
+    if (c) setTimeout(c.run, 0);
+  };
+  input.addEventListener('input', () => ((sel = 0), render()));
+  input.addEventListener('keydown', (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') box.remove();
+    else if (e.key === 'ArrowDown') (sel = Math.min(shown.length - 1, sel + 1)), render(), e.preventDefault();
+    else if (e.key === 'ArrowUp') (sel = Math.max(0, sel - 1)), render(), e.preventDefault();
+    else if (e.key === 'Enter') go(sel);
+  });
+  list.addEventListener('click', (e) => {
+    const i = (e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i;
+    if (i !== undefined) go(Number(i));
+  });
+  box.addEventListener('mousedown', (e) => e.target === box && box.remove());
+  render();
+  input.focus();
+}
+window.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    e.stopPropagation();
+    commandPalette();
+  }
+}, true);
+
 /* ---------------- Layout: everything in tidy groups and menus ----------------
  * The buttons keep their ids and their actions: they are only moved into menus. */
 {
@@ -3986,6 +4056,7 @@ vscode.postMessage({ type: 'ready' });
     ]],
     ['Édition', [
       { label: 'Annuler', key: 'Ctrl+Z', run: click('b-undo') }, { label: 'Rétablir', key: 'Ctrl+Y', run: click('b-redo') }, '-',
+      { label: 'Palette de commandes…', key: 'Ctrl+K', run: () => setTimeout(commandPalette, 0) },
       { label: 'Chercher un bloc', key: 'Ctrl+F', run: () => setTimeout(focusBlockSearch, 0) }, { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: () => setTimeout(searchBlocks, 0) }, '-',
       { label: 'Préférences…', run: click('prefs') },
     ]],
@@ -4023,6 +4094,7 @@ vscode.postMessage({ type: 'ready' });
       { label: 'Chercher une mise à jour', run: click('update-check') },
     ]],
   ];
+  allMenus = MENUS;
   const mbar = document.createElement('div');
   mbar.id = 'menubar';
   mbar.setAttribute('role', 'menubar');
