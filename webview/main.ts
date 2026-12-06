@@ -8,6 +8,7 @@ import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
 import { openFonts } from './fonts';
 import { understand, PHRASE_EXAMPLES } from './phrase';
+import { BusLog, Bus, decode, renderBus } from './buslog';
 import { WIZ_PROJECTS, WizOpts } from './wizard';
 import { icon, setIcon } from './icons';
 import { diagnosticProgramme } from './diagnostic';
@@ -177,12 +178,17 @@ app.innerHTML = `
       <div id="power"></div>
       <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><button id="serial-copy" title="Copier tout le texte">⧉</button><label><input type="checkbox" id="ts"> heure</label><label><input type="checkbox" id="mute"> muet</label></div>
       <pre id="serial"></pre>
-      <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button></div>
+      <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button><button id="bus-toggle" title="Les échanges I2C, SPI et série, décodés en clair">🔎 Analyseur</button></div>
       <div id="plot" hidden><div class="insp-row plot-bar"><button id="plot-pause" title="Figer les courbes pour les regarder">⏸ Figer</button><button id="plot-clear" title="Effacer les courbes">✕ Effacer</button><button id="plot-csv" title="Copier les valeurs en tableau (CSV), à coller dans un tableur">⧉ Copier en CSV</button></div><canvas id="plot-canvas" height="170"></canvas><div id="plot-legend"></div></div>
       <div id="scope" hidden>
         <div class="insp-row" id="scope-ctl"></div>
         <canvas id="scope-canvas" height="200"></canvas>
         <div id="scope-info"></div>
+      </div>
+      <div id="bus" hidden>
+        <div class="insp-row"><label><input type="checkbox" data-bus="i2c" checked> I2C</label><label><input type="checkbox" data-bus="spi" checked> SPI</label><label><input type="checkbox" data-bus="uart" checked> Série</label><button id="bus-pause">⏸ Figer</button><button id="bus-clear">✕ Effacer</button><button id="bus-copy" title="Copier le journal">⧉</button></div>
+        <canvas id="bus-canvas" height="120"></canvas>
+        <div class="bus-list"></div>
       </div>
       <form id="serial-send"><input id="serial-in" placeholder="Écrire au programme… (Entrée pour envoyer)" autocomplete="off"><button>Envoyer</button></form>
       <button id="diagram" title="Copier le schéma au format Wokwi (diagram.json)">⧉ Copier le montage pour Wokwi (diagram.json)</button>
@@ -2487,6 +2493,49 @@ function scopeFrame(r: AVRRunner, sim: typeof analysis.sim) {
   });
   $('#scope-info').innerHTML = `${t('Largeur de l’écran')} : ${scope.span >= 1 ? scope.span + ' s' : scope.span * 1000 + ' ms'} &nbsp; ${info.join(' &nbsp; ')}`;
 }
+/* ---------------- Logic analyzer, decoded ---------------- */
+let busLog: BusLog | null = null;
+const busFilter = new Set<Bus>(['i2c', 'spi', 'uart']);
+function busNames(sim: typeof analysis.sim): (bus: Bus, id: number) => string {
+  return (bus, id) => {
+    const hex = '0x' + id.toString(16).toUpperCase().padStart(2, '0');
+    if (bus === 'i2c') {
+      const p = ed.circuit.parts.find((x) => (x.type === 'lcd' && (x.i2cAddr ?? 0x27) === id && x.lcdBus !== 'parallele') || (x.type === 'oled' && (x.i2cAddr ?? 0x3c) === id));
+      if (p) return `${p.type === 'lcd' ? 'LCD' : 'OLED'} ${hex} (${partLabel(ed.circuit, p)})`;
+      const known: Record<number, string> = { 0x68: ed.circuit.parts.some((x) => x.type === 'rtc') ? 'Horloge RTC' : 'MPU6050', 0x69: 'MPU6050', 0x57: 'EEPROM' };
+      return `${known[id] ?? 'Adresse'} ${hex}`;
+    }
+    const m = sim.mods.find((x) => [x.pins.CS, x.pins.SDA, x.pins.T_CS].includes(id));
+    const p = m && ed.circuit.parts.find((x) => x.id === m.id);
+    return p ? `${p.type === 'rfid' ? 'RFID RC522' : p.type === 'sd' ? 'Carte SD' : p.type === 'tft' ? 'TFT' : p.type === 'touch' ? 'Tactile' : partLabel(ed.circuit, p)} (CS ${pinName(id)})` : `SPI CS ${pinName(id)}`;
+  };
+}
+function busFrame() {
+  if (!busLog || !runner || $('#bus').hidden) return;
+  busLog.flush(runner.cpu.cycles);
+  renderBus($('#bus'), busLog, runner.cpu.cycles, busFilter);
+}
+$('#bus-toggle').onclick = () => {
+  $('#bus').hidden = !$('#bus').hidden;
+  busFrame();
+};
+$('#bus').addEventListener('change', (e) => {
+  const b = (e.target as HTMLElement).dataset.bus as Bus | undefined;
+  if (!b) return;
+  (e.target as HTMLInputElement).checked ? busFilter.add(b) : busFilter.delete(b);
+  busFrame();
+});
+$('#bus-pause').onclick = () => {
+  if (!busLog) return;
+  busLog.paused = !busLog.paused;
+  $('#bus-pause').textContent = busLog.paused ? '▶ ' + t('Reprendre') : '⏸ ' + t('Figer');
+};
+$('#bus-clear').onclick = () => (busLog?.clear(), busFrame());
+$('#bus-copy').onclick = () => {
+  const txt = (busLog?.events ?? []).map((e) => `${(e.t0 / 16e6).toFixed(4)} s\t${e.bus}\t${e.who}\t${decode(e)}`).join('\n');
+  void navigator.clipboard?.writeText(txt).then(() => setStatus(t('Journal copié'), 'ok')).catch(() => undefined);
+};
+
 $('#scope-toggle').onclick = () => {
   $('#scope').hidden = !$('#scope').hidden;
   scopeControls();
@@ -2801,7 +2850,12 @@ function startSim(hex: string) {
   rxQueue = [];
   r.usart.onRxComplete = () => pumpSerial();
   updaters.push(pumpSerial);
+  busLog = new BusLog(busNames(sim));
+  r.tap = { i2cAddr: (t0, a, w, ack) => busLog?.i2cAddr(t0, a, w, ack), i2cByte: (t0, v, d) => busLog?.i2cByte(t0, v, d), i2cEnd: (t0) => busLog?.i2cEnd(t0) };
+  let busTick = 0;
+  updaters.push(() => busTick++ % 8 === 0 && busFrame());
   r.usart.onByteTransmit = (b) => {
+    busLog?.uartByte(r.cpu.cycles, b);
     const ch = utf8.decode(new Uint8Array([b]), { stream: true });
     if (serialAtStart && ch && ch !== '\n' && ch !== '\r' && ($('#ts') as HTMLInputElement).checked) {
       const ms = Math.round(performance.now() - simStart);
@@ -3024,9 +3078,14 @@ function startSim(hex: string) {
   // Lot 4 modules
   // the SPI bus: the module whose CS is LOW answers
   const spiDevs: { cs: number; xfer: (v: number) => number }[] = [];
+  // the analyzer: one line per exchange (CS goes back up at its end)
+  const csWatched = new Set<number>();
+  queueMicrotask(() => spiDevs.forEach((d) => !csWatched.has(d.cs) && (csWatched.add(d.cs), r.onPin(d.cs, (high) => high && busLog?.spiEnd()))));
   r.spi.onByte = (v) => {
     const d = spiDevs.find((x) => !r.isHigh(x.cs));
-    r.spi.completeTransfer(d ? d.xfer(v) : 0xff);
+    const back = d ? d.xfer(v) : 0xff;
+    busLog?.spiByte(r.cpu.cycles, d ? d.cs : null, v, back);
+    r.spi.completeTransfer(back);
   };
   for (const m of sim.mods) {
     const el = ed.elementFor(m.id);
@@ -4845,7 +4904,7 @@ function setPanel(id: string, open: boolean) {
   make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], [], false);
   lv?.remove();
   const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
-  make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope')], serialBtns);
+  make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope'), q('#bus')], serialBtns);
   make('power', 'Consommation', 'pulse', [q('#power')], [q('#supply'), q('.weak-label')], false);
   checksHead?.remove();
   serialHead?.remove();

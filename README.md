@@ -307,3 +307,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Recherche de blocs : synonymes (lampe, son, pause…), fautes de frappe (« alumer » → allumer, « Tu voulais dire ? »), blocs du montage en premier.
 - Consommation plus juste : chaque composant compté selon ce qu’il fait (RGB, 7 segments, moteurs, OLED selon les points allumés, capteur de gaz…), et nouveau bloc « dormir … secondes » (veille profonde, simulée).
 - Erreurs de compilation plus claires : ~30 cas expliqués avec exemple avant / après, la ligne fautive affichée, boutons « Voir le bloc » et « Copier le message ».
+- Analyseur logique décodé (Moniteur série › 🔎 Analyseur) : échanges I2C, SPI et série en clair (texte du LCD, heure lue, registres du RC522…), ligne du temps, figer, copier.

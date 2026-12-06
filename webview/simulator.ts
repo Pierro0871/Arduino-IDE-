@@ -53,6 +53,8 @@ export function loadHex(source: string, target: Uint8Array) {
 type PinListener = (high: boolean, cycles: number) => void;
 
 export class AVRRunner {
+  /** The logic analyzer listens to the I2C bus here. */
+  tap: { i2cAddr(t: number, a: number, w: boolean, ack: boolean): void; i2cByte(t: number, v: number, d: 'w' | 'r'): void; i2cEnd(t: number): void } | null = null;
   readonly program = new Uint16Array(board.id === 'mega' ? 0x20000 : 0x4000);
   readonly cpu: CPU;
   readonly ports = new Map<string, AVRIOPort>();
@@ -121,18 +123,25 @@ export class AVRRunner {
       stop: () => {
         current?.stop?.();
         current = null;
+        this.tap?.i2cEnd(this.cpu.cycles);
         twi.completeStop();
       },
-      connectToSlave: (addr: number) => {
+      connectToSlave: (addr: number, write: boolean) => {
         current = this.i2c.get(addr) ?? null;
         current?.begin();
+        this.tap?.i2cAddr(this.cpu.cycles, addr, write, !!current);
         twi.completeConnect(!!current);
       },
       writeByte: (v: number) => {
         current?.write(v);
+        this.tap?.i2cByte(this.cpu.cycles, v, 'w');
         twi.completeWrite(!!current);
       },
-      readByte: () => twi.completeRead(current?.read?.() ?? 0xff),
+      readByte: () => {
+        const v = current?.read?.() ?? 0xff;
+        this.tap?.i2cByte(this.cpu.cycles, v, 'r');
+        twi.completeRead(v);
+      },
     };
     // Unconnected analog inputs float: give them random noise so randomSeed() varies.
     for (let i = 0; i < 8; i++) this.adc.channelValues[i] = Math.random() * 5;

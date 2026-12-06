@@ -857,3 +857,10 @@ button#sb-mem { background: none; border: 0; color: inherit; font: inherit; curs
 .err-ex > div:first-child pre { background: rgba(217,52,43,.12); } .err-ex > div:last-child pre { background: rgba(47,182,124,.15); }
 body.adobe #err-box { background: #3a2120; color: #f3d6d3; border-color: #8f2d27; }
 body.adobe .err-code { background: rgba(0,0,0,.3); }
+#bus { display: flex; flex-direction: column; gap: 4px; }
+#bus-canvas { width: 100%; height: 60px; background: rgba(0,0,0,.25); border-radius: 4px; }
+.bus-list { max-height: 260px; overflow: auto; font-size: 11px; display: flex; flex-direction: column; gap: 1px; }
+.bus-row { display: flex; gap: 6px; align-items: baseline; padding: 2px 4px; border-bottom: 1px solid rgba(127,127,127,.12); white-space: nowrap; }
+.bus-row > span:last-child { overflow: hidden; text-overflow: ellipsis; font-family: monospace; }
+.bus-t { opacity: .6; width: 58px; flex: none; font-family: monospace; } .bus-k { color: #fff; border-radius: 3px; padding: 0 4px; font-size: 10px; flex: none; }
+.bus-n { color: #e68619; font-style: normal; font-weight: 600; }
