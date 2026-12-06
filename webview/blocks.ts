@@ -188,6 +188,17 @@ defineBlocks([
     inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SERIAL,
     tooltip: 'Serial.println (9600 bauds).',
   },
+  {
+    type: 'serial_plot',
+    message0: '📈 tracer les courbes %1 = %2 %3 = %4 %5 = %6',
+    args0: [
+      { type: 'field_input', name: 'N1', text: 'temp' }, { type: 'input_value', name: 'V1', check: 'Number' },
+      { type: 'field_input', name: 'N2', text: '' }, { type: 'input_value', name: 'V2', check: 'Number' },
+      { type: 'field_input', name: 'N3', text: '' }, { type: 'input_value', name: 'V3', check: 'Number' },
+    ],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SERIAL,
+    tooltip: 'Envoie jusqu’à 3 valeurs avec leur nom (laisse un nom vide pour ne pas l’envoyer) : les courbes se dessinent dans « Moniteur série › Courbes », et sur la vraie carte dans Outils › Traceur série de l’Arduino IDE.',
+  },
   // ---- Afficheur
   {
     type: 'arduino_display_setup',
@@ -303,6 +314,7 @@ export const toolbox = translateBlockJson({
     {
       kind: 'category', name: 'Moniteur série', colour: C_SERIAL, contents: [
         { kind: 'block', type: 'arduino_serial_print', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Bonjour !' } } } } },
+        { kind: 'block', type: 'serial_plot', inputs: { V1: num(0), V2: num(0), V3: num(0) } },
         { kind: 'block', type: 'event_serial' },
         { kind: 'block', type: 'serial_received' },
         { kind: 'block', type: 'serial_text' },

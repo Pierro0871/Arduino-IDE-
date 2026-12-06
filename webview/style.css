@@ -688,3 +688,4 @@ body:not(.adobe) .hm-main h2 { color: var(--fg); }
 #home.home-adobe { align-items: stretch; justify-content: flex-start; overflow: hidden; height: 100vh; }
 #home.home-adobe .hm-nav { height: 100%; box-sizing: border-box; overflow: auto; }
 #home.home-adobe .hm-main { height: 100%; box-sizing: border-box; }
+.plot-bar button { padding: 2px 8px; font-size: 11px; } .plot-stat { opacity: .65; font-size: 11px; } #plot-legend { font-size: 12px; display: flex; flex-direction: column; gap: 2px; }

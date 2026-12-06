@@ -274,3 +274,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Panneaux empilés et repliables** à droite (Propriétés, Vérification, Variables, Moniteur série, Consommation ; l’état est retenu) et **espaces de travail** (en haut à droite ou Affichage > Espace de travail) : Tout, Blocs, Montage, Simulation, Code C++.
 - **Accueil façon Adobe** : colonne à gauche (Nouveau projet, Ouvrir, Accueil, Récents, Apprendre, Exemples), démarrage rapide, **projets récents en vignettes**, leçons et exemples en cartes.
 - Correction : l’accueil ne passe plus au-dessus des fenêtres d’édition.
+- **Moniteur série graphique** : bloc « 📈 tracer les courbes » (jusqu’à 3 valeurs nommées, compatible avec le Traceur série de l’Arduino IDE sur la vraie carte), courbes avec **min / moyenne / max**, boutons **Figer**, **Effacer** et **Copier en CSV**.

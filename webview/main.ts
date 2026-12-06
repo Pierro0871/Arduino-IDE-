@@ -163,7 +163,7 @@ app.innerHTML = `
       <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><button id="serial-copy" title="Copier tout le texte">⧉</button><label><input type="checkbox" id="ts"> heure</label><label><input type="checkbox" id="mute"> muet</label></div>
       <pre id="serial"></pre>
       <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button></div>
-      <div id="plot" hidden><canvas id="plot-canvas" height="170"></canvas><div id="plot-legend"></div></div>
+      <div id="plot" hidden><div class="insp-row plot-bar"><button id="plot-pause" title="Figer les courbes pour les regarder">⏸ Figer</button><button id="plot-clear" title="Effacer les courbes">✕ Effacer</button><button id="plot-csv" title="Copier les valeurs en tableau (CSV), à coller dans un tableur">⧉ Copier en CSV</button></div><canvas id="plot-canvas" height="170"></canvas><div id="plot-legend"></div></div>
       <div id="scope" hidden>
         <div class="insp-row" id="scope-ctl"></div>
         <canvas id="scope-canvas" height="200"></canvas>
@@ -2163,9 +2163,10 @@ function noiseOf(part: CPart): number {
 }
 
 /* ---------------- Plotter: numbers printed on the serial monitor ---------------- */
-const plot = { series: new Map<string, number[]>(), line: '' };
+const plot = { series: new Map<string, number[]>(), line: '', frozen: false };
 const PLOT_COLORS = ['#1e6fd9', '#d9342b', '#2e9e4f', '#e07b00', '#8e44ad', '#16a2b8'];
 function plotLine(line: string) {
+  if (plot.frozen) return;
   // "12", "temp:22,5 hum:40", "1 2 3"… (a comma between two digits is a decimal comma)
   const parts = line.trim().split(/[\s;\t]+|,(?=\s)|,(?=[^\d])/).filter(Boolean);
   let k = 0;
@@ -2225,10 +2226,28 @@ function drawPlot() {
     g.beginPath();
     arr.forEach((v, k) => (k ? g.lineTo : g.moveTo).call(g, L + (k / 399) * W, y(v)));
     g.stroke();
-    legend.push(`<span style="color:${col}">■</span> ${esc(name)} : ${String(arr[arr.length - 1]).replace('.', ',')}`);
+    const fmt = (v: number) => String(+v.toPrecision(4)).replace('.', ',');
+    const avg = arr.reduce((a, b) => a + b, 0) / arr.length;
+    legend.push(`<span style="color:${col}">■</span> <b>${esc(name)}</b> : ${fmt(arr[arr.length - 1])} <span class="plot-stat">(${t('min')} ${fmt(Math.min(...arr))} · ${t('moy.')} ${fmt(avg)} · ${t('max')} ${fmt(Math.max(...arr))})</span>`);
   }
   $('#plot-legend').innerHTML = legend.join(' &nbsp; ');
 }
+$('#plot-pause').onclick = () => {
+  plot.frozen = !plot.frozen;
+  $('#plot-pause').textContent = plot.frozen ? '▶ ' + t('Reprendre') : '⏸ ' + t('Figer');
+};
+$('#plot-clear').onclick = () => {
+  plot.series.clear();
+  drawPlot();
+};
+$('#plot-csv').onclick = () => {
+  const names = [...plot.series.keys()];
+  const n = Math.max(0, ...[...plot.series.values()].map((a) => a.length));
+  const rows = [names.join(';')];
+  for (let i = 0; i < n; i++) rows.push(names.map((k) => String(plot.series.get(k)![i] ?? '').replace('.', ',')).join(';'));
+  void navigator.clipboard?.writeText(rows.join('\n'));
+  setStatus(`${n} ${t('lignes copiées : colle-les dans un tableur')}`, 'ok');
+};
 $('#plot-toggle').onclick = () => {
   $('#plot').hidden = !$('#plot').hidden;
   drawPlot();

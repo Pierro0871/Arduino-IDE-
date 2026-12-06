@@ -243,6 +243,18 @@ f['arduino_serial_print'] = (b, g) => {
   return `Serial.println(texte(${g.value(b, 'TEXT', Order.NONE, '""')}));\n`;
 };
 
+f['serial_plot'] = (b, g) => {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  // format of the Arduino serial plotter: nom:valeur,nom:valeur then a new line
+  const pairs: string[] = [];
+  for (const k of [1, 2, 3]) {
+    const name = String(b.getFieldValue('N' + k) ?? '').trim().replace(/[^\w\u00C0-\u017F-]/g, '_');
+    if (!name || !b.getInputTargetBlock('V' + k)) continue;
+    pairs.push(`Serial.print(${g.quote_((pairs.length ? ',' : '') + name + ':')}); Serial.print(${g.value(b, 'V' + k, Order.NONE, '0')});`);
+  }
+  return pairs.length ? pairs.join(' ') + ' Serial.println();\n' : '';
+};
+
 /* ---- Afficheur 7 segments sur 2 x 74HC595 ---- */
 function displayHelpers(g: Gen, data: string, clock: string, latch: string) {
   g.definitions.set(
