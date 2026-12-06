@@ -2605,6 +2605,8 @@ $('#st-pause').onclick = () => {
 /* ---------------- Power: current drawn and battery life ---------------- */
 const SUPPLIES: Record<string, [string, number]> = { usb: ['USB', 0], '9v': ['pile 9 V', 500], aa: ['4 piles AA', 2000], bank: ['batterie USB', 6000] };
 const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75 };
+/** The board when the microcontroller sleeps: what stays on (USB chip, regulator, ON LED). */
+const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35 };
 /** Most current each part can take (mA), for the estimate before simulating. */
 function maxCurrent(p: CPart): number {
   const s = analysis.sim;
@@ -2623,7 +2625,8 @@ function maxCurrent(p: CPart): number {
     case 'stepper': return 240;
     case 'strip': return (p.count ?? 8) * 60;
     case 'relay': return 70;
-    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'gas': case 'flame': case 'soil': return 2;
+    case 'gas': return 150; // its little heater
+    case 'light': case 'temp': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'encoder': case 'sound': case 'flame': case 'soil': return 2;
     case 'tft': return 80;
     case 'ir': return 2;
     case 'dfplayer': return 100;
@@ -2638,7 +2641,7 @@ function maxCurrent(p: CPart): number {
     default: return 0;
   }
 }
-const power = { now: 0, sum: 0, n: 0, peak: 0, hist: [] as number[] };
+const power = { now: 0, sum: 0, n: 0, peak: 0, hist: [] as number[], asleep: false };
 /** Graph of the current during the simulation (last ~20 s) + the battery draining at that pace. */
 function drawPowerGraph(mAh: number) {
   const c = document.querySelector<HTMLCanvasElement>('#power-graph');
@@ -2678,6 +2681,7 @@ function renderPower() {
     return h >= 48 ? `${Math.round(h / 24)} jours` : `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
   };
   const lines = [runner ? `${t('Maintenant')} : <b>${Math.round(power.now)} mA</b> · ${t('moyenne')} : ${Math.round(avg)} mA · ${t('pic')} : ${Math.round(power.peak)} mA` : t('Lance la simulation pour mesurer la consommation.'), `${t('Au maximum (tout allumé)')} : ${Math.round(max)} mA`];
+  if (runner && power.asleep) lines.push(`💤 <b>${t('La carte dort')}</b> (${t('bloc « dormir »')})`);
   if (mAh) lines.push(`${t('Autonomie sur')} ${name} : ≈ <b>${life(runner && avg ? avg : max)}</b>${runner && avg ? '' : ' (' + t('au maximum') + ')'}`);
   else lines.push(t('Sur l’USB, l’ordinateur donne au plus 500 mA.'));
   // Which power supply the project needs, from what it draws at most (max)
@@ -2689,6 +2693,7 @@ function renderPower() {
       ? 'un chargeur USB de téléphone (5 V, 1 A ou plus) : le port de l’ordinateur (500 mA) ne suffit plus'
       : 'le port USB de l’ordinateur suffit';
   lines.push(`${t('Alimentation conseillée')} (${Math.round(max)} mA au maximum) : <b>${esc(t(advice))}</b>`);
+  if (mAh && !ws.getBlocksByType('arduino_sleep', false).length) lines.push(`💡 ${esc(t('Sur pile : le bloc « dormir … secondes » (Temps) met la carte en veille entre deux mesures.'))}${board.id === 'uno' ? ' ' + esc(t('Sur une Uno la carte garde ~30 mA même endormie : une Nano (≈ 7 mA) ou une Pro Mini tiennent bien plus longtemps.')) : ''}`);
   if (supply === '9v' && max > 100) lines.push(t('Une pile 9 V ne tient pas longtemps à ce régime : prends 4 piles AA ou une batterie USB.'));
   const warn: string[] = [];
   // Battery voltage: a fresh pile gives its nominal voltage; a worn one sags (9 V → 7 V, 4 AA → 4,2 V)
@@ -3418,23 +3423,49 @@ function startSim(hex: string) {
   const relayParts = sim.mods.filter((m) => m.type === 'relay');
   let powerTick = 0;
   let lastAngles = new Map<string, number>();
+  let oledLit = new Map<string, number>(); // part → fraction of lit pixels (refreshed now and then)
+  // what each part draws, from what it is doing right now (mA)
+  const STEADY: Partial<Record<PartType, number>> = {
+    ultrasonic: 15, tft: 80, bt: 40, rfid: 26, sd: 25, dfplayer: 20, mpu: 4, hx711: 2, touch: 1, ir: 2, rtc: 2, gas: 150, soil: 5, rain: 5, flame: 3,
+    sound: 4, light: 1, temp: 1, pir: 1, dht: 2, joystick: 1, encoder: 1, slide: 1, pot: 1, keypad: 0, tm1637: 30,
+  };
+  const moved = (id: string, a: number, lim: number) => {
+    const m = Math.abs(a - (lastAngles.get(id) ?? a)) > lim;
+    lastAngles.set(id, a);
+    return m;
+  };
   updaters.push(() => {
-    let mA = BOARD_MA[board.id];
+    const asleep = r.cpu.data[0x3e] === 1; // GPIOR0 = 1 : « dormir »
+    let mA = asleep ? BOARD_SLEEP_MA[board.id] ?? 30 : BOARD_MA[board.id];
     for (const { m, mA: i } of ledMeters) mA += m.sample() * i;
     for (const b of sim.buzzers) if (ed.elementFor(b.id).hasSignal) mA += 30;
-    for (const sv of sim.servos) {
-      const a = Number(ed.elementFor(sv.id).angle);
-      mA += Math.abs(a - (lastAngles.get(sv.id) ?? a)) > 0.5 ? 200 : 10;
-      lastAngles.set(sv.id, a);
-    }
+    for (const sv of sim.servos) mA += moved(sv.id, Number(ed.elementFor(sv.id).angle), 0.5) ? 200 : 8;
+    const tick = powerTick % 15 === 0;
     for (const p of ed.circuit.parts) {
-      if (['ultrasonic', 'lcd', 'oled', 'light', 'temp', 'joystick', 'pir', 'dht', 'rtc', 'display', 'encoder', 'sound', 'gas', 'flame', 'soil'].includes(p.type)) mA += Math.min(maxCurrent(p), 25);
-      if (p.type === 'strip') ed.elementFor(p.id).querySelectorAll('i').forEach((px: HTMLElement) => {
+      const el = ed.elementFor(p.id) as any;
+      mA += STEADY[p.type] ?? 0;
+      if (p.type === 'rgb') mA += ((el.ledRed ?? 0) + (el.ledGreen ?? 0) + (el.ledBlue ?? 0)) * 13;
+      else if (p.type === 'seg7' || p.type === 'display') mA += (Array.from(el.values ?? el.querySelector?.('wokwi-7segment')?.values ?? []) as number[]).filter(Boolean).length * 12;
+      else if (p.type === 'motor') mA += moved(p.id, Number(el.angle ?? 0), 0.2) ? 250 : 0;
+      else if (p.type === 'stepper') mA += moved(p.id, Number(el.angle ?? 0), 0.05) ? 240 : 0;
+      else if (p.type === 'lcd') mA += 3 + (el.backlight === false ? 0 : 18 * (p.lcdDim ? Number(el.brightness ?? 1) : 1));
+      else if (p.type === 'oled') {
+        if (tick) {
+          const d = (el.canvas as HTMLCanvasElement | null)?.getContext('2d')?.getImageData(0, 0, 128, 64).data;
+          if (d) {
+            let n = 0;
+            for (let i = 0; i < d.length; i += 16) if (d[i] > 100 || d[i + 2] > 100) n++;
+            oledLit.set(p.id, n / (d.length / 16));
+          }
+        }
+        mA += 3 + 17 * (oledLit.get(p.id) ?? 0);
+      } else if (p.type === 'strip') el.querySelectorAll('i').forEach((px: HTMLElement) => {
         const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(px.style.background);
         if (m) mA += ((Number(m[1]) + Number(m[2]) + Number(m[3]) - 90) / 3 / 255) * 60;
       });
     }
     for (const rl of relayParts) if (ed.elementFor(rl.id).querySelector('.bulb.on')) mA += 70;
+    power.asleep = asleep;
     power.now = mA;
     power.sum += mA;
     power.n++;

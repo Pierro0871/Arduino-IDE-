@@ -230,6 +230,42 @@ f['arduino_button_var'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NON
 f['arduino_digital_read'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == HIGH)`, Order.ATOMIC];
 f['arduino_analog_read'] = (b) => [`analogRead(${b.getFieldValue('PIN')})`, Order.POSTFIX];
 f['arduino_delay'] = (b, g) => `delay(${g.value(b, 'MS', Order.NONE)});\n`;
+f['arduino_sleep'] = (b, g) => {
+  const sec = g.value(b, 'S', Order.NONE, '8');
+  if (board.id === 'esp32') return `esp_sleep_enable_timer_wakeup((uint64_t)(${sec}) * 1000000ULL);\nesp_light_sleep_start();  // veille légère : le programme continue après\n`;
+  g.definitions.set('dormir', `// Veille profonde : le chien de garde (watchdog) réveille la carte
+#include <avr/sleep.h>
+#include <avr/wdt.h>
+volatile bool veilleFinie = false;
+ISR(WDT_vect) { veilleFinie = true; }
+void dormir(float secondes) {
+  unsigned long ms = secondes * 1000;
+  if (Serial) Serial.flush();  // finir d'envoyer avant de dormir
+  GPIOR0 = 1;  // (pour le simulateur : la carte dort)
+  while (ms >= 16) {
+    byte wdp; unsigned int pas;
+    if (ms >= 8000) { wdp = (1 << WDP3) | (1 << WDP0); pas = 8000; }
+    else if (ms >= 1000) { wdp = (1 << WDP2) | (1 << WDP1); pas = 1000; }
+    else if (ms >= 250) { wdp = 1 << WDP2; pas = 250; }
+    else { wdp = 0; pas = 16; }
+    cli();
+    MCUSR &= ~(1 << WDRF);
+    WDTCSR = (1 << WDCE) | (1 << WDE);
+    WDTCSR = (1 << WDIE) | wdp;
+    sei();
+    veilleFinie = false;
+    set_sleep_mode(SLEEP_MODE_PWR_DOWN);
+    sleep_enable();
+    while (!veilleFinie) sleep_cpu();
+    sleep_disable();
+    wdt_disable();
+    ms -= pas;
+  }
+  GPIOR0 = 0;
+  delay(ms);
+}`);
+  return `dormir(${sec});\n`;
+};
 f['arduino_millis'] = () => ['(float)millis()', Order.PREFIX];
 f['arduino_random_seed'] = () => 'randomSeed(analogRead(A5) + micros());\n';
 f['arduino_tone'] = (b, g) => `tone(${b.getFieldValue('PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;

@@ -132,6 +132,13 @@ defineBlocks([
     tooltip: '1000 ms = 1 seconde.',
   },
   {
+    type: 'arduino_sleep',
+    message0: 'dormir %1 secondes (économie de pile)',
+    args0: [{ type: 'input_value', name: 'S', check: 'Number' }],
+    inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: 'Met la carte en veille profonde : elle consomme beaucoup moins, puis repart toute seule. Pendant ce temps rien ne marche (boutons, écran…), et « temps écoulé » ne compte pas le sommeil. Sur une Uno, la carte elle-même garde environ 30 mA (puce USB, régulateur, LED ON).',
+  },
+  {
     type: 'arduino_millis',
     message0: 'temps écoulé (ms)',
     output: 'Number', colour: C_TIME,
@@ -294,6 +301,7 @@ export const toolbox = translateBlockJson({
         { kind: 'block', type: 'timer_done' },
         { kind: 'block', type: 'timer_left' },
         { kind: 'block', type: 'arduino_delay', inputs: { MS: num(1000) } },
+        { kind: 'block', type: 'arduino_sleep', inputs: { S: num(8) } },
         { kind: 'block', type: 'arduino_millis' },
         { kind: 'block', type: 'arduino_random_seed' },
       ],

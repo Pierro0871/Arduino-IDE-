@@ -305,3 +305,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - 8 exemples en plus : compteur et dé 7 segments, arrosage, balance, niveau à bulle, fenêtre contre la pluie, courbe de température OLED, sonnette à mélodie.
 - Jauge mémoire : Flash et RAM (variables + pile mesurée en direct pendant la simulation), clic sur la barre d’état ou Simulation › Mémoire de la carte.
 - Recherche de blocs : synonymes (lampe, son, pause…), fautes de frappe (« alumer » → allumer, « Tu voulais dire ? »), blocs du montage en premier.
+- Consommation plus juste : chaque composant compté selon ce qu’il fait (RGB, 7 segments, moteurs, OLED selon les points allumés, capteur de gaz…), et nouveau bloc « dormir … secondes » (veille profonde, simulée).
