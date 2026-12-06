@@ -803,3 +803,8 @@ body:not(.adobe) .ps-stage { background-color: var(--bg); }
 #stage-wrap.photo .pin-layer .wend { width: 8px; height: 8px; margin: -4px 0 0 -4px; border-width: 2px; background: #c9ccd1; box-shadow: 0 1px 2px rgba(0,0,0,.6); }
 #stage-wrap.photo .badge { display: none !important; }
 #stage-wrap.photo .sensor-ctl { opacity: .92; }
+#preup-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+.preup { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 5px; font-size: 13px; }
+.preup li { display: flex; gap: 8px; padding: 6px 9px; border-radius: 5px; background: var(--panel-2, var(--btn)); }
+.preup li.ok span:first-child { color: #2b8a3e; } .preup li.bad span:first-child { color: #f29423; font-weight: 700; }
+.preup button { padding: 0 7px; font-size: 11px; margin-left: 4px; }

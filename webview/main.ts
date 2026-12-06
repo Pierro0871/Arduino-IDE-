@@ -3590,7 +3590,53 @@ $('#stop').onclick = () => {
   setStatus('Simulation arrêtée');
 };
 $('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
-$('#upload').onclick = () => vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn });
+/* Before sending to the board: wiring checked, blocks without error, memory, power, real board up to date */
+function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
+  runChecks();
+  runBlockLint();
+  const bad = analysis.issues.filter((i) => i.level === 'error');
+  const warn = analysis.issues.filter((i) => i.level === 'warn');
+  const maxmA = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + maxCurrent(p), 0);
+  const { plug, unplug } = wiringChanges();
+  const changes = wiredRef ? plug.length + unplug.length : 0;
+  const flash = /Flash (\d+)/.exec(lastFlash)?.[1];
+  return [
+    { ok: !bad.length, text: bad.length ? `${t('Montage')} : ${bad.length} ${t('erreur(s)')} — ${bad[0].text}` : warn.length ? `${t('Montage')} : ${warn.length} ${t('remarque(s), mais pas d’erreur')}` : t('Montage : tout est bien branché'), fix: 'checks' },
+    { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
+    { ok: !flash || Number(flash) < 95, text: flash ? `${t('Mémoire')} : ${flash} % ${t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
+    { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
+    { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
+  ];
+}
+function doUpload() {
+  vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn });
+}
+$('#upload').onclick = () => {
+  const checks = preUploadChecks();
+  if (checks.every((c) => c.ok)) return doUpload();
+  document.getElementById('preup-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'preup-dlg';
+  box.innerHTML = `<div class="dr-panel" style="width:min(560px,94vw)"><div class="dr-head"><b>⬆ ${esc(t('Avant de téléverser'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <ul class="preup">${checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '✓' : '⚠'}</span><span>${esc(c.text)}${!c.ok && c.fix ? ` <button data-fix="${c.fix}">${esc(t('Voir'))}</button>` : ''}</span></li>`).join('')}</ul>
+    <div class="insp-row"><button data-a="go" class="primary">⬆ ${esc(t('Téléverser quand même'))}</button><button data-a="close">${esc(t('Corriger d’abord'))}</button></div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a, fx = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;
+    if (e.target === box || a === 'close') return box.remove();
+    if (a === 'go') return box.remove(), doUpload();
+    if (fx) {
+      box.remove();
+      if (fx === 'cablage') document.querySelector<HTMLElement>('#tabs [data-tab=cablage]')?.click();
+      else {
+        document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
+        setPanel('checks', true);
+        document.getElementById('checks')?.scrollIntoView({ behavior: 'smooth' });
+      }
+    }
+  };
+};
 $('#wokwi').onclick = () =>
   vscode.postMessage({ type: 'openExternal', url: 'https://wokwi.com/projects/new/arduino-uno', code: generate() });
 $('#tinkercad').onclick = () =>
