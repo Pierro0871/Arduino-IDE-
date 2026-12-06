@@ -22,6 +22,7 @@ export interface HomeHost {
   askRecent?: () => void;
   wizard?: () => void;
   games?: () => void;
+  demos?: () => [string, () => void][];
   openRecent?: (id: string) => void;
 }
 
@@ -34,6 +35,7 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
   box.id = 'home';
   box.className = 'home-adobe';
   const lessons = host.lessons();
+  const demos = host.demos?.() ?? [];
   const groups = GROUPS.map(([title, items]) => [title, items.filter(([id]) => known.has(id))] as const).filter(([, l]) => l.length);
   box.innerHTML = `
   <nav class="hm-nav">
@@ -43,7 +45,7 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
     <div class="hm-links">
       <button class="on" data-go="hm-top">Accueil</button>
       <button data-go="hm-recent">Récents</button>
-      ${lessons.length ? '<button data-go="hm-learn">Apprendre</button>' : ''}
+      ${lessons.length || demos.length ? '<button data-go="hm-learn">Apprendre</button>' : ''}
       <button data-go="hm-examples">Exemples</button>
     </div>
     <label class="hm-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> Afficher l’accueil au démarrage</label>
@@ -62,7 +64,7 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
       </div>
     </section>
     <section id="hm-recent"><h2>Récents</h2><div class="hm-recent"><p class="hm-empty">Chargement…</p></div></section>
-    ${lessons.length ? `<section id="hm-learn"><h2>Apprendre</h2><div class="hm-cards">${lessons.map(([t], i) => `<button class="hm-card" data-lesson="${i}"><span class="hm-tile t${i % 6}">🎓</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div></section>` : ''}
+    ${lessons.length || demos.length ? `<section id="hm-learn"><h2>Apprendre</h2>${demos.length ? `<h3>Tutoriels vidéo</h3><div class="hm-cards">${demos.map(([t], i) => `<button class="hm-card" data-demo="${i}"><span class="hm-tile t${(i + 3) % 6}">▶</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div>` : ''}${lessons.length ? `<h3>Leçons guidées</h3><div class="hm-cards">${lessons.map(([t], i) => `<button class="hm-card" data-lesson="${i}"><span class="hm-tile t${i % 6}">🎓</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div>` : ''}</section>` : ''}
     <section id="hm-examples"><h2>Exemples</h2>
       ${groups.map(([title, items], g) => `<h3>${esc(title)}</h3><div class="hm-cards">${items.map(([id, emoji, label]) => `<button class="hm-card" data-ex="${id}"><span class="hm-tile t${g % 6}">${emoji}</span><span class="hm-cap">${esc(label)}</span></button>`).join('')}</div>`).join('')}
     </section>
@@ -91,6 +93,11 @@ export function openHome(host: HomeHost, known: Set<string>): { setRecent: (item
     if (rc) {
       close();
       return host.openRecent?.(rc);
+    }
+    const dm = t.closest<HTMLElement>('[data-demo]')?.dataset.demo;
+    if (dm !== undefined) {
+      close();
+      return demos[Number(dm)][1]();
     }
     const ls = t.closest<HTMLElement>('[data-lesson]')?.dataset.lesson;
     if (ls !== undefined) {

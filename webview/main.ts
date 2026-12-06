@@ -1,3 +1,4 @@
+import { Demo, playDemo } from './demos';
 import { askName, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
@@ -283,7 +284,7 @@ const theme = Blockly.Theme.defineTheme('blocsArduino', {
 /** A box with ideas of code for the component just added: what to do, which blocks, an example. */
 const label0 = (ty: PartType) => partLabel({ version: 2, parts: [{ id: '_', type: ty, x: 0, y: 0 } as CPart], wires: [] }, { id: '_', type: ty, x: 0, y: 0 } as CPart);
 function showIdeas(part: CPart) {
-  if (loading) return;
+  if (loading || demoRunning) return;
   const ideas = ideasFor(part.type);
   if (!ideas.length) return; // e.g. the resistor added with a LED: the box for the LED stays
   document.getElementById('ideas')?.remove();
@@ -1017,7 +1018,7 @@ function renderWiringPage() {
 
 /** A small note that says which wires were added, removed or moved: the user always knows when the wiring changes. */
 function wiringNote(before: string | undefined, after: Circuit) {
-  if (loading) return; // opening a project is not a change of wiring
+  if (loading || demoRunning) return; // opening a project is not a change of wiring
   let old: Circuit;
   try {
     old = JSON.parse(before ?? '');
@@ -2227,6 +2228,7 @@ const homeOn = () => {
   }
 };
 let homeRecent: ((items: any[]) => void) | null = null;
+let demoRunning = false; // a video tutorial is playing: no home page, no bubbles over it
 function showHome() {
   const h = openHome(
     {
@@ -2239,6 +2241,7 @@ function showHome() {
       askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
       wizard: () => projectWizard(),
       games: () => gameCreator(),
+      demos: () => DEMOS.map((d): [string, () => void] => [d.title, () => startDemo(d)]),
       openRecent: (id) => vscode.postMessage({ type: 'gallery', op: 'open', id }),
       lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
       showAtStart: homeOn(),
@@ -2258,7 +2261,7 @@ function showHome() {
 function maybeHome() {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   const empty = ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
-  if (empty && homeOn()) showHome();
+  if (empty && homeOn() && !demoRunning) showHome();
 }
 
 /** A random error on a sensor reading, in fraction (e.g. ±0.1 for 10 %). */
@@ -4301,6 +4304,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
     ]],
     ['Aide', [
+      { label: 'Tutoriels vidéo…', run: () => setTimeout(demoPicker, 0) },
       { label: 'Aide', run: tab('aide') }, { label: 'Défis', run: tab('defis') }, { label: 'Raccourcis clavier', key: '?', run: click('kbd-help') }, '-',
       { label: 'Chercher une mise à jour', run: click('update-check') },
     ]],
@@ -5113,6 +5117,121 @@ ws.addChangeListener((e) => {
   clearTimeout(lintTimer);
   lintTimer = window.setTimeout(runBlockLint, 400);
 });
+
+/* ---------------- Built-in video tutorials (the IDE plays the steps itself) ---------------- */
+function demoCategory(name: string) {
+  const tb = ws.getToolbox() as any;
+  const item = tb?.getToolboxItems?.().find((i: any) => i.getName?.() === t(name) || i.getName?.() === name);
+  return item;
+}
+const catRow = (name: string) => Array.from(document.querySelectorAll('.blocklyToolboxCategory, .blocklyTreeRow')).find((e) => (e.textContent ?? '').includes(t(name))) ?? null;
+function flyoutFirst(): Element | null {
+  return document.querySelector('.blocklyFlyout .blocklyDraggable');
+}
+function loopSlot(): { x: number; y: number } | null {
+  const prog = ws.getBlocksByType('arduino_programme', false)[0] as Blockly.BlockSvg | undefined;
+  if (!prog) return null;
+  const r = prog.getSvgRoot().getBoundingClientRect();
+  return { x: r.left + 60, y: r.top + 60 };
+}
+/** Puts a « Modèles » template into « répéter indéfiniment ». */
+function demoTemplate(i: number) {
+  const items = (ws.getToolboxCategoryCallback('MODELES')!(ws) as any[]).filter((x) => x.kind === 'block');
+  const it = items[i];
+  if (!it) return;
+  const { kind, ...json } = it;
+  void kind;
+  const blk = Blockly.serialization.blocks.append(json, ws);
+  const prog = ws.getBlocksByType('arduino_programme', false)[0];
+  prog?.getInput('LOOP')?.connection?.connect(blk.previousConnection!);
+  (ws.getToolbox() as any)?.clearSelection();
+}
+const pressKey = (k: string, ms = 600) => {
+  document.body.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true }));
+  setTimeout(() => document.body.dispatchEvent(new KeyboardEvent('keyup', { key: k, bubbles: true })), ms);
+};
+const DEMOS: Demo[] = [
+  {
+    id: 'led', title: 'Faire clignoter une LED', what: 'Ajouter une LED, prendre un modèle, simuler.',
+    steps: () => [
+      { say: 'On commence par le montage : le bouton « Ajouter ».', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click() },
+      { say: 'On choisit une LED : elle se câble toute seule, avec sa résistance.', at: () => document.querySelector('.palette [data-pal=led]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=led]')?.click(), wait: 2200 },
+      { say: 'Les blocs prêts sont dans « Modèles ».', at: () => catRow('Modèles'), click: true, run: () => (ws.getToolbox() as any)?.setSelectedItem(demoCategory('Modèles')) },
+      { say: '« La LED clignote » : on le glisse dans « répéter indéfiniment ».', at: () => flyoutFirst(), click: true, wait: 900 },
+      { say: 'Lâché dans la boucle : il se répète sans arrêt.', at: () => loopSlot(), run: () => demoTemplate(0) },
+      { say: 'Et on lance la simulation !', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 4000 },
+      { say: 'La LED clignote. Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'bouton', title: 'Un bouton qui allume une LED', what: 'Bouton + LED + le modèle « Quand j’appuie ».',
+    steps: () => [
+      { say: 'On ajoute un bouton…', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click() },
+      { say: '… le bouton se branche entre une broche et GND.', at: () => document.querySelector('.palette [data-pal=button]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=button]')?.click() },
+      { say: 'Puis une LED.', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click(), wait: 700 },
+      { say: 'La LED.', at: () => document.querySelector('.palette [data-pal=led]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=led]')?.click() },
+      { say: 'Dans « Modèles » : « Quand j’appuie, la LED s’allume ».', at: () => catRow('Modèles'), click: true, run: () => (ws.getToolbox() as any)?.setSelectedItem(demoCategory('Modèles')) },
+      { say: 'On le glisse dans la boucle.', at: () => loopSlot(), run: () => demoTemplate(1) },
+      { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
+      { say: 'On appuie sur le bouton du montage (ou la touche 1) : la LED s’allume !', at: () => document.querySelector('wokwi-pushbutton'), click: true, run: () => pressKey('1', 1500), wait: 2500 },
+      { say: 'C’est tout : « si appuyé alors allumer, sinon éteindre ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'ecran', title: 'Une station météo sur écran', what: 'L’assistant de projet fait tout : montage et blocs.',
+    steps: () => [
+      { say: 'Fichier › Assistant de projet : il fait le montage et les blocs.', at: () => $('#menubar .mb-top'), click: true, run: () => projectWizard() },
+      { say: 'On choisit « Station météo »…', at: () => document.querySelector('#wiz-dlg [data-p=meteo]'), click: true, run: () => document.querySelector<HTMLElement>('#wiz-dlg [data-p=meteo]')?.click() },
+      { say: '… avec un écran LCD, et on crée le projet.', at: () => document.querySelector('#wiz-dlg [data-a=make]'), click: true, run: () => document.querySelector<HTMLElement>('#wiz-dlg [data-a=make]')?.click(), wait: 2500 },
+      { say: 'Le capteur DHT22 et l’écran sont câblés, les blocs écrits.', at: () => document.querySelector('wokwi-dht22'), wait: 2200 },
+      { say: 'On simule, et on bouge les curseurs du capteur : l’écran suit.', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 4000 },
+      { say: 'Pour arrêter : « Arrêter ».', at: () => $('#stop'), click: true, run: () => $('#stop').click() },
+    ],
+  },
+  {
+    id: 'carte', title: 'Envoyer sur la vraie carte', what: 'Choisir la carte, brancher, téléverser, tester.',
+    steps: () => [
+      { say: 'Branche ta carte Arduino en USB, puis choisis son modèle ici.', at: () => $('#board'), click: true, wait: 2500 },
+      { say: 'Dans l’Arduino IDE, choisis aussi le port (Outils › Port).', at: () => ({ x: innerWidth / 2, y: 20 }), wait: 2500 },
+      { say: '« Téléverser » écrit le programme et l’envoie sur la carte.', at: () => $('#upload'), wait: 2600 },
+      { say: 'Si ça ne marche pas, une bulle explique pourquoi, avec un bouton pour réparer.', at: () => $('#upload'), wait: 2600 },
+      { say: '« Carte › Tester ma carte » vérifie chaque composant, un par un.', at: () => Array.from(document.querySelectorAll('#menubar .mb-top')).find((e) => /Carte/.test(e.textContent ?? '')) ?? null, wait: 2600 },
+      { say: 'Et l’onglet « Câblage » dit quoi changer sur ta vraie carte.', at: () => document.querySelector('#tabs [data-tab=cablage]'), wait: 2600 },
+    ],
+  },
+];
+function startDemo(d: Demo) {
+  document.getElementById('demo-pick')?.remove();
+  document.getElementById('home')?.remove();
+  const saved = currentProject();
+  demoRunning = true;
+  if (d.id !== 'carte') {
+    loadProject(emptyProject());
+    document.getElementById('home')?.remove();
+  }
+  void playDemo(d, () => {
+    demoRunning = false;
+    stopSim();
+    document.getElementById('wiz-dlg')?.remove();
+    if (d.id !== 'carte') loadProject(saved);
+    document.getElementById('home')?.remove();
+    setStatus(t('Ton projet est revenu'), 'ok');
+  });
+}
+function demoPicker() {
+  document.getElementById('demo-pick')?.remove();
+  const box = document.createElement('div');
+  box.id = 'demo-pick';
+  box.innerHTML = `<div class="dr-panel" style="width:min(620px,94vw)"><div class="dr-head"><b>🎬 ${esc(t('Tutoriels vidéo'))}</b><span class="dr-hint">${esc(t('L’IDE joue les étapes devant toi ; ton projet est mis de côté puis rendu à la fin.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="wiz-grid">${DEMOS.map((d) => `<button class="wiz-card" data-d="${d.id}"><span class="wiz-emo">▶</span><b>${esc(t(d.title))}</b><small>${esc(t(d.what))}</small></button>`).join('')}</div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    if (e.target === box || el.closest('[data-a=close]')) return box.remove();
+    const d = DEMOS.find((x) => x.id === el.closest<HTMLElement>('[data-d]')?.dataset.d);
+    if (d) startDemo(d);
+  };
+}
 
 /* ---------------- « Tester ma carte » ---------------- */
 function boardTest() {
