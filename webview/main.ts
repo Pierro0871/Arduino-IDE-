@@ -5091,9 +5091,9 @@ window.addEventListener(
 /* ---------------- Search in the list of blocks ----------------
  * A box at the top of the block categories: the blocks whose text matches appear in the side panel, to drag. */
 const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-let blockIndex: { item: any; text: string }[] | null = null;
+let blockIndex: { item: any; text: string; words: string[]; mine: boolean }[] | null = null;
 function buildBlockIndex() {
-  const out: { item: any; text: string }[] = [];
+  const out: { item: any; text: string; words: string[]; mine: boolean }[] = [];
   const hw = new Blockly.Workspace();
   const seen = new Set<string>();
   const add = (item: any, cat: string) => {
@@ -5103,7 +5103,8 @@ function buildBlockIndex() {
     seen.add(key);
     try {
       const b = Blockly.serialization.blocks.append(item.kind ? { ...item, kind: undefined } : item, hw);
-      out.push({ item: { kind: 'block', ...item }, text: ' ' + fold(`${b.toString()} ${cat} ${b.tooltip ?? ''}`).replace(/[^a-z0-9]+/g, ' ') });
+      const text = ' ' + fold(`${b.toString()} ${cat} ${b.tooltip ?? ''}`).replace(/[^a-z0-9]+/g, ' ');
+      out.push({ item: { kind: 'block', ...item }, text, words: [...new Set(text.split(' ').filter((w) => w.length >= 3))], mine: cat === t('Mon montage') || cat === 'Mon montage' });
     } catch {
       /* a block that needs the circuit: skipped */
     }
@@ -5124,6 +5125,49 @@ function buildBlockIndex() {
   hw.dispose();
   return out;
 }
+/** Words people type → words found in the blocks. */
+const SEARCH_SYN: Record<string, string[]> = {
+  lampe: ['led', 'lumiere', 'allumer'], lumiere: ['led', 'luminosite', 'allumer'], ampoule: ['led', 'relais'],
+  son: ['buzzer', 'note', 'melodie', 'jouer'], sonner: ['buzzer', 'note', 'jouer'], bruit: ['son', 'buzzer'], musique: ['melodie', 'note', 'buzzer'], bip: ['buzzer', 'note'],
+  pause: ['attendre'], attente: ['attendre'], delai: ['attendre'], temps: ['attendre', 'millisecondes', 'chrono'], chrono: ['millisecondes', 'chronometre'],
+  ecran: ['lcd', 'oled', 'tft', 'ecrire', 'afficher'], afficheur: ['lcd', 'oled', 'ecran', 'chiffre'], affiche: ['ecrire', 'afficher'], texte: ['ecrire', 'texte'],
+  moteur: ['servo', 'tourner', 'moteur'], tourner: ['servo', 'moteur'], porte: ['servo'],
+  boucle: ['repeter', 'tant', 'compter'], repete: ['repeter'], toujours: ['repeter', 'indefiniment'],
+  condition: ['si', 'sinon', 'comparer'], test: ['si'], egal: ['comparer', 'egal'],
+  nombre: ['valeur', 'nombre', 'calcul'], hasard: ['aleatoire'], aleatoire: ['hasard'],
+  appui: ['bouton', 'appuye'], appuyer: ['bouton', 'appuye'], interrupteur: ['bouton'],
+  capteur: ['mesuree', 'mesure', 'detecte'], mesure: ['mesuree'], chaud: ['temperature'], froid: ['temperature'], noir: ['lumiere'],
+  couleur: ['rgb', 'rouge', 'vert', 'bleu'], variable: ['definir', 'variable'], liste: ['liste'], ordinateur: ['serie', 'moniteur'], pc: ['serie', 'moniteur'],
+};
+/** Words that are almost the same (one letter missing, wrong or swapped; two for long words). */
+function nearWord(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 2 || a.length < 4) return false;
+  const max = a.length >= 7 ? 2 : 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (Math.min(...cur) > max) return false;
+    prev = cur;
+  }
+  return prev[b.length] <= max;
+}
+let searchFix = '';
+function scoreBlock(entry: { text: string; words: string[]; mine: boolean }, words: string[]): number {
+  let score = entry.mine ? 2 : 0;
+  for (const w of words) {
+    let best = 0;
+    if (entry.text.includes(' ' + w)) best = 4;
+    else if ((SEARCH_SYN[w] ?? []).some((x) => entry.text.includes(' ' + x))) best = 3;
+    else {
+      const near = entry.words.find((x) => nearWord(w, x) || (x.length > w.length && nearWord(w, x.slice(0, w.length))));
+      if (near) (best = 2), (searchFix ||= near);
+    }
+    if (!best) return 0;
+    score += best;
+  }
+  return score;
+}
 function showBlockSearch(q: string) {
   const tb = ws.getToolbox() as Blockly.Toolbox | null;
   const flyout = tb?.getFlyout();
@@ -5134,13 +5178,14 @@ function showBlockSearch(q: string) {
     return;
   }
   blockIndex ??= buildBlockIndex();
-  const hits = blockIndex.filter((x) => words.every((w) => x.text.includes(' ' + w))).slice(0, 40); // words that start like the ones typed
+  searchFix = '';
+  const hits = blockIndex.map((x) => ({ x, s: scoreBlock(x, words) })).filter((h) => h.s > 0).sort((a, b) => b.s - a.s).slice(0, 40);
   tb.clearSelection();
   if (!hits.length) {
     flyout.show([{ kind: 'label', text: t('Aucun bloc ne correspond') }]);
     return;
   }
-  flyout.show(hits.map((h) => h.item));
+  flyout.show([...(searchFix && !blockIndex.some((x) => words.every((w) => x.text.includes(' ' + w))) ? [{ kind: 'label', text: `${t('Tu voulais dire')} « ${searchFix} » ?` }] : []), ...hits.map((h) => h.x.item)]);
 }
 function focusBlockSearch() {
   const box = document.getElementById('block-search') as HTMLInputElement | null;
