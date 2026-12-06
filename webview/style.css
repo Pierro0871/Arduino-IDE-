@@ -689,8 +689,8 @@ body:not(.adobe) .hm-main h2 { color: var(--fg); }
 #home.home-adobe .hm-nav { height: 100%; box-sizing: border-box; overflow: auto; }
 #home.home-adobe .hm-main { height: 100%; box-sizing: border-box; }
 .plot-bar button { padding: 2px 8px; font-size: 11px; } .plot-stat { opacity: .65; font-size: 11px; } #plot-legend { font-size: 12px; display: flex; flex-direction: column; gap: 2px; }
-#wiz-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
-#wiz-dlg .dr-panel { max-height: 92vh; overflow: auto; }
+#wiz-dlg, #phrase-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
+#wiz-dlg .dr-panel, #phrase-dlg .dr-panel { max-height: 92vh; overflow: auto; }
 .wiz-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; }
 .wiz-card { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; text-align: left; padding: 10px !important; border-radius: 8px !important; border: 1px solid var(--border) !important; }
 .wiz-card.on { border-color: var(--primary) !important; box-shadow: 0 0 0 1px var(--primary); }
@@ -820,3 +820,6 @@ body:not(.adobe) .ps-stage { background-color: var(--bg); }
 .mel-n small { font-size: 14px; } .mel-n.rest { opacity: .7; }
 .mel-text code { font-size: 12px; opacity: .8; word-break: break-word; }
 #power-graph { width: 100%; height: 80px; background: rgba(127,127,127,.08); border-radius: 4px; margin: 4px 0; }
+.phrase-in { width: 100%; font-size: 16px; padding: 10px 12px; box-sizing: border-box; margin: 6px 0; }
+.phrase-ex { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; } .phrase-ex button { font-size: 11px; padding: 3px 8px; border-radius: 12px; }
+.phrase-out { min-height: 60px; font-size: 13px; line-height: 1.6; padding: 6px 0; } .phrase-out .warn { color: #b8741a; }

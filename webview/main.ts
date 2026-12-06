@@ -7,6 +7,7 @@ import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
 import { openFonts } from './fonts';
+import { understand, PHRASE_EXAMPLES } from './phrase';
 import { WIZ_PROJECTS, WizOpts } from './wizard';
 import { icon, setIcon } from './icons';
 import { diagnosticProgramme } from './diagnostic';
@@ -4383,7 +4384,7 @@ window.addEventListener('keydown', (e) => {
   const later = (id: string) => () => setTimeout(() => (byId(id) as HTMLElement | null)?.click(), 0);
   const MENUS: [string, MItem[]][] = [
     ['Fichier', [
-      { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, { label: 'Créateur de jeux…', run: () => setTimeout(gameCreator, 0) }, '-',
+      { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, { label: 'Dis-moi ce que tu veux…', run: () => setTimeout(phraseAssistant, 0) }, { label: 'Créateur de jeux…', run: () => setTimeout(gameCreator, 0) }, '-',
       { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
       { label: 'Versions précédentes…', run: click('history') }, '-',
       { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
@@ -5157,24 +5158,66 @@ function projectWizard() {
     const P = WIZ_PROJECTS.find((x) => x.id === pick)!;
     if (!newProject(true)) return;
     box.remove();
-    // the parts, wired by the editor, then the blocks that use them
-    const ids: Record<string, string> = {};
-    loading = true; // no « idées » or « câblage modifié » bubbles for each part
-    try {
-      for (const [role, ty] of P.parts(opts)) ids[role] = ed.addFunction(ty, undefined, undefined, true).id;
-    } finally {
-      loading = false;
-    }
-    state.circuit = ed.circuit;
-    const prog = P.program(ids, opts);
-    ws.clear();
-    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { ...(prog.setup ? { SETUP: { block: prog.setup } } : {}), LOOP: { block: prog.loop } } }] } }, ws);
-    ed.fit();
-    afterCircuitChange();
-    refreshCode();
-    scheduleSave();
-    setStatus(`${t('Projet créé')} : ${t(P.title)} — ${t('clique sur Simuler pour l’essayer')}`, 'ok');
+    buildProject(P.parts(opts), (ids) => P.program(ids, opts), P.title);
   });
+}
+
+/** Adds the parts (wired by the editor), then loads the blocks that use them. */
+function buildProject(parts: [string, PartType][], program: (ids: Record<string, string>) => { setup?: any; loop: any }, title: string) {
+  const ids: Record<string, string> = {};
+  loading = true; // no « idées » or « câblage modifié » bubbles for each part
+  try {
+    for (const [role, ty] of parts) ids[role] = ed.addFunction(ty, undefined, undefined, true).id;
+  } finally {
+    loading = false;
+  }
+  state.circuit = ed.circuit;
+  const prog = program(ids);
+  ws.clear();
+  Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', x: 20, y: 20, inputs: { ...(prog.setup ? { SETUP: { block: prog.setup } } : {}), ...(prog.loop ? { LOOP: { block: prog.loop } } : {}) } }] } }, ws);
+  ed.fit();
+  afterCircuitChange();
+  refreshCode();
+  scheduleSave();
+  setStatus(`${t('Projet créé')} : ${t(title)} — ${t('clique sur Simuler pour l’essayer')}`, 'ok');
+}
+
+/* ---------------- « Dis-moi ce que tu veux » ---------------- */
+function phraseAssistant() {
+  document.getElementById('phrase-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'phrase-dlg';
+  box.innerHTML = `<div class="dr-panel" style="width:min(680px,96vw)"><div class="dr-head"><b>💬 ${esc(t('Dis-moi ce que tu veux'))}</b><span class="dr-hint">${esc(t('Écris une phrase : le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <input class="phrase-in" type="text" placeholder="${esc(t('ex. : allume la LED quand il fait noir'))}">
+    <div class="phrase-ex">${PHRASE_EXAMPLES.map((x) => `<button data-x="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+    <div class="phrase-out"></div>
+    <div class="insp-row"><button data-a="make" class="primary" disabled>✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+  document.body.appendChild(box);
+  const inp = box.querySelector<HTMLInputElement>('.phrase-in')!;
+  const out = box.querySelector<HTMLElement>('.phrase-out')!;
+  const make = box.querySelector<HTMLButtonElement>('[data-a=make]')!;
+  const update = () => {
+    const u = understand(inp.value);
+    make.disabled = !inp.value.trim() || !u.ok;
+    out.innerHTML = !inp.value.trim() ? '' : u.ok
+      ? `<b>${esc(t('J’ai compris'))} :</b>${u.summary.map((l) => `<div>${esc(l)}</div>`).join('')}<div class="hint">${esc(t('Composants'))} : ${u.parts.map(([, ty]) => esc(label0(ty))).join(', ')}</div>`
+      : `<div class="warn">${esc(t('Je n’ai pas compris. Parle d’un capteur (lumière, bouton, mouvement, température, distance…) et de ce qu’il faut faire (LED, buzzer, servo, relais, écran…).'))}</div>`;
+  };
+  inp.oninput = update;
+  inp.onkeydown = (e) => e.key === 'Enter' && !make.disabled && make.click();
+  box.addEventListener('click', (e) => {
+    const el = e.target as HTMLElement;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
+    const x = el.closest<HTMLElement>('[data-x]')?.dataset.x;
+    if (e.target === box || a === 'close') return box.remove();
+    if (x) return (inp.value = x), update(), inp.focus();
+    if (a !== 'make') return;
+    const u = understand(inp.value);
+    if (!u.ok || !newProject(true)) return;
+    box.remove();
+    buildProject(u.parts, (ids) => ({ loop: u.program(ids) }), inp.value.trim());
+  });
+  inp.focus();
 }
 
 /* ---------------- Game creator ---------------- */
