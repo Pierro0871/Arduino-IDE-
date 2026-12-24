@@ -70,6 +70,7 @@ import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { pageOf } from './webpage';
 import { openWebEditor } from './webedit';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
+import { initStudio, openStudio, studioOn } from './studio';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
 import { megaChip, onEsp, pinNumber, planTwin, setTwin, simFqbn, A, BOARDS, BoardId, board, boardPins } from './boards';
@@ -159,6 +160,7 @@ app.innerHTML = `
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
         <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
+        <button id="open-studio" title="Tout pour ton écran dans une seule fenêtre : écrire, dessiner, animer, menus, modèles">🎬 Studio d’écran</button>
         <button id="open-models" title="Écrans tout prêts : météo, minuteur, thermostat, score, réglages… adaptés à ton écran">🧩 Modèles d’écran</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
@@ -1376,6 +1378,7 @@ ed.onPartDouble = (p) => {
 };
 /** Draws on a 7-segment display: a new block, at the end of the loop. */
 function drawSegments(p: CPart, block?: Blockly.Block) {
+  studioOn(p.id);
   openSegEditor({
     ws, t, part: p.id, block,
     insert: (json) => {
@@ -1412,6 +1415,24 @@ function confirmEsp(then: () => void) {
   });
 }
 $('#lock-big').onclick = () => bigScreen();
+const press = (id: string) => () => $(id).click();
+initStudio({
+  t, swap: swapDialog,
+  screens: () => ed.circuit.parts.filter((p) => screenKind(p) || isSeg(p)).map((part) => ({ part, label: partLabel(ed.circuit, part) })),
+  tabs: [
+    { id: 'ecrire', dlg: 'live-scr', label: '✏ Écrire', for: ['lcd', 'oled', 'tft'], open: (p) => p && writeOnScreen(p) },
+    { id: 'segments', dlg: 'seg-dlg', label: '✏ Segments', for: ['seg'], open: (p) => p && drawSegments(p) },
+    { id: 'modeles', dlg: 'scr-wiz', label: '🧩 Modèles', for: ['lcd', 'oled', 'tft', 'seg', 'rien'], open: (p) => screenWizard(p?.id) },
+    { id: 'pages', dlg: 'page-dlg', label: '🖼 Pages', for: ['lcd', 'oled', 'tft'], open: press('#open-pages') },
+    { id: 'menus', dlg: 'menu-dlg', label: '🧭 Menus', for: ['lcd', 'oled', 'tft'], open: press('#open-menus') },
+    { id: 'dessins', dlg: 'drawings', label: '🖌 Dessins', for: ['oled'], open: press('#open-drawings') },
+    { id: 'sprites', dlg: 'sprite-dlg', label: '👾 Sprites', for: ['oled', 'tft'], open: press('#open-sprites') },
+    { id: 'anims', dlg: 'lcd-dlg', label: '🎞 Animations', for: ['lcd'], open: press('#open-lcd-anims') },
+    { id: 'caracteres', dlg: 'glyph-dlg', label: '🔤 Caractères', for: ['lcd'], open: press('#open-glyphs') },
+    { id: 'polices', dlg: 'font-dlg', label: '🔤 Polices', for: ['oled', 'tft'], open: press('#open-fonts') },
+    { id: 'tableau', dlg: 'dash-dlg', label: '📊 Tableau de bord', for: ['tft'], open: press('#open-dash') },
+  ],
+});
 ws.registerButtonCallback('webEditor', () => webEditor());
 onSegField((b) => {
   const p = ed.circuit.parts.find((x) => x.id === b.getFieldValue('PART')) ?? ed.circuit.parts.find(isSeg);
@@ -1494,14 +1515,11 @@ function swapTo(id: string, target: Target) {
   setStatus(`${name} → ${t(target.label)}`, 'ok');
 }
 function writeOnScreen(p: CPart) {
+  studioOn(p.id);
   openLiveScreen({
     ws, part: p, label: partLabel(ed.circuit, p), t,
     values: valueChoices,
-    tools: [
-      ...(p.type === 'oled' ? [['🖌 ' + t('Dessins'), () => openDrawings(drawingsChanged, insertDrawing)] as [string, () => void]] : []),
-      ...(p.type === 'lcd' ? [['🎞 ' + t('Animations'), lcdAnimDialog] as [string, () => void]] : []),
-      ['🔁 ' + t('Changer d’écran'), () => swapDialog(p)],
-    ],
+    tools: [], // the other editors are in the bar of the studio
   });
 }
 ed.onSelect = (sel) => {
@@ -2162,6 +2180,7 @@ function lcdAnimDialog() {
 }
 $('#open-lcd-anims').onclick = lcdAnimDialog;
 $('#open-models').onclick = () => screenWizard();
+$('#open-studio').onclick = () => openStudio();
 $('#open-menus').onclick = () => menuEditor();
 $('#open-pages').onclick = () => pageEditor();
 $('#open-sprites').onclick = () => openSpriteEditor(() => {
@@ -5310,7 +5329,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
       { label: 'Éditeur de page web (ESP32)…', run: () => setTimeout(webEditor, 0) },
       { label: 'Éditeur de mélodie…', run: () => setTimeout(() => editMelody(null), 0) },
-      { label: 'Écrans', sub: () => [['Modèles d’écran', 'open-models'], ['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
+      { label: 'Écrans', sub: () => [['Studio d’écran', 'open-studio'], ['Modèles d’écran', 'open-models'], ['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Ajouter une étiquette…', run: click('note-label') }, { label: 'Ajouter un cadre…', run: click('note-frame') },
@@ -5512,7 +5531,7 @@ window.addEventListener('keydown', (e) => {
   });
   menus.push(pal);
   const screens = document.createElement('div');
-  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Tout prêt'), 'open-models', head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
+  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', ['open-studio', head('Tout prêt'), 'open-models', head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
   const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
   modes.querySelectorAll('button').forEach((b) => { b.title = b.textContent!.trim() + ' — ' + b.title; b.textContent = b.textContent!.trim().split(' ')[0]; });
   const cundo = document.createElement('div');
@@ -5529,7 +5548,7 @@ window.addEventListener('keydown', (e) => {
     ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
     ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
     ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
-    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-models', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
+    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-models', 'page'], ['open-studio', 'screen'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
     ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
   ];
   for (const [id, name, label] of IC) setIcon(byId(id), name, label);
