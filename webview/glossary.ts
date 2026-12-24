@@ -23,11 +23,8 @@ export const GLOSSARY: [string, string][] = [
 ];
 
 export function linkTerms(escapedHtml: string): string {
-  let out = escapedHtml;
-  for (const [term, def] of GLOSSARY) {
-    const key = term.split(' / ')[0].split(' (')[0];
-    const re = new RegExp(`(?<![\\w])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'g');
-    out = out.replace(re, (m) => `<abbr class="term" title="${def.replace(/"/g, '&quot;')}">${m}</abbr>`);
-  }
-  return out;
+  // one pass: a definition put in the text must not be searched again
+  const defs = new Map(GLOSSARY.map(([term, def]) => [term.split(' / ')[0].split(' (')[0], def]));
+  const keys = [...defs.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  return escapedHtml.replace(new RegExp(`(?<![\\w])(?:${keys.join('|')})(?![\\w])`, 'g'), (m) => `<abbr class="term" title="${defs.get(m)!.replace(/"/g, '&quot;')}">${m}</abbr>`);
 }

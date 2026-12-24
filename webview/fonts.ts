@@ -1,14 +1,19 @@
 /* Font editor: the user draws each character of a font for the OLED and colour screens. */
 import { fontA00 } from '@wokwi/elements';
+import { LETTERS, letterOf } from './letters';
 import { state, UserFont } from './state';
 import { History, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 export const FONT_CHARS = Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)).concat(['°']);
+/** All that can be drawn: the accents and symbols too. */
+export const FONT_ALL = [...FONT_CHARS, ...LETTERS.map((l) => l.ch)];
 export const FONT_SIZES: [string, number, number][] = [['petite 5×7', 5, 7], ['moyenne 8×12', 8, 12], ['grande 10×16', 10, 16]];
 
 /** The built-in 5×7 picture of a character (rows, left column = high bit). */
 function base5x7(ch: string): number[] {
+  const own = letterOf(ch);
+  if (own) return own.rows.slice(0, 7);
   const code = ch === '°' ? 0xdf : ch.charCodeAt(0);
   return Array.from({ length: 7 }, (_, y) => {
     let v = 0;
@@ -33,7 +38,7 @@ export function baseGlyph(ch: string, w: number, h: number): number[] {
 }
 export function newFont(name: string, w: number, h: number): UserFont {
   const g: Record<string, number[]> = {};
-  for (const ch of FONT_CHARS) g[ch] = baseGlyph(ch, w, h);
+  for (const ch of FONT_ALL) g[ch] = baseGlyph(ch, w, h);
   return { id: 'f' + Date.now().toString(36), name, w, h, g };
 }
 const isOn = (f: UserFont, ch: string, x: number, y: number) => !!((f.g[ch]?.[y] ?? 0) & (1 << (f.w - 1 - x)));
@@ -90,11 +95,12 @@ export function openFonts(changed: () => void) {
             <div class="insp-row"><select data-a="new"><option value="">+ Nouvelle police…</option>${FONT_SIZES.map(([l, w, h]) => `<option value="${w}x${h}">${l}</option>`).join('')}</select></div>`)}
           ${f ? panel('Propriétés', `<div class="insp-row"><label>Nom <input data-a="name" maxlength="20" value="${esc(f.name)}"></label></div>
             <div class="insp-row"><button data-a="bold" title="Épaissir toutes les lettres">Gras (toute la police)</button><button data-a="del" class="danger">Supprimer</button></div>`) : ''}
-          ${f ? panel('Lettres', `<div class="font-chars">${FONT_CHARS.map((c) => `<button class="fc${c === ch ? ' on' : ''}" data-ch="${esc(c)}" title="${c === ' ' ? 'espace' : esc(c)}"><canvas width="${f.w}" height="${f.h}"></canvas><span>${c === ' ' ? '␣' : esc(c)}</span></button>`).join('')}</div>`, 'ed3-grow') : ''}
+          ${f ? panel('Lettres', `<div class="font-chars">${FONT_ALL.map((c) => `<button class="fc${c === ch ? ' on' : ''}" data-ch="${esc(c)}" title="${c === ' ' ? 'espace' : esc(c)}"><canvas width="${f.w}" height="${f.h}"></canvas><span>${c === ' ' ? '␣' : esc(c)}</span></button>`).join('')}</div>`, 'ed3-grow') : ''}
         </div>
       </div></div>`;
     syncUndo(box, hist);
     if (!f) return;
+    for (const l of LETTERS) f.g[l.ch] ??= [...(f.g[l.base] ?? baseGlyph(l.ch, f.w, f.h))]; // a font made before the accents
     box.querySelectorAll<HTMLElement>('.fc').forEach((b) => {
       const cv = b.querySelector('canvas')!;
       const g = cv.getContext('2d')!;

@@ -61,7 +61,8 @@ import { ficheOf, datasheetUrl } from './fiches';
 import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
-import { ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
+import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
+import { letterDrawn } from './letters';
 import { A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
@@ -1386,7 +1387,7 @@ ed.onSelect = (sel) => {
   }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled') {
     // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
-    const addrs: [string, string][] = p.type === 'lcd' ? [['39', '0x27'], ['63', '0x3F']] : [['60', '0x3C'], ['61', '0x3D']];
+    const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
     html += `<label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
   }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
@@ -3471,12 +3472,15 @@ function startSim(hex: string) {
     updaters.push(apply);
     appliers.push(apply);
   }
-  // I2C screens: only the first of each kind answers (they share an address)
-  if (sim.lcds.length) {
-    const part = ed.circuit.parts.find((p) => p.id === sim.lcds[0].id)!;
+  // I2C screens: each one answers at its own address (at the same address, only the first one is seen)
+  const busy = new Set<number>();
+  for (const one of sim.lcds) {
+    const part = ed.circuit.parts.find((p) => p.id === one.id)!;
+    const at = part.i2cAddr ?? 0x27;
+    if (!one.pins && busy.has(at)) continue;
     const el = ed.elementFor(part.id);
     const lcd = new LcdI2C(part.rows === 4 ? 20 : 16, part.rows === 4 ? 4 : 2);
-    const lp = sim.lcds[0].pins;
+    const lp = one.pins;
     if (lp) {
       // same controller as the I2C module: the pins make the byte the PCF8574 would send (RS bit 0, E bit 2, D4-D7 bits 4-7)
       const bits: [number, number][] = [[lp.RS, 0], [lp.E, 2], [lp.D4, 4], [lp.D5, 5], [lp.D6, 6], [lp.D7, 7]];
@@ -3491,7 +3495,7 @@ function startSim(hex: string) {
           (el as HTMLElement).style.filter = `brightness(${(0.45 + 0.55 * d).toFixed(2)})`;
         });
       }
-    } else r.i2c.set(part.i2cAddr ?? 0x27, lcd);
+    } else busy.add(at), r.i2c.set(at, lcd);
     // contrast on a ~ pin (V0): too strong, every cell shows a dark block; too weak, the text fades
     let contrast = 1, shownContrast = -1;
     if (lp?.V0 !== undefined) {
@@ -3516,12 +3520,15 @@ function startSim(hex: string) {
       }
     });
   }
-  if (sim.oleds.length) {
-    const el = ed.elementFor(sim.oleds[0].id);
+  for (const one of sim.oleds) {
+    const op = ed.circuit.parts.find((p) => p.id === one.id);
+    const at = op?.i2cAddr ?? 0x3c;
+    if (busy.has(at)) continue;
+    busy.add(at);
+    const el = ed.elementFor(one.id);
     const oled = new Oled();
-    const op = ed.circuit.parts.find((p) => p.id === sim.oleds[0].id);
     if (op?.oledChip === 'sh1106') oled.offset = 2;
-    r.i2c.set(op?.i2cAddr ?? 0x3c, oled);
+    r.i2c.set(at, oled);
     updaters.push(() => {
       if (!oled.dirty) return;
       el.show(oled.vram, oled.rows);
@@ -3933,9 +3940,12 @@ function startSim(hex: string) {
     for (const sv of sim.servos) s.servos[sv.id] = Number(ed.elementFor(sv.id).angle);
     for (const pt of sim.pots) s.pots[pt.id] = Number(ed.elementFor(pt.id).value);
     for (const u of sim.ultrasonics) s.distances[u.id] = ed.circuit.parts.find((p) => p.id === u.id)?.sensor ?? 100;
-    for (const l of sim.lcds) s.screenText += String.fromCharCode(...(ed.elementFor(l.id).characters ?? []));
-    if (sim.oleds.length) {
-      const c = ed.elementFor(sim.oleds[0].id).canvas as HTMLCanvasElement | null;
+    for (const l of sim.lcds) {
+      const e = ed.elementFor(l.id);
+      s.screenText += [...((e.characters ?? []) as number[])].map((c) => (c < 8 ? letterDrawn(e.font, c) : String.fromCharCode(c))).join('');
+    }
+    for (const o of sim.oleds) {
+      const c = ed.elementFor(o.id).canvas as HTMLCanvasElement | null;
       const d = c?.getContext('2d')?.getImageData(0, 0, 128, 64).data;
       if (d) for (let i = 0; i < d.length; i += 16) if (d[i] > 100) s.oledPixels++;
     }
@@ -4857,7 +4867,7 @@ window.addEventListener('message', (event) => {
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
-      if (/too big|text section exceeds|overflowed by|data section exceeds/i.test(msg.message)) memoryDialog(true);
+      if (/too big|text section exceeds|overflowed by|not within region|data section exceeds/i.test(msg.message)) memoryDialog(true);
       break;
   }
 });

@@ -1,5 +1,5 @@
 import { History, Tool, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
-import { fontA00 } from '@wokwi/elements';
+import { glyphBits } from './lcdpix';
 import { state, Drawing } from './state';
 import { makeEffect, EffectKind, Direction } from './effects';
 import { decodeFile, toIndices } from './imageimport';
@@ -25,12 +25,11 @@ const setPx = (f: Uint8Array, x: number, y: number, on: boolean) => {
 
 function stampText(f: Uint8Array, text: string, x0: number, y0: number, size: number) {
   let x = x0;
-  for (const ch of text.normalize('NFD').replace(/[̀-ͯ]/g, '')) {
-    let code = ch === '°' ? 0xdf : ch.charCodeAt(0);
-    if (code < 32 || (code > 126 && code !== 0xdf)) code = 63;
+  for (const ch of text.normalize('NFC')) {
+    const bits = glyphBits(ch);
     for (let cx = 0; cx < 5; cx++)
       for (let cy = 0; cy < 8; cy++)
-        if (fontA00[code * 8 + cy] & (1 << cx))
+        if (bits[cy] & (1 << (4 - cx)))
           for (let dx = 0; dx < size; dx++) for (let dy = 0; dy < size; dy++) setPx(f, x + cx * size + dx, y0 + cy * size + dy, true);
     x += 6 * size;
   }

@@ -1,3 +1,4 @@
+import { fillLetters, letterOf, lettersIn } from './letters';
 import { GAME_FN, gameCode, gameCommon, gameHooks } from './games';
 import { lighten, pack } from './lighten';
 import { FONT_CHARS } from './fonts';
@@ -5,7 +6,7 @@ import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
-import { pinName } from './circuit';
+import { partLabel, pinName } from './circuit';
 import { board } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
@@ -55,7 +56,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
       'setup,loop,if,else,for,while,do,break,continue,return,switch,case,default,int,long,float,double,char,byte,bool,boolean,void,unsigned,const,static,true,false,HIGH,LOW,INPUT,OUTPUT,INPUT_PULLUP,' +
         'pinMode,digitalWrite,digitalRead,analogRead,analogWrite,delay,millis,micros,tone,noTone,random,randomSeed,Serial,String,abs,min,max,constrain,map,pow,sqrt,shiftOut,new,delete,class,struct,this,auto,register,' +
         'afficherNombre,afficherTirets,envoyerAfficheur,CHIFFRES_7SEG,AFF_DATA,AFF_HORLOGE,AFF_VERROU,A0,A1,A2,A3,A4,A5,' +
-        'texte,sansAccent,servoAttach,servoWrite,distanceCm,temperatureC,lcdInit,lcdEcrire,lcdEffacer,lcdCmd,lcdSend,oledInit,oledCmd,oledZone,oledEffacer,oledImage,oledEcrire,oledCar,POLICE,Wire,float,fmod,fabs',
+        'texte,lireLettre,lettreSimple,LETTRES,lcdLettre,lcdPlacer,lcdChoisir,oledChoisir,ecrChoisir,sansAccent,servoAttach,servoWrite,distanceCm,temperatureC,lcdInit,lcdEcrire,lcdEffacer,lcdCmd,lcdSend,oledInit,oledCmd,oledZone,oledEffacer,oledImage,oledEcrire,oledCar,POLICE,Wire,float,fmod,fabs',
     );
   }
 
@@ -67,6 +68,12 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.functions = new Map();
     this.events = [];
     this.sequences = 0;
+    this.lcdReserve = 0;
+    this.ecrKinds = new Map();
+    this.pageEnds = new Map();
+    this.letterRows = new Map();
+    this.screens = new Set(workspace.getAllBlocks(false).filter((b) => b.isEnabled()).map((b) => String(b.getFieldValue('PART') ?? '')));
+    for (const p of state.circuit.parts) if (p.type === 'lcd' && p.anim) this.screens.add(p.id);
     this.melodies = new Map();
     this.stepIds = [];
     this.stepVars = [];
@@ -94,9 +101,10 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
 
   finish(_code: string): string {
     if (this.events.length) {
+      const two = screenIndex(this).length > 1;
       // Events are checked at each turn of loop() and while waiting (attendre replaces delay).
       this.prototypes.set('evenements', 'void evenements();');
-      this.functions.set('evenements', `void evenements() {\n  static bool enCours = false;  // un événement ne s'interrompt pas lui-même\n  if (enCours) return;\n  enCours = true;\n${this.events.join('')}  enCours = false;\n}`);
+      this.functions.set('evenements', `void evenements() {\n  static bool enCours = false;  // un événement ne s'interrompt pas lui-même\n  if (enCours) return;\n  enCours = true;\n${two ? '  uint8_t ecran = ecranActuel;  // retrouver ensuite le même écran\n' : ''}${this.events.join('')}${two ? '  choisirEcran(ecran);\n' : ''}  enCours = false;\n}`);
       this.definitions.set('attendre', `// Comme delay(), mais les événements continuent pendant l'attente
 void evenements();
 void attendre(unsigned long ms) {
@@ -125,7 +133,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -139,6 +147,13 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
         this.mainLoop = f(this.mainLoop);
         for (const [k, v] of this.functions) this.functions.set(k, f(v));
       });
+    if (screenIndex(this).length > 1) this.definitions.set('choisir', useChoice(this));
+    // which special letters are written in the program: known now that everything is there
+    let all = this.mainSetup + this.mainLoop;
+    for (const m of [this.definitions, this.functions, this.setups]) for (const [k, v] of m) if (k !== 'sansAccent') all += v;
+    const letters = lettersIn(all);
+    for (const [mark, row] of this.letterRows) for (const [k, v] of this.definitions) if (v.includes(mark)) this.definitions.set(k, v.replace(mark, () => letters.map((l) => row(l.ch)).join('\n')));
+    for (const [k, v] of this.definitions) this.definitions.set(k, fillLetters(v, letters).replace('@LCD_RESERVE@', this.lcdReserve ? ` = {${Array(lcdList(this).length || 1).fill(`{${Array(this.lcdReserve).fill(255).join(', ')}}`).join(', ')}}` : ''));
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     const defs = [...this.definitions.values()];
     if (this.prototypes.size) defs.splice(1, 0, [...this.prototypes.values()].join('\n'));
@@ -175,6 +190,16 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   }
 
   functions: Map<string, string> = new Map();
+  /** Custom characters of the LCD that the program loads while it runs: not for the accents. */
+  lcdReserve = 0;
+  /** Last block of a page redrawn without flicker → the line that ends it. */
+  pageEnds = new Map<string, string>();
+  /** Tables of the user's fonts, to complete with the special letters of the program. */
+  letterRows = new Map<string, (ch: string) => string>();
+  /** The parts named by the blocks. */
+  screens = new Set<string>();
+  /** Kinds of screens that use the common helpers (pages, aligned texts…), with their number of lines. */
+  ecrKinds = new Map<'lcd' | 'oled' | 'tft', number>();
 
   scrubNakedValue(_line: string) {
     return '';
@@ -966,154 +991,238 @@ float distanceCm(int trig, int echo) {
   return [`distanceCm(${t}, ${e})`, Order.POSTFIX];
 };
 
-/* ---- Accents for the screens (they only know ASCII) ---- */
+/* ---- Accents for the screens: the letters of the program that they do not know are drawn (letters.ts) ---- */
 function useSansAccent(g: Gen) {
-  g.definitions.set('sansAccent', `// Les écrans ne connaissent pas les accents : é → e, ° reste °
-char sansAccent(uint8_t a, uint8_t b) {
-  if (a == 0xC2 && b == 0xB0) return (char)0xDF;
-  if (a != 0xC3) return '?';
-  if (b >= 0xA0 && b <= 0xA5) return 'a';
-  if (b == 0xA7) return 'c';
-  if (b >= 0xA8 && b <= 0xAB) return 'e';
-  if (b >= 0xAC && b <= 0xAF) return 'i';
-  if (b >= 0xB2 && b <= 0xB6) return 'o';
-  if (b >= 0xB9 && b <= 0xBC) return 'u';
-  if (b >= 0x80 && b <= 0x85) return 'A';
-  if (b == 0x87) return 'C';
-  if (b >= 0x88 && b <= 0x8B) return 'E';
+  g.definitions.set('sansAccent', `// Lettres spéciales du programme : elles ont leur dessin. Les autres accents perdent le leur (ã → a)
+const uint8_t LETTRES_NB = @LETTRES_NB@;
+const uint16_t LETTRES[] PROGMEM = {@LETTRES_CODES@
+const char LETTRES_BASES[] PROGMEM = @LETTRES_BASES@;
+const char LETTRES_LATIN[] PROGMEM = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";
+// Lit la lettre numéro i du texte (un accent tient sur 2 octets, € et → sur 3).
+// Rend son code, 0xDF pour °, ou 0x80 + son rang dans LETTRES
+uint8_t lireLettre(const String &s, unsigned int &i) {
+  uint8_t a = s[i];
+  if (a < 0xC0) return a;
+  uint8_t suite = a >= 0xF0 ? 3 : a >= 0xE0 ? 2 : 1;
+  uint16_t u = a & (0x3F >> suite);
+  while (suite-- && i + 1 < s.length()) u = (u << 6) | (s[++i] & 0x3F);
+  if (u == 0xB0) return 0xDF;
+  for (uint8_t k = 0; k < LETTRES_NB; k++) if (pgm_read_word(&LETTRES[k]) == u) return 0x80 + k;
+  if (u >= 0xC0 && u <= 0xFF) return pgm_read_byte(&LETTRES_LATIN[u - 0xC0]);
+  if (u == 0x2019) return '\\'';
+  if (u == 0x2013 || u == 0x2014) return '-';
+  if (u == 0xAB || u == 0xBB) return '"';
   return '?';
-}`);
+}
+uint8_t lettreSimple(uint8_t c) { return c >= 0x80 && c < 0x80 + LETTRES_NB ? pgm_read_byte(&LETTRES_BASES[c - 0x80]) : c; }`);
 }
 
-/* ---- Écran LCD I2C (PCF8574 à l'adresse 0x27) ---- */
+/* ---- Écrans LCD (module I2C PCF8574, ou 16 broches) ---- */
+const hexAddr = (n: number) => '0x' + n.toString(16).toUpperCase();
+const partOf = (id: string) => state.circuit.parts.find((p) => p.id === id);
+/** The LCDs the program writes on (all those of the circuit when it does not say). */
+function lcdList(g: Gen) {
+  const all = state.sim?.lcds ?? [];
+  const used = all.filter((l) => g.screens.has(l.id));
+  return (used.length ? used : all.slice(0, 1)).map((l) => {
+    const p = partOf(l.id);
+    return { pins: l.pins, addr: p?.i2cAddr ?? 0x27, rows: p?.rows === 4 ? 4 : 2, cols: p?.rows === 4 ? 20 : 16, name: p ? partLabel(state.circuit, p) : '', official: !!p?.officialLib };
+  });
+}
 function useLcd(g: Gen, rows: number) {
   useSansAccent(g);
   useTexte(g);
-  // shortcut: le premier écran LCD branché en parallèle décide du mode pour tout le programme (un seul LCD géré)
-  const par = state.sim?.lcds.find((l) => l.pins)?.pins;
-  const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'lcd')?.i2cAddr ?? 0x27).toString(16).toUpperCase();
-  const taille = rows === 4 ? '20×4' : '16×2';
-  const bus = par
-    ? `// Écran LCD ${taille} branché en parallèle (16 broches, mode 4 bits)
-const uint8_t LCD_RS = ${pinName(par.RS)}, LCD_E = ${pinName(par.E)};
+  const list = lcdList(g);
+  if (!list.length) list.push({ pins: undefined, addr: 0x27, rows, cols: rows === 4 ? 20 : 16, name: '', official: false });
+  const nb = list.length, multi = nb > 1;
+  // shortcut: one LCD at most with 16 wires; several of them would need a set of pins each
+  const at = list.findIndex((l) => l.pins);
+  const par = list[at]?.pins;
+  const i2c = list.some((l) => !l.pins);
+  const official = !par && list[0].official;
+  const taille = (r: number) => (r === 4 ? '20×4' : '16×2');
+  const title = multi
+    ? `// ${nb} écrans LCD : lcdN dit sur lequel on écrit (${list.map((l, k) => `${k} : ${l.name}, ${taille(l.rows)}, ${l.pins ? '16 broches' : hexAddr(l.addr)}`).join(' ; ')})`
+    : par ? `// Écran LCD ${taille(rows)} branché en parallèle (16 broches, mode 4 bits)`
+      : `// Écran LCD ${taille(rows)} I2C ${official ? 'avec la bibliothèque officielle « LiquidCrystal I2C » (à installer), adresse ' + hexAddr(list[0].addr) : `(module PCF8574, adresse ${hexAddr(list[0].addr)} ; adresses courantes : 0x27 ou 0x3F)`}`;
+  const size = multi
+    ? `const uint8_t LCD_NB = ${nb};
+uint8_t lcdN = 0;
+const uint8_t LCD_TAILLES[LCD_NB][2] = {${list.map((l) => `{${l.cols}, ${l.rows}}`).join(', ')}};
+#define LCD_COLONNES LCD_TAILLES[lcdN][0]
+#define LCD_LIGNES LCD_TAILLES[lcdN][1]`
+    : `const uint8_t LCD_NB = 1, lcdN = 0;
+const uint8_t LCD_COLONNES = ${list[0].cols};
+const uint8_t LCD_LIGNES = ${list[0].rows};`;
+  const wirePins = par ? `const uint8_t LCD_RS = ${pinName(par.RS)}, LCD_E = ${pinName(par.E)};
 const uint8_t LCD_D[4] = {${[par.D4, par.D5, par.D6, par.D7].map(pinName).join(', ')}};  // D4 à D7
-const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
-const uint8_t LCD_LIGNES = ${rows};
-
-void lcdNibble(uint8_t v) {
-  digitalWrite(LCD_RS, v & 0x01);
+` : '';
+  const i2cVars = i2c && !official ? `#include <Wire.h>
+${multi ? `const uint8_t LCD_ADRESSES[LCD_NB] = {${list.map((l) => hexAddr(l.pins ? 0 : l.addr)).join(', ')}};
+#define LCD_ADRESSE LCD_ADRESSES[lcdN]
+uint8_t lcdLumieres[LCD_NB] = {${list.map(() => '0x08').join(', ')}};
+#define lcdLumiere lcdLumieres[lcdN]  // 0x08 : rétroéclairage allumé, 0 : éteint` : `const uint8_t LCD_ADRESSE = ${hexAddr(list[0].addr)};
+uint8_t lcdLumiere = 0x08;  // 0x08 : rétroéclairage allumé, 0 : éteint`}
+` : '';
+  const parNibble = `digitalWrite(LCD_RS, v & 0x01);
   for (uint8_t i = 0; i < 4; i++) digitalWrite(LCD_D[i], (v >> (4 + i)) & 1);
   digitalWrite(LCD_E, HIGH);  // une impulsion sur E : l'écran lit la donnée
   delayMicroseconds(1);
   digitalWrite(LCD_E, LOW);
-  delayMicroseconds(50);
-}`
-    : `// Écran LCD ${taille} I2C (module PCF8574, adresse ${adresse} ; adresses courantes : 0x27 ou 0x3F)
-#include <Wire.h>
-const uint8_t LCD_ADRESSE = ${adresse};
-uint8_t lcdLumiere = 0x08;  // 0x08 : rétroéclairage allumé, 0 : éteint
-const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
-const uint8_t LCD_LIGNES = ${rows};
-
-void lcdNibble(uint8_t v) {
-  Wire.beginTransmission(LCD_ADRESSE);
+  delayMicroseconds(50);`;
+  const i2cNibble = `Wire.beginTransmission(LCD_ADRESSE);
   Wire.write(v | 0x04 | lcdLumiere);  // E monte
   Wire.write(v | lcdLumiere);         // E retombe : l'écran lit la donnée
-  Wire.endTransmission();
-}
-
-void lcdRetroeclairage(bool allume) {
-  lcdLumiere = allume ? 0x08 : 0;
-  Wire.beginTransmission(LCD_ADRESSE);
-  Wire.write(lcdLumiere);
-  Wire.endTransmission();
-}`;
-  if (!par && state.circuit.parts.find((p) => p.type === 'lcd')?.officialLib) {
-    // the same functions as below, written with the LiquidCrystal_I2C library
-    g.definitions.set('lcd', `// Écran LCD ${taille} I2C avec la bibliothèque officielle « LiquidCrystal I2C » (à installer), adresse ${adresse}
+  Wire.endTransmission();`;
+  const start = [
+    par ? `pinMode(LCD_RS, OUTPUT);\n  pinMode(LCD_E, OUTPUT);\n  for (uint8_t i = 0; i < 4; i++) pinMode(LCD_D[i], OUTPUT);` : '',
+    i2c ? 'Wire.begin();' : '',
+  ].filter(Boolean).join('\n  ');
+  const bus = official
+    ? `${size}
 #include <Wire.h>
 #include <LiquidCrystal_I2C.h>
-const uint8_t LCD_COLONNES = ${rows === 4 ? 20 : 16};
-const uint8_t LCD_LIGNES = ${rows};
-LiquidCrystal_I2C lcd(${adresse}, LCD_COLONNES, LCD_LIGNES);
-
-void lcdInit() {
-  lcd.init();
-  lcd.backlight();
-}
+${multi ? `LiquidCrystal_I2C lcds[LCD_NB] = {${list.map((l) => `LiquidCrystal_I2C(${hexAddr(l.addr)}, ${l.cols}, ${l.rows})`).join(', ')}};
+#define lcd lcds[lcdN]` : `LiquidCrystal_I2C lcd(${hexAddr(list[0].addr)}, LCD_COLONNES, LCD_LIGNES);`}
 void lcdRetroeclairage(bool allume) {
   if (allume) lcd.backlight();
   else lcd.noBacklight();
 }
-void lcdCmd(uint8_t c) {
-  lcd.command(c);
-  if (c < 4) delay(2);
-}
-void lcdSend(uint8_t valeur, uint8_t mode) {
+void lcdEnvoie(uint8_t valeur, uint8_t mode) {  // mode 1 : une lettre, 0 : un ordre
   if (mode) lcd.write(valeur);
-  else lcdCmd(valeur);
+  else lcd.command(valeur);
+}`
+    : `${size}
+${i2cVars}${wirePins}
+void lcdNibble(uint8_t v) {
+  ${par && i2c ? `if (lcdN == ${at}) {\n  ${parNibble.replace(/\n/g, '\n  ')}\n    return;\n  }\n  ${i2cNibble}` : par ? parNibble : i2cNibble}
 }
-void lcdEffacer() {
-  lcd.clear();
+${i2c ? `
+void lcdRetroeclairage(bool allume) {
+  ${par ? `if (lcdN == ${at}) return;\n  ` : ''}lcdLumiere = allume ? 0x08 : 0;
+  Wire.beginTransmission(LCD_ADRESSE);
+  Wire.write(lcdLumiere);
+  Wire.endTransmission();
 }
-int lcdDecal = 0;  // décalage hors écran, pour les changements de page qui glissent
-void lcdEcrire(String s, int colonne, int ligne) {
-  ligne = constrain(ligne, 1, LCD_LIGNES);
-  colonne = constrain(colonne, 1, LCD_COLONNES);
-  lcd.setCursor(colonne - 1 + lcdDecal, ligne - 1);
-  for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
-    lcd.write(c);
-  }
-}`);
-    g.setups.set('lcd', 'lcdInit();');
-    useGlyphs(g);
-    return;
-  }
-  const start = par ? 'pinMode(LCD_RS, OUTPUT);\n  pinMode(LCD_E, OUTPUT);\n  for (uint8_t i = 0; i < 4; i++) pinMode(LCD_D[i], OUTPUT);' : 'Wire.begin();';
-  g.definitions.set('lcd', `${bus}
-
-void lcdSend(uint8_t valeur, uint8_t mode) {
+` : ''}
+void lcdEnvoie(uint8_t valeur, uint8_t mode) {  // mode 1 : une lettre, 0 : un ordre
   lcdNibble((valeur & 0xF0) | mode);
   lcdNibble(((valeur << 4) & 0xF0) | mode);
   delayMicroseconds(40);
-}
-
-void lcdCmd(uint8_t c) {
-  lcdSend(c, 0);
-  if (c < 4) delay(2);
-}
-
-void lcdInit() {
-  ${start}
-  delay(50);
-  lcdNibble(0x30); delay(5);
+}`;
+  const one = official ? 'lcd.init();\n  lcd.backlight();\n  lcdCmd(0x0C);\n  lcdCmd(0x01);' : `lcdNibble(0x30); delay(5);
   lcdNibble(0x30); delayMicroseconds(150);
   lcdNibble(0x30);
   lcdNibble(0x20);
   lcdCmd(0x28);  // 4 bits, 2 lignes
   lcdCmd(0x0C);  // affichage allumé, pas de curseur
   lcdCmd(0x06);  // écriture de gauche à droite
-  lcdCmd(0x01);  // effacer
+  lcdCmd(0x01);  // effacer`;
+  g.definitions.set('lcd', `${title}
+${bus}
+
+// L'Arduino retient ce que l'écran montre : seules les cases qui changent sont envoyées (rapide, sans clignoter)
+uint8_t lcdVus[LCD_NB][80];
+uint8_t lcdPositions[LCD_NB];            // la case où l'écran va écrire (255 : dans ses dessins)
+uint8_t lcdPlaces[LCD_NB][8]${'@LCD_RESERVE@'};  // les 8 dessins de l'écran : 0 libre, 255 pris par le programme, ou le rang d'une lettre + 1
+bool lcdCurseur = false;
+uint8_t lcdMarques[10];  // pour refaire une page : les cases de l'ancienne page pas encore remplacées
+#define lcdVu lcdVus[lcdN]
+#define lcdPos lcdPositions[lcdN]
+#define lcdPlace lcdPlaces[lcdN]
+const uint8_t LETTRES_ROM[] PROGMEM = {@LETTRES_ROM@};  // déjà dans l'écran (0 : non)
+const uint8_t LETTRES_DESSINS[][8] PROGMEM = {
+@LETTRES_DESSINS@
+};
+
+uint8_t lcdIndice(uint8_t position) { return (position & 0x40 ? (position & 0x3F) + 40 : position) % 80; }
+
+void lcdCmd(uint8_t c) {
+  lcdEnvoie(c, 0);
+  if (c < 4) delay(2);
+  if (c & 0x80) lcdPos = c & 0x7F;
+  else if (c & 0x40) {
+    lcdPos = 255;
+    lcdPlace[(c >> 3) & 7] = 255;
+  } else if (c == 1) {
+    memset(lcdVu, ' ', 80);
+    lcdPos = 0;
+    for (uint8_t n = 0; n < 8; n++) if (lcdPlace[n] != 255) lcdPlace[n] = 0;
+  } else if (c < 4) lcdPos = 0;
+  else if ((c & 0xF8) == 8) lcdCurseur = c & 3;
+}
+
+void lcdSend(uint8_t valeur, uint8_t mode) {
+  if (!mode) { lcdCmd(valeur); return; }
+  lcdEnvoie(valeur, 1);
+  if (lcdPos > 0x7F) return;
+  uint8_t k = lcdIndice(lcdPos);
+  lcdVu[k] = valeur;
+  lcdMarques[k >> 3] &= ~(1 << (k & 7));
+  lcdPos++;
+}
+
+// Écrit une case, seulement si elle change
+void lcdCase(uint8_t code, uint8_t position) {
+  uint8_t k = lcdIndice(position);
+  if (lcdVu[k] == code) { lcdMarques[k >> 3] &= ~(1 << (k & 7)); return; }
+  if (lcdPos != position) lcdCmd(0x80 | position);
+  lcdSend(code, 1);
+}
+
+// Le code d'une lettre pour l'écran. Un accent est dessiné dans une des 8 places libres ; s'il n'y en a plus : é → e
+uint8_t lcdLettre(uint8_t c) {
+  if (c < 0x80 || c >= 0x80 + LETTRES_NB) return c;
+  uint8_t rang = c - 0x80;
+  if (pgm_read_byte(&LETTRES_ROM[rang])) return pgm_read_byte(&LETTRES_ROM[rang]);
+  for (uint8_t n = 0; n < 8; n++) if (lcdPlace[n] == rang + 1) return n;
+  for (uint8_t essai = 0; essai < 2; essai++) {
+    for (uint8_t n = 0; n < 8; n++) {
+      if (lcdPlace[n] == 255 || (lcdPlace[n] && (!essai || memchr(lcdVu, n, 80)))) continue;  // au 2e essai : un dessin qu'on ne voit plus
+      lcdCmd(0x40 | (n << 3));
+      for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(&LETTRES_DESSINS[rang][r]), 1);
+      lcdPlace[n] = rang + 1;
+      return n;
+    }
+  }
+  return lettreSimple(c);
+}
+
+void lcdInit() {
+  ${start}
+  delay(50);
+  ${multi ? `for (lcdN = 0; lcdN < LCD_NB; lcdN++) {
+  ${(par && i2c || !par ? one : one).replace(/\n/g, '\n  ')}
+  }
+  lcdN = 0;` : one}
 }
 
 void lcdEffacer() {
   lcdCmd(0x01);
 }
+// Refaire une page sans clignoter : ce qui n'est pas réécrit entre les deux est effacé à la fin
+void lcdDebutPage() { memset(lcdMarques, 0xFF, 10); }
+void lcdFinPage() {
+  for (uint8_t k = 0; k < 80; k++) if (lcdMarques[k >> 3] & (1 << (k & 7))) lcdCase(' ', k < 40 ? k : k + 24);
+}
 
 int lcdDecal = 0;  // décalage hors écran, pour les changements de page qui glissent
-void lcdEcrire(String s, int colonne, int ligne) {
+uint8_t lcdAdresse(int colonne, int ligne) {
   const uint8_t debut[4] = {0x00, 0x40, 0x14, 0x54};
-  ligne = constrain(ligne, 1, LCD_LIGNES);
+  return debut[constrain(ligne, 1, LCD_LIGNES) - 1] + constrain(colonne, 1, LCD_COLONNES) - 1 + lcdDecal;
+}
+void lcdPlacer(int colonne, int ligne) { lcdCmd(0x80 | lcdAdresse(colonne, ligne)); }
+void lcdEcrire(String s, int colonne, int ligne) {
+  uint8_t position = lcdAdresse(colonne, ligne);
   colonne = constrain(colonne, 1, LCD_COLONNES);
-  lcdCmd(0x80 | (debut[ligne - 1] + colonne - 1 + lcdDecal));
-  for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
-    lcdSend(c, 1);
-  }
+  for (unsigned int i = 0; i < s.length() && colonne <= LCD_COLONNES; i++, colonne++) lcdCase(lcdLettre(lireLettre(s, i)), position++);
+  if (lcdCurseur && lcdPos != position) lcdCmd(0x80 | position);
 }`);
+  if (official) {
+    g.setups.set('lcd', 'lcdInit();');
+    useGlyphs(g);
+    return;
+  }
   const lum = state.circuit.parts.find((p) => p.type === 'lcd' && p.lcdDim)?.bright ?? 100;
   const contraste = state.circuit.parts.find((p) => p.type === 'lcd' && p.lcdContrast)?.contrast ?? 70;
   let start2 = 'lcdInit();';
@@ -1136,6 +1245,8 @@ void lcdContraste(int pourcent) {
 }`);
 }
 
+/** A set-up made on every LCD of the program. */
+const eachLcd = (g: Gen, call: string) => (lcdList(g).length > 1 ? `for (lcdN = 0; lcdN < LCD_NB; lcdN++) ${call}\n  lcdN = 0;` : call);
 /** Custom characters: if any is drawn, they are sent to the screen at start-up. */
 function useGlyphs(g: Gen) {
   const used = state.lcdGlyphs.some((gl) => gl.some((row) => row));
@@ -1147,12 +1258,13 @@ ${rows}
 };
 void lcdCaracteres() {
   for (uint8_t n = 0; n < 8; n++) {
+    if (!(${hexAddr(state.lcdGlyphs.reduce((m, gl, k) => m | (gl.some((row) => row) ? 1 << k : 0), 0))} >> n & 1)) continue;  // place vide : libre pour les accents
     lcdCmd(0x40 | (n << 3));  // adresse de la mémoire des caractères
     for (uint8_t r = 0; r < 8; r++) lcdSend(pgm_read_byte(&LCD_CARACTERES[n][r]), 1);
   }
   lcdCmd(0x80);  // retour au début de l’écran
 }`);
-  g.setups.set('glyphs', 'lcdCaracteres();');
+  g.setups.set('glyphs', eachLcd(g, 'lcdCaracteres();'));
 }
 
 /** Text for the screen, where {0}…{7} stand for the custom characters. */
@@ -1192,28 +1304,51 @@ function oledRowsOf(b: Blockly.Block): number {
   return p?.oledRows === 32 ? 32 : 64;
 }
 
+/** The OLEDs the program draws on. */
+function oledList(g: Gen) {
+  const all = state.sim?.oleds ?? [];
+  const used = all.filter((x) => g.screens.has(x.id));
+  return (used.length ? used : all.slice(0, 1)).map((x) => partOf(x.id)!).filter(Boolean);
+}
 function useOled(g: Gen, rows = 64) {
-  // shortcut: the first OLED of the circuit decides the chip for the whole program (one OLED handled)
-  const sh = state.circuit.parts.find((p) => p.type === 'oled')?.oledChip === 'sh1106';
+  const list = oledList(g);
+  const nb = list.length, multi = nb > 1;
+  const sh = list.every((p) => p.oledChip === 'sh1106'), some = !sh && list.some((p) => p.oledChip === 'sh1106');
+  if (multi) rows = Math.max(...list.map((p) => (p.oledRows === 32 && p.oledChip !== 'sh1106' ? 32 : 64)));
+  const mixed = multi && list.some((p) => (p.oledRows === 32 && p.oledChip !== 'sh1106' ? 32 : 64) !== rows);
+  const height = mixed ? `const uint8_t OLED_HAUTEURS[OLED_NB] = {${list.map((p) => (p.oledRows === 32 ? 32 : 64)).join(', ')}};
+#define OLED_HAUTEUR OLED_HAUTEURS[oledN]
+#define OLED_PAGES (OLED_HAUTEUR / 8)` : `#define OLED_HAUTEUR ${rows}
+#define OLED_PAGES ${rows / 8}`;
+  const choice = multi ? `// ${nb} écrans OLED : oledN dit sur lequel on dessine (${list.map((p, k) => `${k} : ${partLabel(state.circuit, p)}, ${hexAddr(p.i2cAddr ?? 0x3c)}`).join(' ; ')})
+const uint8_t OLED_NB = ${nb};
+uint8_t oledN = 0;` : 'const uint8_t OLED_NB = 1, oledN = 0;';
   if (sh) rows = 64; // SH1106 screens are 128×64
   useSansAccent(g);
   useTexte(g);
-  const adresse = '0x' + (state.circuit.parts.find((p) => p.type === 'oled')?.i2cAddr ?? 0x3c).toString(16).toUpperCase();
-  if (!sh && state.circuit.parts.find((p) => p.type === 'oled')?.officialLib) {
+  const adresse = hexAddr(list[0]?.i2cAddr ?? 0x3c);
+  const adresses = multi ? `const uint8_t OLED_ADRESSES[OLED_NB] = {${list.map((p) => hexAddr(p.i2cAddr ?? 0x3c)).join(', ')}};
+#define OLED_ADRESSE OLED_ADRESSES[oledN]` : `const uint8_t OLED_ADRESSE = ${adresse};`;
+  const each = (body: string) => (multi ? `  for (oledN = 0; oledN < OLED_NB; oledN++) {\n${body.replace(/^/gm, '  ')}\n  }\n  oledN = 0;` : body);
+  if (!sh && !some && list[0]?.officialLib) {
     // the same functions, on top of the Adafruit libraries (they keep the picture of the screen in memory)
     g.definitions.set('oled', `#define OLED_TAMPON
 // Écran OLED 128×${rows} I2C avec les bibliothèques officielles « Adafruit SSD1306 » et « Adafruit GFX » (à installer), adresse ${adresse}
-#define OLED_HAUTEUR ${rows}
-#define OLED_PAGES ${rows / 8}
+${choice}
+${height}
 #include <Wire.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
-const uint8_t OLED_ADRESSE = ${adresse};
-Adafruit_SSD1306 ecran(128, OLED_HAUTEUR, &Wire, -1);
-const uint8_t POLICE[96][5] PROGMEM = {
-  ${fontTable()}
+${adresses}
+${multi ? `Adafruit_SSD1306 ecrans[OLED_NB] = {${list.map((p) => `Adafruit_SSD1306(128, ${p.oledRows === 32 ? 32 : 64}, &Wire, -1)`).join(', ')}};
+#define ecran ecrans[oledN]
+#define oledTampon ecran.getBuffer()  // l'image de l'écran, gardée par la bibliothèque` : `Adafruit_SSD1306 ecran(128, OLED_HAUTEUR, &Wire, -1);
+uint8_t *oledTampon = 0;  // l'image de l'écran, gardée par la bibliothèque`}
+const uint8_t POLICE[96 + LETTRES_NB][5] PROGMEM = {
+  ${fontTable()},
+  @LETTRES_POLICE@
 };
-uint8_t *oledTampon = 0;  // l'image de l'écran, gardée par la bibliothèque
+const uint8_t LETTRES_CP437[] PROGMEM = {@LETTRES_CP437@};  // les mêmes lettres dans la police de la bibliothèque
 bool oledCache = false;   // vrai : on dessine sans montrer (pour les glissements)
 
 void oledCmd(uint8_t c) { ecran.ssd1306_command(c); }
@@ -1247,16 +1382,24 @@ void oledEffacer() {
   ecran.clearDisplay();
   oledMontrer();
 }
+// Refaire une page sans clignoter : on dessine en mémoire, puis on montre tout d'un coup
+void oledDebutPage() {
+  oledCache = true;
+  memset(oledTampon, 0, 128 * OLED_PAGES);
+}
+void oledFinPage() {
+  oledCache = false;
+  oledMontrer();
+}
 void oledLuminosite(int pourcent) {
   oledCmd(0x81);
   oledCmd(constrain(pourcent, 0, 100) * 255L / 100);
 }
 void oledInit() {
-  ecran.begin(SSD1306_SWITCHCAPVCC, OLED_ADRESSE);
-  oledTampon = ecran.getBuffer();
-  ecran.cp437(true);
+${each(`  ecran.begin(SSD1306_SWITCHCAPVCC, OLED_ADRESSE);
+${multi ? '' : '  oledTampon = ecran.getBuffer();\n'}  ecran.cp437(true);
   ecran.clearDisplay();
-  ecran.display();
+  ecran.display();`)}
 }
 void oledImage(const uint8_t *image) {
   memcpy_P(oledTampon, image, 128 * OLED_PAGES);
@@ -1268,23 +1411,23 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
   ecran.setTextWrap(false);
   ecran.setCursor((colonne - 1) * 6 * taille, (ligne - 1) * 8 * taille);
   for (unsigned int i = 0; i < s.length(); i++) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
-    ecran.write(c == 0xDF ? 0xF8 : c);  // le degré
+    uint8_t c = lireLettre(s, i);
+    ecran.write(c == 0xDF ? 0xF8 : c >= 0x80 ? pgm_read_byte(&LETTRES_CP437[c - 0x80]) : c);  // 0xF8 : le degré
   }
   oledMontrer();
 }`);
-    const lum = state.circuit.parts.find((p) => p.type === 'oled')?.bright;
+    const lum = list[0]?.bright;
     g.setups.set('oled', lum == null ? 'oledInit();' : `oledInit();\n  oledLuminosite(${lum});`);
     return;
   }
   g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (${sh ? 'SH1106' : 'SSD1306'}, adresse ${adresse} ; adresses courantes : 0x3C ou 0x3D)
-#define OLED_HAUTEUR ${rows}
-#define OLED_PAGES ${rows / 8}
+${choice}
+${height}
 #include <Wire.h>
-const uint8_t OLED_ADRESSE = ${adresse};
-const uint8_t POLICE[96][5] PROGMEM = {
-  ${fontTable()}
+${adresses}
+const uint8_t POLICE[96 + LETTRES_NB][5] PROGMEM = {
+  ${fontTable()},
+  @LETTRES_POLICE@
 };
 
 void oledCmd(uint8_t c) {
@@ -1294,19 +1437,24 @@ void oledCmd(uint8_t c) {
   Wire.endTransmission();
 }
 
-${sh ? `// SH1106 : pas de zone, seulement la page et la colonne de départ (sa mémoire commence 2 colonnes avant l'écran)
+${some ? `const bool OLED_SH1106[OLED_NB] = {${list.map((p) => p.oledChip === 'sh1106').join(', ')}};\n` : ''}#ifdef OLED_TAMPON
+uint16_t oledSommes[OLED_NB][8];  // un résumé de chaque bande de l'écran : une bande qui n'a pas changé n'est pas renvoyée
+#endif
 void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
+#ifdef OLED_TAMPON
+  for (uint8_t p = page1; p <= page2 && p < 8; p++) oledSommes[oledN][p] = 0;
+#endif
+${sh || some ? `${some ? '  if (OLED_SH1106[oledN]) {\n' : ''}  // SH1106 : pas de zone, seulement la page et la colonne de départ (sa mémoire commence 2 colonnes avant l'écran)
   oledCmd(0xB0 | page1);
   oledCmd(0x00 | ((col1 + 2) & 0x0F));
-  oledCmd(0x10 | ((col1 + 2) >> 4));
-}` : `void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
-  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
-  oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);
-}`}
+  oledCmd(0x10 | ((col1 + 2) >> 4));${some ? '\n  return;\n  }' : ''}` : ''}${sh ? '' : `${some ? '\n' : ''}  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
+  oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);`}
+}
 
 #ifdef OLED_TAMPON
 // L'image de l'écran en mémoire : on dessine dedans, puis on l'envoie d'un coup
-uint8_t oledTampon[128 * OLED_PAGES];
+${multi ? `uint8_t oledTampons[OLED_NB][${rows * 16}];
+#define oledTampon oledTampons[oledN]` : 'uint8_t oledTampon[128 * OLED_PAGES];'}
 bool oledCache = false;  // vrai : on dessine dans la mémoire sans montrer (pour les glissements)
 // Montre l'image décalée de d colonnes (d > 0 : vers la droite), du noir ailleurs
 void oledMontrerDecale(int d) {
@@ -1328,6 +1476,10 @@ void oledEntree(int sens) { for (int d = 112; d >= 0; d -= 16) oledMontrerDecale
 void oledMontrer() {
   if (oledCache) return;
   for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    uint16_t somme = 7;
+    for (uint8_t i = 0; i < 128; i++) somme = (somme << 5) + (somme >> 11) + oledTampon[p * 128 + i];
+    if (!somme) somme = 1;
+    if (somme == oledSommes[oledN][p]) continue;  // cette bande n'a pas changé
     oledZone(0, 127, p, p);  // page par page : marche aussi avec le SH1106
     for (int i = p * 128; i < (p + 1) * 128; i += 16) {
       Wire.beginTransmission(OLED_ADRESSE);
@@ -1335,6 +1487,7 @@ void oledMontrer() {
       for (uint8_t k = 0; k < 16; k++) Wire.write(oledTampon[i + k]);
       Wire.endTransmission();
     }
+    oledSommes[oledN][p] = somme;
   }
 }
 void oledPixel(int x, int y, bool allume) {
@@ -1361,6 +1514,34 @@ void oledEffacer() {
 #endif
 }
 
+#ifdef OLED_TAMPON
+// Refaire une page sans clignoter : on dessine en mémoire, puis on montre tout d'un coup
+void oledDebutPage() {
+  oledCache = true;
+  memset(oledTampon, 0, 128 * OLED_PAGES);
+}
+void oledFinPage() {
+  oledCache = false;
+  oledMontrer();
+}
+#else
+// Refaire une page sans clignoter : les carrés de 8×8 pas encore remplacés sont effacés juste avant d'écrire, ou à la fin
+uint16_t oledMarques[8];
+void oledVide(uint8_t p, uint8_t carre) {
+  if (!(oledMarques[p] & (1 << carre))) return;
+  oledMarques[p] &= ~(1 << carre);
+  oledZone(carre * 8, carre * 8 + 7, p, p);
+  Wire.beginTransmission(OLED_ADRESSE);
+  Wire.write(0x40);
+  for (uint8_t k = 0; k < 8; k++) Wire.write(0);
+  Wire.endTransmission();
+}
+void oledDebutPage() { memset(oledMarques, 0xFF, sizeof(oledMarques)); }
+void oledFinPage() {
+  for (uint8_t p = 0; p < OLED_PAGES; p++) for (uint8_t c = 0; c < 16; c++) oledVide(p, c);
+}
+#endif
+
 void oledLuminosite(int pourcent) {
   oledCmd(0x81);
   oledCmd(constrain(pourcent, 0, 100) * 255L / 100);
@@ -1369,11 +1550,16 @@ void oledLuminosite(int pourcent) {
 void oledInit() {
   Wire.begin();
   Wire.setClock(400000);
-  ${sh ? `const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
-                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};` : `const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, OLED_HAUTEUR - 1, 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-                          0xA1, 0xC8, 0xDA, OLED_HAUTEUR == 64 ? 0x12 : 0x02, 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};`}
+${each(`${some ? `  if (OLED_SH1106[oledN]) {
+  const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};
   for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);
-  oledEffacer();
+  } else {
+` : ''}  const uint8_t init[] = ${sh ? `{0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}` : `{0xAE, 0xD5, 0x80, 0xA8, (uint8_t)(OLED_HAUTEUR - 1), 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                          0xA1, 0xC8, 0xDA, (uint8_t)(OLED_HAUTEUR == 64 ? 0x12 : 0x02), 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}`};
+  for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);${some ? '\n  }' : ''}
+  oledEffacer();`)}
 }
 
 // Une image = 128 × OLED_PAGES octets en mémoire flash (bandes de 8 pixels × 128 colonnes)
@@ -1396,12 +1582,13 @@ void oledImage(const uint8_t *image) {
 
 void oledCar(uint8_t c, uint8_t x, uint8_t page, uint8_t taille) {
   if (c == 0xDF) c = 127;
-  if (c < 32 || c > 127) c = '?';
+  if (c < 32 || c >= 0x80 + LETTRES_NB) c = '?';
   for (uint8_t moitie = 0; moitie < taille; moitie++) {
 #ifdef OLED_TAMPON
     if (page + moitie >= OLED_PAGES) return;
     uint8_t *o = oledTampon + (page + moitie) * 128 + x;
 #else
+    for (uint8_t k = x / 8; k <= (x + 6 * taille - 1) / 8 && k < 16; k++) oledVide(page + moitie, k);
     oledZone(x, x + 6 * taille - 1, page + moitie, page + moitie);
     Wire.beginTransmission(OLED_ADRESSE);
     Wire.write(0x40);
@@ -1432,15 +1619,14 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
   int page = (ligne - 1) * taille;
   if (x < 0 || page < 0 || page > 7) return;
   for (unsigned int i = 0; i < s.length() && x <= 128 - 6 * taille; i++, x += 6 * taille) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    uint8_t c = lireLettre(s, i);
     oledCar(c, x, page, taille);
   }
 #ifdef OLED_TAMPON
   oledMontrer();
 #endif
 }`);
-  const lum = state.circuit.parts.find((p) => p.type === 'oled')?.bright;
+  const lum = list[0]?.bright;
   g.setups.set('oled', lum == null ? 'oledInit();' : `oledInit();\n  oledLuminosite(${lum});`);
 }
 /** Drawing on the OLED needs the screen image in memory (1 Ko on a 128×64): only when a drawing block is used. */
@@ -1490,10 +1676,9 @@ void oledCercle(int cx, int cy, int r, uint8_t mode) {
 void oledTexteXY(String s, int x, int y, uint8_t taille, bool gras) {
   if (taille < 1) taille = 1;
   for (unsigned int i = 0; i < s.length(); i++) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    uint8_t c = lireLettre(s, i);
     if (c == 0xDF) c = 127;
-    if (c < 32 || c > 127) c = '?';
+    if (c < 32 || c >= 0x80 + LETTRES_NB) c = '?';
     for (uint8_t col = 0; col < 5; col++) {
       uint8_t b = pgm_read_byte(&POLICE[c - 32][col]);
       for (uint8_t bit = 0; bit < 8; bit++)
@@ -1524,9 +1709,11 @@ void oledJauge(float v, float mini, float maxi, int cx, int cy, int r) {
   oledLigne(cx, cy, cx + (int)round((r - 3) * cos(t)), cy - (int)round((r - 3) * sin(t)), true);
 }
 
-// shortcut: une seule courbe par programme (un seul historique), à revoir si on en veut plusieurs
-uint8_t oledHistorique[128];
-uint8_t oledNbPoints = 0;
+// shortcut: une seule courbe par écran (un seul historique), à revoir si on en veut plusieurs
+uint8_t oledHistoriques[OLED_NB][128];
+uint8_t oledNbsPoints[OLED_NB];
+#define oledHistorique oledHistoriques[oledN]
+#define oledNbPoints oledNbsPoints[oledN]
 void oledCourbe(float v, float mini, float maxi, int x, int y, int l, int h) {
   if (l > 128) l = 128;
   if (l < 4 || h < 4) return;
@@ -1603,16 +1790,32 @@ f['comp_oled_print'] = (b, g) => {
   useOled(g, oledRowsOf(b));
   return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
 };
+/* « effacer » followed by the writing of the new page: the old one must not disappear in between (it would flicker). */
+const PAGE_WRITES = new Set(['comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon',
+  'comp_oled_text_xy', 'comp_oled_pixel', 'comp_oled_line', 'comp_oled_rect', 'comp_oled_circle', 'comp_oled_bar', 'comp_oled_gauge', 'comp_oled_graph', 'comp_scr_font', 'comp_scr_chart', 'comp_oled_pattern']);
+const PAGE_SILENT = new Set(['variables_set', 'math_change', 'texte_set', 'texte_append', 'arduino_serial_print', 'comp_led']);
+function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled'): boolean {
+  if (kind === 'lcd' && g.lcdReserve === 8) return false; // big digits and charts change the drawings: a real clear is safer
+  let last: Blockly.Block | null = null;
+  for (let x = b.getNextBlock(); x; x = x.getNextBlock()) {
+    if (!x.isEnabled()) continue;
+    if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id) last = x;
+    else if (!PAGE_SILENT.has(x.type)) break;
+  }
+  if (!last) return false;
+  g.pageEnds.set(last.id, kind === 'lcd' ? 'lcdFinPage();\n' : 'oledFinPage();\n');
+  return true;
+}
 f['comp_screen_clear'] = (b, g) => {
   const lcd = comp(b, 'lcds');
   if (lcd) {
     const part = state.circuit.parts.find((p) => p.id === lcd.id);
     useLcd(g, part?.rows === 4 ? 4 : 2);
-    return 'lcdEffacer();\n';
+    return newPage(b, g, lcd.id, 'lcd') ? 'lcdDebutPage();  // la page est refaite sans clignoter\n' : 'lcdEffacer();\n';
   }
   if (comp(b, 'oleds')) {
     useOled(g, oledRowsOf(b));
-    return 'oledEffacer();\n';
+    return newPage(b, g, String(b.getFieldValue('PART')), 'oled') ? 'oledDebutPage();  // la page est refaite sans clignoter\n' : 'oledEffacer();\n';
   }
   const tm = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))?.type === 'tm1637' ? mod(b) : null;
   if (tm) {
@@ -1836,8 +2039,9 @@ function useTft(b: Blockly.Block, g: Gen): Record<string, string> | null {
   g.definitions.set('tft', `// Écran couleur TFT ILI9341 240×320 en SPI : CS ${m.CS}, D/C ${m['D/C']}, RST ${m.RST} (MOSI et SCK sont les broches SPI de la carte)
 #include <SPI.h>
 const uint8_t TFT_CS = ${m.CS}, TFT_DC = ${m['D/C']}, TFT_RST = ${m.RST};
-const uint8_t POLICE_T[96][5] PROGMEM = {
-  ${fontTable()}
+const uint8_t POLICE_T[96 + LETTRES_NB][5] PROGMEM = {
+  ${fontTable()},
+  @LETTRES_POLICE@
 };
 const uint8_t TFT_INIT[] PROGMEM = {
   0xEF, 3, 0x03, 0x80, 0x02, 0xCF, 3, 0x00, 0xC1, 0x30, 0xED, 4, 0x64, 0x03, 0x12, 0x81, 0xE8, 3, 0x85, 0x00, 0x78,
@@ -1927,7 +2131,7 @@ void tftCercle(int cx, int cy, int r, uint16_t c, bool plein) {
 }
 void tftCar(uint8_t ch, int x, int y, int t, uint16_t fg, uint16_t bg) {
   if (ch == 0xDF) ch = 127;  // le degré
-  if (ch < 32 || ch > 127) ch = '?';
+  if (ch < 32 || ch >= 0x80 + LETTRES_NB) ch = '?';
   if (x < 0 || y < 0 || x + 6 * t > 240 || y + 8 * t > 320) return;
   tftFenetre(x, y, x + 6 * t - 1, y + 8 * t - 1);
   digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
@@ -1941,8 +2145,7 @@ void tftCar(uint8_t ch, int x, int y, int t, uint16_t fg, uint16_t bg) {
 }
 void tftTexte(String s, int x, int y, int t, uint16_t fg, uint16_t bg) {
   for (unsigned int i = 0; i < s.length(); i++, x += 6 * t) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    uint8_t c = lireLettre(s, i);
     tftCar(c, x, y, t, fg, bg);
   }
 }
@@ -2041,8 +2244,9 @@ function useMatrix(b: Blockly.Block, g: Gen, m: Record<string, string>) {
   const zig = part?.zigzag ? 'true' : 'false';
   useSansAccent(g);
   g.definitions.set('matrice', `// Matrice de LEDs : ${cols} colonnes, ${rows} lignes${part?.zigzag ? ', câblée en zigzag' : ''}. Les coordonnées partent de 1 en haut à gauche.
-const uint8_t POLICE_MX[96][5] PROGMEM = {
-  ${fontTable()}
+const uint8_t POLICE_MX[96 + LETTRES_NB][5] PROGMEM = {
+  ${fontTable()},
+  @LETTRES_POLICE@
 };
 const uint8_t ICONES_MX[${ECR_ICONES.length}][8] PROGMEM = {
 ${ECR_ICONES.map(([n, v]) => `  {${v}},  // ${n}`).join('\n')}
@@ -2055,8 +2259,7 @@ void matPixel(uint8_t *buf, int cols, int nombre, bool zigzag, int x, int y, flo
 void matTexte(uint8_t *buf, int cols, int nombre, bool zigzag, String s, int decalage, float r, float v, float b) {
   String t = "";
   for (unsigned int i = 0; i < s.length(); i++) {
-    uint8_t c = s[i];
-    if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+    uint8_t c = lireLettre(s, i);
     t += (char)c;
   }
   memset(buf, 0, nombre * 3);
@@ -2066,7 +2269,7 @@ void matTexte(uint8_t *buf, int cols, int nombre, bool zigzag, String s, int dec
     if (pos < 0 || c >= (int)t.length() || col == 5) continue;
     uint8_t ch = t[c];
     if (ch == 0xDF) ch = 127;
-    if (ch < 32 || ch > 127) ch = '?';
+    if (ch < 32 || ch >= 0x80 + LETTRES_NB) ch = '?';
     uint8_t colonne = pgm_read_byte(&POLICE_MX[ch - 32][col]);
     for (int y = 0; y < 8 && y < lignes; y++) if (colonne & (1 << y)) matPixel(buf, cols, nombre, zigzag, x + 1, y + 1, r, v, b);
   }
@@ -2831,7 +3034,7 @@ f['liste_texte_get'] = (b, g) => [`${g.varName(b, 'LIST')}[${textIndex(b, g)}]`,
 
 /* ---- Animations pour l'écran LCD (texte, 16 lettres par ligne) ---- */
 /** A character of an animation line, as the byte the LCD shows ({n} = drawn character n, accents removed). */
-function lcdBytes(src: string, cellAt: (c: number) => number): number[] {
+function lcdBytes(src: string, cellAt: (c: number) => number, accent: (ch: string) => number): number[] {
   const out: number[] = [];
   const parts = src.split(/(\{[0-7]\})/);
   for (const part of parts) {
@@ -2840,6 +3043,7 @@ function lcdBytes(src: string, cellAt: (c: number) => number): number[] {
     else
       for (const ch of part) {
         if (ch === '°') out.push(0xdf);
+        else if (letterOf(ch)) out.push(accent(ch));
         else {
           const a = ch.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
           const code = a.charCodeAt(0);
@@ -2858,14 +3062,23 @@ function lcdAnimCode(anim: LcdAnim, g: Gen): string {
   const txt: number[] = [], cg: number[] = [], ms: number[] = [];
   for (const fr of anim.frames) {
     const cells = uniqueCells(fr).slice(0, MAX_CELLS);
-    cg.push(cells.length, ...cells.flatMap((c) => c.bits));
+    const accent = (ch: string) => {
+      const l = letterOf(ch)!;
+      if (l.rom) return l.rom;
+      const key = l.rows.join(',');
+      let k = cells.findIndex((c) => c.key === key);
+      if (k < 0 && cells.length < MAX_CELLS) k = cells.push({ key, bits: l.rows }) - 1;
+      return k < 0 ? l.base.charCodeAt(0) : k;
+    };
     for (const row of [0, 1]) {
       const cellAt = (c: number) => {
         const bits = fr.px?.[row * 16 + c];
         return bits ? cells.findIndex((x) => x.key === bits.join(',')) : -1;
       };
-      txt.push(...lcdBytes((row ? fr.l2 : fr.l1) ?? '', cellAt));
+      txt.push(...lcdBytes((row ? fr.l2 : fr.l1) ?? '', cellAt, accent));
     }
+    cg.push(cells.length, ...cells.flatMap((c) => c.bits));
+    g.lcdReserve = Math.max(g.lcdReserve, cells.length);
     ms.push(Math.min(65000, Math.max(20, Math.round(fr.ms))));
   }
   const name = 'anim_' + anim.id.replace(/[^A-Za-z0-9]/g, '');
@@ -2903,7 +3116,7 @@ function lcdPartsCode(g: Gen): string {
     const anim = state.lcdAnims.find((a) => a.id === p.anim);
     if (!anim || !anim.frames.length) continue;
     useLcd(g, p.rows === 4 ? 4 : 2);
-    out += `// Animation « ${anim.name.replace(/[\r\n]/g, ' ')} » sur l’écran${p.name ? ' « ' + p.name.replace(/[\r\n]/g, ' ') + ' »' : ''}\n` + lcdAnimCode(anim, g);
+    out += `// Animation « ${anim.name.replace(/[\r\n]/g, ' ')} » sur l’écran${p.name ? ' « ' + p.name.replace(/[\r\n]/g, ' ') + ' »' : ''}\n` + chooseScreen(g, p.id) + lcdAnimCode(anim, g);
   }
   return out;
 }
@@ -2918,9 +3131,7 @@ function lcdOf(b: Blockly.Block, g: Gen) {
 function useLcdPlus(g: Gen) {
   g.definitions.set('lcdplus', `// Aides pour l'écran LCD : centrer, effacer une ligne, barre, symbole
 void lcdSymbole(uint8_t code, int colonne, int ligne) {
-  const uint8_t debut[4] = {0x00, 0x40, 0x14, 0x54};
-  lcdCmd(0x80 | (debut[constrain(ligne, 1, LCD_LIGNES) - 1] + constrain(colonne, 1, LCD_COLONNES) - 1));
-  lcdSend(code, 1);
+  lcdCase(code, lcdAdresse(colonne, ligne));
 }
 
 void lcdEffacerLigne(int ligne) {
@@ -2930,8 +3141,13 @@ void lcdEffacerLigne(int ligne) {
 }
 
 void lcdCentre(String s, int ligne) {
-  lcdEffacerLigne(ligne);
-  lcdEcrire(s, max(1, (LCD_COLONNES - (int)s.length()) / 2 + 1), ligne);
+  int n = 0;
+  for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;  // un accent compte pour une lettre
+  String ligneEntiere = "";
+  for (int k = (LCD_COLONNES - n) / 2; k > 0; k--) ligneEntiere += ' ';
+  ligneEntiere += s;
+  for (int k = max(0, (LCD_COLONNES - n) / 2) + n; k < LCD_COLONNES; k++) ligneEntiere += ' ';
+  lcdEcrire(ligneEntiere, 1, ligne);
 }
 
 void lcdBarre(int pourcent, int ligne) {
@@ -3037,6 +3253,7 @@ const ECR_ICONES: [string, string][] = [
   ['note', '0x01,0x03,0x05,0x09,0x0B,0x1B,0x18,0x00'], ['sablier', '0x1F,0x11,0x0A,0x04,0x0A,0x11,0x1F,0x00'], ['coche', '0x00,0x01,0x03,0x16,0x1C,0x08,0x00,0x00'], ['sourire', '0x00,0x0A,0x0A,0x00,0x11,0x0E,0x00,0x00'],
 ];
 const iconsUsed = new WeakMap<Gen, number[]>();
+const ECR_GENRE = { lcd: 0, oled: 1, tft: 2 };
 function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: number } | null {
   const l = comp(b, 'lcds');
   const isTft = !l && state.sim?.mods.some((x) => x.id === b.getFieldValue('PART') && x.type === 'tft');
@@ -3055,14 +3272,29 @@ function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: 
     useOled(g, oledRowsOf(b));
   }
   const used = iconsUsed.get(g) ?? [];
-  if (kind === 'oled' && used.length) useOledTampon(g); // icons are drawn pixel by pixel
+  if ((kind === 'oled' || g.ecrKinds.has('oled')) && used.length) useOledTampon(g); // icons are drawn pixel by pixel
   g.definitions.delete('ecr'); // last, after what it uses
-  const lcdPose = `uint8_t pos[4] = {0x00, 0x40, 0x14, 0x54}; lcdCmd(0x80 | (pos[constrain(l, 1, LCD_LIGNES) - 1] + constrain(c, 1, LCD_COLONNES) - 1 + lcdDecal));`;
+  g.ecrKinds.set(kind, rows);
+  const kinds = (['lcd', 'oled', 'tft'] as const).filter((k) => g.ecrKinds.has(k));
+  const mixed = kinds.length > 1;
+  /** The line of each kind of screen, chosen while the program runs when there are several kinds. */
+  const per = (code: Record<'lcd' | 'oled' | 'tft', string>) => (mixed ? kinds.map((k, i) => `${i ? 'else ' : ''}if (ecrGenre == ${ECR_GENRE[k]}) { ${code[k]} }`).join(' ') : code[kind]);
+  const size = (c: string, l: string) => ({ lcd: ['LCD_COLONNES', 'LCD_LIGNES'], oled: ['21', 'OLED_PAGES'], tft: ['20', '20'] })[c as 'lcd'][l === 'c' ? 0 : 1];
+  const icone: Record<'lcd' | 'oled' | 'tft', string> = {
+    lcd: `for (uint8_t p = 0; p < ${used.length}; p++) if (ECR_UTILISES[p] == i) lcdCase(7 - p, lcdAdresse(c, l));`,
+    tft: `for (uint8_t y = 0; y < 8; y++)
+    for (uint8_t x = 0; x < 5; x++) tftRempli((c - 1) * 12 + x * 2, (l - 1) * 16 + y * 2, 2, 2, (pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x))) ? 0xFFFF : 0x0000);`,
+    oled: `for (uint8_t y = 0; y < 8; y++)
+    for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
+  oledMontrer();`,
+  };
   g.definitions.set('ecr', `// Aides communes aux écrans : texte aligné, valeur, clignotement, pages
-const uint8_t ECR_COL = ${kind === 'lcd' ? 'LCD_COLONNES' : kind === 'tft' ? 20 : 21};
-const uint8_t ECR_LIG = ${rows};
-void ecrEcrire(String s, int c, int l) { ${kind === 'lcd' ? 'lcdEcrire(s, c, l);' : kind === 'tft' ? 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' : 'oledEcrire(s, c, l, 1);'} }
-void ecrEffacer() { ${kind === 'lcd' ? 'lcdEffacer();' : kind === 'tft' ? 'tftRempli(0, 0, 240, 320, 0x0000);' : 'oledEffacer();'} }
+${mixed ? `uint8_t ecrGenre = ${ECR_GENRE[kinds[0]]};  // l'écran choisi : 0 LCD, 1 OLED, 2 couleur
+#define ECR_COL (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_COLONNES' : 16} : ecrGenre == 1 ? 21 : 20)
+#define ECR_LIG (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_LIGNES' : 2} : ecrGenre == 1 ? ${g.ecrKinds.has('oled') ? 'OLED_PAGES' : 8} : 20)` : `#define ECR_COL ${size(kind, 'c')}
+#define ECR_LIG ${size(kind, 'l')}`}
+void ecrEcrire(String s, int c, int l) { ${per({ lcd: 'lcdEcrire(s, c, l);', oled: 'oledEcrire(s, c, l, 1);', tft: 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' })} }
+void ecrEffacer() { ${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
 int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
   int n = 0;
   for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
@@ -3110,13 +3342,13 @@ void ecrVeille(unsigned long secondes, bool activite) {
   static bool dort = false;
   if (activite) {
     dernier = millis();
-    if (dort) { dort = false; ${kind === 'lcd' ? 'lcdCmd(0x0C);' : kind === 'tft' ? 'tftCmd(0x29);' : 'oledCmd(0xAF);'} }
-  } else if (!dort && millis() - dernier > secondes * 1000UL) { dort = true; ${kind === 'lcd' ? 'lcdCmd(0x08);' : kind === 'tft' ? 'tftCmd(0x28);' : 'oledCmd(0xAE);'} }
+    if (dort) { dort = false; ${per({ lcd: 'lcdCmd(0x0C);', oled: 'oledCmd(0xAF);', tft: 'tftCmd(0x29);' })} }
+  } else if (!dort && millis() - dernier > secondes * 1000UL) { dort = true; ${per({ lcd: 'lcdCmd(0x08);', oled: 'oledCmd(0xAE);', tft: 'tftCmd(0x28);' })} }
 }
 const uint8_t ECR_ICONES[${ECR_ICONES.length}][8] PROGMEM = {
 ${ECR_ICONES.map(([n, v]) => `  {${v}},  // ${n}`).join('\n')}
 };
-${kind === 'lcd' ? `const uint8_t ECR_UTILISES[] = {${used.join(', ') || '0'}};  // les icônes prennent les caractères 7, 6, 5…
+${g.ecrKinds.has('lcd') ? `const uint8_t ECR_UTILISES[] = {${used.join(', ') || '0'}};  // les icônes prennent les caractères 7, 6, 5…
 void ecrIcones() {
   for (uint8_t p = 0; p < ${used.length}; p++) {
     lcdCmd(0x40 | ((7 - p) << 3));
@@ -3124,18 +3356,10 @@ void ecrIcones() {
   }
   lcdCmd(0x80);
 }
-void ecrIcone(int i, int c, int l) {
-  ${lcdPose}
-  for (uint8_t p = 0; p < ${used.length}; p++) if (ECR_UTILISES[p] == i) lcdSend(7 - p, 1);
-}` : kind === 'tft' ? `void ecrIcone(int i, int c, int l) {
-  for (uint8_t y = 0; y < 8; y++)
-    for (uint8_t x = 0; x < 5; x++) tftRempli((c - 1) * 12 + x * 2, (l - 1) * 16 + y * 2, 2, 2, (pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x))) ? 0xFFFF : 0x0000);
-}` : used.length ? `void ecrIcone(int i, int c, int l) {
-  for (uint8_t y = 0; y < 8; y++)
-    for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
-  oledMontrer();
+` : ''}${used.length || !g.ecrKinds.has('oled') ? `void ecrIcone(int i, int c, int l) {
+  ${per(icone)}
 }` : ''}`);
-  if (kind === 'lcd' && used.length) g.setups.set('icones', 'ecrIcones();');
+  if (g.ecrKinds.has('lcd') && used.length) g.setups.set('icones', eachLcd(g, 'ecrIcones();'));
   return { kind, rows };
 }
 /** The icon the program uses: on the LCD it takes one of the 8 custom characters. */
@@ -3179,10 +3403,11 @@ f['game_play'] = (b, g) => {
 
 /* ---- Polices dessinées par l'utilisateur ---- */
 function useUserFont(g: Gen, f: UserFont): string {
+  useSansAccent(g);
   const name = 'police_' + f.id.replace(/[^A-Za-z0-9]/g, '');
   const bpr = f.w > 8 ? 2 : 1;
-  const rows = FONT_CHARS.map((ch) => {
-    const r = f.g[ch] ?? [];
+  const row = (ch: string) => {
+    const r = f.g[ch] ?? f.g[letterOf(ch)?.base ?? ch] ?? [];
     const bytes: number[] = [];
     for (let y = 0; y < f.h; y++) {
       const v = (r[y] ?? 0) & ((1 << f.w) - 1);
@@ -3190,17 +3415,20 @@ function useUserFont(g: Gen, f: UserFont): string {
       else bytes.push(v);
     }
     return '  {' + bytes.map((b) => '0x' + b.toString(16).padStart(2, '0')).join(', ') + '},  // ' + (ch === ' ' ? 'espace' : ch === '\\' ? 'barre' : ch);
-  });
+  };
+  const rows = FONT_CHARS.map(row);
+  g.letterRows.set(`@LETTRES:${name}@`, row);
   g.definitions.set(name, `// Police « ${f.name.replace(/[\r\n]/g, ' ')} » (${f.w}×${f.h}), dessinée dans l’éditeur de polices
-const uint8_t ${name}[96][${f.h * bpr}] PROGMEM = {
+const uint8_t ${name}[96 + LETTRES_NB][${f.h * bpr}] PROGMEM = {
 ${rows.join('\n')}
+@LETTRES:${name}@
 };`);
-  useSansAccent(g);
   g.definitions.set('policeperso', `// Écrire avec une police dessinée : chaque lettre est une petite image en mémoire flash
 uint8_t policeIndex(const String &s, unsigned int &i) {
   uint8_t c = s[i];
   if (c == 0xC2 && i + 1 < s.length() && (uint8_t)s[i + 1] == 0xB0) { i++; return 95; }  // °
-  if (c >= 0x80 && i + 1 < s.length()) c = sansAccent(c, s[++i]);
+  c = lireLettre(s, i);
+  if (c >= 0x80 && c < 0x80 + LETTRES_NB) return c - 0x80 + 96;
   if (c < 32 || c > 126) c = '?';
   return c - 32;
 }
@@ -3466,14 +3694,20 @@ void ecrGraphique(double v, double mini, double maxi, String titre, String unite
 f['comp_scr_chart'] = (b, g) => {
   const e = ecrOf(b, g);
   if (!e) return notWired(b);
-  if (e.kind === 'oled') {
-    useOledTampon(g);
-    g.definitions.set('ecrgraph', chartOled(oledRowsOf(b)));
-  } else if (e.kind === 'tft') {
-    useTftGraph(g);
-    g.definitions.set('ecrgraph', CHART_TFT);
-  } else g.definitions.set('ecrgraph', CHART_LCD);
-  return `ecrGraphique(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'MIN', Order.NONE, '0')}, ${g.value(b, 'MAX', Order.NONE, '100')}, ${textOf(b, g, 'TITLE')}, ${textOf(b, g, 'UNIT')}, ${b.getFieldValue('STYLE')});\n`;
+  if (e.kind === 'oled') useOledTampon(g);
+  else if (e.kind === 'tft') useTftGraph(g);
+  else g.lcdReserve = 8;
+  let code = e.kind === 'oled' ? chartOled(oledRowsOf(b)) : e.kind === 'tft' ? CHART_TFT : CHART_LCD;
+  const nbLcd = lcdList(g).length;
+  if (e.kind === 'lcd' && nbLcd > 1)
+    code = code.replace('uint8_t ecrGraphHisto[16];', 'uint8_t ecrGraphHistos[LCD_NB][16];\n#define ecrGraphHisto ecrGraphHistos[lcdN]')
+      .replace('uint8_t ecrGraphNb = 0;', 'uint8_t ecrGraphNbs[LCD_NB];\n#define ecrGraphNb ecrGraphNbs[lcdN]')
+      .replace('int8_t ecrGraphJeu = -1;', `int8_t ecrGraphJeux[LCD_NB] = {${Array(nbLcd).fill(-1).join(', ')}};\n#define ecrGraphJeu ecrGraphJeux[lcdN]`);
+  const kinds = new Set([...g.screens].map((id) => partOf(id)?.type).filter((x) => x === 'lcd' || x === 'oled' || x === 'tft'));
+  const suffix = kinds.size > 1 ? { lcd: 'Lcd', oled: 'Oled', tft: 'Tft' }[e.kind] : '';
+  if (suffix) code = code.replace(/\b(ecrGraph\w*|ecrBarres\w*)/g, '$1' + suffix);
+  g.definitions.set('ecrgraph' + suffix, code);
+  return `ecrGraphique${suffix}(${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'MIN', Order.NONE, '0')}, ${g.value(b, 'MAX', Order.NONE, '100')}, ${textOf(b, g, 'TITLE')}, ${textOf(b, g, 'UNIT')}, ${b.getFieldValue('STYLE')});\n`;
 };
 f['comp_scr_value'] = (b, g) => (ecrOf(b, g) ? `ecrValeur(${textOf(b, g, 'LABEL')}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${textOf(b, g, 'UNIT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 f['comp_scr_blink'] = (b, g) => (ecrOf(b, g) ? `ecrClignote(${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'COND', Order.NONE, 'false')}, ${ecrAlign(b)});\n` : notWired(b));
@@ -3503,9 +3737,7 @@ void grosCharge() {
 }
 void grosChiffre(int d, int c) {
   for (uint8_t l = 1; l <= 2; l++) {
-    lcdEcrire("   ", c, l);  // efface la place (positionne aussi le curseur)
-    lcdEcrire("", c, l);
-    for (uint8_t k = 0; k < 3; k++) lcdSend(pgm_read_byte(l == 1 ? &GROS_HAUT[d][k] : &GROS_BAS[d][k]), 1);
+    for (uint8_t k = 0; k < 3; k++) lcdCase(pgm_read_byte(l == 1 ? &GROS_HAUT[d][k] : &GROS_BAS[d][k]), lcdAdresse(c, l) + k);
   }
 }
 void grosNombre(long n, int c) {
@@ -3513,7 +3745,8 @@ void grosNombre(long n, int c) {
   if (n < 0) { lcdEcrire(" ", c, 1); lcdEcrire("-", c, 2); c += 1; }
   for (unsigned int i = 0; i < s.length(); i++) grosChiffre(s[i] - '0', c + 4 * i);
 }`);
-  g.setups.set('gros', 'grosCharge();');
+  g.lcdReserve = 8;
+  g.setups.set('gros', eachLcd(g, 'grosCharge();'));
   return `grosNombre(${g.value(b, 'NUM', Order.NONE, '0')}, ${g.value(b, 'COL', Order.NONE, '1')});\n`;
 };
 /** The page blocks inside a container's PAGES input. */
@@ -4485,6 +4718,7 @@ function lcdSlot(g: Gen, s: Sprite): number {
 }
 function useSpriteCode(g: Gen, kind: SprKind) {
   if (kind === 'lcd') {
+    g.lcdReserve = 8;
     g.definitions.set('sprites_lcd', `// Sprites sur l'écran LCD : leurs cases sont chargées dans les caractères personnalisés, puis écrites
 void sprLcdCharge(const uint8_t *d, uint8_t cases, uint8_t premier) {
   for (uint8_t k = 0; k < cases && premier + k < 8; k++) {
@@ -4495,7 +4729,7 @@ void sprLcdCharge(const uint8_t *d, uint8_t cases, uint8_t premier) {
 void sprLcd(const uint8_t *d, int cl, int ch, int col, int ligne, uint8_t premier) {
   sprLcdCharge(d, cl * ch, premier);
   for (int j = 0; j < ch; j++) {
-    lcdEcrire("", col, ligne + j);
+    lcdPlacer(col, ligne + j);
     for (int i = 0; i < cl; i++) lcdSend(premier + j * cl + i, 1);
   }
 }`);
@@ -4841,3 +5075,62 @@ void testerEgal(const char *nom, float obtenu, float attendu) {
   g.setups.set('test:' + b.id, `testerEgal(${g.quote_(String(b.getFieldValue('NOM') || 'test'))}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'EXPECTED', Order.NONE, '0')});`);
   return '';
 };
+
+/* ---- Several screens: each block says on which one it writes ---- */
+const screenIndex = (g: Gen) => {
+  const kinds = { lcd: state.sim?.lcds ?? [], oled: state.sim?.oleds ?? [], tft: (state.sim?.mods ?? []).filter((m) => m.type === 'tft') };
+  const out: { id: string; kind: 'lcd' | 'oled' | 'tft'; n: number }[] = [];
+  for (const kind of ['lcd', 'oled', 'tft'] as const) kinds[kind].filter((x) => g.screens.has(x.id)).forEach((x, n) => out.push({ id: x.id, kind, n }));
+  return out;
+};
+/** The line that chooses the screen of a part, or '' when the program has only one. */
+function chooseScreen(g: Gen, id: string): string {
+  const all = screenIndex(g);
+  const k = all.findIndex((x) => x.id === id);
+  if (all.length < 2 || k < 0) return '';
+  const p = partOf(id);
+  return `choisirEcran(${k});${p ? '  // ' + partLabel(state.circuit, p).replace(/[\r\n]/g, ' ') : ''}\n`;
+}
+function useChoice(g: Gen) {
+  const all = screenIndex(g);
+  let first = true;
+  const lines = all.map((x, k) => {
+    const set = [x.kind !== 'tft' && all.filter((y) => y.kind === x.kind).length > 1 && g.definitions.has(x.kind) ? `${x.kind}N = ${x.n};` : '', g.ecrKinds.size > 1 && g.ecrKinds.has(x.kind) ? `ecrGenre = ${ECR_GENRE[x.kind]};` : ''].filter(Boolean).join(' ');
+    if (!set) return '';
+    const line = `  ${first ? '' : 'else '}if (n == ${k}) { ${set} }`;
+    first = false;
+    return line;
+  });
+  return `// Plusieurs écrans : les lignes qui suivent choisirEcran(n) écrivent sur l'écran n
+uint8_t ecranActuel = 0;
+void choisirEcran(uint8_t n) {
+  ecranActuel = n;
+${lines.filter(Boolean).join('\n')}
+}`;
+}
+/** The screen of the block around (pages, menus, transitions): it goes on after the blocks inside. */
+function outerScreen(b: Blockly.Block): string {
+  for (let x = b.getSurroundParent(); x; x = x.getSurroundParent()) {
+    const t = partOf(String(x.getFieldValue('PART') ?? ''))?.type;
+    if (t === 'lcd' || t === 'oled' || t === 'tft') return String(x.getFieldValue('PART'));
+    if (x.type === 'menu_on_page' || x.type === 'menu_on_item') {
+      const { app } = menuFind(String(x.getFieldValue(x.type === 'menu_on_page' ? 'SCREEN' : 'ITEM') ?? ''));
+      const m = app && b.workspace.getBlocksByType('menu_app', false).find((y) => y.getFieldValue('MENU') === app.id);
+      return m ? String(m.getFieldValue('PART')) : '';
+    }
+  }
+  return '';
+}
+for (const type of Object.keys(f)) {
+  const own = f[type];
+  f[type] = (b, g) => {
+    let code = own(b, g);
+    if (typeof code !== 'string' || !code || !b.previousConnection) return code;
+    code += g.pageEnds.get(b.id) ?? '';
+    const id = String(b.getFieldValue('PART') ?? '');
+    const pick = id && chooseScreen(g, id);
+    if (!pick) return code;
+    const outer = outerScreen(b);
+    return pick + code + (outer && outer !== id ? chooseScreen(g, outer) : '');
+  };
+}

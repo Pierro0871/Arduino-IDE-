@@ -73,11 +73,12 @@ void oledImage(const uint8_t *image) {
         if (/^police_/.test(key)) {
           const lines = v.split('\n');
           const at = lines.findIndex((l) => l.includes('PROGMEM'));
-          defs.set(key, [...lines.slice(0, at), lines[at].replace('[96]', `[${total}]`), ...lines.slice(at + 1, at + 97).filter((_, i) => keep[i]), ...lines.slice(at + 97)].join('\n'));
+          defs.set(key, [...lines.slice(0, at), lines[at].replace('[96 +', `[${total} +`), ...lines.slice(at + 1, at + 97).filter((_, i) => keep[i]), ...lines.slice(at + 97)].join('\n'));
         }
       defs.set('policeperso', perso
         .replace('uint8_t policeIndex(', `const uint8_t POLICE_RANG[96] PROGMEM = {${index.join(', ')}};  // seules les lettres utilisées sont gardées\nuint8_t policeIndex(`)
         .replace('return 95; }', `return ${index[95]}; }`)
+        .replace('c - 0x80 + 96', `c - 0x80 + ${total}`)
         .replace('return c - 32;', 'return pgm_read_byte(&POLICE_RANG[c - 32]);'));
     }
   }
@@ -94,7 +95,7 @@ export function weigh(code: string): Weight[] {
   };
   let title = '';
   let rest = code;
-  for (const m of code.matchAll(/\/\/ (?:Dessin|sprite|Police) « (.*?) »|const (\w+)( \*const)? (\w+)(?:\[\d*\])+ PROGMEM = \{([^]*?)\};/g)) {
+  for (const m of code.matchAll(/\/\/ (?:Dessin|sprite|Police) « (.*?) »|const (\w+)( \*const)? (\w+)(?:\[[\w +]*\])+ PROGMEM = \{([^]*?)\};/g)) {
     if (m[1] !== undefined) {
       title = m[1];
       continue;
@@ -106,8 +107,8 @@ export function weigh(code: string): Weight[] {
     if (name.startsWith('dessin_')) add('dessins', title, n);
     else if (name.startsWith('spr_')) add('sprites', title, n);
     else if (name.startsWith('police_')) add('polices', title, n);
-    else if (/^POLICE|^GROS_/.test(name)) add('polices', 'lettres de l’écran', n);
-    else if (type === 'uint16_t' && !/PAL|_durees/.test(name)) add('musiques', name, n);
+    else if (/^POLICE|^GROS_|^LETTRES/.test(name)) add('polices', 'lettres de l’écran', n);
+    else if (type === 'uint16_t' && !/PAL|_durees|^LETTRES/.test(name)) add('musiques', name, n);
     else add('tableaux', name, n);
   }
   const texts = new Set([...rest.replace(/\/\/.*/g, '').matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]));

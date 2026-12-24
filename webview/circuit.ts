@@ -1,6 +1,7 @@
 /* Circuit editor: parts placed around the Arduino, wires drawn pin to pin,
  * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
 
+import { i2cOf } from './measure';
 import { Note, noteBox } from './notes';
 import type { Curve, Range } from './simtools';
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
@@ -1130,6 +1131,18 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
       if (uniq.length > 1) push('warn', undefined, `Les broches ${uniq.join(' et ')} sont reliées ensemble par un fil : ce n’est sûrement pas voulu.`, ed ? [{ label: 'Retirer ce fil', run: () => ed.removeWire(w) }] : undefined);
     }
   }
+  // two I2C modules at the same address answer together: neither works
+  const byAddr = new Map<number, CPart>();
+  for (const p of c.parts) {
+    const at = i2cOf(p);
+    if (at === null || ![...sim.lcds, ...sim.oleds, ...sim.mods].some((x) => x.id === p.id)) continue;
+    const first = byAddr.get(at);
+    if (!first) { byAddr.set(at, p); continue; }
+    const hex = (n: number) => '0x' + n.toString(16).toUpperCase();
+    const free = freeAddress(c, p);
+    push('error', p, `${label(first)} et ${label(p)} ont la même adresse I2C (${hex(at)}) : ils se mélangent. ${p.type === 'lcd' ? 'Donne une autre adresse au deuxième (sur le vrai module : soude le pont A0 au dos : 0x27 → 0x26).' : p.type === 'oled' ? 'Donne une autre adresse au deuxième (sur le vrai module : déplace la petite résistance au dos, 0x3C → 0x3D).' : 'Un seul des deux peut être branché.'}`,
+      ed && free !== null ? [{ label: `Passer à ${hex(free)}`, run: () => ed.setAddress(p, free) }] : undefined);
+  }
   if (used.has(0) || used.has(1)) {
     push('warn', undefined, 'Les broches 0 et 1 servent au moniteur série et au téléversement : évite de les utiliser.');
   }
@@ -1155,6 +1168,14 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
   }
 
   return { sim, issues, partState: state };
+}
+
+/** The I2C addresses a screen module can have, the usual ones first. */
+export const screenAddresses = (type: PartType) => (type === 'lcd' ? [0x27, 0x3f, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20] : [0x3c, 0x3d]);
+function freeAddress(circuit: Circuit, p: CPart): number | null {
+  if (p.type !== 'lcd' && p.type !== 'oled') return null;
+  const taken = new Set(circuit.parts.filter((x) => x !== p).map(i2cOf));
+  return screenAddresses(p.type).filter((a) => a !== 0x3f).find((a) => !taken.has(a)) ?? null; // 0x3F is another chip, not a bridge to solder
 }
 
 /* ---------- Pins used by the generated program ---------- */
@@ -1414,10 +1435,17 @@ export class CircuitEditor {
       ...(SENSOR_DEFAULT[type] !== undefined ? { sensor: SENSOR_DEFAULT[type] } : {}),
       ...opts,
     };
+    // a second screen: another address, or both would show the same thing
+    if ((type === 'lcd' || type === 'oled') && part.i2cAddr === undefined && this.circuit.parts.some((p) => i2cOf(p) === i2cOf(part))) part.i2cAddr = freeAddress(this.circuit, part) ?? undefined;
     this.circuit.parts.push(part);
     this.createPartElement(part);
     this.onAdded(part);
     return part;
+  }
+
+  setAddress(part: CPart, addr: number) {
+    part.i2cAddr = addr;
+    this.changed();
   }
 
   removePart(part: CPart) {

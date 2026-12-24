@@ -1,4 +1,5 @@
 import { fontA00 } from '@wokwi/elements';
+import { letterOf } from './letters';
 import type { LcdFrame } from './state';
 
 /* Pixel layer of an LCD animation image. A cell is 5×8 pixels, stored like the screen wants it:
@@ -6,12 +7,14 @@ import type { LcdFrame } from './state';
 export const MAX_CELLS = 8;
 
 const codeOf = (ch: string) => {
-  let c = ch === '°' ? 0xdf : ch.normalize('NFD').replace(/[̀-ͯ]/g, '').charCodeAt(0) || 32;
-  if (c < 32 || (c > 126 && c !== 0xdf)) c = 63;
+  let c = ch === '°' ? 0xdf : letterOf(ch)?.rom ?? (ch.normalize('NFD').replace(/[̀-ͯ]/g, '').charCodeAt(0) || 32);
+  if (c < 32 || (c > 127 && !letterOf(ch)?.rom && c !== 0xdf)) c = 63;
   return c;
 };
 /** The pixels of a letter, in the cell format. */
 export function glyphBits(ch: string): number[] {
+  const l = letterOf(ch);
+  if (l && !l.rom) return l.rows;
   const code = codeOf(ch);
   return Array.from({ length: 8 }, (_, y) => {
     let v = 0;
