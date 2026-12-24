@@ -41,7 +41,8 @@ const TWINS: Partial<Record<PartType, Twin>> = {
   mpu: { type: 'wokwi-mpu6050' },
   rfid: { type: 'board-mfrc522' },
   hx711: { type: 'wokwi-hx711', attrs: () => ({ type: '5kg' }) },
-  seg7: { type: 'wokwi-7segment', attrs: () => ({ common: 'cathode' }) },
+  seg7: { type: 'wokwi-7segment', attrs: (p): Record<string, string> => ({ common: p.anode ? 'anode' : 'cathode' }) },
+  seg4: { type: 'wokwi-7segment', attrs: (p): Record<string, string> => ({ common: p.anode ? 'anode' : 'cathode', digits: '4' }) },
   slide: { type: 'wokwi-slide-potentiometer', pins: { AOUT: 'SIG' }, attrs: (p) => ({ value: String(Math.round((p.sensor ?? 50) * 10.23)) }) },
   sound: knob, flame: knob, soil: knobDown, rain: knobDown,
 };

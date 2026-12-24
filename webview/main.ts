@@ -147,7 +147,7 @@ app.innerHTML = `
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
           <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="rfid">Lecteur de badges RFID RC522</option><option value="rain">Capteur de pluie</option><option value="slide">Potentiomètre à glissière</option><option value="hx711">Balance HX711 (poids)</option><option value="seg7">Afficheur 7 segments (1 chiffre)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
-          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="seg4">Afficheur 4 chiffres sans module (12 broches)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
@@ -1359,6 +1359,8 @@ ed.onSelect = (sel) => {
   }
   if (sensorRanges(p).length) html += `<button id="insp-curve">📈 ${esc(p.curves ? t('Modifier la courbe…') : t('Faire bouger tout seul…'))}</button>`;
   if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
+  if (p.type === 'seg7' || p.type === 'seg4') html += `<label>${esc(t('Modèle'))} ${select([['cathode', t('cathode commune')], ['anode', t('anode commune')]], p.anode ? 'anode' : 'cathode', 'insp-anode')}</label><div class="hint">${esc(p.type === 'seg7' ? (p.anode ? t('Anode commune : COM va au 5V.') : t('Cathode commune : COM va au GND.')) : t('Mets une résistance de 1 kΩ sur chaque segment (A à G et DP) : la broche d’un chiffre reçoit le courant de 8 segments, et elle supporte 40 mA au plus.'))} ${esc(t('Les chiffres sont à l’envers (éteints au lieu d’allumés) ? Choisis l’autre modèle.'))}</div>`;
+  if (p.type === 'tm1637') html += `<label>${esc(t('Modèle'))} ${select([['', t('avec deux-points (12:45)')], ['p', t('avec des points (1.2.4.5.)')]], p.points ? 'p' : '', 'insp-points')}</label>`;
   if (p.type === 'servo') html += `<label title="${esc(t('Un servo 360° tourne en continu : le bloc « vitesse » règle sa vitesse et son sens au lieu d’un angle.'))}"><input type="checkbox" id="insp-servo360"${p.servo360 ? ' checked' : ''}> ${esc(t('rotation continue (servo 360°)'))}</label>`;
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
@@ -1481,6 +1483,19 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
     ed.select({ part: p.id });
+  });
+  document.getElementById('insp-anode')?.addEventListener('change', (e) => {
+    p.anode = (e.target as HTMLSelectElement).value === 'anode' ? true : undefined;
+    if (p.type === 'seg7') ed.rewire(p);
+    ed.onChange();
+    refreshCode();
+    ed.select({ part: p.id });
+  });
+  document.getElementById('insp-points')?.addEventListener('change', (e) => {
+    p.points = (e.target as HTMLSelectElement).value ? true : undefined;
+    ed.applyAttrs(p);
+    ed.onChange();
+    refreshCode();
   });
   document.getElementById('insp-servo360')?.addEventListener('change', (e) => {
     p.servo360 = (e.target as HTMLInputElement).checked || undefined;
@@ -2323,6 +2338,7 @@ const CATALOG: [PartType, string, string][] = [
   ['dht', 'DHT22', 'Température et humidité (une seule broche de données).'],
   ['rtc', 'Horloge DS1307', 'Donne l’heure, branchée en I2C.'],
   ['display', 'Afficheur 2 chiffres', '2 chiffres 7 segments avec 2 registres 74HC595.'],
+  ['seg4', 'Afficheur 4 chiffres direct', '4 chiffres 7 segments sans module : 12 broches, le programme allume les chiffres l’un après l’autre.'],
   ['breadboard', 'Plaque d’essai', 'Pour brancher sans soudure : les colonnes sont reliées.'],
 ];
 $('#open-library').onclick = () => {
@@ -3004,6 +3020,7 @@ function maxCurrent(p: CPart): number {
     case 'rain': case 'slide': return 2;
     case 'hx711': return 2;
     case 'seg7': return 8 * 14;
+    case 'seg4': return 8 * 3;
     case 'sd': return 50;
     default: return 0;
   }
@@ -3123,6 +3140,7 @@ function stopSim() {
     if (part.type === 'led') el.value = false;
     if (part.type === 'buzzer') el.hasSignal = false;
     if (part.type === 'display') el.values = new Array(16).fill(0);
+    if (part.type === 'seg4') el.values = new Array(32).fill(0);
     if (part.type === 'lcd') el.characters = new Uint8Array(part.rows === 4 ? 80 : 32).fill(32);
     if (part.type === 'oled') el.show(new Uint8Array(1024));
     if (part.type === 'rgb') el.ledRed = el.ledGreen = el.ledBlue = 0;
@@ -3618,7 +3636,29 @@ function startSim(hex: string) {
       case 'seg7': {
         // each segment lights when its pin is HIGH (common cathode on GND)
         const segs = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP'].map((k) => P[k]);
-        updaters.push(() => ((el as any).values = segs.map((n) => (n === undefined ? 0 : r.isHigh(n) ? 1 : 0))));
+        updaters.push(() => ((el as any).values = segs.map((n) => (n === undefined ? 0 : r.isHigh(n) !== !!part.anode ? 1 : 0))));
+        break;
+      }
+      case 'seg4': {
+        // the four digits share the segments: the eye adds what is lit during a picture
+        const pins = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP', 'DIG1', 'DIG2', 'DIG3', 'DIG4'].map((k) => P[k]);
+        const lit = new Float64Array(32), up = pins.map((n) => r.isHigh(n));
+        let since = r.cpu.cycles, from = since, shown = '';
+        const add = () => {
+          const now = r.cpu.cycles, dt = now - since;
+          since = now;
+          if (dt > 0) for (let d = 0; d < 4; d++) if (up[8 + d] === !!part.anode) for (let k = 0; k < 8; k++) if (up[k] !== !!part.anode) lit[d * 8 + k] += dt;
+        };
+        pins.forEach((n, k) => r.onPin(n, (high) => (add(), (up[k] = high))));
+        updaters.push(() => {
+          add();
+          const time = since - from;
+          if (time < 16e4) return; // 10 ms: every digit has had its turn
+          const v = Array.from(lit, (x) => (x > time * 0.12 ? 1 : 0));
+          if (v.join('') !== shown) (shown = v.join('')), ((el as any).values = v);
+          lit.fill(0);
+          from = since;
+        });
         break;
       }
       case 'hx711': {
@@ -4008,6 +4048,7 @@ function startSim(hex: string) {
       const el = ed.elementFor(p.id) as any;
       mA += STEADY[p.type] ?? 0;
       if (p.type === 'rgb') mA += ((el.ledRed ?? 0) + (el.ledGreen ?? 0) + (el.ledBlue ?? 0)) * 13;
+      else if (p.type === 'seg4') mA += (Array.from(el.values ?? []) as number[]).filter(Boolean).length * 0.75;
       else if (p.type === 'seg7' || p.type === 'display') mA += (Array.from(el.values ?? el.querySelector?.('wokwi-7segment')?.values ?? []) as number[]).filter(Boolean).length * 12;
       else if (p.type === 'motor') mA += moved(p.id, Number(el.angle ?? 0), 0.2) ? 250 : 0;
       else if (p.type === 'stepper') mA += moved(p.id, Number(el.angle ?? 0), 0.05) ? 240 : 0;
@@ -5212,7 +5253,7 @@ window.addEventListener('keydown', (e) => {
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
     ['🎛 Entrées', ['button', 'pot', 'slide', 'joystick', 'encoder', 'keypad', 'ir']],
     ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'rain', 'hx711', 'mpu', 'rtc']],
-    ['🖥 Écrans', ['display', 'seg7', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
+    ['🖥 Écrans', ['display', 'seg7', 'seg4', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
     ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'bt', 'rfid', 'custom']],
   ];

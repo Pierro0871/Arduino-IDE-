@@ -28,6 +28,7 @@ const CHECKS: Partial<Record<PartType, { see: string; fix: string }>> = {
   oled: { see: 'affiche « Test OK »', fix: 'Vérifie SDA (A4) et SCL (A5), l’adresse (0x3C / 0x3D) et la puce (SSD1306 ou SH1106 pour un 1,3").' },
   tft: { see: 'affiche « Test OK »', fix: 'Vérifie les fils SPI (13, 11, CS, DC, RESET) et que l’écran est bien alimenté (LED sur 3,3 V ou 5 V selon le modèle).' },
   display: { see: 'affiche des chiffres', fix: 'Vérifie les fils DATA, CLOCK et LATCH.' },
+  seg4: { see: 'affiche 1234', fix: 'Vérifie les broches des segments et des chiffres, et le modèle (cathode ou anode commune).' },
   tm1637: { see: 'affiche 1234', fix: 'Vérifie CLK et DIO, et l’alimentation 5V.' },
   strip: { see: 's’allume en couleur', fix: 'Vérifie le sens du ruban (flèche DIN vers la sortie), une résistance de 330 Ω sur DIN, et une alimentation assez forte.' },
   button: { see: 'passe de 0 à 1 quand tu appuies', fix: 'Le bouton doit être relié entre la broche et GND, en diagonale sur un bouton à 4 pattes.' },
@@ -60,6 +61,7 @@ export function diagnosticProgramme(c: Circuit, label: (p: CPart) => string) {
         out = [{ type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt('Test OK'), ROW: num(1) } }, { type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt(name.slice(0, 16)), ROW: num(2) } }, wait(1000)];
         break;
       case 'tm1637': out = [{ type: 'comp_tm_number', fields: P, inputs: { NUM: num(1234) } }, wait(1000)]; break;
+      case 'seg4': out = [{ type: 'comp_seg_number', fields: { ...P, DEC: '0', PAD: '0', UNIT: '', BIG: '0' }, inputs: { NUM: num(1234) } }, wait(1000)]; break;
       case 'display': out = [{ type: 'comp_display', fields: P, inputs: { NUM: num(42) } }, wait(1000)]; break;
       case 'button': val = { type: 'comp_button', fields: P }; break;
       case 'pot': val = { type: 'comp_pot', fields: P }; break;

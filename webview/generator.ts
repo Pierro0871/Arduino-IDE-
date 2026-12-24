@@ -1,4 +1,5 @@
 import { fillLetters, letterOf, lettersIn } from './letters';
+import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed } from './segments';
 import { GAME_FN, gameCode, gameCommon, gameHooks } from './games';
 import { lighten, pack } from './lighten';
 import { FONT_CHARS } from './fonts';
@@ -67,6 +68,8 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.setups = new Map();
     this.functions = new Map();
     this.events = [];
+    this.segNeeds.clear();
+    this.segFrames.clear();
     this.sequences = 0;
     this.lcdReserve = 0;
     this.ecrKinds = new Map();
@@ -190,6 +193,9 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   }
 
   functions: Map<string, string> = new Map();
+  /** 7-segment displays: what the program does with them, and its drawings. */
+  segNeeds = new Set<SegNeed>();
+  segFrames = new Map<string, string>();
   /** Custom characters of the LCD that the program loads while it runs: not for the accents. */
   lcdReserve = 0;
   /** Last block of a page redrawn without flicker → the line that ends it. */
@@ -779,34 +785,37 @@ f['comp_mpu_acc'] = (b, g) => {
 };
 /* ---- Afficheur 7 segments, 1 chiffre, branché en direct (cathode commune) ---- */
 function useSeg7(g: Gen, m: Record<string, string>) {
-  g.definitions.set('seg7', `// Afficheur 7 segments à cathode commune : COM au GND, chaque segment par une résistance de 220 Ω
+  const anode = segList().find((x) => x.p.type === 'seg7')?.p.anode;
+  g.definitions.set('seg7', `// Afficheur 7 segments ${anode ? 'à anode commune : COM au 5V (un segment s’allume avec LOW)' : 'à cathode commune : COM au GND'}, chaque segment par une résistance de 220 Ω
 const uint8_t SEG7_BROCHES[8] = {${['A', 'B', 'C', 'D', 'E', 'F', 'G', 'DP'].map((k) => m[k]).join(', ')}};  // A B C D E F G et le point
 // les segments allumés pour 0-9, A-F, puis le tiret (bit 0 = A … bit 6 = G)
 const uint8_t SEG7_FORMES[17] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F, 0x77, 0x7C, 0x39, 0x5E, 0x79, 0x71, 0x40};
 void seg7Afficher(int n) {
   uint8_t forme = (n >= 0 && n < 16) ? SEG7_FORMES[n] : SEG7_FORMES[16];
-  for (uint8_t i = 0; i < 7; i++) digitalWrite(SEG7_BROCHES[i], (forme >> i) & 1);
+  for (uint8_t i = 0; i < 7; i++) digitalWrite(SEG7_BROCHES[i], ${anode ? '!' : ''}((forme >> i) & 1));
 }
-void seg7Eteindre() { for (uint8_t i = 0; i < 8; i++) digitalWrite(SEG7_BROCHES[i], LOW); }`);
-  g.setups.set('seg7', 'for (uint8_t i = 0; i < 8; i++) pinMode(SEG7_BROCHES[i], OUTPUT);');
+void seg7Eteindre() { for (uint8_t i = 0; i < 8; i++) digitalWrite(SEG7_BROCHES[i], ${anode ? 'HIGH' : 'LOW'}); }`);
+  g.setups.set('seg7', 'for (uint8_t i = 0; i < 8; i++) pinMode(SEG7_BROCHES[i], OUTPUT);' + (anode ? '\n  seg7Eteindre();' : ''));
 }
 f['comp_seg7_digit'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
   useSeg7(g, m);
-  return `seg7Afficher((int)(${g.value(b, 'NUM', Order.NONE, '0')}));\n`;
+  if (segList().filter((x) => x.p.type === 'seg7').length > 1) { useSeg(g, 'nombre'); return `segNombre(${segIndex(b.getFieldValue('PART'))}, ${g.value(b, 'NUM', Order.NONE, '0')}, 0, false, "", 0);\n`; }
+  return segFree(b, g) + `seg7Afficher((int)(${g.value(b, 'NUM', Order.NONE, '0')}));\n`;
 };
 f['comp_seg7_dp'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
   useSeg7(g, m);
-  return `digitalWrite(SEG7_BROCHES[7], ${b.getFieldValue('ON') === '1' ? 'HIGH' : 'LOW'});\n`;
+  return `digitalWrite(SEG7_BROCHES[7], ${(b.getFieldValue('ON') === '1') !== !!segList().find((x) => x.p.id === b.getFieldValue('PART'))?.p.anode ? 'HIGH' : 'LOW'});\n`;
 };
 f['comp_seg7_clear'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
+  if (segList().filter((x) => x.p.type === 'seg7').length > 1) { useSeg(g); return `segEteindre(${segIndex(b.getFieldValue('PART'))});\n`; }
   useSeg7(g, m);
-  return 'seg7Eteindre();\n';
+  return segFree(b, g) + 'seg7Eteindre();\n';
 };
 f['comp_rain'] = (b) => {
   const c = comp(b, 'lights');
@@ -900,7 +909,8 @@ f['comp_display'] = (b, g) => {
   const c = comp(b, 'displays');
   if (!c) return notWired(b);
   displayHelpers(g, pinName(c.data), pinName(c.clock), pinName(c.latch));
-  return `afficherNombre(${g.value(b, 'NUM', Order.NONE)});\n`;
+  if (state.sim!.displays.length > 1) { useSeg(g, 'nombre'); return `segNombre(${segIndex(c.id)}, ${g.value(b, 'NUM', Order.NONE, '0')}, 0, false, "", 0);\n`; }
+  return segFree(b, g) + `afficherNombre(${g.value(b, 'NUM', Order.NONE)});\n`;
 };
 
 /* ---- Servo (own driver on Timer 1: no library needed) ---- */
@@ -1819,8 +1829,8 @@ f['comp_screen_clear'] = (b, g) => {
   }
   const tm = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))?.type === 'tm1637' ? mod(b) : null;
   if (tm) {
-    useTm(g, tm);
-    return 'tmEffacer();\n';
+    useTm(g);
+    return tmPick(b, g) + 'tmEffacer();\n';
   }
   return notWired(b);
 };
@@ -2518,12 +2528,17 @@ f['comp_rtc_set'] = (b, g) => {
 
 /* ---- Relais ---- */
 /** TM1637 : the display is driven with two wires, no library. */
-function useTm(g: Gen, m: Record<string, string>) {
-  g.definitions.set('tm1637', `// Afficheur 4 chiffres TM1637 : CLK ${m.CLK}, DIO ${m.DIO}
-const uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};
+function useTm(g: Gen) {
+  const all = segList().filter((x) => x.p.type === 'tm1637'), many = all.length > 1, m = all[0].pins;
+  const lum = many ? 'tmLums[tmNum]' : 'tmLum';
+  g.definitions.set('tm1637', `// Afficheur 4 chiffres TM1637 : ${all.map((x) => `CLK ${x.pins.CLK}, DIO ${x.pins.DIO}`).join(' ; ')}
+${many ? `const uint8_t TM_BROCHES[${all.length}][2] = {${all.map((x) => `{${x.pins.CLK}, ${x.pins.DIO}}`).join(', ')}};
+uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};  // celui dont on parle : tmChoisir() le change` : `const uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};`}
 const uint8_t TM_CHIFFRES[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-uint8_t tmSeg[4] = {0, 0, 0, 0};  // ce qui est affiché (segments a à g, point)
-uint8_t tmLum = 7;                // luminosité de 0 à 7
+${many ? `uint8_t tmMem[${all.length}][4], *tmSeg = tmMem[0];  // ce qui est affiché (segments a à g, point)
+uint8_t tmLums[${all.length}] = {${all.map(() => 7).join(', ')}}, tmNum = 0;  // luminosité de 0 à 7
+void tmChoisir(uint8_t n) { tmNum = n; tmSeg = tmMem[n]; TM_CLK = TM_BROCHES[n][0]; TM_DIO = TM_BROCHES[n][1]; }` : `uint8_t tmSeg[4] = {0, 0, 0, 0};  // ce qui est affiché (segments a à g, point)
+uint8_t tmLum = 7;                // luminosité de 0 à 7`}
 
 void tmDebut() {
   pinMode(TM_DIO, OUTPUT);
@@ -2568,7 +2583,7 @@ void tmEnvoyer() {
   tmDebut(); tmOctet(0xC0);
   for (uint8_t i = 0; i < 4; i++) tmOctet(tmSeg[i]);
   tmFin();
-  tmDebut(); tmOctet(0x88 | tmLum); tmFin();  // allumé, luminosité
+  tmDebut(); tmOctet(0x88 | ${lum}); tmFin();  // allumé, luminosité
 }
 
 void tmNombre(long n) {
@@ -2599,7 +2614,7 @@ void tmHeure(int a, int b) {
 }
 
 void tmLuminosite(int niveau) {
-  tmLum = constrain(niveau, 0, 7);
+  ${lum} = constrain(niveau, 0, 7);
   tmEnvoyer();
 }
 
@@ -2607,26 +2622,80 @@ void tmEffacer() {
   for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
   tmEnvoyer();
 }`);
-  const lum = state.circuit.parts.find((p) => p.type === 'tm1637')?.bright;
-  g.setups.set('tm1637', 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);' + (lum == null ? '' : `\n  tmLuminosite(${lum});`));
+  g.setups.set('tm1637', all.map((x, i) => (many ? `tmChoisir(${i});\n  ` : '') + 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);' + (x.p.bright == null ? '' : `\n  tmLuminosite(${x.p.bright});`)).join('\n  '));
 }
+/** The older blocks: choose the right TM1637, and stop what moves on this display. */
+function tmPick(b: Blockly.Block, g: Gen): string {
+  const all = segList(), i = all.findIndex((x) => x.p.id === b.getFieldValue('PART'));
+  const rank = all.slice(0, i).filter((x) => x.p.type === 'tm1637').length;
+  return segFree(b, g) + (all[i]?.p.type === 'tm1637' && all.filter((x) => x.p.type === 'tm1637').length > 1 ? `tmChoisir(${rank});\n` : '');
+}
+function segFree(b: Blockly.Block, g: Gen): string {
+  const i = segIndex(b.getFieldValue('PART'));
+  if (i < 0 || !usesSeg(b.workspace)) return '';
+  useSeg(g);
+  return `segLibre(${i});\n`;
+}
+/** The common functions of the 7-segment displays: written again with what the program needs. */
+function useSeg(g: Gen, ...needs: SegNeed[]) {
+  const all = segList();
+  for (const n of needs) g.segNeeds.add(n);
+  for (const x of all) {
+    if (x.p.type === 'tm1637') useTm(g);
+    else if (x.p.type === 'seg4') g.definitions.set('quatre', fourCode()), g.setups.set('quatre', 'quatreDemarrer();');
+    else for (const [k, v] of Object.entries(x.pins)) if (k !== 'COM.1') outputPin(g, v);
+  }
+  g.definitions.delete('segments'); // after the others
+  g.definitions.set('segments', segCode(g.segNeeds, [...g.segFrames.values()]));
+  const tick = g.INDENT + 'segTourner();  // les afficheurs 7 segments avancent tout seuls\n';
+  if (needs.some((n) => ['texte', 'anim', 'temps', 'heure'].includes(n)) && !g.events.includes(tick)) g.events.push(tick);
+}
+/** A drawing or an animation: 4 bytes per picture, whatever the display. */
+function segPictures(g: Gen, data: string): { name: string; count: number } {
+  const rows = String(data || '').split('|').map((f) => Array.from({ length: 4 }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
+  if (!g.segFrames.has(data)) g.segFrames.set(data, `const uint8_t SEG_IMAGE_${g.segFrames.size + 1}[] PROGMEM = {${rows.map((r) => r.map((v) => '0x' + v.toString(16).toUpperCase().padStart(2, '0')).join(', ')).join(',  ')}};`);
+  return { name: `SEG_IMAGE_${[...g.segFrames.keys()].indexOf(data) + 1}`, count: rows.length };
+}
+const segGen = (need: SegNeed | null, make: (a: number, b: Blockly.Block, g: Gen) => string | Val) => (b: Blockly.Block, g: Gen): any => {
+  const a = segIndex(b.getFieldValue('PART'));
+  if (a < 0) return b.outputConnection ? (b.type === 'comp_seg_end' ? ['false', Order.ATOMIC] : notWiredVal(b)) : notWired(b);
+  const out = make(a, b, g);
+  if (need) useSeg(g, need);
+  else useSeg(g);
+  return out;
+};
+f['comp_seg_text'] = segGen('texte', (a, b, g) => `segTexte(${a}, ${textOf(b, g, 'TEXT')}, ${b.getFieldValue('ALIGN') === '1'}, ${g.value(b, 'MS', Order.NONE, '300')});\n`);
+f['comp_seg_number'] = segGen('nombre', (a, b, g) => `segNombre(${a}, ${g.value(b, 'NUM', Order.NONE, '0')}, ${Number(b.getFieldValue('DEC')) || 0}, ${b.getFieldValue('PAD') === '1'}, ${g.quote_(b.getFieldValue('UNIT') || '')}, ${Number(b.getFieldValue('BIG')) || 0});\n`);
+f['comp_seg_clock'] = segGen('heure', (a, b, g) => `segHeure(${a}, ${g.value(b, 'H', Order.NONE, '12')}, ${g.value(b, 'M', Order.NONE, '0')}, ${b.getFieldValue('BLINK') === '1'});\n`);
+f['comp_seg_score'] = segGen('score', (a, b, g) => `segScore(${a}, ${g.value(b, 'A', Order.NONE, '0')}, ${g.value(b, 'B', Order.NONE, '0')});\n`);
+f['comp_seg_timer'] = segGen('temps', (a, b, g) => `segLancer(${a}, true, ${g.value(b, 'MIN', Order.MULTIPLICATIVE, '0')} * 60.0 + ${g.value(b, 'SEC', Order.ADDITIVE, '0')});\n`);
+f['comp_seg_chrono'] = segGen('temps', (a) => `segLancer(${a}, false, 0);\n`);
+f['comp_seg_pause'] = segGen('temps', (a, b) => `segTemps(${a}, ${Number(b.getFieldValue('DO')) || 0});\n`);
+f['comp_seg_time'] = segGen('temps', (a) => [`segSecondes(${a})`, Order.POSTFIX]);
+f['comp_seg_end'] = segGen('temps', (a) => [`segSonne(${a})`, Order.POSTFIX]);
+f['comp_seg_off'] = segGen(null, (a) => `segEteindre(${a});\n`);
+f['comp_seg_draw'] = segGen('dessin', (a, b, g) => `segDessin(${a}, ${segPictures(g, b.getFieldValue('DATA')).name});\n`);
+f['comp_seg_anim'] = segGen('anim', (a, b, g) => {
+  const p = segPictures(g, b.getFieldValue('DATA'));
+  return `segAnimer(${a}, ${p.name}, ${p.count}, ${g.value(b, 'MS', Order.NONE, '150')}, ${b.getFieldValue('LOOP') === '1'});\n`;
+});
 f['comp_tm_number'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
-  useTm(g, m);
-  return `tmNombre(${g.value(b, 'NUM', Order.NONE, '0')});\n`;
+  useTm(g);
+  return tmPick(b, g) + `tmNombre(${g.value(b, 'NUM', Order.NONE, '0')});\n`;
 };
 f['comp_tm_clock'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
-  useTm(g, m);
-  return `tmHeure(${g.value(b, 'A', Order.NONE, '12')}, ${g.value(b, 'B', Order.NONE, '0')});\n`;
+  useTm(g);
+  return tmPick(b, g) + `tmHeure(${g.value(b, 'A', Order.NONE, '12')}, ${g.value(b, 'B', Order.NONE, '0')});\n`;
 };
 f['comp_tm_bright'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
-  useTm(g, m);
-  return `tmLuminosite(${g.value(b, 'LEVEL', Order.NONE, '7')});\n`;
+  useTm(g);
+  return tmPick(b, g) + `tmLuminosite(${g.value(b, 'LEVEL', Order.NONE, '7')});\n`;
 };
 f['comp_relay'] = (b, g) => {
   const m = mod(b);
@@ -4561,7 +4630,7 @@ void ecrAnimation(int type, String texte, unsigned long duree) {
 f['comp_tm_anim'] = (b, g) => {
   const m = mod(b);
   if (!m) return notWired(b);
-  useTm(g, m);
+  useTm(g);
   g.definitions.set('tmanim', `// Animations prêtes de l'afficheur 4 chiffres : 0 tour, 1 chargement, 2 compte de 0 à 100, 3 clignote 8888
 void tmAnimation(int type, unsigned long duree) {
   const uint8_t tour[12][2] = {{0, 0x01}, {1, 0x01}, {2, 0x01}, {3, 0x01}, {3, 0x02}, {3, 0x04}, {3, 0x08}, {2, 0x08}, {1, 0x08}, {0, 0x08}, {0, 0x10}, {0, 0x20}};
@@ -4580,7 +4649,7 @@ void tmAnimation(int type, unsigned long duree) {
   }
   tmEffacer();
 }`);
-  return `tmAnimation(${Number(b.getFieldValue('ANIM')) || 0}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
+  return tmPick(b, g) + `tmAnimation(${Number(b.getFieldValue('ANIM')) || 0}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
 };
 f['comp_mx_anim'] = (b, g) => {
   const m = mod(b);
