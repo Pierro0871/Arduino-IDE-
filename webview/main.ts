@@ -31,7 +31,9 @@ import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
-import { openScreenWizard, type ScreenChoice } from './screenwizard';
+import { type ScreenChoice, type ScreenTemplate, openScreenWizard } from './screenwizard';
+import type { ScreenModel } from './screenmodels';
+import { asScreenModel, forgetModel, keepModel, myModels } from './mymodels';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
 import { openHome } from './home';
@@ -408,7 +410,26 @@ function screenWizard(first?: string) {
   const fresh: ScreenChoice[] = [...TARGETS.map((x) => ({ id: '+' + x.id, label: `➕ ${t(x.label)}`, part: { type: x.type as PartType, ...x.set } })), { id: '+tm1637', label: `➕ ${t('Afficheur 4 chiffres (TM1637)')}`, part: { type: 'tm1637' as PartType } }];
   openScreenWizard({
     screens: [...mine, ...fresh], first: first ?? mine[0]?.id ?? '+lcd16', t,
-    onPick: (what, on, replace) => {
+    mine: myModels,
+    keep: (on, done) => {
+      const p = ed.circuit.parts.find((x) => x.id === on.id)!;
+      askName(t('Nom du modèle'), partLabel(ed.circuit, p), (name) => {
+        const r = keepModel(currentProject(), p, name.trim() || partLabel(ed.circuit, p), ws, t);
+        setStatus(t(r === 'ok' ? 'Modèle gardé : tu le retrouves dans tous tes projets' : r === 'empty' ? 'Aucun bloc n’écrit encore sur cet écran' : 'Plus de place pour garder ce modèle : supprime-en un'), r === 'ok' ? 'ok' : 'err');
+        done();
+      });
+    },
+    forget: (id, done) => void confirmBox(`${t('Supprimer ce modèle')} : « ${myModels().find((m) => m.id === id)?.name} » ?`).then((yes) => yes && (forgetModel(id), done())),
+    onPick: (choice, on, replace) => {
+      let asleep = 0;
+      const own = 'name' in choice ? myModels().find((m) => m.id === choice.id) : undefined;
+      const what = own ? asScreenModel(own, (p, taken) => {
+        const have = ed.circuit.parts.find((x) => x.type === p.type && !taken.has(x.id));
+        if (have) return have.id;
+        const { id, type, x, y, ...rest } = p as any;
+        for (const k of Object.keys(rest)) if (/^(want|rot|i2cAddr)$/.test(k)) delete rest[k];
+        return ed.addFunction(p.type, undefined, undefined, ed.autoWire, rest).id;
+      }, (n) => (asleep = n)) : (choice as ScreenModel | ScreenTemplate);
       const { type, ...extra } = on.part;
       const scr = on.id.startsWith('+') ? ed.addFunction(type, undefined, undefined, ed.autoWire, extra) : ed.circuit.parts.find((p) => p.id === on.id)!;
       state.circuit = ed.circuit;
@@ -430,7 +451,7 @@ function screenWizard(first?: string) {
           for (const n of ['SETUP', 'LOOP']) for (let b = prog?.getInputTargetBlock(n); b; b = prog!.getInputTargetBlock(n)) b.dispose(true);
         }
         const variable = (name: string) => (ws.getAllVariables().find((v) => v.name === name) ?? ws.createVariable(name)).getId();
-        const made: { setup?: any[]; loop?: any[]; hats?: any[] } = 'uses' in what ? what.make({ part: scr, esp: onEsp(), need, variable }) : what.make(scr.id, need('button', what.buttons, []));
+        const made: { setup?: any[]; loop?: any[]; hats?: any[] } = 'uses' in what ? what.make({ part: scr, ws, esp: onEsp(), need, variable }) : what.make(scr.id, need('button', what.buttons, []));
         const hasWifi = ws.getBlocksByType('wifi_connect', false).length > 0;
         for (const j of made.setup ?? []) if (!(hasWifi && j.type === 'wifi_connect')) addToProgram(j, 'SETUP');
         for (const j of made.loop ?? []) addToProgram(j, 'LOOP');
@@ -452,7 +473,8 @@ function screenWizard(first?: string) {
         Blockly.Events.setGroup(old);
       }
       scheduleSave();
-      setStatus(`« ${t(what.title)} » ${t('ajouté au programme : clique sur Simuler')}`, 'ok');
+      if (own) refreshCode(), ws.refreshToolboxSelection();
+      setStatus(`« ${own ? what.title : t(what.title)} » ${t('ajouté au programme : clique sur Simuler')}${asleep ? ` (${asleep} ${t('blocs ne vont pas sur cet écran : ils sont en gris')})` : ''}`, 'ok');
     },
   });
 }

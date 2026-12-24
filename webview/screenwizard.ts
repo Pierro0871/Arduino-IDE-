@@ -77,7 +77,7 @@ export const SCREEN_TEMPLATES: ScreenTemplate[] = [
 /** Where the blocks go: a screen of the circuit, or a new one. */
 export interface ScreenChoice { id: string; label: string; part: Partial<CPart> & { type: PartType } }
 /** The card list: complete screens, then small layouts. onPick puts the blocks in the program. */
-export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t: (s: string) => string; onPick: (what: ScreenModel | ScreenTemplate, on: ScreenChoice, fresh: boolean) => void }) {
+export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t: (s: string) => string; onPick: (what: ScreenModel | ScreenTemplate | { id: string; name: string }, on: ScreenChoice, fresh: boolean) => void; mine: () => { id: string; name: string; on: string; pic: string }[]; keep: (on: ScreenChoice, done: () => void) => void; forget: (id: string, done: () => void) => void }) {
   const { t } = o;
   document.getElementById('scr-wiz')?.remove();
   const box = document.createElement('div');
@@ -85,12 +85,22 @@ export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t:
   let cur = o.screens.find((s) => s.id === o.first) ?? o.screens[0], fresh = false;
   const card = (id: string, pic: string, title: string, info: string, uses: string) => `<div class="scr-card">${pic}<b>${esc(t(title))}</b><span class="hint">${esc(t(info))}</span>${uses ? `<span class="hint">${esc(t('Utilise'))} ${esc(t(uses))} ${esc(t('(ajouté si besoin)'))}.</span>` : ''}
       <button class="primary" data-a="pick" data-id="${id}">➕ ${esc(t(fresh ? 'Commencer avec' : 'Ajouter au programme'))}</button></div>`;
+  /** The user's own models: the screens go from one to the other, a 4-digit display only to another one. */
+  const own = (seg: boolean) => {
+    const list = o.mine();
+    return `<div class="dr-head"><b>⭐ ${esc(t('Mes modèles'))}</b>${cur.id.startsWith('+') ? '' : `<button data-a="keep">⭐ ${esc(t('Garder cet écran comme modèle'))}</button>`}</div>${list.length ? `<div class="scr-cards">${list.map((m) => {
+      const fits = seg === !['lcd16', 'lcd20', 'oled64', 'oled32', 'tft'].includes(m.on);
+      return `<div class="scr-card${fits ? '' : ' off'}">${m.pic ? `<img class="scr-pic" src="${esc(m.pic)}" alt="">` : ''}<b>${esc(m.name)}</b>${fits ? '' : `<span class="hint">${esc(t('Pour un autre genre d’écran'))}</span>`}
+        <div class="insp-row"><button class="primary" data-a="pick" data-id="${m.id}"${fits ? '' : ' disabled'}>➕ ${esc(t(fresh ? 'Commencer avec' : 'Ajouter au programme'))}</button><button data-a="forget" data-id="${m.id}" title="${esc(t('Supprimer ce modèle'))}">🗑</button></div></div>`;
+    }).join('')}</div>` : `<p class="hint">${esc(t('Garde un écran que tu as fait : tu le retrouves ici dans tous tes projets, même pour un autre écran.'))}</p>`}`;
+  };
   const render = () => {
     const seg = !['lcd', 'oled', 'tft'].includes(cur.part.type), big = cur.part.type === 'lcd' && cur.part.rows !== 4;
     box.innerHTML = `<div class="dr-panel scr-panel">
     <div class="dr-head"><b>🧩 ${esc(t('Modèles d’écran'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div class="insp-row"><label>${esc(t('Écran'))} <select data-a="screen">${o.screens.map((s) => `<option value="${esc(s.id)}"${s === cur ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
       <label><input type="checkbox" data-a="fresh"${fresh ? ' checked' : ''}> ${esc(t('à la place de mon programme'))}</label></div>
+    ${own(seg)}<div class="dr-head"><b>${esc(t('Écrans complets'))}</b></div>
     <div class="scr-cards">${SCREEN_MODELS.map((m) => card(m.id, modelPreview(m, cur.part), m.title, m.info, m.uses)).join('')}</div>
     ${seg ? '' : `<div class="dr-head"><b>${esc(t('Mises en page à compléter'))}</b></div><div class="scr-cards">${SCREEN_TEMPLATES.filter((x) => big || !x.lcdOnly).map((x) => card(x.id, `<div class="lcd-screen">${x.preview.map((l) => `<div>${esc(l || ' ').replace(/ /g, '&nbsp;')}</div>`).join('')}</div>`, x.title, x.info, x.buttons ? `${x.buttons} bouton${x.buttons > 1 ? 's' : ''}` : '')).join('')}</div>`}</div>`;
   };
@@ -104,6 +114,10 @@ export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t:
     const el = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
     if (!el) return;
     if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'keep') return o.keep(cur, render);
+    if (el.dataset.a === 'forget') return o.forget(el.dataset.id!, render);
+    const own = o.mine().find((x) => x.id === el.dataset.id);
+    if (own) return void (box.remove(), o.onPick(own, cur, fresh));
     const what = [...SCREEN_MODELS, ...SCREEN_TEMPLATES].find((x) => x.id === el.dataset.id);
     if (what) box.remove(), o.onPick(what, cur, fresh);
   };

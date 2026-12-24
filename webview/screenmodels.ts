@@ -1,4 +1,5 @@
 /* Complete screens ready to use: weather, timer, thermostat, score, settings. Each one adapts to the screen it goes to. */
+import type * as Blockly from 'blockly/core';
 import type { CPart, PartType } from './circuit';
 import { screenGrid, screenKind } from './livescreen';
 import { cellsOf } from './segments';
@@ -7,6 +8,7 @@ import { segSvg } from './segedit';
 type Json = any;
 export interface ModelHost {
   part: CPart;
+  ws: Blockly.Workspace;
   esp: boolean;
   need: (type: PartType, n: number, names: string[]) => string[]; // ids of the parts, added when they are missing
   variable: (name: string) => string; // its id
