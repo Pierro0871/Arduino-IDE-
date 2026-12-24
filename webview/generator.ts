@@ -1355,7 +1355,9 @@ f['comp_lcd_print'] = (b, g) => {
 
 /* ---- Écran OLED 128×64 I2C (SSD1306 à l'adresse 0x3C) ---- */
 /** 5×8 font (ASCII 32-126 + ° at 127), column by column, built from the HD44780 font. */
+let fontRows = '';
 function fontTable(): string {
+  if (fontRows) return fontRows;
   const rows: string[] = [];
   for (let c = 32; c <= 127; c++) {
     const code = c === 127 ? 0xdf : c;
@@ -1367,7 +1369,7 @@ function fontTable(): string {
     }
     rows.push(`{${cols.join(',')}}`);
   }
-  return rows.join(',\n  ');
+  return (fontRows = rows.join(',\n  '));
 }
 /** The screen's height in rows: 64 (128×64) or 32 (128×32). */
 function oledRowsOf(b: Blockly.Block): number {

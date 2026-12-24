@@ -98,8 +98,7 @@ const QUICK = new Set(['arduino_button', 'arduino_button_var', 'arduino_digital_
 const ONCE = new Set(['math_change', 'texte_append', 'arduino_serial_print', 'serial_plot', 'liste_set', 'comp_enc_reset']);
 const contents = (b: Blockly.Block) => {
   const next = b.getNextBlock();
-  const skip = new Set(next ? next.getDescendants(false) : []);
-  return b.getDescendants(false).filter((x) => !skip.has(x));
+  return [b, ...b.getChildren(false).filter((c) => c !== next).flatMap((c) => c.getDescendants(false))]; // never walks the rest of the program
 };
 /** « répéter indéfiniment » that waits a long time while a button must be looked at: the press is missed. */
 export function blockingWait(prog: Blockly.Block | undefined, ws: Blockly.WorkspaceSvg): BlockIssue | null {

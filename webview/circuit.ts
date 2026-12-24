@@ -1931,6 +1931,16 @@ export class CircuitEditor {
     for (const f of this.sensorSync.get(id) ?? []) f();
   }
 
+  /** The size of each part, read once per drawing: asking the page again after each pin added is what made big circuits slow. */
+  private sizes: Map<string, [number, number]> | null = null;
+  private sizeOf(id: string, el: HTMLElement): [number, number] {
+    const known = this.sizes?.get(id);
+    if (known) return known;
+    const size: [number, number] = [el.offsetWidth, el.offsetHeight];
+    this.sizes?.set(id, size);
+    return size;
+  }
+
   private pinPos(ref: string): { x: number; y: number; dir: [number, number] } | null {
     const [id, name] = splitRef(ref);
     const entry = this.els.get(id);
@@ -1942,16 +1952,17 @@ export class CircuitEditor {
     const oy = id === UNO ? 0 : part!.y;
     let lx = info.x;
     let ly = info.y;
-    let w = entry.el.offsetWidth || SIZES[part?.type ?? 'led'][0];
-    let h = entry.el.offsetHeight || SIZES[part?.type ?? 'led'][1];
+    const [ew, eh0] = this.sizeOf(id, entry.el);
+    let w = ew || SIZES[part?.type ?? 'led'][0];
+    let h = eh0 || SIZES[part?.type ?? 'led'][1];
     if (id === UNO) {
       w = board.w;
       h = board.h;
     }
     if (part?.rot === 90) {
-      const eh = entry.el.offsetHeight || 11.33;
+      const eh = eh0 || 11.33;
       [lx, ly] = [eh - info.y, info.x];
-      [w, h] = [eh, entry.el.offsetWidth || 59];
+      [w, h] = [eh, ew || 59];
     }
     // Direction in which a wire leaves the pin (outwards from the part's centre)
     const dx = lx - w / 2;
@@ -1961,6 +1972,16 @@ export class CircuitEditor {
   }
 
   refresh() {
+    this.sizes = new Map();
+    try {
+      this.draw();
+    } finally {
+      this.sizes = null;
+    }
+    this.afterRefresh();
+  }
+
+  private draw() {
     // Part positions & rotation
     for (const p of this.circuit.parts) {
       const entry = this.els.get(p.id);
@@ -2018,6 +2039,8 @@ export class CircuitEditor {
     // Pins
     const linked = new Set((this.circuit.links ?? []).flat());
     this.pinLayer.innerHTML = '';
+    const dots = document.createDocumentFragment();
+    const bbs = new Set(this.circuit.parts.filter((p) => p.type === 'breadboard').map((p) => p.id));
     const all: string[] = [];
     for (const [id, { el }] of this.els) for (const p of el.pinInfo ?? []) all.push(`${id}:${p.name}`);
     for (const ref of all) {
@@ -2026,14 +2049,15 @@ export class CircuitEditor {
       const [id, name] = splitRef(ref);
       if (id === UNO && board.hide.test(name)) continue;
       const dot = document.createElement('div');
-      const bb = this.circuit.parts.find((p) => p.id === id)?.type === 'breadboard';
+      const bb = bbs.has(id);
       dot.className = 'pin' + (bb ? ' bb' : '') + (connected.has(ref) || linked.has(ref) ? ' on' : '') + (this.draft?.from === ref ? ' from' : '');
       dot.style.left = pos.x + 'px';
       dot.style.top = pos.y + 'px';
       dot.dataset.ref = ref;
       dot.title = describePin(this.circuit, ref);
-      this.pinLayer.appendChild(dot);
+      dots.appendChild(dot);
     }
+    this.pinLayer.appendChild(dots);
     // Grip on each wire end: drag it to another pin, or into the void to unplug it
     if (!this.locked) {
       for (const w of this.circuit.wires) {
@@ -2067,7 +2091,6 @@ export class CircuitEditor {
         this.pinLayer.appendChild(h);
       });
     }
-    this.afterRefresh();
   }
 
   /** Right-angle wire: leaves each pin straight, then goes through the bend points. */

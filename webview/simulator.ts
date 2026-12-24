@@ -234,18 +234,22 @@ export class AVRRunner {
   onBefore: (() => void) | null = null;
   /** Achieved speed (1 = real time), measured over the last frames: lower than speed when the computer cannot keep up. */
   realSpeed = 1;
-  /** Runs the CPU in real time, calling onFrame after each slice. At most ~12 ms of computing per frame, so the screen stays smooth even when the computer cannot keep up. */
+  /** Runs the CPU in real time, calling onFrame after each slice. At most ~12 ms of computing per frame, so the screen stays smooth even when the computer cannot keep up;
+   * when drawing itself is slow (big project), as long as the drawing takes, up to 40 ms: otherwise nearly all the time goes to drawing. */
   start(onFrame: (elapsedCycles: number) => void) {
     let last = performance.now();
+    let busy = 0; // how long the last slice computed
+    let drawing = 0; // how long the page takes between two slices, on average
     const frame = () => {
       if (this.stopped) return;
       const now = performance.now();
-      const ms = Math.min(now - last, 50);
+      const ms = Math.min(now - last, 100);
+      drawing = drawing * 0.8 + 0.2 * Math.max(0, ms - busy);
       last = now;
       const start = this.cpu.cycles;
       const target = start + Math.floor(ms * this.speed * (CPU_HZ / 1000));
       const cpu = this.cpu;
-      const deadline = now + 12;
+      const deadline = now + Math.max(12, Math.min(40, drawing));
       this.onBefore?.();
       while (cpu.cycles < target && !this.paused) {
         while (this.schedule.length && this.schedule[0].c <= cpu.cycles) this.schedule.shift()!.run();
@@ -257,6 +261,7 @@ export class AVRRunner {
         if (performance.now() > deadline) break;
       }
       if (!this.paused && ms > 0) this.realSpeed = this.realSpeed * 0.9 + 0.1 * Math.min(this.speed, (cpu.cycles - start) / (ms * (CPU_HZ / 1000)));
+      busy = performance.now() - now;
       onFrame(cpu.cycles - start);
       requestAnimationFrame(frame);
     };
