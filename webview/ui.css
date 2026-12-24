@@ -194,3 +194,22 @@
 :root body .pnl-acts { min-width: 0; } :root body .pnl-acts select { min-width: 0; max-width: 130px; text-overflow: ellipsis; }
 #lv-table:empty::after { content: attr(data-empty); display: block; font-size: 12.5px; line-height: 1.45; color: var(--muted); }
 :root body[data-step=monter] #side > #tab-cablage > *, :root body[data-step=monter] #side > #tab-schema > * { max-width: 980px; }
+
+/* ---------------- Blocks: categories and drawer ---------------- */
+:root body .blocklyToolboxDiv { width: 208px; padding-bottom: 12px; }
+:root body .blocklyTreeRow { height: 34px !important; line-height: 34px !important; margin: 1px 6px; padding: 0 8px !important; border: 0; border-radius: 6px; }
+:root body .blocklyTreeRowContentContainer { display: flex; align-items: center; gap: 10px; height: 34px; }
+.cat-ic { display: inline-flex; width: 24px; height: 24px; align-items: center; justify-content: center; border-radius: 6px; background: var(--cat, #555); color: #fff; flex-shrink: 0; }
+:root body .blocklyTreeLabel { font-family: inherit; font-weight: 500; font-size: 13px !important; color: var(--fg); padding: 0; }
+:root body .blocklyTreeRow:not(.cat-on):hover { background: color-mix(in srgb, var(--fg) 8%, transparent) !important; }
+:root body .blocklyTreeRow.cat-on { background: color-mix(in srgb, var(--cat) 38%, transparent) !important; }
+:root body .blocklyTreeSeparator { border-bottom: 1px solid var(--border) !important; height: 0; margin: 8px 12px; }
+:root body .blocklyToolboxCategory { height: auto !important; line-height: normal !important; }
+:root body .blocklyToolboxCategory:hover { background: none !important; }
+:root body .blocklyFlyout { filter: drop-shadow(6px 0 14px rgba(0, 0, 0, .35)); }
+:root body .blocklyFlyoutButton .blocklyFlyoutButtonBackground, :root body .blocklyFlyoutButtonBackground { fill: var(--btn); stroke: var(--border); rx: 6px; }
+:root body .blocklyFlyoutButton:hover .blocklyFlyoutButtonBackground { fill: var(--btn-hover); }
+:root body .blocklyFlyoutButtonShadow { display: none; }
+:root body .blocklyFlyoutButton { cursor: pointer; }
+:root body .blocklyFlyoutButton .blocklyText { fill: var(--fg) !important; }
+:root body .blocklyFlyoutLabelText { fill: var(--fg) !important; font-weight: 600 !important; }

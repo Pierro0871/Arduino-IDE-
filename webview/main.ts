@@ -69,6 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
+import { BLOCK_STYLES, CATEGORY_STYLES, spreadBlocks } from './blocklook';
 import { currentToolbox, simpleMenu } from './simpleui';
 import { isScreen, linesOf, ScreenTest, shows, testDialog, TestResult } from './screentest';
 import { ESP_RAM, estimateEsp, espPartition } from './espsize';
@@ -325,12 +326,14 @@ if (dark) document.body.classList.add('dark');
 const theme = Blockly.Theme.defineTheme('blocsArduino', {
   name: 'blocsArduino',
   base: Blockly.Themes.Classic,
+  blockStyles: BLOCK_STYLES,
+  categoryStyles: CATEGORY_STYLES,
   componentStyles: dark
     ? {
         workspaceBackgroundColour: themeChoice === 'adobe' ? '#1e1e1e' : '#16181c', toolboxBackgroundColour: themeChoice === 'adobe' ? '#2c2c2c' : '#1f2227', toolboxForegroundColour: '#dfe3e8',
-        flyoutBackgroundColour: themeChoice === 'adobe' ? '#333333' : '#23262c', flyoutForegroundColour: '#d0d4da', scrollbarColour: themeChoice === 'adobe' ? '#555' : '#4a4f57',
+        flyoutBackgroundColour: themeChoice === 'adobe' ? '#333333' : '#23262c', flyoutForegroundColour: '#d0d4da', scrollbarColour: themeChoice === 'adobe' ? '#555' : '#4a4f57', flyoutOpacity: 1,
       }
-    : { workspaceBackgroundColour: '#f7f9fb', toolboxBackgroundColour: '#eef2f5' },
+    : { workspaceBackgroundColour: '#f7f9fb', toolboxBackgroundColour: '#eef2f5', flyoutBackgroundColour: '#ffffff', flyoutOpacity: 1 },
 });
 
 /** A box with ideas of code for the component just added: what to do, which blocks, an example. */
@@ -373,6 +376,7 @@ installTooltips(); // before the blocks are shown: each one gets its tooltip
 const ws = Blockly.inject('blockly', {
   toolbox: toolbox as any,
   theme,
+  renderer: 'blocs',
   sounds: false,
   // the pictures of Blockly are in the extension (next to this script), not on the Internet
   media: (() => {
@@ -1177,6 +1181,7 @@ function takeCodeIntoBlocks(src: string) {
     loading = true;
     ws.clear();
     Blockly.serialization.workspaces.load(workspace, ws);
+    spreadBlocks(ws);
     loading = false;
     refreshCode();
     runChecks();
@@ -2828,6 +2833,7 @@ function loadProject(p: Project | undefined | null) {
     b.render();
     b.moveBy(20, 20);
   }
+  spreadBlocks(ws);
   Blockly.Events.setRecordUndo(true);
   resetUndo();
   scenarios = Array.isArray(project.scenarios) ? project.scenarios : [];
@@ -5068,6 +5074,7 @@ $('#import-go').onclick = () => {
     loading = true;
     ws.clear();
     Blockly.serialization.workspaces.load(workspace, ws);
+    spreadBlocks(ws);
     loading = false;
     refreshCode();
     runChecks();

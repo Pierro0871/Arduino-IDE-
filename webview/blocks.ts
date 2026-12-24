@@ -1,6 +1,7 @@
 import { libFlyout } from './blocklib';
 import { recipeItems } from './recipes';
 import * as Blockly from 'blockly/core';
+import { HUES } from './blocklook';
 import { lang, t, translateBlockJson } from './i18n';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
 
@@ -34,7 +35,7 @@ const pinChoice = (uno: [string, string][], kind: 'all' | 'analog') => function 
   return cur && !list.some(([, v]) => v === cur) ? [...list, [cur + ' ⚠', cur]] : list;
 };
 
-const C_ARDUINO = 180;
+const C_ARDUINO = HUES.program;
 /** The settings of the web page, by kind. */
 const webOptions = (...kinds: WebKind[]) => function (this: Blockly.FieldDropdown): [string, string][] {
   const list = (state.web?.items ?? []).filter((i) => kinds.includes(i.kind)).map((i): [string, string] => [i.name, i.name]);
@@ -42,13 +43,13 @@ const webOptions = (...kinds: WebKind[]) => function (this: Blockly.FieldDropdow
   if (cur && !list.some(([, v]) => v === cur)) list.push([cur + ' ⚠', cur]);
   return list.length ? list : [['(à créer dans l’éditeur de page)', '']];
 };
-const C_OUT = 20;
-const C_IN = 260;
-const C_TIME = 120;
-const C_SERIAL = 160;
-const C_SOUND = 300;
-const C_DISPLAY = 40;
-const C_LIST = 330;
+const C_OUT = HUES.out;
+const C_IN = HUES.in;
+const C_TIME = HUES.time;
+const C_SERIAL = HUES.serial;
+const C_SOUND = HUES.sound;
+const C_DISPLAY = HUES.display;
+const C_LIST = HUES.list;
 
 defineBlocks([
   {
@@ -310,9 +311,9 @@ const num = (n: number) => ({ shadow: { type: 'math_number', fields: { NUM: n } 
 export const toolbox = translateBlockJson({
   kind: 'categoryToolbox',
   contents: [
-    { kind: 'category', name: 'Mon montage', colour: 200, custom: 'MONTAGE' },
-    { kind: 'category', name: 'Modèles', colour: 45, custom: 'MODELES' },
-    { kind: 'category', name: 'Ma bibliothèque', colour: 50, custom: 'BIBLIO' },
+    { kind: 'category', name: 'Mon montage', colour: HUES.comp, custom: 'MONTAGE' },
+    { kind: 'category', name: 'Modèles', colour: HUES.model, custom: 'MODELES' },
+    { kind: 'category', name: 'Ma bibliothèque', colour: HUES.list, custom: 'BIBLIO' },
     { kind: 'sep' },
     {
       kind: 'category', name: 'Sorties', colour: C_OUT, contents: [
@@ -372,7 +373,7 @@ export const toolbox = translateBlockJson({
       ],
     },
     {
-      kind: 'category', name: 'Wi-Fi (ESP32)', colour: 200, contents: [
+      kind: 'category', name: 'Wi-Fi (ESP32)', colour: HUES.comp, contents: [
         { kind: 'label', text: 'Pour la carte ESP32 (Carte › Modèle de carte)' },
         { kind: 'block', type: 'wifi_portal' }, { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_create' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' }, { kind: 'block', type: 'ota_start' },
         { kind: 'label', text: 'Page web' },
@@ -429,7 +430,7 @@ export const toolbox = translateBlockJson({
     { kind: 'category', name: 'Variables', categorystyle: 'variable_category', custom: 'VARIABLE' },
     { kind: 'category', name: 'Listes', colour: C_LIST, custom: 'LISTES' },
     { kind: 'category', name: 'Fonctions', categorystyle: 'procedure_category', custom: 'PROCEDURE' },
-    { kind: 'category', name: 'Tests', colour: 290, contents: [
+    { kind: 'category', name: 'Tests', colour: HUES.test, contents: [
       { kind: 'button', text: '✅ Vérifier l’écran tout seul', callbackKey: 'screenTests' },
       { kind: 'block', type: 'test_egal', inputs: { VALUE: num(0), EXPECTED: num(0) } },
     ] },
@@ -509,7 +510,7 @@ export function registerListCategory(ws: Blockly.WorkspaceSvg) {
   });
 }
 
-const C_TEXT = 160;
+const C_TEXT = HUES.text;
 defineBlocks([
   { type: 'texte_set', message0: 'mettre le texte %1 à %2', args0: [{ type: 'field_variable', name: 'VAR', variable: 'monTexte', variableTypes: [TEXT_TYPE], defaultType: TEXT_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },
   { type: 'texte_append', message0: 'ajouter %2 à la fin de %1', args0: [{ type: 'field_variable', name: 'VAR', variable: 'monTexte', variableTypes: [TEXT_TYPE], defaultType: TEXT_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },
@@ -535,7 +536,7 @@ import { board, boardPins, onEsp, pinName } from './boards';
 import { blockItems, pageScreens, allScreens } from './menus';
 import type { PartType } from './circuit';
 
-const C_COMP = 200;
+const C_COMP = HUES.comp;
 
 function partOptions(...types: PartType[]): () => [string, string][] {
   return () => {
@@ -558,8 +559,8 @@ const RGB_COLORS: [string, string][] = [
 interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
 const TFT_COLORS: [string, string][] = [['noir', '0x0000'], ['blanc', '0xFFFF'], ['rouge', '0xF800'], ['vert', '0x07E0'], ['bleu', '0x001F'], ['jaune', '0xFFE0'], ['orange', '0xFD20'], ['cyan', '0x07FF'], ['magenta', '0xF81F'], ['violet', '0x780F'], ['rose', '0xFE19'], ['gris', '0x8410']];
 defineBlocks([
-  { type: 'tft_color', message0: 'couleur %1', args0: [{ type: 'field_dropdown', name: 'COLOR', options: TFT_COLORS }], output: 'Number', colour: 200, tooltip: 'Une couleur toute prête pour l’écran couleur.' },
-  { type: 'tft_rgb', message0: 'couleur rouge %1 vert %2 bleu %3 (0-255)', args0: [{ type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], inputsInline: true, output: 'Number', colour: 200, tooltip: 'Mélange ta propre couleur.' },
+  { type: 'tft_color', message0: 'couleur %1', args0: [{ type: 'field_dropdown', name: 'COLOR', options: TFT_COLORS }], output: 'Number', colour: HUES.comp, tooltip: 'Une couleur toute prête pour l’écran couleur.' },
+  { type: 'tft_rgb', message0: 'couleur rouge %1 vert %2 bleu %3 (0-255)', args0: [{ type: 'input_value', name: 'R', check: 'Number' }, { type: 'input_value', name: 'G', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], inputsInline: true, output: 'Number', colour: HUES.comp, tooltip: 'Mélange ta propre couleur.' },
 ]);
 const IR_KEYS: [string, string][] = [['⏻ marche', '0xA2'], ['menu', '0xE2'], ['test', '0x22'], ['+', '0x02'], ['↩ retour', '0xC2'], ['⏮ précédent', '0xE0'], ['▶ lecture', '0xA8'], ['⏭ suivant', '0x90'], ['−', '0x98'], ['C', '0xB0'], ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((n): [string, string] => [String(n), '0x' + [0x68, 0x30, 0x18, 0x7a, 0x10, 0x38, 0x5a, 0x42, 0x4a, 0x52][n].toString(16).toUpperCase().padStart(2, '0')])];
 /** Ready-made animations, then the user's own: LCD animations and animated OLED drawings. */
@@ -586,8 +587,8 @@ const ALIGNS: [string, string][] = [['à gauche', '0'], ['au centre', '1'], ['à
 const MX_COLORS: [string, string][] = [['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255'], ['jaune', '255,180,0'], ['blanc', '255,255,255'], ['violet', '160,0,255'], ['éteint', '0,0,0']];
 const ICONS: [string, string][] = [['thermomètre', '0'], ['pile', '1'], ['wifi', '2'], ['cloche', '3'], ['cadenas', '4'], ['cœur', '5'], ['note', '6'], ['sablier', '7'], ['coche', '8'], ['sourire', '9']];
 defineBlocks([
-  { type: 'comp_scr_page', message0: 'page %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Une page : les blocs qui l’écrivent.' },
-  { type: 'comp_scr_item', message0: 'choix %1 %2 %3', args0: [{ type: 'field_input', name: 'TITLE', text: 'Jouer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Un choix du menu : les blocs à faire quand on le valide.' },
+  { type: 'comp_scr_page', message0: 'page %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Une page : les blocs qui l’écrivent.' },
+  { type: 'comp_scr_item', message0: 'choix %1 %2 %3', args0: [{ type: 'field_input', name: 'TITLE', text: 'Jouer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Un choix du menu : les blocs à faire quand on le valide.' },
 ]);
 const SEG: PartType[] = ['tm1637', 'seg4', 'display', 'seg7'];
 const COMP_BLOCKS: CompDef[] = [
@@ -787,18 +788,18 @@ for (const [type, msg, field, opts, tip] of [
 ] as const) {
   Blockly.Blocks[type] = {
     init(this: Blockly.Block) {
-      this.jsonInit(translateBlockJson({ message0: msg, args0: [{ type: 'field_dropdown', name: field, options: opts }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: tip }));
+      this.jsonInit(translateBlockJson({ message0: msg, args0: [{ type: 'field_dropdown', name: field, options: opts }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.comp, tooltip: tip }));
     },
   };
 }
 Blockly.Blocks['sprite_touch'] = {
   init(this: Blockly.Block) {
-    this.jsonInit(translateBlockJson({ message0: '%1 à x %2 y %3 touche %4 à x %5 y %6 ?', args0: [{ type: 'field_dropdown', name: 'A', options: () => spriteOptions() }, { type: 'input_value', name: 'X1', check: 'Number' }, { type: 'input_value', name: 'Y1', check: 'Number' }, { type: 'field_dropdown', name: 'B', options: () => spriteOptions() }, { type: 'input_value', name: 'X2', check: 'Number' }, { type: 'input_value', name: 'Y2', check: 'Number' }], inputsInline: true, output: 'Boolean', colour: 200, tooltip: 'Vrai si les deux sprites se chevauchent (pour les jeux : collisions).' }));
+    this.jsonInit(translateBlockJson({ message0: '%1 à x %2 y %3 touche %4 à x %5 y %6 ?', args0: [{ type: 'field_dropdown', name: 'A', options: () => spriteOptions() }, { type: 'input_value', name: 'X1', check: 'Number' }, { type: 'input_value', name: 'Y1', check: 'Number' }, { type: 'field_dropdown', name: 'B', options: () => spriteOptions() }, { type: 'input_value', name: 'X2', check: 'Number' }, { type: 'input_value', name: 'Y2', check: 'Number' }], inputsInline: true, output: 'Boolean', colour: HUES.comp, tooltip: 'Vrai si les deux sprites se chevauchent (pour les jeux : collisions).' }));
   },
 };
 Blockly.Blocks['menu_goto'] = {
   init(this: Blockly.Block) {
-    this.jsonInit(translateBlockJson({ message0: 'aller à l’écran de menu %1', args0: [{ type: 'field_dropdown', name: 'SCREEN', options: allScreens }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Ouvre cet écran du menu (par exemple après une alerte). Retour revient à l’écran d’avant.' }));
+    this.jsonInit(translateBlockJson({ message0: 'aller à l’écran de menu %1', args0: [{ type: 'field_dropdown', name: 'SCREEN', options: allScreens }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Ouvre cet écran du menu (par exemple après une alerte). Retour revient à l’écran d’avant.' }));
   },
 };
 
@@ -915,7 +916,18 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
     if (left) items.push({ kind: 'button', text: '⋯ ' + t('Tous les blocs (interface complète)'), callbackKey: 'FULLUI' });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
-    return items;
+    // one group for each part, under its name
+    const groups = new Map<string, any[]>();
+    let name = '';
+    for (const i of items) {
+      const part = i.kind === 'block' && state.circuit.parts.find((p) => p.id === i.fields?.PART);
+      if (part) name = state.label(part);
+      const key = i.kind === 'block' ? name : '';
+      groups.set(key, [...(groups.get(key) ?? []), i.kind === 'block' ? { gap: 14, ...i } : i]);
+    }
+    const free = groups.get('') ?? []; // buttons, blocks of no part
+    groups.delete('');
+    return [...free, ...[...groups].flatMap(([n, l]) => [{ kind: 'label', text: n }, ...l])];
   });
 }
 
@@ -925,7 +937,7 @@ Blockly.Blocks['event_button'] = {
     this.jsonInit(translateBlockJson({
       message0: 'quand %1 est appuyé %2 %3',
       args0: [{ type: 'field_dropdown', name: 'PART', options: partOptions('button') }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
-      colour: 60,
+      colour: HUES.event,
       tooltip: 'S’exécute une fois à chaque appui, même pendant un « attendre ».',
     }));
   },
@@ -934,7 +946,7 @@ defineBlocks([{
   type: 'event_every',
   message0: 'toutes les %1 ms %2 %3',
   args0: [{ type: 'input_value', name: 'MS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
-  colour: 60,
+  colour: HUES.event,
   tooltip: 'S’exécute régulièrement, en même temps que le reste du programme.',
 }]);
 
@@ -964,35 +976,35 @@ defineBlocks([
   { type: 'serial_received', message0: 'un message est arrivé du moniteur série ?', output: 'Boolean', colour: C_SERIAL, tooltip: 'Vrai quand une ligne complète a été tapée dans le moniteur série (touche Entrée).' },
   { type: 'serial_text', message0: 'message reçu (texte)', output: null, colour: C_SERIAL },
   { type: 'serial_number', message0: 'message reçu (nombre)', output: 'Number', colour: C_SERIAL },
-  { type: 'wifi_connect', message0: '📶 se connecter au Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MaBox' }, { type: 'field_input', name: 'PASS', text: 'motdepasse' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. Attend la connexion 15 secondes au plus, puis écrit l’adresse de la carte dans le moniteur série (à taper dans le navigateur du téléphone, sur le même Wi-Fi).' },
-  { type: 'wifi_portal', message0: '📱 choisir le Wi-Fi sur le téléphone, réseau de réglage %1', args0: [{ type: 'field_input', name: 'SSID', text: 'Regler-ma-carte' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. La première fois, la carte crée ce réseau Wi-Fi : le téléphone s’y connecte, une page montre les box autour, on choisit et on tape le mot de passe. La carte le garde. Pour changer de box : appuie sur BOOT juste après le démarrage. Le réglage se fait près de la carte, sur un réseau sans mot de passe.' },
-  { type: 'ota_start', message0: '🛜 accepter le téléversement par Wi-Fi, carte %1 mot de passe %2', args0: [{ type: 'field_input', name: 'NAME', text: 'ma-carte' }, { type: 'field_input', name: 'PASS', text: 'change-moi' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement, après la connexion au Wi-Fi. Téléverse une première fois avec le câble USB ; ensuite : Carte › Téléverser par Wi-Fi. Garde ce bloc dans chaque nouveau programme, sinon il faudra reprendre le câble. Le mot de passe empêche les autres d’envoyer un programme à ta carte : choisis le tien.' },
-  { type: 'wifi_ok', message0: 'Wi-Fi connecté ?', output: 'Boolean', colour: 200 },
-  { type: 'wifi_ip', message0: 'adresse de la carte (IP)', output: null, colour: 200, tooltip: 'Par exemple 192.168.1.42 : tape-la dans le navigateur du téléphone.' },
-  { type: 'web_start', message0: '🌐 ouvrir la page web %1', args0: [{ type: 'field_input', name: 'TITLE', text: 'Ma maison' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Après la connexion Wi-Fi : la carte devient un petit site, avec tes boutons et tes valeurs.' },
-  { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule. Le même nom que dans l’éditeur de page : la jauge, la courbe ou le réglage de ce nom prend la valeur.' },
-  { type: 'web_on_button', message0: 'quand on clique le bouton web %1 %2 %3', args0: [{ type: 'field_input', name: 'LABEL', text: 'Allumer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Un bouton sur la page web ; les blocs se lancent quand on le touche sur le téléphone.' },
-  { type: 'wifi_create', message0: '📶 créer le Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MonESP32' }, { type: 'field_input', name: 'PASS', text: '' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. La carte fait son propre Wi-Fi, sans box ni Internet : le téléphone s’y connecte et la page s’ouvre (adresse 192.168.4.1). Mot de passe : 8 caractères au moins, ou rien.' },
-  { type: 'web_on_change', message0: 'quand %1 change sur la page web %2 %3', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle', 'slider', 'color') }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Les blocs se lancent quand on bouge ce curseur, cet interrupteur ou cette couleur sur le téléphone.' },
-  { type: 'web_read', message0: 'réglage web %1', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('slider') }], output: 'Number', colour: 200, tooltip: 'La position du curseur de la page web.' },
-  { type: 'web_on', message0: 'interrupteur web %1 allumé ?', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle') }], output: 'Boolean', colour: 200 },
-  { type: 'web_color', message0: '%1 de la couleur web %2 (0-255)', args0: [{ type: 'field_dropdown', name: 'C', options: [['rouge', '16'], ['vert', '8'], ['bleu', '0']] }, { type: 'field_dropdown', name: 'LABEL', options: webOptions('color') }], output: 'Number', colour: 200, tooltip: 'Pour une LED RGB ou un ruban : la part de rouge, de vert ou de bleu de la couleur choisie sur le téléphone.' },
-  { type: 'now_start', message0: '📡 parler aux cartes du groupe %1', args0: [{ type: 'field_input', name: 'GROUP', text: 'maison' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. Les cartes qui ont le même groupe s’entendent, sans box ni Internet (jusqu’à une centaine de mètres dehors). Dans la simulation, tu joues l’autre carte sur le téléphone. Les messages ne sont pas secrets.' },
-  { type: 'now_send', message0: '📡 envoyer aux autres cartes %1 = %2', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Un nombre ou un texte (200 lettres au plus), sous un nom. L’autre carte le reçoit avec le même nom. On peut le mettre dans « répéter indéfiniment » : une valeur qui ne change pas part 3 fois par seconde.' },
-  { type: 'now_on', message0: 'quand une autre carte envoie %1 %2 %3', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Les blocs se lancent à chaque message reçu sous ce nom.' },
-  { type: 'now_value', message0: 'nombre reçu %1', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: 'Number', colour: 200, tooltip: 'Le dernier nombre envoyé par une autre carte sous ce nom.' },
-  { type: 'now_text', message0: 'texte reçu %1', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: null, colour: 200, tooltip: 'Le dernier texte envoyé par une autre carte sous ce nom.' },
-  { type: 'now_age', message0: 'secondes depuis le dernier %1 reçu', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: 'Number', colour: 200, tooltip: 'Pour savoir si l’autre carte répond encore. 9999 si rien n’est jamais arrivé.' },
-  { type: 'net_weather', message0: '🌤 %1 à %2', args0: [{ type: 'field_dropdown', name: 'WHAT', options: WEATHER }, { type: 'field_input', name: 'CITY', text: 'Paris' }], output: null, colour: 200, tooltip: 'La météo d’Internet (open-meteo.com, gratuit, sans compte), relue toutes les 10 minutes. Trois villes au plus.' },
-  { type: 'net_get', message0: '🌍 lire %1 donnée %2 toutes les %3 min, en %4', args0: [{ type: 'field_input', name: 'URL', text: 'https://api.coinbase.com/v2/prices/BTC-EUR/spot' }, { type: 'field_input', name: 'PATH', text: 'data.amount' }, { type: 'field_number', name: 'MIN', value: 10, min: 1, max: 1440, precision: 1 }, { type: 'field_dropdown', name: 'AS', options: [['nombre', 'n'], ['texte', 't']] }], output: null, colour: 200, tooltip: 'Lit une adresse qui répond en JSON et y prend une valeur : « data.amount », « results.0.name » (0 = le premier). Laisse vide pour toute la réponse. 8 blocs au plus.' },
-  { type: 'net_notify', message0: '🔔 notification sur le canal %1 : %2', args0: [{ type: 'field_input', name: 'TOPIC', text: 'mon-canal-secret-4821' }, { type: 'input_value', name: 'TEXT' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Envoie une notification au téléphone par Internet. Sur le téléphone : l’appli gratuite « ntfy », puis s’abonner au même canal. Le canal est public : choisis un nom difficile à deviner et n’envoie rien de privé. 5 secondes au moins entre deux.' },
-  { type: 'bt_start', message0: '🔵 Bluetooth de la carte, nommée %1', args0: [{ type: 'field_input', name: 'NAME', text: 'MonESP32' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 : le Bluetooth est dans la carte, pas besoin de module. Android : associe « MonESP32 », puis ouvre l’appli « Serial Bluetooth Terminal ». Pas pour iPhone (Apple bloque ce Bluetooth-là).' },
-  { type: 'wifi_time', message0: 'heure d’Internet (HH:MM:SS)', output: null, colour: 200, tooltip: 'L’heure exacte, prise sur Internet (heure de Paris, été/hiver automatiques).' },
-  { type: 'event_rfid', message0: 'quand un badge est posé %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60, tooltip: 'Les blocs à lancer une fois quand on pose un badge sur le lecteur RC522 (« numéro du badge » donne lequel).' },
-  { type: 'event_bt', message0: 'quand un message Bluetooth arrive %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60, tooltip: 'Les blocs à lancer quand le téléphone envoie un message (une ligne).' },
+  { type: 'wifi_connect', message0: '📶 se connecter au Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MaBox' }, { type: 'field_input', name: 'PASS', text: 'motdepasse' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 seulement. Attend la connexion 15 secondes au plus, puis écrit l’adresse de la carte dans le moniteur série (à taper dans le navigateur du téléphone, sur le même Wi-Fi).' },
+  { type: 'wifi_portal', message0: '📱 choisir le Wi-Fi sur le téléphone, réseau de réglage %1', args0: [{ type: 'field_input', name: 'SSID', text: 'Regler-ma-carte' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 seulement. La première fois, la carte crée ce réseau Wi-Fi : le téléphone s’y connecte, une page montre les box autour, on choisit et on tape le mot de passe. La carte le garde. Pour changer de box : appuie sur BOOT juste après le démarrage. Le réglage se fait près de la carte, sur un réseau sans mot de passe.' },
+  { type: 'ota_start', message0: '🛜 accepter le téléversement par Wi-Fi, carte %1 mot de passe %2', args0: [{ type: 'field_input', name: 'NAME', text: 'ma-carte' }, { type: 'field_input', name: 'PASS', text: 'change-moi' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 seulement, après la connexion au Wi-Fi. Téléverse une première fois avec le câble USB ; ensuite : Carte › Téléverser par Wi-Fi. Garde ce bloc dans chaque nouveau programme, sinon il faudra reprendre le câble. Le mot de passe empêche les autres d’envoyer un programme à ta carte : choisis le tien.' },
+  { type: 'wifi_ok', message0: 'Wi-Fi connecté ?', output: 'Boolean', colour: HUES.comp },
+  { type: 'wifi_ip', message0: 'adresse de la carte (IP)', output: null, colour: HUES.comp, tooltip: 'Par exemple 192.168.1.42 : tape-la dans le navigateur du téléphone.' },
+  { type: 'web_start', message0: '🌐 ouvrir la page web %1', args0: [{ type: 'field_input', name: 'TITLE', text: 'Ma maison' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Après la connexion Wi-Fi : la carte devient un petit site, avec tes boutons et tes valeurs.' },
+  { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule. Le même nom que dans l’éditeur de page : la jauge, la courbe ou le réglage de ce nom prend la valeur.' },
+  { type: 'web_on_button', message0: 'quand on clique le bouton web %1 %2 %3', args0: [{ type: 'field_input', name: 'LABEL', text: 'Allumer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.comp, tooltip: 'Un bouton sur la page web ; les blocs se lancent quand on le touche sur le téléphone.' },
+  { type: 'wifi_create', message0: '📶 créer le Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MonESP32' }, { type: 'field_input', name: 'PASS', text: '' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 seulement. La carte fait son propre Wi-Fi, sans box ni Internet : le téléphone s’y connecte et la page s’ouvre (adresse 192.168.4.1). Mot de passe : 8 caractères au moins, ou rien.' },
+  { type: 'web_on_change', message0: 'quand %1 change sur la page web %2 %3', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle', 'slider', 'color') }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.comp, tooltip: 'Les blocs se lancent quand on bouge ce curseur, cet interrupteur ou cette couleur sur le téléphone.' },
+  { type: 'web_read', message0: 'réglage web %1', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('slider') }], output: 'Number', colour: HUES.comp, tooltip: 'La position du curseur de la page web.' },
+  { type: 'web_on', message0: 'interrupteur web %1 allumé ?', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle') }], output: 'Boolean', colour: HUES.comp },
+  { type: 'web_color', message0: '%1 de la couleur web %2 (0-255)', args0: [{ type: 'field_dropdown', name: 'C', options: [['rouge', '16'], ['vert', '8'], ['bleu', '0']] }, { type: 'field_dropdown', name: 'LABEL', options: webOptions('color') }], output: 'Number', colour: HUES.comp, tooltip: 'Pour une LED RGB ou un ruban : la part de rouge, de vert ou de bleu de la couleur choisie sur le téléphone.' },
+  { type: 'now_start', message0: '📡 parler aux cartes du groupe %1', args0: [{ type: 'field_input', name: 'GROUP', text: 'maison' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 seulement. Les cartes qui ont le même groupe s’entendent, sans box ni Internet (jusqu’à une centaine de mètres dehors). Dans la simulation, tu joues l’autre carte sur le téléphone. Les messages ne sont pas secrets.' },
+  { type: 'now_send', message0: '📡 envoyer aux autres cartes %1 = %2', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Un nombre ou un texte (200 lettres au plus), sous un nom. L’autre carte le reçoit avec le même nom. On peut le mettre dans « répéter indéfiniment » : une valeur qui ne change pas part 3 fois par seconde.' },
+  { type: 'now_on', message0: 'quand une autre carte envoie %1 %2 %3', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.comp, tooltip: 'Les blocs se lancent à chaque message reçu sous ce nom.' },
+  { type: 'now_value', message0: 'nombre reçu %1', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: 'Number', colour: HUES.comp, tooltip: 'Le dernier nombre envoyé par une autre carte sous ce nom.' },
+  { type: 'now_text', message0: 'texte reçu %1', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: null, colour: HUES.comp, tooltip: 'Le dernier texte envoyé par une autre carte sous ce nom.' },
+  { type: 'now_age', message0: 'secondes depuis le dernier %1 reçu', args0: [{ type: 'field_input', name: 'NAME', text: 'bouton' }], output: 'Number', colour: HUES.comp, tooltip: 'Pour savoir si l’autre carte répond encore. 9999 si rien n’est jamais arrivé.' },
+  { type: 'net_weather', message0: '🌤 %1 à %2', args0: [{ type: 'field_dropdown', name: 'WHAT', options: WEATHER }, { type: 'field_input', name: 'CITY', text: 'Paris' }], output: null, colour: HUES.comp, tooltip: 'La météo d’Internet (open-meteo.com, gratuit, sans compte), relue toutes les 10 minutes. Trois villes au plus.' },
+  { type: 'net_get', message0: '🌍 lire %1 donnée %2 toutes les %3 min, en %4', args0: [{ type: 'field_input', name: 'URL', text: 'https://api.coinbase.com/v2/prices/BTC-EUR/spot' }, { type: 'field_input', name: 'PATH', text: 'data.amount' }, { type: 'field_number', name: 'MIN', value: 10, min: 1, max: 1440, precision: 1 }, { type: 'field_dropdown', name: 'AS', options: [['nombre', 'n'], ['texte', 't']] }], output: null, colour: HUES.comp, tooltip: 'Lit une adresse qui répond en JSON et y prend une valeur : « data.amount », « results.0.name » (0 = le premier). Laisse vide pour toute la réponse. 8 blocs au plus.' },
+  { type: 'net_notify', message0: '🔔 notification sur le canal %1 : %2', args0: [{ type: 'field_input', name: 'TOPIC', text: 'mon-canal-secret-4821' }, { type: 'input_value', name: 'TEXT' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Envoie une notification au téléphone par Internet. Sur le téléphone : l’appli gratuite « ntfy », puis s’abonner au même canal. Le canal est public : choisis un nom difficile à deviner et n’envoie rien de privé. 5 secondes au moins entre deux.' },
+  { type: 'bt_start', message0: '🔵 Bluetooth de la carte, nommée %1', args0: [{ type: 'field_input', name: 'NAME', text: 'MonESP32' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'ESP32 : le Bluetooth est dans la carte, pas besoin de module. Android : associe « MonESP32 », puis ouvre l’appli « Serial Bluetooth Terminal ». Pas pour iPhone (Apple bloque ce Bluetooth-là).' },
+  { type: 'wifi_time', message0: 'heure d’Internet (HH:MM:SS)', output: null, colour: HUES.comp, tooltip: 'L’heure exacte, prise sur Internet (heure de Paris, été/hiver automatiques).' },
+  { type: 'event_rfid', message0: 'quand un badge est posé %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.event, tooltip: 'Les blocs à lancer une fois quand on pose un badge sur le lecteur RC522 (« numéro du badge » donne lequel).' },
+  { type: 'event_bt', message0: 'quand un message Bluetooth arrive %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.event, tooltip: 'Les blocs à lancer quand le téléphone envoie un message (une ligne).' },
   {
     type: 'event_serial', message0: 'quand un message arrive du moniteur série %1 %2',
-    args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60,
+    args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.event,
   },
   { type: 'chrono_start', message0: 'démarrer le chrono %1', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], previousStatement: null, nextStatement: null, colour: C_TIME, tooltip: 'Remet le chrono à zéro et le lance.' },
   { type: 'chrono_value', message0: 'temps du chrono %1 (secondes)', args0: [{ type: 'field_dropdown', name: 'N', options: CHRONOS }], output: 'Number', colour: C_TIME },
@@ -1005,11 +1017,11 @@ defineBlocks([
 defineBlocks([
   {
     type: 'arduino_raw', message0: 'code C++ %1', args0: [{ type: 'field_input', name: 'CODE', text: '' }],
-    previousStatement: null, nextStatement: null, colour: 0, tooltip: 'Une ligne de C++ écrite telle quelle dans le programme.',
+    previousStatement: null, nextStatement: null, colour: HUES.cpp, tooltip: 'Une ligne de C++ écrite telle quelle dans le programme.',
   },
   {
     type: 'arduino_raw_def', message0: 'fonction C++ %1 (gardée telle quelle)', args0: [{ type: 'field_label_serializable', name: 'TITLE', text: '' }],
-    colour: 0, tooltip: 'Une fonction recopiée telle quelle depuis le code importé.',
+    colour: HUES.cpp, tooltip: 'Une fonction recopiée telle quelle depuis le code importé.',
   },
 ]);
 
@@ -1017,7 +1029,7 @@ defineBlocks([
 defineBlocks([{
   type: 'test_egal', message0: 'tester %1 : %2 doit valoir %3', args0: [
     { type: 'field_input', name: 'NOM', text: 'calcul' }, { type: 'input_value', name: 'VALUE' }, { type: 'input_value', name: 'EXPECTED' }],
-  inputsInline: true, previousStatement: null, nextStatement: null, colour: 290,
+  inputsInline: true, previousStatement: null, nextStatement: null, colour: HUES.test,
   tooltip: 'Vérifie qu’une valeur est celle attendue. Le résultat (vert ou rouge) s’affiche dans l’onglet Aide, « Résultats des tests ».',
 }]);
 
@@ -1030,7 +1042,7 @@ Blockly.Blocks['math_map'] = {
       args0: [v('VALUE'), v('FROM_LOW'), v('FROM_HIGH'), v('TO_LOW'), v('TO_HIGH')],
       inputsInline: true,
       output: 'Number',
-      colour: 230,
+      colour: HUES.math,
       tooltip: 'Remet une valeur à l’échelle : 512 entre 0 et 1023 devient 128 entre 0 et 255. Utile pour un capteur ou un servo.',
     }));
   },

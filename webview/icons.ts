@@ -1,5 +1,12 @@
 /* Line icons (16 px, stroke in the text colour), in the spirit of Adobe Spectrum: replaces the emoji of the buttons. */
 const P: Record<string, string> = {
+  box: '<path d="M3.5 6.5 10 3l6.5 3.5v7L10 17l-6.5-3.5z"/><path d="M3.5 6.5 10 10l6.5-3.5M10 10v7"/>',
+  list: '<path d="M7.5 5H17M7.5 10H17M7.5 15H17"/><path d="M3.5 5h.5M3.5 10h.5M3.5 15h.5" stroke-width="2"/>',
+  press: '<path d="M3 16h14M5.5 16v-3h9v3"/><path d="M10 3v6.5M7.5 7.2 10 9.7l2.5-2.5"/>',
+  note: '<path d="M8 15V4.5l8-1.5v10.5"/><circle cx="5.8" cy="15" r="2.2"/><circle cx="13.8" cy="13.5" r="2.2"/>',
+  digits: '<rect x="2.5" y="4" width="15" height="12" rx="1.5"/><path d="M5.5 7h3v3h-3v3h3M14.5 7v6M11.5 7v3h3"/>',
+  fork: '<path d="M10 17v-5M10 12 5 7V3M10 12l5-5V3M3 5l2-2 2 2M13 5l2-2 2 2"/>',
+  calc: '<path d="M6 3.5v5M3.5 6h5M12 6h5M4 12l4 4M8 12l-4 4M12 12.5h5M12 15.5h5"/>',
   blocks: '<path d="M3 4h6v3h3V4h5v6H3z"/><path d="M3 12.5h9V17H3z"/>',
   bulb: '<path d="M7.5 14.5c0-2-2.5-3-2.5-6a5 5 0 0 1 10 0c0 3-2.500 4-2.500 6zM8 17h4"/>',
   copy: '<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M13 7V3H3v10h4"/>',
