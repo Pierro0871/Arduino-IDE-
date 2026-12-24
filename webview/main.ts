@@ -31,7 +31,7 @@ import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
 import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
-import { openScreenWizard, ScreenTemplate } from './screenwizard';
+import { openScreenWizard, type ScreenChoice } from './screenwizard';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
 import { openHome } from './home';
@@ -159,6 +159,7 @@ app.innerHTML = `
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
         <button id="open-pages" title="Placer à la souris des textes, valeurs, barres et icônes sur l’écran">🖼 Page</button>
+        <button id="open-models" title="Écrans tout prêts : météo, minuteur, thermostat, score, réglages… adaptés à ton écran">🧩 Modèles d’écran</button>
         <button id="open-menus" title="Créer des menus pour l’écran : écrans, sous-menus, réglages, navigation">🧭 Menus</button>
         <button id="open-lcd-anims" title="Créer des animations de texte pour l’écran LCD 16×2">🔤 Animations LCD</button>
         <button id="open-dash" title="Placer à la souris des valeurs, cadrans, courbes et boutons tactiles sur l’écran couleur">📊 Tableau de bord TFT</button>
@@ -399,20 +400,58 @@ function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
   ws.centerOnBlock(block.id);
 }
 
-/** The assistant: makes sure the buttons exist, then puts the template's blocks in the program. */
-function screenWizard() {
-  const lcd = ed.circuit.parts.find((p) => p.type === 'lcd');
-  const kind: 'lcd' | 'oled' | 'tft' = lcd ? 'lcd' : ed.circuit.parts.some((p) => p.type === 'oled') ? 'oled' : ed.circuit.parts.some((p) => p.type === 'tft') ? 'tft' : 'lcd';
-  openScreenWizard(kind === 'lcd', (tpl: ScreenTemplate) => {
-    const scr = screenPart(kind);
-    const btns = ed.circuit.parts.filter((p) => p.type === 'button');
-    while (btns.length < tpl.buttons) btns.push(ed.addFunction('button'));
-    state.circuit = ed.circuit;
-    const made = tpl.make(scr.id, btns.map((b) => b.id));
-    for (const j of made.setup ?? []) addToProgram(j, 'SETUP');
-    for (const j of made.loop ?? []) addToProgram(j, 'LOOP');
-    document.getElementById('scr-wiz')?.remove();
-    setStatus(`« ${tpl.title} » ajouté au programme`, 'ok');
+/** « Modèles d'écran »: makes sure the screen and the parts exist, then puts the blocks in the program. */
+function screenWizard(first?: string) {
+  const mine: ScreenChoice[] = ed.circuit.parts.filter((p) => screenKind(p) || p.type === 'tm1637' || p.type === 'seg4').map((p) => ({ id: p.id, label: partLabel(ed.circuit, p), part: p }));
+  const fresh: ScreenChoice[] = [...TARGETS.map((x) => ({ id: '+' + x.id, label: `➕ ${t(x.label)}`, part: { type: x.type as PartType, ...x.set } })), { id: '+tm1637', label: `➕ ${t('Afficheur 4 chiffres (TM1637)')}`, part: { type: 'tm1637' as PartType } }];
+  openScreenWizard({
+    screens: [...mine, ...fresh], first: first ?? mine[0]?.id ?? '+lcd16', t,
+    onPick: (what, on, replace) => {
+      const { type, ...extra } = on.part;
+      const scr = on.id.startsWith('+') ? ed.addFunction(type, undefined, undefined, ed.autoWire, extra) : ed.circuit.parts.find((p) => p.id === on.id)!;
+      state.circuit = ed.circuit;
+      const need = (ty: PartType, n: number, names: string[]) => {
+        const have = ed.circuit.parts.filter((p) => p.type === ty);
+        while (have.length < n) {
+          const p = ed.addFunction(ty, undefined, undefined, ed.autoWire, { name: names[have.length] });
+          have.push(p);
+        }
+        state.circuit = ed.circuit;
+        return have.slice(0, n).map((p) => p.id);
+      };
+      const old = Blockly.Events.getGroup();
+      Blockly.Events.setGroup(true); // one Ctrl+Z takes everything back
+      try {
+        if (replace) {
+          const prog = ws.getBlocksByType('arduino_programme', false)[0];
+          for (const b of ws.getTopBlocks(false)) if (b !== prog) b.dispose(false);
+          for (const n of ['SETUP', 'LOOP']) for (let b = prog?.getInputTargetBlock(n); b; b = prog!.getInputTargetBlock(n)) b.dispose(true);
+        }
+        const variable = (name: string) => (ws.getAllVariables().find((v) => v.name === name) ?? ws.createVariable(name)).getId();
+        const made: { setup?: any[]; loop?: any[]; hats?: any[] } = 'uses' in what ? what.make({ part: scr, esp: onEsp(), need, variable }) : what.make(scr.id, need('button', what.buttons, []));
+        const hasWifi = ws.getBlocksByType('wifi_connect', false).length > 0;
+        for (const j of made.setup ?? []) if (!(hasWifi && j.type === 'wifi_connect')) addToProgram(j, 'SETUP');
+        for (const j of made.loop ?? []) addToProgram(j, 'LOOP');
+        // the « quand… » blocks go to the right of the program
+        const box = ws.getBlocksBoundingBox();
+        let y = Math.max(20, box.top);
+        for (const j of made.hats ?? []) {
+          const b = Blockly.serialization.blocks.append({ ...j, x: Math.round(box.right + 40), y }, ws, { recordUndo: true }) as Blockly.BlockSvg;
+          y += b.getHeightWidth().height + 30;
+        }
+        const prog = ws.getBlocksByType('arduino_programme', false)[0];
+        Blockly.common.getSelected()?.unselect();
+        if (prog) { // the start of the program at the top left
+          const at = prog.getRelativeToSurfaceXY();
+          ws.scroll(20 - at.x * ws.scale, 20 - at.y * ws.scale);
+        }
+        document.getElementById('ideas')?.remove();
+      } finally {
+        Blockly.Events.setGroup(old);
+      }
+      scheduleSave();
+      setStatus(`« ${t(what.title)} » ${t('ajouté au programme : clique sur Simuler')}`, 'ok');
+    },
   });
 }
 
@@ -1532,12 +1571,12 @@ ed.onSelect = (sel) => {
     )}</p>${p.lcdDim ? `<p>${esc(t('La lumière est réglable : si tu l’as baissée, le texte est aussi moins visible. Monte-la avec le curseur « Lumière ».'))}</p>` : ''}</details>`;
     html += `<div class="insp-row"><button id="insp-menus2" class="primary">🧭 ${esc(t('Faire un menu sur cet écran'))}</button></div>`;
     const anims: [string, string][] = [['', t('(aucune)')], ...state.lcdAnims.map((a): [string, string] => [a.id, a.name])];
-    html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
+    html += `<label>${esc(t('Animation'))} ${select(anims, p.anim ?? '', 'insp-anim')}</label><button id="insp-wizard">🧩 ${esc(t('Modèles d’écran…'))}</button><button id="insp-anim-edit">${esc(t('Créer ou modifier les animations…'))}</button>`;
   }
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-pages">🖼 ${esc(t('Éditeur de page…'))}</button>`;
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
   if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
-  if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
+  if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Modèles d’écran…'))}</button>`;
   if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button> <button id="insp-swap">🔁 ${esc(t('Changer d’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
   if (isSeg(p)) html += `<button id="insp-segs" class="primary">✏ ${esc(t('Dessiner avec les segments'))}</button><div class="hint">${esc(t('Ou double-clic sur l’afficheur du montage.'))}</div>`;
   if (p.type === 'oled') {
@@ -1612,7 +1651,7 @@ ed.onSelect = (sel) => {
     refreshCode();
   });
   document.getElementById('insp-anim-edit')?.addEventListener('click', () => lcdAnimDialog());
-  document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard());
+  document.getElementById('insp-wizard')?.addEventListener('click', () => screenWizard(p.id));
   document.getElementById('insp-menus')?.addEventListener('click', () => menuEditor());
   document.getElementById('insp-sdfiles')?.addEventListener('click', () => sdFilesDialog());
   document.getElementById('insp-pages')?.addEventListener('click', () => pageEditor());
@@ -2122,6 +2161,7 @@ function lcdAnimDialog() {
   });
 }
 $('#open-lcd-anims').onclick = lcdAnimDialog;
+$('#open-models').onclick = () => screenWizard();
 $('#open-menus').onclick = () => menuEditor();
 $('#open-pages').onclick = () => pageEditor();
 $('#open-sprites').onclick = () => openSpriteEditor(() => {
@@ -5270,7 +5310,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
       { label: 'Éditeur de page web (ESP32)…', run: () => setTimeout(webEditor, 0) },
       { label: 'Éditeur de mélodie…', run: () => setTimeout(() => editMelody(null), 0) },
-      { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
+      { label: 'Écrans', sub: () => [['Modèles d’écran', 'open-models'], ['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Ajouter une étiquette…', run: click('note-label') }, { label: 'Ajouter un cadre…', run: click('note-frame') },
@@ -5472,7 +5512,7 @@ window.addEventListener('keydown', (e) => {
   });
   menus.push(pal);
   const screens = document.createElement('div');
-  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
+  makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', [head('Tout prêt'), 'open-models', head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
   const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
   modes.querySelectorAll('button').forEach((b) => { b.title = b.textContent!.trim() + ' — ' + b.title; b.textContent = b.textContent!.trim().split(' ')[0]; });
   const cundo = document.createElement('div');
@@ -5489,7 +5529,7 @@ window.addEventListener('keydown', (e) => {
     ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
     ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
     ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
-    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
+    ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-models', 'page'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
     ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
   ];
   for (const [id, name, label] of IC) setIcon(byId(id), name, label);

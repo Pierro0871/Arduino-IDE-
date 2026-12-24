@@ -30,6 +30,9 @@ const setNum = (b: Json, n: string, v: number) => ((b.inputs ??= {})[n] = num(v)
 const DRAW = /^comp_(oled|tft)_(pixel|line|rect|circle|bar|gauge|graph|pattern)$/;
 const STEADY = new Set(['comp_scr_splash', 'comp_scr_transition', 'comp_scr_chart', 'comp_scr_sleep', 'comp_scr_pages', 'comp_scr_menu', 'comp_scr_setting', 'comp_scr_anim']);
 
+/** The big letters of the OLED: their lines and columns are twice as large. */
+const twice = (b: Json) => b.type === 'comp_oled_print' && b.fields?.SIZE === '2';
+
 interface Ctx { ys: Set<number> }
 /** Changes the screen of a project. Returns the new project; `old` is not touched. */
 export function swapScreen(old: Json, id: string, target: Target): { project: Json; notes: SwapNote[] } {
@@ -48,7 +51,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
   const where = new Map<Json, { y: number; ctx: Ctx }>();
   const all: Ctx = { ys: new Set() };
   const yOf = (b: Json): number | null => {
-    if (b.inputs?.ROW) return (fixed(b, 'ROW', 1) ?? NaN) - 1;
+    if (b.inputs?.ROW) return ((fixed(b, 'ROW', 1) ?? NaN) - 1) * (twice(b) ? 2 : 1);
     if (b.inputs?.Y && !(DRAW.test(b.type) && !/_bar$/.test(b.type))) return (fixed(b, 'Y', 0) ?? NaN) / gf.ch;
     return null;
   };
@@ -110,7 +113,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
     if (c === null) col = b.inputs.X ? num(1) : b.inputs.COL;
     else {
       const len = text?.type === 'text' ? [...String(text.fields?.TEXT ?? '')].length : 1;
-      const wide = b.inputs?.X ? Math.floor(((c / gf.w) * gt.w) / gt.cw) + 1 : c;
+      const wide = b.inputs?.X ? Math.floor(((c / gf.w) * gt.w) / gt.cw) + 1 : twice(b) ? (c - 1) * 2 + 1 : c;
       col = num(Math.max(1, Math.min(wide, gt.cols - len + 1)));
     }
     return { ROW: row, COL: col };
@@ -120,7 +123,10 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
     if (!p) return;
     const TEXT = b.inputs?.TEXT;
     if (to === 'lcd') become(b, 'comp_lcd_print', {}, { TEXT, ...p });
-    else if (to === 'oled') become(b, 'comp_oled_print', { SIZE: big && gt.rows > 4 && fits(all.ys) ? '2' : '1' }, { TEXT, ...p });
+    else if (to === 'oled') {
+      const r = fixed({ inputs: p }, 'ROW', 1) ?? 0, two = big && r % 2 === 1 && fits(all.ys) && ![...all.ys].some((y) => plain(y) === r + 1);
+      become(b, 'comp_oled_print', { SIZE: two ? '2' : '1' }, two ? { TEXT, ROW: num((r + 1) / 2), COL: num(Math.ceil(((fixed({ inputs: p }, 'COL', 1) ?? 1) + 1) / 2)) } : { TEXT, ...p });
+    }
     else become(b, 'comp_scr_text', {}, { TEXT, ...p });
   };
   const k = gt.w / gf.w; // drawings keep their shape
@@ -151,7 +157,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
         return;
       }
       if (name === 'big' && to !== 'lcd') {
-        if (to === 'oled') become(b, 'comp_oled_print', { SIZE: '2' }, { TEXT: b.inputs?.NUM, ROW: num(gt.rows > 4 ? 3 : 1), COL: num(1) });
+        if (to === 'oled') become(b, 'comp_oled_print', { SIZE: '2' }, { TEXT: b.inputs?.NUM, ROW: num(gt.rows > 4 ? 2 : 1), COL: num(1) });
         else become(b, 'comp_tft_text', {}, { TEXT: b.inputs?.NUM, X: num(20), Y: num(60), SIZE: num(6), COLOR: colour('0xFFFF'), BG: colour('0x0000') });
         return note('same', b, 'gros nombre : écrit en grand');
       }
@@ -170,8 +176,9 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
         if (low >= gt.h) off(b, 'plus bas que le bord du nouvel écran');
         else if (low + (fixed(b, 'H', 1) ?? 1) > gt.h) note('check', b, 'dépasse en bas du nouvel écran');
       } else if (b.inputs?.ROW) {
+        if (twice(b) && fits(all.ys)) return;
         const p = place(b, inner(b, 'TEXT'));
-        if (b.fields?.SIZE === '2' && !fits(all.ys)) b.fields.SIZE = '1'; // a big line takes two
+        if (twice(b)) b.fields.SIZE = '1'; // no room for a line that takes two
         if (p) (b.inputs.ROW = p.ROW), b.inputs.COL && (b.inputs.COL = p.COL);
       } else if (b.type === 'comp_oled_text_xy' && (fixed(b, 'Y', 0) ?? 0) >= gt.h) off(b, 'plus bas que le bord du nouvel écran');
       return;

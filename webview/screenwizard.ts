@@ -1,3 +1,6 @@
+import type { CPart, PartType } from './circuit';
+import { SCREEN_MODELS, type ScreenModel, modelPreview } from './screenmodels';
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 /* Ready-made screen layouts: a card with a preview, and the blocks that make it. */
@@ -71,25 +74,39 @@ export const SCREEN_TEMPLATES: ScreenTemplate[] = [
   },
 ];
 
-/** The card list. onPick(template) puts the blocks in the program. */
-export function openScreenWizard(isLcd: boolean, onPick: (t: ScreenTemplate) => void) {
+/** Where the blocks go: a screen of the circuit, or a new one. */
+export interface ScreenChoice { id: string; label: string; part: Partial<CPart> & { type: PartType } }
+/** The card list: complete screens, then small layouts. onPick puts the blocks in the program. */
+export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t: (s: string) => string; onPick: (what: ScreenModel | ScreenTemplate, on: ScreenChoice, fresh: boolean) => void }) {
+  const { t } = o;
   document.getElementById('scr-wiz')?.remove();
   const box = document.createElement('div');
   box.id = 'scr-wiz';
-  box.innerHTML = `<div class="dr-panel scr-panel">
-    <div class="dr-head"><b>🧩 Assistant d’écran</b><span class="dr-hint">Choisis une mise en page : les blocs sont ajoutés au programme, tu les modifies ensuite.</span><button data-a="close">Fermer</button></div>
-    <div class="scr-cards">${SCREEN_TEMPLATES.filter((t) => isLcd || !t.lcdOnly).map((t) => `<div class="scr-card">
-      <div class="lcd-screen">${t.preview.map((l) => `<div>${esc(l || ' ').replace(/ /g, '&nbsp;')}</div>`).join('')}</div>
-      <b>${esc(t.title)}</b><span class="hint">${esc(t.info)}</span>${t.buttons ? `<span class="hint">Utilise ${t.buttons} bouton${t.buttons > 1 ? 's' : ''} (ajouté${t.buttons > 1 ? 's' : ''} si besoin).</span>` : ''}
-      <button class="primary" data-a="pick" data-id="${t.id}">➕ Ajouter au programme</button></div>`).join('')}</div></div>`;
-  box.onclick = (e) => {
-    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
-    if (!el) return;
-    if (el.dataset.a === 'close') box.remove();
-    else {
-      const t = SCREEN_TEMPLATES.find((x) => x.id === el.dataset.id);
-      if (t) onPick(t);
-    }
+  let cur = o.screens.find((s) => s.id === o.first) ?? o.screens[0], fresh = false;
+  const card = (id: string, pic: string, title: string, info: string, uses: string) => `<div class="scr-card">${pic}<b>${esc(t(title))}</b><span class="hint">${esc(t(info))}</span>${uses ? `<span class="hint">${esc(t('Utilise'))} ${esc(t(uses))} ${esc(t('(ajouté si besoin)'))}.</span>` : ''}
+      <button class="primary" data-a="pick" data-id="${id}">➕ ${esc(t(fresh ? 'Commencer avec' : 'Ajouter au programme'))}</button></div>`;
+  const render = () => {
+    const seg = !['lcd', 'oled', 'tft'].includes(cur.part.type), big = cur.part.type === 'lcd' && cur.part.rows !== 4;
+    box.innerHTML = `<div class="dr-panel scr-panel">
+    <div class="dr-head"><b>🧩 ${esc(t('Modèles d’écran'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="insp-row"><label>${esc(t('Écran'))} <select data-a="screen">${o.screens.map((s) => `<option value="${esc(s.id)}"${s === cur ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
+      <label><input type="checkbox" data-a="fresh"${fresh ? ' checked' : ''}> ${esc(t('à la place de mon programme'))}</label></div>
+    <div class="scr-cards">${SCREEN_MODELS.map((m) => card(m.id, modelPreview(m, cur.part), m.title, m.info, m.uses)).join('')}</div>
+    ${seg ? '' : `<div class="dr-head"><b>${esc(t('Mises en page à compléter'))}</b></div><div class="scr-cards">${SCREEN_TEMPLATES.filter((x) => big || !x.lcdOnly).map((x) => card(x.id, `<div class="lcd-screen">${x.preview.map((l) => `<div>${esc(l || ' ').replace(/ /g, '&nbsp;')}</div>`).join('')}</div>`, x.title, x.info, x.buttons ? `${x.buttons} bouton${x.buttons > 1 ? 's' : ''}` : '')).join('')}</div>`}</div>`;
   };
+  box.onchange = (e) => {
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.a === 'screen') cur = o.screens.find((s) => s.id === el.value)!;
+    else if (el.dataset.a === 'fresh') fresh = el.checked;
+    render();
+  };
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
+    if (!el) return;
+    if (el.dataset.a === 'close') return box.remove();
+    const what = [...SCREEN_MODELS, ...SCREEN_TEMPLATES].find((x) => x.id === el.dataset.id);
+    if (what) box.remove(), o.onPick(what, cur, fresh);
+  };
+  render();
   document.body.appendChild(box);
 }

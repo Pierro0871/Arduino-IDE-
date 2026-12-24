@@ -94,12 +94,14 @@ function setMarkup(b: B, name: string, s: string, choices: ValueChoice[]) {
 /* ---------- What each block draws ---------- */
 const len = (s: string) => [...s].length;
 type Shape = (b: B, g: ReturnType<typeof screenGrid>) => Omit<Item, 'b'> | null;
+/** Letters of a double size: only the « grand » text of the OLED, whose lines and columns count double. */
+const sizeOf = (b: B) => (b.type === 'comp_oled_print' && b.getFieldValue('SIZE') === '2' ? 2 : 1);
 const line = (b: B, g: ReturnType<typeof screenGrid>, s: string, col: number, row: number, size = 1): Omit<Item, 'b'> => {
   const n = len(s), cols = Math.floor(g.cols / size);
   const cw = g.cw * size, ch = g.ch * size;
-  const x = (col - 1) * g.cw, y = (row - 1) * g.ch;
+  const x = (col - 1) * cw, y = (row - 1) * ch; // the lines and columns of big letters are big too, as on the board
   const base = g.cw === 12 ? 2 : 1;
-  return { x, y, w: Math.max(1, n) * cw, h: ch, over: Math.max(0, (col - 1) + n * size - g.cols), draw: (p) => (p.wipe(x, y, n * cw, ch), p.text([...s].slice(0, cols + 1).join(''), x, y, size * base)) };
+  return { x, y, w: Math.max(1, n) * cw, h: ch, over: Math.max(0, col - 1 + n - cols), draw: (p) => (p.wipe(x, y, n * cw, ch), p.text([...s].slice(0, cols + 1).join(''), x, y, size * base)) };
 };
 const aligned = (b: B, g: ReturnType<typeof screenGrid>, s: string, mode: number, row: number) => {
   const n = Math.min(len(s), g.cols);
@@ -429,7 +431,8 @@ export function openLiveScreen(host: LiveHost) {
     wrap.onpointermove = (m) => {
       const q = point(m);
       let dx = q.x - p.x, dy = q.y - p.y;
-      if (!free) (dx = Math.round(dx / g.cw) * g.cw), (dy = Math.round(dy / g.ch) * g.ch);
+      const cw = g.cw * sizeOf(h.b), ch = g.ch * sizeOf(h.b);
+      if (!free) (dx = Math.round(dx / cw) * cw), (dy = Math.round(dy / ch) * ch);
       else (dx = Math.round(dx)), (dy = Math.round(dy));
       moving = dx || dy ? { dx, dy } : null;
       place();
@@ -453,9 +456,9 @@ export function openLiveScreen(host: LiveHost) {
       if (b.getInput('X')) nudge(b, 'X', dx, 0, g.w - 1), nudge(b, 'Y', dy, 0, g.h - 1);
       else if (b.getInput('X1')) for (const n of ['1', '2']) nudge(b, 'X' + n, dx, 0, g.w - 1), nudge(b, 'Y' + n, dy, 0, g.h - 1);
       else {
-        const rows = b.type === 'comp_oled_print' && b.getFieldValue('SIZE') === '2' ? g.rows - 1 : g.rows;
-        nudge(b, 'ROW', Math.round(dy / g.ch), 1, rows);
-        if (b.getInput('COL')) nudge(b, 'COL', Math.round(dx / g.cw), 1, g.cols);
+        const z = sizeOf(b);
+        nudge(b, 'ROW', Math.round(dy / (g.ch * z)), 1, Math.floor(g.rows / z));
+        if (b.getInput('COL')) nudge(b, 'COL', Math.round(dx / (g.cw * z)), 1, Math.floor(g.cols / z));
         else if (b.getField('ALIGN') && Math.abs(dx) > g.w / 8) b.setFieldValue(String(Math.max(0, Math.min(2, Number(b.getFieldValue('ALIGN')) + Math.sign(dx)))), 'ALIGN');
       }
     });
@@ -535,7 +538,16 @@ export function openLiveScreen(host: LiveHost) {
       if (old && i.b.getInput('LABEL')) plug(i.b, 'LABEL', T(shortOf(c)));
       if (i.b.getInput('UNIT') && (old?.unit ?? '') === markup(input(i.b, 'UNIT'))) plug(i.b, 'UNIT', T(c.unit ?? ''));
     });
-    else if (d.f) step(() => i.b.setFieldValue(f.value, d.f!));
+    else if (d.f) step(() => {
+      const z = sizeOf(i.b);
+      i.b.setFieldValue(f.value, d.f!);
+      const now = sizeOf(i.b);
+      // the text stays where it is when its letters change size
+      if (z !== now) for (const [n, max] of [['ROW', g.rows], ['COL', g.cols]] as const) {
+        const v = constant(i.b, n);
+        if (v !== null) input(i.b, n)!.setFieldValue(Math.max(1, Math.min(Math.floor(max / now), Math.floor(((v - 1) * z) / now) + 1)), 'NUM');
+      }
+    });
     else if (d.n && f.value !== '') step(() => plug(i.b, d.n!, N(Math.max(Number(f.min), Math.min(Number(f.max), Number(f.value))))));
     else return;
     f.blur();
@@ -548,7 +560,7 @@ export function openLiveScreen(host: LiveHost) {
     if (e.key === 'Escape') i ? pick(null) : close();
     else if (i && (e.key === 'Delete' || e.key === 'Backspace')) remove();
     else if (i && e.key === 'Enter') edit();
-    else if (i && arrow) move(arrow[0] * (one ? 1 : g.cw), arrow[1] * (one ? 1 : g.ch));
+    else if (i && arrow) move(arrow[0] * (one ? 1 : g.cw * sizeOf(i.b)), arrow[1] * (one ? 1 : g.ch * sizeOf(i.b)));
     else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) ws.undo(e.key.toLowerCase() === 'y' || e.shiftKey), setTimeout(refresh, 0);
     else return;
     e.preventDefault();
