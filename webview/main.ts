@@ -69,6 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
+import { ESP_RAM, estimateEsp, espPartition } from './espsize';
 import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
@@ -4743,7 +4744,7 @@ function wifiUploadDialog() {
       localStorage.setItem('blocs-wifi-adresse', address);
       wifiUp = { state: 'busy', text: 'Compilation…' };
       draw();
-      vscode.postMessage({ type: 'wifiUpload', op: 'send', code: generate(), address, password: String(b.getFieldValue('PASS')) });
+      vscode.postMessage({ type: 'wifiUpload', op: 'send', big: espMemory().part.id !== 'default', code: generate(), address, password: String(b.getFieldValue('PASS')) });
     }
   };
   draw();
@@ -4761,14 +4762,14 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
   return [
     { ok: !bad.length, text: bad.length ? `${t('Montage')} : ${bad.length} ${t('erreur(s)')} — ${bad[0].text}` : warn.length ? `${t('Montage')} : ${warn.length} ${t('remarque(s), mais pas d’erreur')}` : t('Montage : tout est bien branché'), fix: 'checks' },
     { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
-    { ok: !flash || Number(flash) < 95, text: flash ? `${t('Mémoire')} : ${flash} % ${t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
-    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_|now_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › ') + (ws.getBlocksByType('ota_start', false).some((b) => b.isEnabled()) ? 'Minimal SPIFFS (1.9MB APP with OTA)' : 'Huge APP (3MB No OTA)') }] : []),
+    { ok: !flash || Number(flash) < 98, text: flash ? `${t('Mémoire')} : ${flash} % ${onEsp() ? t('de la carte') : t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
+    ...(onEsp() && espMemory().part.id !== 'default' ? [{ ok: false, text: espMemory().pc > 98 ? t('Le programme est trop gros pour l’ESP32 : enlève le Bluetooth ou le téléversement par Wi-Fi.') : `${t('Le programme est plus gros que la place normale. Dans l’Arduino IDE : Outils › Partition Scheme ›')} ${espMemory().part.menu}` }] : []),
     { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
     { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
   ];
 }
 function doUpload() {
-  vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn });
+  vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
 }
 $('#upload').onclick = () => {
   const checks = preUploadChecks();
@@ -5326,6 +5327,12 @@ window.addEventListener('message', (event) => {
       break;
     case 'historyItem':
       showChanges(msg.id, msg.project);
+      break;
+    case 'realSize':
+      if (msg.error) espAsk = { code: '', error: msg.error };
+      else (espAsk = null), (espReal = { code: msg.code, flash: msg.sizes.flash[0], ram: msg.sizes.ram?.[0] ?? 0 });
+      if (document.getElementById('mem-dlg')) espMemoryDialog();
+      else if (!msg.error) setStatus(`${t('Taille mesurée')} : ${espMemory().pc} % ${t('de la mémoire de l’ESP32')}`, 'ok');
       break;
     case 'wifiUpload':
       wifiUp = msg;
@@ -6024,8 +6031,44 @@ function flashUse(hex: string, sizes?: { flash: number[] | null; ram: number[] |
   mem.stackPeak = 0;
   memText();
 }
+/** The size on the real ESP32: measured by the compiler when it was asked for this same program, estimated otherwise. */
+let espReal: { code: string; flash: number; ram: number } | null = null, espAsk: { code: string; error?: string } | null = null;
+function espMemory() {
+  const code = lastCode, e = estimateEsp(code), real = espReal?.code === code ? espReal : null;
+  const flash = real?.flash ?? e.flash, part = espPartition(code, flash);
+  return { code, flash, ram: real?.ram ?? e.ram, parts: e.parts, real: !!real, part, pc: Math.round((flash * 100) / part.max), rampc: Math.round(((real?.ram ?? e.ram) * 100) / ESP_RAM) };
+}
+function espMemText() {
+  const m = espMemory();
+  lastFlash = `${m.real ? '' : '≈ '}Flash ${m.pc} % · RAM ${m.rampc} %`;
+}
+function espMemoryDialog() {
+  document.getElementById('mem-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'mem-dlg';
+  const m = espMemory(), ko = (n: number) => (n >= 1e6 ? (n / 1048576).toFixed(2).replace('.', ',') + ' Mo' : Math.round(n / 1024) + ' ko');
+  const bar = (n: number, max: number, c: string) => `<div class="mem-bar"><i style="width:${Math.min(100, (n * 100) / max)}%;background:${c}"></i></div>`;
+  const busy = espAsk && !espAsk.error, wait = m.pc > 98;
+  box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧠 ${esc(t('Mémoire de la carte'))}</b><span class="dr-hint">ESP32</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div><b>Flash</b> (${esc(t('le programme'))}) : ${m.real ? '' : '≈ '}${ko(m.flash)} / ${ko(m.part.max)} — <b>${m.pc} %</b></div>${bar(m.flash, m.part.max, m.pc > 90 ? '#e5484d' : '#378ef0')}
+    <div><b>RAM</b> (${esc(t('au démarrage'))}) : ${m.real ? '' : '≈ '}${ko(m.ram)} / 320 ko — <b>${m.rampc} %</b></div>${bar(m.ram, ESP_RAM, '#2fb67c')}
+    <div class="${wait ? 'warn' : 'hint'}">${esc(wait ? t('Trop gros pour la carte : enlève le Bluetooth ou le téléversement par Wi-Fi.') : m.real ? t('Mesuré par le vrai compilateur de l’ESP32.') : t('Estimation. Le vrai compilateur donne la taille exacte.'))}</div>
+    ${m.part.id === 'default' ? '' : `<div class="hint">${esc(t('Le programme dépasse la place normale : Blocs Arduino en réserve plus au téléversement. Dans l’Arduino IDE, choisis'))} : ${esc(t('Outils'))} › Partition Scheme › <b>${esc(m.part.menu)}</b></div>`}
+    <div class="section-head">${esc(t('Ce qui prend de la place'))}</div>${[...m.parts].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div class="mem-row"><span>${esc(t(n))}</span><b>≈ ${ko(v)}</b></div>`).join('')}
+    <div class="insp-row"><button data-a="real" class="primary"${busy || m.real ? ' disabled' : ''}>📏 ${esc(busy ? t('Mesure en cours… (1 à 3 minutes la première fois)') : t('Mesurer exactement'))}</button></div>${espAsk?.error ? `<div class="warn">${esc(espAsk.error)}</div>` : ''}</div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (e.target === box || a === 'close') box.remove();
+    if (a === 'real') {
+      espAsk = { code: m.code };
+      vscode.postMessage({ type: 'realSize', code: m.code });
+      espMemoryDialog();
+    }
+  };
+}
 function memText() {
-  if (onEsp()) return void (lastFlash = ''); // the simulated chip has another memory than the ESP32
+  if (onEsp()) return espMemText(); // the simulated chip has another memory than the ESP32
   const pc = (a: number, b: number) => Math.round((a * 100) / b);
   const used = mem.ram >= 0 ? mem.ram + mem.stackPeak : mem.stackPeak;
   lastFlash = `Flash ${pc(mem.flash, mem.flashMax)} %` + (mem.ram >= 0 || mem.stackPeak ? ` · RAM ${pc(used, mem.ramMax)} %` : '');
@@ -6044,6 +6087,7 @@ function bothCodes(): [string, string] {
   }
 }
 function memoryDialog(tooBig = false) {
+  if (onEsp() && !tooBig) return espMemoryDialog();
   document.getElementById('mem-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'mem-dlg';
@@ -6090,6 +6134,7 @@ function memoryDialog(tooBig = false) {
 }
 const memGain = (flash: number, ram: number) => [flash > 0 ? `${t('environ')} ${Math.round(flash / 100) * 100 || flash} ${t('octets de programme en moins')}` : '', ram > 0 ? `${ram} ${t('octets de RAM en moins')}` : ''].filter(Boolean).join(', ');
 function updateStatusBar() {
+  if (onEsp()) espMemText();
   const sel = document.getElementById('board') as HTMLSelectElement | null;
   const set = (id: string, html: string) => {
     const el = document.getElementById(id);

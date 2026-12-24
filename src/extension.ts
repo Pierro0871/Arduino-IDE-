@@ -202,9 +202,9 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
 
 /** Writes the sketch, then uploads it: with the IDE's own command when it exists, else with arduino-cli. */
 let output: vscode.OutputChannel | undefined;
-async function upload(code: string, fqbn: string) {
+async function upload(code: string, fqbn: string, big = false) {
   // Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory
-  if (fqbn === 'esp32:esp32:esp32' && code.includes('BluetoothSerial.h')) fqbn += code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app';
+  if (fqbn === 'esp32:esp32:esp32' && (big || code.includes('BluetoothSerial.h'))) fqbn += code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app';
   if (!(await writeSketch(code, true))) return;
   const commands = await vscode.commands.getCommands(true);
   const retry = () => void upload(code, fqbn);
@@ -276,7 +276,7 @@ async function wifiUpload(webview: vscode.Webview, msg: any) {
   const folder = sketchFolder();
   if (!folder) return tell('error', 'Aucun sketch ouvert.');
   // Wi-Fi and Bluetooth together: bigger halves, with room for two programmes (the Wi-Fi needs that)
-  const fqbn = 'esp32:esp32:esp32' + (code.includes('BluetoothSerial.h') ? ':PartitionScheme=min_spiffs' : '');
+  const fqbn = 'esp32:esp32:esp32' + (msg.big === true || code.includes('BluetoothSerial.h') ? ':PartitionScheme=min_spiffs' : '');
   tell('busy', 'Compilation…');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-ota-'));
   try {
@@ -914,8 +914,22 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         await wifiUpload(webview, msg);
         break;
       case 'upload':
-        await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno');
+        await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno', msg.big === true);
         break;
+      case 'realSize': {
+        // the size on the real ESP32: compiled apart, the sketch does not change
+        const cli = findCli(), dir = path.join(os.tmpdir(), 'blocs-arduino', 'taille');
+        if (!cli || typeof msg.code !== 'string') {
+          webview.postMessage({ type: 'realSize', error: 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).' });
+          break;
+        }
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'taille.ino'), msg.code);
+        const r = await cliRun(cli, ['compile', '--fqbn', 'esp32:esp32:esp32:PartitionScheme=huge_app', '--build-path', path.join(os.tmpdir(), 'blocs-arduino', 'build-esp32'), dir]);
+        const sizes = parseSizes(r.out);
+        webview.postMessage(r.ok && sizes.flash ? { type: 'realSize', code: msg.code, sizes } : { type: 'realSize', error: explainFix(r.out + r.err)?.text ?? 'Le programme ne se compile pas : ' + r.err.trim().split('\n')[0] });
+        break;
+      }
       case 'saveImage': {
         const folder = sketchFolder() ?? os.homedir();
         const target = await vscode.window.showSaveDialog({
