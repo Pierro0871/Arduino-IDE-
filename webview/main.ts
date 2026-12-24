@@ -68,6 +68,7 @@ import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPictur
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
+import { Rewind } from './rewind';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
@@ -3133,7 +3134,7 @@ for (const id of ['#lv-table', '#st-vars']) {
 }
 /** During the simulation, a small label on each block that sets or changes a variable shows its value now. */
 let varBadges = true;
-function showVarBadges(r: AVRRunner | null) {
+function showVarBadges(r: AVRRunner | null, past?: string) {
   let layer = document.getElementById('var-badges');
   if (!r || !varBadges) {
     layer?.remove();
@@ -3144,7 +3145,7 @@ function showVarBadges(r: AVRRunner | null) {
     layer.id = 'var-badges';
     document.body.appendChild(layer);
   }
-  const vals = varValues(r);
+  const vals = past === undefined ? varValues(r) : new Map(past.split('\n').map((x) => [x.slice(0, x.indexOf(' = ')), x.slice(x.indexOf(' = ') + 3)] as [string, string]));
   const area = $('#blockly').getBoundingClientRect();
   let html = '';
   for (const b of ws.getAllBlocks(false)) {
@@ -3194,6 +3195,7 @@ $<HTMLSelectElement>('#sim-speed').onchange = (e) => {
 };
 $('#sim-pause').onclick = () => {
   if (!runner) return;
+  rewound?.();
   runner.paused = !runner.paused;
   setIcon($('#sim-pause'), runner.paused ? 'play' : 'pause', '');
   $('#sim-pause').title = runner.paused ? t('Reprendre la simulation') : t('Mettre la simulation en pause');
@@ -3210,6 +3212,7 @@ $('#step').onclick = () => {
   vscode.postMessage({ type: 'compile', code, fqbn: simFqbn() });
 };
 const resume = () => {
+  rewound?.();
   if (runner) runner.paused = false;
   setStatus('Simulation en cours', 'ok');
 };
@@ -3543,6 +3546,70 @@ function endScenario() {
   scenarios.push(run.rec);
   scheduleSave();
   setTimeout(scenarios_, 0);
+}
+
+/** The bar under the circuit that goes back in time. */
+let rewound: (() => void) | null = null; // back to the present
+function startRewind(r: AVRRunner) {
+  const rw = new Rewind(
+    () => [UNO, ...ed.circuit.parts.map((p) => p.id)].map((id) => [id, ed.elementFor(id)] as [string, HTMLElement]).filter(([, el]) => el),
+    () => [['vars', [...varValues(r)].map(([n, v]) => `${n} = ${v}`).join('\n')]],
+  );
+  const bar = document.createElement('div');
+  bar.id = 'rewind';
+  bar.innerHTML = `<div class="rw-line"><span title="${esc(t('Revenir en arrière'))}">⏪</span><button data-a="prev" title="${esc(t('Image d’avant'))}">◀</button><input type="range" min="0" max="0" value="0" aria-label="${esc(t('Revenir en arrière'))}"><button data-a="next" title="${esc(t('Image d’après'))}">▶</button><b></b><button data-a="now" class="primary" title="${esc(t('Revenir au présent : la simulation continue'))}" hidden>▶ ${esc(t('Présent'))}</button></div><div class="rw-vars" hidden></div>`;
+  $('#stage-wrap').after(bar);
+  const range = bar.querySelector('input')!, label = bar.querySelector('b')!, now = bar.querySelector<HTMLElement>('[data-a=now]')!, vars = bar.querySelector<HTMLElement>('.rw-vars')!;
+  let seen = -1, next = 0, gap = 50, was = false;
+  const at = () => r.cpu.cycles / 16e6;
+  const text = () => {
+    const i = Number(range.value), d = rw.time(rw.length - 1) - rw.time(i);
+    label.textContent = rw.on ? `− ${d.toFixed(2).replace('.', ',')} s` : t('maintenant');
+    now.hidden = !rw.on;
+    const v = rw.on ? rw.value('vars') : '';
+    if (rw.on) showVarBadges(r, v);
+    vars.hidden = !v;
+    vars.innerHTML = v.split('\n').map((x) => `<span>${esc(x)}</span>`).join('');
+  };
+  const go = (i: number) => {
+    if (!rw.length) return;
+    if (!rw.on) (was = r.paused), (r.paused = true), beeper.set(0), $('#stage-wrap').classList.add('rewinding');
+    range.value = String(Math.max(0, Math.min(rw.length - 1, i)));
+    rw.show(Number(range.value));
+    text();
+  };
+  const present = () => {
+    if (!rw.on) return;
+    rw.back();
+    r.paused = was;
+    $('#stage-wrap').classList.remove('rewinding');
+    range.value = range.max;
+    text();
+  };
+  range.oninput = () => go(Number(range.value));
+  bar.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'prev') go(Number(range.value) - 1);
+    else if (a === 'next') rw.on && go(Number(range.value) + 1);
+    else if (a === 'now') present();
+  };
+  rewound = present;
+  cleanups.push(() => (rw.back(), $('#stage-wrap').classList.remove('rewinding'), bar.remove(), (rewound = null)));
+  text();
+  (window as any).__rewind = rw;
+  return {
+    rw,
+    tick() {
+      const t0 = performance.now();
+      if (t0 < next || at() === seen) return;
+      seen = at();
+      rw.record(seen);
+      range.max = range.value = String(rw.length - 1);
+      // a big circuit is looked at less often: never more than a tenth of the time
+      gap = Math.max(50, gap * 0.8 + (performance.now() - t0) * 10 * 0.2);
+      next = t0 + gap;
+    },
+  };
 }
 
 function startSim(hex: string) {
@@ -4405,8 +4472,11 @@ function startSim(hex: string) {
 
   followCurves(r, appliers);
   if (sc) startScenario(r, sc, seed, appliers, updaters);
+  const past = startRewind(r);
   r.start(() => {
+    if (past.rw.on) return; // the user looks at the past: nothing moves
     for (const u of updaters) u();
+    past.tick();
   });
   $<HTMLButtonElement>('#stop').disabled = false;
   $<HTMLButtonElement>('#sim-pause').disabled = false;

@@ -1034,3 +1034,5 @@ body.studio-live { padding-top: 46px !important; box-sizing: border-box; } body.
 .ph-pad button { background: #378ef0; color: #fff; border: 0; border-radius: 10px; padding: 10px; font-weight: 600; } .ph-pad select[data-w], .ph-pad input[data-w] { width: 150px; }
 .wup { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; } .wup-say { min-height: 20px; } .wup-say.ok { color: #4cc27a; } .wup-say.error { color: #e5a13d; }
 .ph-now { display: flex; gap: 6px; align-items: center; } .ph-now span { flex: 1; overflow-wrap: anywhere; } .ph-now input { width: 80px !important; }
+#rewind { margin: 6px 0; padding: 6px 10px; border: 1px solid var(--line, #444); border-radius: 8px; } .rw-line { display: flex; gap: 8px; align-items: center; } .rw-line input { flex: 1; min-width: 60px; } .rw-line b { min-width: 78px; text-align: right; font-variant-numeric: tabular-nums; } .rw-line [hidden] { display: none; }
+.rw-vars { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 6px; font-size: 12px; } .rw-vars[hidden] { display: none; } #stage-wrap.rewinding { outline: 2px dashed #e8912d; } #stage-wrap.rewinding #stage { pointer-events: none; }
