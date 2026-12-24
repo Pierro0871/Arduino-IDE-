@@ -132,6 +132,13 @@ defineBlocks([
     tooltip: '1000 ms = 1 seconde.',
   },
   {
+    type: 'arduino_sequence',
+    message0: 'en même temps que le reste %1 %2',
+    args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }],
+    previousStatement: null, nextStatement: null, colour: C_TIME,
+    tooltip: 'Les blocs s’enchaînent à leur rythme, mais les « attendre » posés ici ne bloquent pas le reste du programme : les boutons répondent tout de suite. (Un « attendre » rangé dans un « si » ou une boucle bloque encore.)',
+  },
+  {
     type: 'arduino_sleep',
     message0: 'dormir %1 secondes (économie de pile)',
     args0: [{ type: 'input_value', name: 'S', check: 'Number' }],
@@ -319,6 +326,7 @@ export const toolbox = translateBlockJson({
         { kind: 'block', type: 'timer_done' },
         { kind: 'block', type: 'timer_left' },
         { kind: 'block', type: 'arduino_delay', inputs: { MS: num(1000) } },
+        { kind: 'block', type: 'arduino_sequence', inputs: { DO: { block: { type: 'arduino_delay', inputs: { MS: num(500) } } } } },
         { kind: 'block', type: 'arduino_sleep', inputs: { S: num(8) } },
         { kind: 'block', type: 'arduino_millis' },
         { kind: 'block', type: 'arduino_random_seed' },

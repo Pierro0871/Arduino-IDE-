@@ -86,5 +86,85 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
       out.push({ block: b, text, ...(canWire ? { fixLabel: 'Câbler automatiquement', fix: () => rewire!(part!) } : {}) });
     }
   }
+  const w = blockingWait(prog, ws);
+  if (w) out.push(w);
   return out;
+}
+
+/** What answers at once: it must be looked at all the time. */
+const QUICK = new Set(['arduino_button', 'arduino_button_var', 'arduino_digital_read', 'comp_button', 'comp_enc_btn', 'comp_enc_left', 'comp_enc_right', 'comp_ir_key', 'comp_joy_press', 'comp_key_is', 'comp_mpu_shake', 'comp_pir', 'comp_pot_turn', 'comp_rfid_is', 'comp_rfid_read', 'comp_touch_pressed', 'comp_touch_zone', 'comp_bt_is', 'serial_received']);
+/** Things that must happen once per press, not at every turn. */
+const ONCE = new Set(['math_change', 'texte_append', 'arduino_serial_print', 'serial_plot', 'liste_set', 'comp_enc_reset']);
+const contents = (b: Blockly.Block) => {
+  const next = b.getNextBlock();
+  const skip = new Set(next ? next.getDescendants(false) : []);
+  return b.getDescendants(false).filter((x) => !skip.has(x));
+};
+/** « répéter indéfiniment » that waits a long time while a button must be looked at: the press is missed. */
+export function blockingWait(prog: Blockly.Block | undefined, ws: Blockly.WorkspaceSvg): BlockIssue | null {
+  const first = prog?.getInputTargetBlock('LOOP');
+  if (!first) return null;
+  const chain: Blockly.Block[] = [];
+  for (let b: Blockly.Block | null = first; b; b = b.getNextBlock()) chain.push(b);
+  const wait = (b: Blockly.Block) => {
+    if (b.type !== 'arduino_delay' || !b.isEnabled()) return 0;
+    const v = b.getInputTargetBlock('MS');
+    return v?.type === 'math_number' ? Number(v.getFieldValue('NUM')) : 0;
+  };
+  const total = chain.reduce((a, b) => a + wait(b), 0);
+  // « si … appuyé » without any wait inside, looked at only once per turn
+  const quick = chain.filter((b) => b.type === 'controls_if' && b.isEnabled() && contents(b).some((x) => QUICK.has(x.type)) && !contents(b).some((x) => x.type === 'arduino_delay'));
+  if (total < 250 || !quick.length) return null;
+  const longest = chain.reduce((m, b) => (wait(b) > wait(m) ? b : m), chain.find((b) => wait(b) > 0)!);
+  /** « si bouton appuyé: compter » → « quand le bouton est appuyé » (once per press); the others stay in the loop. */
+  const asEvent = (b: Blockly.Block): string | null | false => {
+    if (!contents(b).some((x) => ONCE.has(x.type))) return false;
+    const c = b.getInputTargetBlock('IF0');
+    const simple = !b.getInput('IF1') && !b.getInput('ELSE');
+    if (!simple || !c) return null;
+    if (c.type === 'comp_button') return c.getFieldValue('PART');
+    if (c.type === 'arduino_button') return state.sim?.buttons.find((x) => String(x.pin) === String(c.getFieldValue('PIN')))?.id ?? null;
+    return null;
+  };
+  const plans = quick.map((b) => [b, asEvent(b)] as const);
+  const ok = plans.every(([, p]) => p !== null);
+  return {
+    block: longest as Blockly.BlockSvg,
+    text: `Le programme attend ${(total / 1000).toLocaleString('fr-FR')} s à chaque tour : pendant ce temps, « ${short(quick[0].getInputTargetBlock('IF0') ?? quick[0])} » n’est pas regardé et un appui court est raté.`,
+    ...(ok
+      ? {
+          fixLabel: 'Attendre sans bloquer',
+          fix: () => {
+            const loop = prog!.getInput('LOOP')!.connection!;
+            const seq = ws.newBlock('arduino_sequence');
+            seq.initSvg();
+            seq.render();
+            const inside = seq.getInput('DO')!.connection!;
+            const quickSet = new Set(quick);
+            for (const b of chain) b.unplug(true); // each block alone
+            let end: Blockly.Connection = inside;
+            for (const b of chain) if (!quickSet.has(b)) end.connect(b.previousConnection!), (end = b.nextConnection!);
+            loop.connect(seq.previousConnection!);
+            end = seq.nextConnection!;
+            let y = 0;
+            const box = ws.getBlocksBoundingBox();
+            for (const [b, part] of plans) {
+              if (part === false) {
+                end.connect(b.previousConnection!);
+                end = b.nextConnection!;
+                continue;
+              }
+              const hat = Blockly.serialization.blocks.append({ type: 'event_button', fields: { PART: part }, x: box.right + 60, y: box.top + y } as any, ws, { recordUndo: true }) as Blockly.BlockSvg;
+              const body = b.getInputTargetBlock('DO0');
+              if (body) {
+                body.previousConnection!.disconnect();
+                hat.getInput('DO')!.connection!.connect(body.previousConnection!);
+              }
+              b.dispose(false);
+              y += hat.getHeightWidth().height + 30;
+            }
+          },
+        }
+      : {}),
+  };
 }

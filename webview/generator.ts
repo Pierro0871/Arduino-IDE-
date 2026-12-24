@@ -36,6 +36,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
   mainSetup = '';
   mainLoop = '';
   events: string[] = [];
+  sequences = 0; // « en même temps que le reste » blocks already written
   melodies = new Map<string, string>(); // notes → name of the table
   /** Step-by-step mode: a call before each block tells the simulator where the program is. */
   stepping = false;
@@ -64,6 +65,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.setups = new Map();
     this.functions = new Map();
     this.events = [];
+    this.sequences = 0;
     this.melodies = new Map();
     this.stepIds = [];
     this.stepVars = [];
@@ -280,6 +282,33 @@ f['arduino_button_var'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NON
 f['arduino_digital_read'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == HIGH)`, Order.ATOMIC];
 f['arduino_analog_read'] = (b) => [`analogRead(${b.getFieldValue('PIN')})`, Order.POSTFIX];
 f['arduino_delay'] = (b, g) => `delay(${g.value(b, 'MS', Order.NONE)});\n`;
+/** Steps cut at each « attendre »: at every turn of loop(), the next step runs if its time has come. */
+f['arduino_sequence'] = (b, g) => {
+  const id = g.sequences++;
+  const [etape, depuis, duree] = ['etape', 'depuis', 'duree'].map((n) => g.nameDB_!.getDistinctName(n + (id ? id + 1 : ''), Blockly.Names.NameType.VARIABLE));
+  const steps = [''];
+  for (let x = b.getInputTargetBlock('DO'); x; x = x.getNextBlock()) {
+    if (x.type === 'arduino_delay' && x.isEnabled()) {
+      steps[steps.length - 1] += g.scrub_(x, `${duree} = ${g.value(x, 'MS', Order.ASSIGNMENT)};\n`, true);
+      steps.push('');
+    } else steps[steps.length - 1] += g.blockToCode(x, true) as string;
+  }
+  if (steps.length > 1 && !steps[steps.length - 1]) steps.pop();
+  const I = g.INDENT;
+  const cases = steps.map((c, i) => `${I}${I}case ${i}: {\n${g.prefixLines(c, I.repeat(3))}${I}${I}${I}break;\n${I}${I}}\n`).join('');
+  return `{  // en même temps que le reste : on n'attend pas, on regarde l'heure
+${I}static byte ${etape} = 0;
+${I}static unsigned long ${depuis} = 0, ${duree} = 0;
+${I}if (millis() - ${depuis} >= ${duree}) {
+${I}${I}${depuis} = millis();
+${I}${I}${duree} = 0;
+${I}${I}switch (${etape}) {
+${g.prefixLines(cases, I)}${I}${I}}
+${I}${I}${etape} = (${etape} + 1) % ${steps.length};
+${I}}
+}
+`;
+};
 f['arduino_sleep'] = (b, g) => {
   const sec = g.value(b, 'S', Order.NONE, '8');
   if (board.id === 'esp32') return `esp_sleep_enable_timer_wakeup((uint64_t)(${sec}) * 1000000ULL);\nesp_light_sleep_start();  // veille légère : le programme continue après\n`;
