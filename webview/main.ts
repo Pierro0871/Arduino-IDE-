@@ -65,11 +65,12 @@ import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, pa
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
-import { startPhone } from './phone';
+import { dragWindow, startPhone } from './phone';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { pageOf } from './webpage';
 import { openWebEditor } from './webedit';
-import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
+import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
+import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
 import { megaChip, onEsp, pinNumber, planTwin, setTwin, simFqbn, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
@@ -1397,11 +1398,71 @@ function valueChoices(): ValueChoice[] {
   ];
 }
 /** « Écrire sur l’écran » : the page is edited on a big picture of the screen, in both directions with the blocks. */
+/** « Changer d'écran »: the program and the circuit go to another screen; what cannot follow is listed. */
+function swapDialog(p: CPart) {
+  document.getElementById('swap-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'swap-dlg';
+  box.className = 'modal-dlg';
+  const now = targetOf(p);
+  box.innerHTML = `<div class="dr-panel" style="width:min(560px,94vw)"><div class="dr-head"><b>🔁 ${esc(t('Changer d’écran'))} : ${esc(partLabel(ed.circuit, p))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <p>${esc(t('Les blocs et le câblage passent sur le nouvel écran. Tu verras la liste de ce qui a changé, et tu pourras revenir en arrière.'))}</p>
+    <div class="swap-to">${TARGETS.map((x) => `<button data-to="${x.id}"${x.id === now ? ' disabled' : ''}><span>${x.icon}</span>${esc(t(x.label))}${x.id === now ? ` <small>(${esc(t('actuel'))})</small>` : ''}</button>`).join('')}</div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement, to = el.closest<HTMLElement>('[data-to]')?.dataset.to;
+    if (e.target === box || el.closest('[data-a]')) return box.remove();
+    const target = TARGETS.find((x) => x.id === to);
+    if (target) box.remove(), swapTo(p.id, target);
+  };
+}
+function swapTo(id: string, target: Target) {
+  const before = structuredClone(currentProject()), name = partLabel(ed.circuit, ed.circuit.parts.find((p) => p.id === id)!);
+  const names = new Map(ws.getAllBlocks(false).map((b) => [b.id, b.toString().replace(/\?/g, '').replace(t('(ajoute-le au montage)'), name).slice(0, 60)]));
+  const kind = ed.circuit.parts.find((p) => p.id === id)!.type;
+  const { project, notes } = swapScreen(before, id, target);
+  loadProject(project);
+  const part = ed.circuit.parts.find((p) => p.id === id)!;
+  if (part.type !== kind) ed.rewire(part);
+  state.circuit = ed.circuit;
+  for (const v of screenViews(ws, part, t)) for (const i of v.items) if (i.over > 0 && !notes.some((n) => n.id === i.b.id && n.kind !== 'back')) notes.push({ kind: 'check', id: i.b.id, text: `${t('trop long')} : ${i.over} ${t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran')}` });
+  scheduleSave();
+  refreshCode();
+  document.getElementById('swap-res')?.remove();
+  const el = document.createElement('div');
+  el.id = 'swap-res';
+  const part_ = (k: SwapNote['kind'], title: string) => {
+    const l = notes.filter((n) => n.kind === k);
+    return l.length ? `<b class="sw-${k}">${esc(t(title))} (${l.length})</b><ul>${l.map((n) => `<li><button data-go="${esc(n.id)}">${esc(names.get(n.id) ?? t('Voir'))}</button> ${esc(t(n.text))}</li>`).join('')}</ul>` : '';
+  };
+  const list = part_('off', '💤 Blocs mis en sommeil') + part_('check', '👀 À vérifier') + part_('back', '✓ Blocs réveillés') + part_('same', '✓ Remplacés');
+  el.innerHTML = `<div class="lv-head ph-head"><b>🔁 ${esc(name)} → ${esc(t(target.label))}</b></div><div class="swap-body">${list || `<p>✓ ${esc(t('Tout a suivi : rien à corriger.'))}</p>`}</div>
+    <div class="insp-row"><button data-a="see">✏ ${esc(t('Voir l’écran'))}</button><button data-a="undo">↩ ${esc(t('Revenir à l’écran d’avant'))}</button><button data-a="keep" class="primary">${esc(t('Garder'))}</button></div>`;
+  document.body.appendChild(el);
+  dragWindow(el, el.querySelector<HTMLElement>('.lv-head')!);
+  el.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!b) return;
+    if (b.dataset.go) {
+      const k = ws.getBlockById(b.dataset.go) as Blockly.BlockSvg | null;
+      if (k) k.select(), ws.centerOnBlock(k.id);
+      return;
+    }
+    if (b.dataset.a === 'see') return writeOnScreen(ed.circuit.parts.find((p) => p.id === id)!);
+    el.remove();
+    if (b.dataset.a === 'undo') closeLiveScreen(), loadProject(before), scheduleSave(), setStatus(t('Écran d’avant remis'), 'ok');
+  };
+  setStatus(`${name} → ${t(target.label)}`, 'ok');
+}
 function writeOnScreen(p: CPart) {
   openLiveScreen({
     ws, part: p, label: partLabel(ed.circuit, p), t,
     values: valueChoices,
-    tools: p.type === 'oled' ? [['🖌 ' + t('Dessins'), () => openDrawings(drawingsChanged, insertDrawing)]] : p.type === 'lcd' ? [['🎞 ' + t('Animations'), lcdAnimDialog]] : [],
+    tools: [
+      ...(p.type === 'oled' ? [['🖌 ' + t('Dessins'), () => openDrawings(drawingsChanged, insertDrawing)] as [string, () => void]] : []),
+      ...(p.type === 'lcd' ? [['🎞 ' + t('Animations'), lcdAnimDialog] as [string, () => void]] : []),
+      ['🔁 ' + t('Changer d’écran'), () => swapDialog(p)],
+    ],
   });
 }
 ed.onSelect = (sel) => {
@@ -1477,7 +1538,7 @@ ed.onSelect = (sel) => {
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
   if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
-  if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
+  if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button> <button id="insp-swap">🔁 ${esc(t('Changer d’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
   if (isSeg(p)) html += `<button id="insp-segs" class="primary">✏ ${esc(t('Dessiner avec les segments'))}</button><div class="hint">${esc(t('Ou double-clic sur l’afficheur du montage.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
@@ -1640,6 +1701,7 @@ ed.onSelect = (sel) => {
     refreshCode();
   });
   document.getElementById('insp-write')?.addEventListener('click', () => writeOnScreen(p));
+  document.getElementById('insp-swap')?.addEventListener('click', () => swapDialog(p));
   document.getElementById('insp-fix')?.addEventListener('click', screenFixDialog);
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
