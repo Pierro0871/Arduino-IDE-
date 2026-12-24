@@ -961,3 +961,8 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 }
 /* the block being run: a bright outline, its text stays readable (Blockly made it nearly white) */
 .blocklyPath[filter*="mboss"] { filter: none; stroke: #ffd84a; stroke-width: 3px; }
+
+.sf-panel .hint { margin: 6px 0; } .sf-sights { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; } .sf-sights .on { outline: 2px solid var(--accent, #3b8eff); }
+.sf-say { font-size: 13px; line-height: 1.45; } .sf-say.ok { color: #2fb67c; } .sf-bad { border-color: #e5a13d; }
+.sf-pics { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; } .sf-pics canvas { image-rendering: pixelated; border-radius: 3px; }
+.sf-hand { margin-top: 10px; } .sf-hand summary { cursor: pointer; }

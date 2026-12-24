@@ -1443,6 +1443,14 @@ export class CircuitEditor {
     return part;
   }
 
+  /** Changes what a part is (rows, chip…) and draws it again. */
+  patchPart(part: CPart, patch: Partial<CPart>) {
+    Object.assign(part, patch);
+    this.els.get(part.id)?.wrap.remove();
+    this.els.delete(part.id);
+    this.createPartElement(part);
+    this.changed();
+  }
   setAddress(part: CPart, addr: number) {
     part.i2cAddr = addr;
     this.changed();

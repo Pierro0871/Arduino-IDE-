@@ -62,6 +62,7 @@ import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
 import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
+import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { letterDrawn } from './letters';
 import { A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
@@ -88,6 +89,7 @@ app.innerHTML = `
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
  <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
  <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
+ <button id="screen-fix" title="L’écran reste vide sur la vraie carte ? Trouve son adresse, vérifie les fils et règle le projet">🩺 Dépanneur d’écran I2C</button>
  <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
   <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
@@ -1388,7 +1390,7 @@ ed.onSelect = (sel) => {
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled') {
     // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
     const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
-    html += `<label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
+    html += `<button id="insp-fix">🩺 ${esc(t('Rien ne s’affiche sur la vraie carte ?'))}</button><label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
   }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
@@ -1520,6 +1522,7 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
   });
+  document.getElementById('insp-fix')?.addEventListener('click', screenFixDialog);
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
     ed.onChange();
@@ -4993,7 +4996,7 @@ window.addEventListener('keydown', (e) => {
   const stash = document.createElement('div');
   stash.id = 'cmd-stash';
   stash.hidden = true;
-  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'calibrate', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
     const el = byId(id);
     if (el) stash.appendChild(el);
   }
@@ -5057,7 +5060,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
-      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
@@ -6419,11 +6422,12 @@ $('#board-test').onclick = () => boardTest();
 /* ---------------- Reading the real board: calibrate the sensors, compare with the simulation ---------------- */
 let probeMsg: ((m: any) => void) | null = null;
 /** The top of both windows: send the measuring program, follow the board, give the program back. */
-function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: () => void) {
+function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: () => void, own?: { code: () => string; start: string; hint: string; live: string }) {
   state.circuit = ed.circuit;
   state.sim = analyze(ed.circuit, null).sim;
   const light = state.light;
   const made = () => {
+    if (own) return own.code();
     state.light = false;
     try {
       return measureCode(ed.circuit, state.sim!, (w) => arduino.workspaceToCode(w)).code;
@@ -6439,8 +6443,8 @@ function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: (
     el.textContent = text;
     el.className = 'bl-state ' + cls;
   };
-  host.innerHTML = `<div class="insp-row"><button data-l="start" class="primary">🔌 ${esc(t('Mesurer sur la vraie carte'))}</button><button data-l="restore" hidden>⬆ ${esc(t('Remettre mon programme'))}</button></div>
-    <div class="bl-state">${esc(t('Branche la carte en USB. Un petit programme de mesure remplace le tien le temps des mesures ; ton sketch n’est pas modifié.'))}</div>`;
+  host.innerHTML = `<div class="insp-row"><button data-l="start" class="primary">🔌 ${esc(own?.start ?? t('Mesurer sur la vraie carte'))}</button><button data-l="restore" hidden>⬆ ${esc(t('Remettre mon programme'))}</button></div>
+    <div class="bl-state">${esc(own?.hint ?? t('Branche la carte en USB. Un petit programme de mesure remplace le tien le temps des mesures ; ton sketch n’est pas modifié.'))}</div>`;
   const stop = () => {
     clearTimeout(silent);
     vscode.postMessage({ type: 'probe', op: 'stop' });
@@ -6464,7 +6468,7 @@ function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: (
     if (msg.data) {
       clearTimeout(silent);
       m.feed(String(msg.data));
-      if (m.turns) say('🟢 ' + t('La carte répond : valeurs en direct'), 'ok');
+      if (m.turns) say('🟢 ' + (own?.live ?? t('La carte répond : valeurs en direct')), 'ok');
       onData(m);
       return;
     }
@@ -6623,6 +6627,80 @@ function compareDialog() {
   };
 }
 $('#board-compare').onclick = compareDialog;
+
+/** « Dépanneur d’écran I2C » */
+function screenFixDialog() {
+  document.getElementById('scrfix-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'scrfix-dlg';
+  box.className = 'modal-dlg';
+  const hex = (n: number) => '0x' + n.toString(16).toUpperCase();
+  const code = () => screenTestCode(pinName(board.sda).replace(/^D/, ''), pinName(board.scl).replace(/^D/, ''));
+  const wants = ed.circuit.parts.filter((p) => (p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled');
+  box.innerHTML = `<div class="dr-panel cal-panel sf-panel"><div class="dr-head"><b>🩺 ${esc(t('Dépanneur d’écran I2C'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="bl-host"></div><div class="sf-out"></div>
+    <details class="sf-hand"><summary>${esc(t('Pas de carte branchée ici ? Dis ce que montre l’écran'))}</summary>
+      <div class="cal-part" data-kind="lcd"><b>${esc(t('Écran LCD (lettres)'))}</b><div class="sf-sights">${LCD_SIGHTS.filter((s) => s.advice).map((s) => `<button data-see="${s.id}">${esc(t(s.label))}</button>`).join('')}</div><div class="sf-say"></div></div>
+      <div class="cal-part" data-kind="oled"><b>${esc(t('Écran OLED (dessins)'))}</b><div class="sf-sights"><button data-see="noir">${esc(t('Il reste noir'))}</button><button data-say="${esc(t('Ton écran a la puce SH1106 (souvent les 1,3 pouce) : clique l’écran du montage, puis « Puce » → SH1106.'))}">${esc(t('Image décalée ou bande de neige'))}</button><button data-say="${esc(t('Ton écran est un 128×32 : clique l’écran du montage, puis choisis 128×32.'))}">${esc(t('Une ligne sur deux'))}</button></div><div class="sf-say"></div></div>
+    </details></div>`;
+  document.body.appendChild(box);
+  const out = box.querySelector<HTMLElement>('.sf-out')!;
+  let shown = '';
+  let found: number[] = [];
+  const card = (a: number) => {
+    const kind = isOledAddress(a) ? 'oled' : isLcdAddress(a) ? 'lcd' : '';
+    if (!kind) return `<div class="cal-part"><b>${hex(a)}</b> — ${esc(t(otherModule(a)))}</div>`;
+    return `<div class="cal-part" data-addr="${a}" data-kind="${kind}"><div class="cal-head"><b>✔ ${kind === 'lcd' ? t('Écran LCD') : t('Écran OLED')} ${esc(t('trouvé à l’adresse'))} ${hex(a)}</b></div>
+      ${kind === 'oled' ? `<div class="sf-pics">${[0, 1, 2].map((i) => `<canvas data-pic="${i}"></canvas>`).join('')}</div><p class="hint">${esc(t('L’écran montre ces trois images l’une après l’autre (3 secondes chacune).'))}</p>` : ''}
+      <div>${esc(t('Que vois-tu sur l’écran ?'))}</div><div class="sf-sights">${(kind === 'lcd' ? LCD_SIGHTS : OLED_SIGHTS).map((s) => `<button data-see="${s.id}">${esc(t(s.label))}</button>`).join('')}</div><div class="sf-say"></div></div>`;
+  };
+  const render = (m: Measures) => {
+    if (!m.bus) return;
+    const key = JSON.stringify([m.bus, m.lines, m.swapped]);
+    if (key === shown) return; // the buttons must stay under the mouse
+    shown = key;
+    found = m.bus;
+    const adv = m.bus.length ? null : wiresAdvice(m.lines, m.swapped, pinName(board.sda), pinName(board.scl));
+    out.innerHTML = adv ? `<div class="cal-part sf-bad">⚠ ${esc(t(adv.text))}<p class="hint">${esc(t('Corrige le fil : le résultat change tout seul.'))}</p></div>` : m.bus.map(card).join('');
+    out.querySelectorAll<HTMLCanvasElement>('[data-pic]').forEach((cv) => oledPicture(cv, Number(cv.dataset.pic)));
+  };
+  const link = boardLink(box, render, () => ((shown = ''), (out.innerHTML = '')), {
+    code, start: t('Tester l’écran sur la vraie carte'), live: t('La carte cherche les écrans en direct'),
+    hint: t('Branche la carte en USB. Un petit programme de test remplace le tien : il vérifie les deux fils, trouve l’adresse et affiche une image. Ton sketch n’est pas modifié.'),
+  });
+  const close = () => (link.stop(), box.remove());
+  /** Puts what was learnt in the project: the matching screen, or a new one. */
+  const apply = (type: 'lcd' | 'oled', addr: number, set: NonNullable<Sight['set']>) => {
+    const same = wants.filter((p) => p.type === type && ed.circuit.parts.includes(p));
+    const p = same.find((x) => i2cOf(x) === addr) ?? same.find((x) => !found.includes(i2cOf(x)!));
+    const patch: Partial<CPart> = { i2cAddr: addr, ...(type === 'lcd' ? { rows: set.rows } : { oledChip: set.oledChip, oledRows: set.oledRows }) };
+    if (p) {
+      const old = { a: i2cOf(p), r: p.rows, c: p.oledChip, h: p.oledRows === 32 ? 32 : undefined };
+      const same = old.a === addr && old.r === patch.rows && old.c === patch.oledChip && old.h === patch.oledRows;
+      if (!same) ed.patchPart(p, patch);
+      refreshCode();
+      return same ? t('Ton projet a déjà les bons réglages. Remets ton programme sur la carte.') : `${partLabel(ed.circuit, p)} : ${t('réglé dans ton projet')} (${hex(addr)}). ${t('Remets ton programme sur la carte.')}`;
+    }
+    const made = ed.addFunction(type, undefined, undefined, true, patch);
+    wants.push(made);
+    refreshCode();
+    return `${partLabel(ed.circuit, made)} : ${t('ajouté au montage')} (${hex(addr)}).`;
+  };
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (e.target === box || el?.dataset.a === 'close') return close();
+    const row = el?.closest<HTMLElement>('.cal-part');
+    if (!row || !(el!.dataset.see || el!.dataset.say)) return;
+    row.querySelectorAll('.sf-sights button').forEach((b) => b.classList.toggle('on', b === el));
+    const s = [...LCD_SIGHTS, ...OLED_SIGHTS].find((x) => x.id === el!.dataset.see);
+    const say = row.querySelector<HTMLElement>('.sf-say')!;
+    const good = !!s?.set && !!row.dataset.addr;
+    say.textContent = el!.dataset.say ?? (good ? '✔ ' + apply(row.dataset.kind as 'lcd' | 'oled', Number(row.dataset.addr), s!.set!) : t(s?.advice ?? ''));
+    say.className = 'sf-say' + (good ? ' ok' : '');
+  };
+}
+$('#screen-fix').onclick = screenFixDialog;
 $('#open-dash').onclick = () => dashboardEditor();
 /* « Vue photo » : the montage drawn like a photo of the table (only the look changes) */
 function setPhotoView(on: boolean) {

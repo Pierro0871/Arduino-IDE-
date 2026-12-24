@@ -59,6 +59,8 @@ export function measureCode(c: Circuit, sim: SimMap, toCode: (w: Blockly.Workspa
 export class Measures {
   values = new Map<string, number[]>();
   bus: number[] | null = null;
+  lines: number[] | null = null; // state of SDA and SCL (screen repair)
+  swapped: number[] = []; // addresses found with the two wires exchanged
   turns = 0;
   private rest = '';
   constructor(private c: Circuit) {}
@@ -68,6 +70,8 @@ export class Measures {
     for (const l of lines) {
       if (l.startsWith('@fin')) this.turns++;
       else if (l.startsWith('@i2c')) this.bus = l.slice(4).trim().split(/\s+/).filter(Boolean).map(Number);
+      else if (l.startsWith('@fils')) (this.lines = l.slice(6).trim().split(' ').map(Number)), (this.swapped = []);
+      else if (l.startsWith('@inverse')) this.swapped = l.slice(8).trim().split(/\s+/).filter(Boolean).map(Number);
       else {
         const m = /^@(\d+)([#+]?) (\S+)/.exec(l);
         const p = m && this.c.parts[Number(m[1])];
