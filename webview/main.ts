@@ -19,7 +19,7 @@ import * as Fr from 'blockly/msg/fr';
 import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
-import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
+import { TEXT_TYPE, toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { Weight, weigh } from './lighten';
 import { setupNotes } from './notes';
@@ -63,6 +63,7 @@ import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
 import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
+import { closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
 import { letterDrawn } from './letters';
 import { A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
@@ -1301,9 +1302,25 @@ function currentPin(part: CPart): number | undefined {
 
 // double-clic sur un écran : ses outils de dessin / d’animation
 ed.onPartDouble = (p) => {
-  if (p.type === 'oled') openDrawings(drawingsChanged, insertDrawing);
-  else if (p.type === 'lcd') lcdAnimDialog();
+  if (screenKind(p) && !ed.locked) writeOnScreen(p);
 };
+/** « Écrire sur l’écran » : the page is edited on a big picture of the screen, in both directions with the blocks. */
+function writeOnScreen(p: CPart) {
+  const units: Record<string, string> = { comp_temp: '°C', comp_light: '%', comp_soil: '%', comp_sound: '%', comp_gas: '%', comp_distance: 'cm', comp_hx711: 'g' };
+  const shorts: Record<string, string> = { comp_temp: 'Temp', comp_light: 'Lumière', comp_soil: 'Terre', comp_sound: 'Son', comp_gas: 'Gaz', comp_distance: 'Distance', comp_hx711: 'Poids', comp_pot: 'Bouton' };
+  const numbers: Partial<Record<CPart['type'], [string, any?, string?][]>> = {
+    pot: [['comp_pot']], light: [['comp_light']], soil: [['comp_soil']], temp: [['comp_temp']], ultrasonic: [['comp_distance']], sound: [['comp_sound']], gas: [['comp_gas']], hx711: [['comp_hx711']],
+    dht: [['comp_dht', { WHAT: 'T' }, 'température'], ['comp_dht', { WHAT: 'H' }, 'humidité']],
+  };
+  openLiveScreen({
+    ws, part: p, label: partLabel(ed.circuit, p), t,
+    values: () => [
+      ...ws.getAllVariables().filter((v) => v.type === '' || v.type === TEXT_TYPE).map((v) => ({ label: v.name, json: { type: v.type === TEXT_TYPE ? 'texte_get' : 'variables_get', fields: { VAR: { id: v.getId() } } } })),
+      ...ed.circuit.parts.flatMap((x) => (numbers[x.type] ?? []).map(([type, fields, what]) => ({ label: partLabel(ed.circuit, x) + (what ? ' ' + what : ''), json: { type, fields: { PART: x.id, ...fields } }, short: shorts[type] ?? (fields ? (fields.WHAT === 'T' ? 'Temp' : 'Humidité') : undefined), unit: units[type] ?? (fields?.WHAT === 'T' ? '°C' : fields?.WHAT === 'H' ? '%' : '') }))),
+    ],
+    tools: p.type === 'oled' ? [['🖌 ' + t('Dessins'), () => openDrawings(drawingsChanged, insertDrawing)]] : p.type === 'lcd' ? [['🎞 ' + t('Animations'), lcdAnimDialog]] : [],
+  });
+}
 ed.onSelect = (sel) => {
   const box = $('#inspector');
   if (!sel) {
@@ -1375,7 +1392,7 @@ ed.onSelect = (sel) => {
   if (['lcd', 'oled', 'tft'].includes(p.type)) html += `<button id="insp-menus">🧭 ${esc(t('Éditeur de menus…'))}</button>`;
   if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
-  if (p.type === 'oled' || p.type === 'lcd') html += `<div class="hint">${esc(t('Double-clic sur l’écran : dessins et animations.'))}</div>`;
+  if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
     if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
@@ -1522,6 +1539,7 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
   });
+  document.getElementById('insp-write')?.addEventListener('click', () => writeOnScreen(p));
   document.getElementById('insp-fix')?.addEventListener('click', screenFixDialog);
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
@@ -3290,6 +3308,7 @@ function startSim(hex: string) {
   serialAtStart = true;
   runner = r;
   ed.locked = true;
+  closeLiveScreen();
   $('#lock-note').hidden = false;
   $('#stage-wrap').classList.add('running');
   serialEl.textContent = '';
