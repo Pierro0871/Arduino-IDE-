@@ -11,9 +11,23 @@ const PIO_BOARDS: Record<string, [string, string]> = {
   esp32: ['espressif32', 'esp32dev'],
 };
 
-export function platformioIni(boardId: string): string {
+/** Libraries PlatformIO must download, from the #include lines (Wire, SPI, EEPROM and SoftwareSerial come with the board). */
+const PIO_LIBS: Record<string, string[]> = {
+  'Servo.h': ['arduino-libraries/Servo'], 'ESP32Servo.h': ['madhephaestus/ESP32Servo'], 'SD.h': ['arduino-libraries/SD'],
+  'LiquidCrystal.h': ['arduino-libraries/LiquidCrystal'], 'LiquidCrystal_I2C.h': ['marcoschwartz/LiquidCrystal_I2C'],
+  'Adafruit_GFX.h': ['adafruit/Adafruit GFX Library', 'adafruit/Adafruit BusIO'], 'Adafruit_SSD1306.h': ['adafruit/Adafruit SSD1306'], 'Adafruit_SH110X.h': ['adafruit/Adafruit SH110X'],
+};
+export function platformioIni(boardId: string, code = ''): string {
   const [platform, board] = PIO_BOARDS[boardId] ?? PIO_BOARDS.uno;
-  return ['; Généré par Blocs Arduino. Ce fichier va à la racine du projet PlatformIO.', '', '[env:' + board + ']', 'platform = ' + platform, 'board = ' + board, 'framework = arduino', ''].join('\n');
+  const libs = [...new Set([...code.matchAll(/#include\s*<([^>]+)>/g)].flatMap((m) => (boardId === 'esp32' && m[1] === 'SD.h' ? [] : PIO_LIBS[m[1]] ?? [])))];
+  return ['; Généré par Blocs Arduino. Ce fichier va à la racine du projet PlatformIO.', '', '[env:' + board + ']', 'platform = ' + platform, 'board = ' + board, 'framework = arduino', 'monitor_speed = 9600', ...(libs.length ? ['lib_deps =', ...libs.map((l) => '  ' + l)] : []), ''].join('\n');
+}
+/** src/main.cpp: the Arduino IDE adds Arduino.h and announces the functions by itself, PlatformIO does not. */
+export function platformioMain(code: string): string {
+  const heads = [...code.matchAll(/^((?:(?:static|unsigned|const)\s+)*[A-Za-z_]\w*[\s*&]+[A-Za-z_]\w*\s*\([^(){};=]*\))\s*\{/gm)].filter((m) => !/^(else|return|struct|class)\b/.test(m[1]) && !/\b(setup|loop|ISR)\s*\(/.test(m[1]));
+  const at = code.search(/^(?:(?:static|unsigned|const)\s+)*[A-Za-z_]\w*[\s*&]+[A-Za-z_]\w*\s*\([^(){};=]*\)\s*\{/m);
+  if (heads.length && at >= 0) code = code.slice(0, at) + heads.map((m) => m[1] + ';').join('\n') + '\n\n' + code.slice(at);
+  return /#include\s*<Arduino\.h>/.test(code) ? code : '#include <Arduino.h>\n' + code;
 }
 
 export interface Unsupported {

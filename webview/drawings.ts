@@ -376,13 +376,16 @@ export function openDrawings(onChange: () => void, onInsert?: (d: Drawing, ms: n
     input.value = '';
     if (!file) return;
     if (/\.(xbm|pbm|h|c|txt)$/i.test(file.name)) {
-      // monochrome formats written as text (XBM, PBM, C array): read as they are, stretched to the screen
+      // monochrome formats written as text (XBM, PBM, C array): read as they are
       try {
-        const bm = await decodeFile(file, { w: 128, h: H });
-        const idx = toIndices(bm, W, H, [[0, 0, 0], [255, 255, 255]], false, false);
+        const bm = await decodeFile(file); // its own size, centred; reduced only when it is larger than the screen
+        const k = Math.min(1, W / bm.w, H / bm.h);
+        const w = Math.max(1, Math.round(bm.w * k)), h = Math.max(1, Math.round(bm.h * k));
+        const x0 = (W - w) >> 1, y0 = (H - h) >> 1;
+        const idx = toIndices(bm, w, h, [[0, 0, 0], [255, 255, 255]], false, false);
         remember();
         pixels.fill(0);
-        idx.forEach((v, k) => v && setPx(pixels, k % W, Math.floor(k / W), true));
+        idx.forEach((v, i) => v && setPx(pixels, x0 + (i % w), y0 + Math.floor(i / w), true));
       } catch {
         $('dr-hint').textContent = 'Ce fichier ne contient pas d’image reconnue (XBM, PBM ou tableau 0x…).';
         return;
@@ -598,13 +601,20 @@ function monochrome(img: ImageBitmap, dither: boolean): Uint8Array {
   c.width = W;
   c.height = H;
   const g = c.getContext('2d')!;
-  g.fillStyle = '#000';
-  g.fillRect(0, 0, W, H);
   const k = Math.min(W / img.width, H / img.height); // proportions kept, centred
   g.drawImage(img, (W - img.width * k) / 2, (H - img.height * k) / 2, img.width * k, img.height * k);
   const data = g.getImageData(0, 0, W, H).data;
   const lum = new Float32Array(W * H);
-  for (let i = 0; i < W * H; i++) lum[i] = 0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2];
+  let sum = 0, seen = 0;
+  for (let i = 0; i < W * H; i++) {
+    const a = data[i * 4 + 3] / 255;
+    lum[i] = a * (0.299 * data[i * 4] + 0.587 * data[i * 4 + 1] + 0.114 * data[i * 4 + 2]); // on black
+    sum += lum[i];
+    seen += a;
+  }
+  // a dark drawing on a transparent background would vanish on the black screen: the drawing is what lights up
+  const area = img.width * k * img.height * k;
+  if (seen < area * 0.95 && sum / (seen || 1) < 96) for (let i = 0; i < W * H; i++) lum[i] = 255 * (data[i * 4 + 3] / 255) - lum[i];
   const out = new Uint8Array((W * H) / 8);
   for (let y = 0; y < H; y++)
     for (let x = 0; x < W; x++) {

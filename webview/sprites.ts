@@ -1,6 +1,7 @@
 import { state } from './state';
 import type { Sprite, SpritePart } from './state';
 import { fontA00 } from '@wokwi/elements';
+import { tell } from './blocklib';
 import { decodeFile, decodeText, toIndices, hexToRgb, Bitmap } from './imageimport';
 import { PATTERNS, GRADIENTS, PatternKind, GradientKind, patternOn, fillColor, outline, shadow, to565, css565, mix565 } from './patterns';
 import { History, Tool, bindKeys, head, panel, syncUndo, toolColumn } from './edshell';
@@ -189,6 +190,10 @@ export function spriteSize(s: Sprite): [number, number] {
 
 /* ---------- personal library (kept by the browser of the IDE, for all projects) ---------- */
 const LIB_KEY = 'blocs-sprites';
+/** A sprite received as text: a wrong size or a missing part would break the editor and the program. */
+const validSprite = (x: any): x is Sprite =>
+  x && KINDS.some(([k]) => k === x.kind) && SCREENS.some(([k]) => k === x.screen) && typeof x.name === 'string' && Array.isArray(x.parts) && x.parts.length > 0 &&
+  x.parts.every((p: any) => p && p.w > 0 && p.h > 0 && p.w <= 320 && p.h <= 320 && Array.isArray(p.px) && p.px.length === p.w * p.h && p.px.every((v: any) => Number.isInteger(v) && v >= 0 && v <= 0xffff));
 export function libraryList(): Sprite[] {
   try {
     return JSON.parse(localStorage.getItem(LIB_KEY) ?? '[]');
@@ -504,15 +509,20 @@ export function openSpriteEditor(changed: () => void) {
       return render();
     }
     if (a === 'import') {
+      let list: Sprite[] = [];
       try {
         const got = JSON.parse((box.querySelector('#sp-share') as HTMLTextAreaElement).value);
-        const list = (Array.isArray(got) ? got : [got]).filter((x: any) => x && Array.isArray(x.parts) && x.kind && x.screen);
-        const lib = libraryList();
-        for (const x of list) lib.push({ ...x, id: uid() });
-        librarySave(lib);
+        list = (Array.isArray(got) ? got : [got]).filter(validSprite);
       } catch {
-        /* not sprites: nothing imported */
+        /* not JSON: the message below says it */
       }
+      const lib = libraryList();
+      const text = (x: Sprite) => JSON.stringify({ ...x, id: '' });
+      const known = new Set(lib.map(text));
+      const fresh = list.filter((x) => !known.has(text(x))); // the list shown is the library itself: importing it again must not double it
+      for (const x of fresh) lib.push({ ...x, id: uid() });
+      librarySave(lib);
+      tell(!list.length ? 'Ce texte ne contient pas de sprite. Colle le texte entier copié depuis « Exporter / importer ».' : fresh.length ? `${fresh.length} sprite(s) ajouté(s) à la bibliothèque.` : 'Ces sprites sont déjà dans la bibliothèque.');
       return render();
     }
     if (!s) return;

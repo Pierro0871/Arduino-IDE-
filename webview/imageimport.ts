@@ -65,7 +65,12 @@ export function decodeText(text: string, hint: ArrayHint = {}): Bitmap | null {
     for (let k = 0; k < w * h; k++) lit[k] = bits[k] === '1' ? 1 : 0;
     return w && h ? { w, h, lit } : null;
   }
-  const bytes = [...t.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, (m) => (/\d+\s*x\s*\d+/.test(m) ? m.replace(/0x/gi, '') : '')).matchAll(/0[xX]([0-9a-fA-F]{1,2})\b/g)].map((m) => parseInt(m[1], 16));
+  const clean = t.replace(/\/\/.*$|\/\*[\s\S]*?\*\//gm, '');
+  const body = clean.includes('{') ? clean.slice(clean.indexOf('{') + 1) : clean; // the size of « logo[128] » is not a byte
+  // 0x3C, B00111100, 0b00111100 or 60; four hexadecimal digits = a 16-bit colour
+  const values = [...body.matchAll(/\b(?:0[xX]([0-9a-fA-F]{1,4})|(?:0[bB]|B)([01]{8})|(\d{1,3}))\b/g)].filter((m) => clean.includes('{') || m[1] || m[2]);
+  const bytes = values.map((m) => (m[1] ? parseInt(m[1], 16) : m[2] ? parseInt(m[2], 2) : Number(m[3])));
+  const colour = values.length > 0 && values.filter((m) => (m[1]?.length ?? 0) > 2).length > values.length / 2;
   if (!bytes.length) return null;
   const xbmW = /#define\s+\w*_width\s+(\d+)/.exec(t);
   const xbmH = /#define\s+\w*_height\s+(\d+)/.exec(t);
@@ -83,9 +88,18 @@ export function decodeText(text: string, hint: ArrayHint = {}): Bitmap | null {
   let h = hint.h || (size ? Number(size[2]) : 0);
   if (!w || !h) {
     // common sizes for the number of bytes
-    const n = bytes.length * 8;
-    const known = [[128, 64], [128, 32], [64, 64], [32, 32], [16, 16], [8, 8], [48, 48], [24, 24]].find(([a, b]) => a * b === n);
+    const n = bytes.length * (colour ? 1 : 8);
+    const known = [[128, 64], [128, 32], [64, 64], [32, 32], [16, 16], [8, 8], [48, 48], [24, 24], [160, 128], [320, 240]].find(([a, b]) => a * b === n);
     [w, h] = known ?? [Math.min(128, Math.round(Math.sqrt(n))), Math.max(1, Math.round(n / Math.min(128, Math.round(Math.sqrt(n)))))];
+  }
+  if (colour) {
+    // one 16-bit colour per pixel (TFT screens)
+    const rgba = new Uint8ClampedArray(w * h * 4);
+    for (let k = 0; k < w * h; k++) {
+      const v = bytes[k] ?? 0;
+      rgba.set([((v >> 11) * 255) / 31, (((v >> 5) & 63) * 255) / 63, ((v & 31) * 255) / 31, 255], k * 4);
+    }
+    return { w, h, rgba };
   }
   const lit = new Uint8Array(w * h);
   if (hint.vertical) {
@@ -111,6 +125,14 @@ export function toIndices(bm: Bitmap, w: number, h: number, palette: [number, nu
       }
     return out;
   }
+  // transparent pixels count as the background: white, or black behind a light drawing (a white logo would vanish)
+  let light = 0, seen = 0;
+  for (let k = 0; k < bm.rgba!.length; k += 4) {
+    const al = bm.rgba![k + 3] / 255;
+    light += al * (0.299 * bm.rgba![k] + 0.587 * bm.rgba![k + 1] + 0.114 * bm.rgba![k + 2]);
+    seen += al;
+  }
+  const back = seen < bm.w * bm.h * 0.98 && light / (seen || 1) > 160 ? 0 : 255;
   // average of the source pixels that fall in each target pixel
   const rgb = new Float32Array(w * h * 3);
   const alpha = new Float32Array(w * h);
@@ -123,10 +145,9 @@ export function toIndices(bm: Bitmap, w: number, h: number, palette: [number, nu
         for (let i = x0; i < x1; i++) {
           const k = (j * bm.w + i) * 4;
           const al = bm.rgba![k + 3] / 255;
-          // transparent pixels count as the background (white)
-          r += bm.rgba![k] * al + 255 * (1 - al);
-          g += bm.rgba![k + 1] * al + 255 * (1 - al);
-          b += bm.rgba![k + 2] * al + 255 * (1 - al);
+          r += bm.rgba![k] * al + back * (1 - al);
+          g += bm.rgba![k + 1] * al + back * (1 - al);
+          b += bm.rgba![k + 2] * al + back * (1 - al);
           a += al;
           n++;
         }
@@ -135,8 +156,15 @@ export function toIndices(bm: Bitmap, w: number, h: number, palette: [number, nu
     }
   if (palette.length <= 2) {
     const lum = new Float32Array(w * h);
-    let mean = 0;
-    for (let k = 0; k < w * h; k++) mean += lum[k] = 0.299 * rgb[k * 3] + 0.587 * rgb[k * 3 + 1] + 0.114 * rgb[k * 3 + 2];
+    let mean = 0, lo = 255, hi = 0;
+    for (let k = 0; k < w * h; k++) {
+      lum[k] = 0.299 * rgb[k * 3] + 0.587 * rgb[k * 3 + 1] + 0.114 * rgb[k * 3 + 2];
+      lo = Math.min(lo, lum[k]);
+      hi = Math.max(hi, lum[k]);
+    }
+    // a pale or dark picture is spread over the whole range, otherwise it becomes one flat patch
+    const k0 = hi - lo > 12 ? 255 / (hi - lo) : 1;
+    for (let k = 0; k < w * h; k++) mean += lum[k] = k0 === 1 ? lum[k] : (lum[k] - lo) * k0;
     mean /= w * h;
     const darkInk = mean > 128; // a light picture: what is dark is the drawing
     for (let y = 0; y < h; y++)

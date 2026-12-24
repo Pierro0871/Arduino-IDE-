@@ -45,7 +45,7 @@ import {
   Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide,
   programPinsFromCode, UNO,
 } from './circuit';
-import { toWokwiDiagram } from './wokwi';
+import { toWokwiDiagram, wokwiMissing } from './wokwi';
 import { blocksPng, circuitPng } from './export';
 import { codeToBlocks } from './importer';
 import { libraryNeeds, LibNeed } from './libraries';
@@ -58,7 +58,8 @@ import { analyzeCode } from './analyzer';
 import { installTooltips } from './tips';
 import { ideasFor } from './ideas';
 import { ficheOf, datasheetUrl } from './fiches';
-import { platformioIni, toMicroPython } from './exports';
+import { decodeFile, toIndices } from './imageimport';
+import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
 import { ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
 import { A, BOARDS, BoardId, board, boardPins } from './boards';
@@ -2136,29 +2137,20 @@ function importGlyph(index: number, done: () => void) {
   input.onchange = async () => {
     const file = input.files?.[0];
     if (!file) return;
-    let img: ImageBitmap;
     try {
-      img = await createImageBitmap(file);
-    } catch {
-      return;
-    }
-    const c = document.createElement('canvas');
-    c.width = 5;
-    c.height = 8;
-    const ctx = c.getContext('2d')!;
-    ctx.fillStyle = '#000';
-    ctx.fillRect(0, 0, 5, 8);
-    const k = Math.min(5 / img.width, 8 / img.height);
-    ctx.drawImage(img, (5 - img.width * k) / 2, (8 - img.height * k) / 2, img.width * k, img.height * k);
-    const px = ctx.getImageData(0, 0, 5, 8).data;
-    const g = state.lcdGlyphs[index];
-    for (let r = 0; r < 8; r++) {
-      let bits = 0;
-      for (let x = 0; x < 5; x++) {
-        const i = (r * 5 + x) * 4;
-        if (0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2] >= 128) bits |= 1 << (4 - x);
+      const bm = await decodeFile(file);
+      const k = Math.min(5 / bm.w, 8 / bm.h);
+      const w = Math.max(1, Math.round(bm.w * k)), h = Math.max(1, Math.round(bm.h * k));
+      const on = toIndices(bm, w, h, [[0, 0, 0], [255, 255, 255]], false, false); // dark drawing on a light picture or the opposite
+      const x0 = (5 - w) >> 1, y0 = (8 - h) >> 1;
+      const g = state.lcdGlyphs[index];
+      for (let r = 0; r < 8; r++) {
+        let bits = 0;
+        for (let x = 0; x < 5; x++) if (x >= x0 && x < x0 + w && r >= y0 && r < y0 + h && on[(r - y0) * w + x - x0]) bits |= 1 << (4 - x);
+        g[r] = bits;
       }
-      g[r] = bits;
+    } catch {
+      return void tell('Cette image ne peut pas être lue. Essaie un PNG, un JPG ou un BMP.');
     }
     done();
   };
@@ -4326,7 +4318,9 @@ $('#diagram').onclick = async () => {
   const text = JSON.stringify(toWokwiDiagram(ed.circuit), null, 2);
   try {
     await navigator.clipboard.writeText(text);
+    const { absent, replaced } = wokwiMissing(ed.circuit);
     setStatus('diagram.json copié : colle-le dans l’onglet diagram.json de Wokwi', 'ok');
+    if (absent.length || replaced.length) tell(['Le diagram.json est copié : colle-le dans Wokwi.', absent.length ? `Wokwi n’a pas ces composants, ils manquent : ${absent.join(', ')}.` : '', replaced.length ? `Remplacés pour l’essai : ${replaced.join(', ')}.` : ''].filter(Boolean).join('\n\n'));
   } catch {
     $('#code').textContent = text;
     setStatus('Copie impossible : le diagram.json est affiché dans l’onglet Code', 'err');
@@ -4337,7 +4331,7 @@ const exportSel = $<HTMLSelectElement>('#export');
 function exportCode(what: 'pio' | 'mpy') {
   const cpp = generate();
   if (what === 'pio') {
-    vscode.postMessage({ type: 'saveFolder', files: { 'platformio.ini': platformioIni(board.id), 'src/main.cpp': cpp } });
+    vscode.postMessage({ type: 'saveFolder', files: { 'platformio.ini': platformioIni(board.id, cpp), 'src/main.cpp': platformioMain(cpp) } });
     setStatus('Choisis le dossier du projet PlatformIO : platformio.ini et src/main.cpp y seront créés', 'ok');
     return;
   }
