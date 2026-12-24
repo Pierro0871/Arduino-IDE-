@@ -244,7 +244,7 @@ export class AVRRunner {
       const deadline = now + 12;
       while (cpu.cycles < target && !this.paused) {
         const stop = Math.min(target, cpu.cycles + 4000);
-        while (cpu.cycles < stop) {
+        while (cpu.cycles < stop && !this.paused) {
           avrInstruction(cpu);
           cpu.tick();
         }
@@ -264,6 +264,32 @@ export class AVRRunner {
   /** Values in RAM (little-endian), for the step-by-step variables panel. */
   readFloat(addr: number) {
     return new DataView(this.cpu.data.buffer).getFloat32(addr, true);
+  }
+  writeFloat(addr: number, v: number) {
+    new DataView(this.cpu.data.buffer).setFloat32(addr, v, true);
+  }
+  /** Changes an Arduino String. A longer text needs a new place: it is taken at the top of the heap, as malloc() does
+   * (brk: address of the C library's __brkval). false when there is no room. Call it between two blocks only. */
+  writeString(addr: number, text: string, brk?: number): boolean {
+    const d = this.cpu.data;
+    const w = (a: number, v: number) => ((d[a] = v & 0xff), (d[a + 1] = v >> 8));
+    const bytes = new TextEncoder().encode(text).slice(0, 200);
+    let ptr = d[addr] | (d[addr + 1] << 8);
+    const cap = d[addr + 2] | (d[addr + 3] << 8);
+    if (!ptr || bytes.length > cap) {
+      const top = brk === undefined ? 0 : d[brk] | (d[brk + 1] << 8);
+      const size = bytes.length + 1;
+      if (!top || top + size + 2 > this.cpu.SP - 128) return false; // 128: the margin malloc() keeps under the stack
+      w(top, size);
+      ptr = top + 2;
+      w(brk!, ptr + size);
+      w(addr, ptr);
+      w(addr + 2, bytes.length);
+    }
+    d.set(bytes, ptr);
+    d[ptr + bytes.length] = 0;
+    w(addr + 4, bytes.length);
+    return true;
   }
   /** Arduino String object on AVR: char *buffer, capacity, length (2 bytes each). */
   readString(addr: number) {

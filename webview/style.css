@@ -909,3 +909,10 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .ed3 .sp-import { align-self: stretch; }
 .ed3 #sp-cv { align-self: center; }
 .ed3 #dr-frames { max-width: none; align-self: stretch; } .ed3 .dr-frames-head, .ed3 .dr-fx, .ed3 .dr-guide { align-self: stretch; }
+/* Breakpoints and live values */
+.bp-dot { cursor: pointer; }
+.bp-dot circle { fill: #e5383b; stroke: #fff; stroke-width: 2; }
+.lv-val { cursor: text; border-bottom: 1px dotted currentColor; }
+.lv-val:hover, .lv-val:focus-visible { background: rgba(74, 158, 255, .22); }
+.lv-edit { width: 100%; min-width: 90px; font: inherit; }
+#stepbar:not([hidden]) ~ #lv-table { display: none; }

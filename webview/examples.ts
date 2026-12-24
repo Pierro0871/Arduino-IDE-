@@ -16,6 +16,7 @@ export interface Project {
   machine?: any; // the state machine of the editor
   dashboard?: any; // the dashboard of the colour screen
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
+  breakpoints?: string[]; // ids of the blocks where the simulation stops
 }
 
 /* Tiny helpers to write Blockly JSON by hand ------------------------- */

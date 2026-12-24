@@ -796,13 +796,54 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    const project: Project = { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef };
+    const project = currentProject();
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
 
+/* ---------------- Breakpoints: the simulation stops when it reaches the block ---------------- */
+const breakpoints = new Set<string>();
+/** A red dot on the left edge of each block of the list. */
+function paintBreakpoints() {
+  $('#blockly').querySelectorAll('.bp-dot').forEach((d) => !breakpoints.has((d as SVGElement).dataset.id!) && d.remove());
+  for (const id of breakpoints) {
+    const b = ws.getBlockById(id) as Blockly.BlockSvg | null;
+    if (!b) {
+      if (!loading) breakpoints.delete(id); // the block was deleted
+      continue;
+    }
+    if (b.getSvgRoot().querySelector(`:scope > .bp-dot`)) continue;
+    const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    g.setAttribute('class', 'bp-dot');
+    g.dataset.id = id;
+    g.innerHTML = `<circle cx="-3" cy="14" r="9"/><title>${esc(t('Point d’arrêt : la simulation se met en pause ici. Clique pour l’enlever.'))}</title>`;
+    g.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      toggleBreakpoint(id);
+    });
+    b.getSvgRoot().appendChild(g);
+  }
+}
+function toggleBreakpoint(id: string) {
+  const on = !breakpoints.delete(id);
+  if (on) breakpoints.add(id);
+  paintBreakpoints();
+  scheduleSave();
+  setStatus(on ? t('Point d’arrêt posé : lance la simulation, elle se mettra en pause sur ce bloc') : t('Point d’arrêt enlevé'), 'ok');
+}
+const isStep = (b?: Blockly.Block | null) => !!b && !b.isInFlyout && !b.outputConnection && (!!b.previousConnection || !!b.nextConnection);
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_breakpoint',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: (scope) => '🔴 ' + (breakpoints.has(scope.block!.id) ? t('Enlever le point d’arrêt') : t('Arrêter la simulation ici')),
+  preconditionFn: (scope) => (isStep(scope.block) ? 'enabled' : 'hidden'),
+  callback: (scope) => scope.block && toggleBreakpoint(scope.block.id),
+  weight: -12,
+});
+
 ws.addChangeListener((e) => {
   if (e.isUiEvent) return;
+  if (breakpoints.size) paintBreakpoints();
   refreshCode();
   runChecks();
   scheduleSave();
@@ -2322,6 +2363,9 @@ function loadProject(p: Project | undefined | null) {
     b.render();
     b.moveBy(20, 20);
   }
+  breakpoints.clear();
+  if (Array.isArray(project.breakpoints)) for (const id of project.breakpoints) ws.getBlockById(id) && breakpoints.add(id);
+  paintBreakpoints();
   refreshCode();
   runChecks();
   requestAnimationFrame(() => {
@@ -2648,8 +2692,78 @@ function varValues(r: AVRRunner): Map<string, string> {
   return out;
 }
 function showVars(r: AVRRunner, target = '#st-vars') {
-  const rows = [...varValues(r)].map(([name, val]) => `<tr><td>${esc(name)}</td><td>${esc(val)}</td></tr>`);
+  if ($(target).querySelector('input')) return; // a value is being typed
+  const rows = [...varValues(r)].map(([name, val]) => `<tr><td>${esc(name)}</td><td class="lv-val" data-var="${esc(name)}" tabindex="0" title="${esc(t('Clique pour changer la valeur'))}">${esc(val)}</td></tr>`);
   $(target).innerHTML = rows.join('') || `<tr><td>${t('Pas de variable')}</td></tr>`;
+}
+/* ---- Changing a variable while the program runs ---- */
+let varWrites: (() => void)[] = []; // done when the program is between two blocks
+const flushWrites = () => {
+  const w = varWrites;
+  varWrites = [];
+  for (const f of w) f();
+};
+/** Several values are separated by « ; » (lists). */
+function setVar(r: AVRRunner, name: string, text: string): string | null {
+  const i = step.vars.findIndex((v) => ((v as { label?: string }).label ?? v.name) === name);
+  const a = step.addr.get(i);
+  if (i < 0 || a === undefined) return t('La variable n’est pas encore prête : attends que le programme démarre.');
+  const type = step.vars[i].type;
+  if (type === 'Texte' || type === 'ListeTexte') {
+    const parts = type === 'Texte' ? [text] : text.split(';').slice(0, 4).map((x) => x.trim());
+    varWrites.push(() => {
+      if (runner !== r) return;
+      if (!parts.every((p, k) => r.writeString(a + k * 6, p, step.addr.get(126)))) setStatus(t('Pas assez de mémoire libre pour ce texte'), 'err');
+    });
+  } else {
+    const nums = (type === 'Liste' ? text.split(';').slice(0, 6) : [text]).map((x) => Number(x.trim().replace(',', '.') || NaN));
+    if (nums.some((n) => !Number.isFinite(n))) return t('Écris un nombre, par exemple 12 ou 21,5');
+    nums.forEach((n, k) => r.writeFloat(a + k * 4, n)); // at once: no need to wait for the end of an « attendre »
+  }
+  if (r.paused) flushWrites();
+  return null;
+}
+for (const id of ['#lv-table', '#st-vars']) {
+  const edit = (cell: HTMLElement) => {
+    const r = runner;
+    const name = cell.dataset.var!;
+    const type = step.vars.find((v) => ((v as { label?: string }).label ?? v.name) === name)?.type;
+    if (!r || type === undefined) return;
+    const now = varValues(r).get(name) ?? '';
+    const input = document.createElement('input');
+    input.className = 'lv-edit';
+    input.value = type === 'Liste' ? now.replace(/^\[|, …\]$/g, '').replace(/, /g, ' ; ') : type === 'ListeTexte' ? now.replace(/…$/, '').replace(/« | »/g, '').replace(/, /g, ' ; ') : now.replace(/^« | »$/g, '');
+    cell.replaceChildren(input);
+    input.focus();
+    input.select();
+    let done = false;
+    const end = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      const text = input.value;
+      input.remove();
+      if (ok && runner === r) {
+        const err = setVar(r, name, text);
+        setStatus(err ?? `${name} = ${text}`, err ? 'err' : 'ok');
+      }
+      if (runner) showVars(runner, id);
+    };
+    input.onkeydown = (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') end(true);
+      else if (e.key === 'Escape') end(false);
+    };
+    input.onblur = () => end(true);
+  };
+  const cellOf = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('.lv-val');
+  // pointerdown, not click: the table is redrawn several times a second
+  $(id).addEventListener('pointerdown', (e) => {
+    const c = cellOf(e);
+    if (!c || (e.target as HTMLElement).tagName === 'INPUT') return;
+    e.preventDefault();
+    edit(c);
+  });
+  $(id).addEventListener('keydown', (e) => e.key === 'Enter' && cellOf(e) && edit(cellOf(e)!));
 }
 /** During the simulation, a small label on each block that sets or changes a variable shows its value now. */
 let varBadges = true;
@@ -2678,16 +2792,31 @@ function showVarBadges(r: AVRRunner | null) {
   }
   layer.innerHTML = html;
 }
+/** The step-by-step buttons and the variables are in a panel that may be closed or out of sight. */
+function showStepbar() {
+  $('#stepbar').hidden = false;
+  setPanel('vars', true);
+  requestAnimationFrame(() => $('#stepbar').scrollIntoView({ block: 'nearest' })); // once the variables are in
+}
 function stepTo(r: AVRRunner, n: number) {
   const id = step.ids[n];
   if (id && id !== lastLit) {
     lastLit = id;
     ws.highlightBlock(id);
   }
+  if (varWrites.length) flushWrites();
+  const hit = !!id && breakpoints.has(id);
+  if (hit) {
+    step.on = true;
+    step.mode = 'pause';
+    clearInterval(step.auto);
+    showStepbar();
+    ws.centerOnBlock(id);
+  }
   if (step.on && step.mode === 'pause') {
     r.paused = true;
     showVars(r);
-    setStatus('En pause : clique sur « Bloc suivant »', 'busy');
+    setStatus(hit ? t('Point d’arrêt atteint : regarde les variables, puis « Bloc suivant » ou « Continuer »') : 'En pause : clique sur « Bloc suivant »', 'busy');
   }
 }
 /* ---- Speed and pause of the simulation ---- */
@@ -3631,9 +3760,11 @@ function startSim(hex: string) {
     if (plotTick++ % 6 === 0) drawPlot();
     scopeFrame(r, sim);
   });
-  $('#stepbar').hidden = !step.on;
+  if (step.on) showStepbar();
+  else $('#stepbar').hidden = true;
   // Live: the running block is highlighted and the variables are shown, in every run
   step.addr.clear();
+  varWrites = [];
   r.onDebug = (cmd, value) => {
     if (cmd & 0x80) step.addr.set(cmd & 0x7f, value);
     else if (cmd === 1) stepTo(r, value);
@@ -4347,7 +4478,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -4639,6 +4770,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
       { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',
       { label: 'Mémoire de la carte…', run: () => setTimeout(memoryDialog, 0) },
     ]],
     ['Carte', [

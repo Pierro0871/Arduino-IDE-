@@ -106,6 +106,11 @@ void attendre(unsigned long ms) {
 void blocsPas(uint16_t n) { GPIOR1 = n & 0xFF; GPIOR2 = n >> 8; GPIOR0 = 1; }
 void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0xFF; GPIOR2 = a >> 8; GPIOR0 = 0x80 | i; }`);
       const regs = this.stepVars.map((v, i) => `${this.INDENT}blocsAdresse(${i}, &${v.name});`).join('\n');
+      if (this.stepVars.some((v) => v.type === TEXT_TYPE || v.type === TEXT_LIST_TYPE)) {
+        // where the free memory starts: needed to write a longer text in a variable
+        this.definitions.set('pastas', 'extern char *__brkval;');
+        this.mainSetup = `${this.INDENT}blocsAdresse(126, &__brkval);\n` + this.mainSetup;
+      }
       if (regs) this.mainSetup = regs + '\n' + this.mainSetup;
     }
     if (board.id === 'esp32') this.definitions.set('esp32', '// ESP32 : broches analogiques (ADC1)\n#define A0 36\n#define A1 39\n#define A2 34\n#define A3 35\n#define A4 32\n#define A5 33');
