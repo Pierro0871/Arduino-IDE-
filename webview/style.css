@@ -1028,3 +1028,4 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #scr-wiz, #seg-dlg) { top: 46px; } body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #scr-wiz, #seg-dlg) > .dr-panel { max-height: calc(100vh - 62px); box-sizing: border-box; }
 body.studio-live { padding-top: 46px !important; box-sizing: border-box; } body.studio-live #app { height: calc(100vh - 46px); } body.studio-live #live-scr { top: 142px; max-height: calc(100vh - 176px); }
 @media (max-width: 760px) { #studio-bar b { display: none; } #studio-bar { gap: 6px; padding: 0 6px; } }
+.lv-warn { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .lv-show input { width: 70px; }

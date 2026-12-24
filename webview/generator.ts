@@ -120,7 +120,8 @@ void attendre(unsigned long ms) {
 }`);
       const swap = (code: string) => code.replace(/\bdelay\(/g, 'attendre(');
       this.mainSetup = swap(this.mainSetup);
-      this.mainLoop = this.INDENT + 'evenements();\n' + swap(this.mainLoop);
+      this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
+      for (const k of ['ecrmontre', 'ecrlettres']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
       for (const [k, v] of this.functions) this.functions.set(k, swap(v));
     }
     if (this.stepping) {
@@ -139,7 +140,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -1861,7 +1862,7 @@ f['comp_oled_print'] = (b, g) => {
   return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
 };
 /* « effacer » followed by the writing of the new page: the old one must not disappear in between (it would flicker). */
-const PAGE_WRITES = new Set(['comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon',
+const PAGE_WRITES = new Set(['comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show',
   'comp_oled_text_xy', 'comp_oled_pixel', 'comp_oled_line', 'comp_oled_rect', 'comp_oled_circle', 'comp_oled_bar', 'comp_oled_gauge', 'comp_oled_graph', 'comp_scr_font', 'comp_scr_chart', 'comp_oled_pattern']);
 const PAGE_SILENT = new Set(['variables_set', 'math_change', 'texte_set', 'texte_append', 'arduino_serial_print', 'comp_led']);
 function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled'): boolean {
@@ -1869,7 +1870,7 @@ function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled'): bo
   let last: Blockly.Block | null = null;
   for (let x = b.getNextBlock(); x; x = x.getNextBlock()) {
     if (!x.isEnabled()) continue;
-    if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id) last = x;
+    if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id && (x.type !== 'comp_scr_show' || x.getFieldValue('FX') === '0')) last = x;
     else if (!PAGE_SILENT.has(x.type)) break;
   }
   if (!last) return false;
@@ -1881,11 +1882,11 @@ f['comp_screen_clear'] = (b, g) => {
   if (lcd) {
     const part = state.circuit.parts.find((p) => p.id === lcd.id);
     useLcd(g, part?.rows === 4 ? 4 : 2);
-    return newPage(b, g, lcd.id, 'lcd') ? 'lcdDebutPage();  // la page est refaite sans clignoter\n' : 'lcdEffacer();\n';
+    return stopMarquees(g) + (newPage(b, g, lcd.id, 'lcd') ? 'lcdDebutPage();  // la page est refaite sans clignoter\n' : 'lcdEffacer();\n');
   }
   if (comp(b, 'oleds')) {
     useOled(g, oledRowsOf(b));
-    return newPage(b, g, String(b.getFieldValue('PART')), 'oled') ? 'oledDebutPage();  // la page est refaite sans clignoter\n' : 'oledEffacer();\n';
+    return stopMarquees(g) + (newPage(b, g, String(b.getFieldValue('PART')), 'oled') ? 'oledDebutPage();  // la page est refaite sans clignoter\n' : 'oledEffacer();\n');
   }
   const tm = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))?.type === 'tm1637' ? mod(b) : null;
   if (tm) {
@@ -2259,7 +2260,7 @@ f['tft_rgb'] = (b, g) => {
   g.definitions.set('tftcouleur', `uint16_t tftCouleur(int r, int v, int b) { return ((constrain(r, 0, 255) & 0xF8) << 8) | ((constrain(v, 0, 255) & 0xFC) << 3) | (constrain(b, 0, 255) >> 3); }`);
   return [`tftCouleur(${g.value(b, 'R', Order.NONE, '0')}, ${g.value(b, 'G', Order.NONE, '0')}, ${g.value(b, 'B', Order.NONE, '0')})`, Order.ATOMIC];
 };
-f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n` : notWired(b));
+f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? stopMarquees(g) + `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n` : notWired(b));
 f['comp_tft_text'] = (b, g) => (useTft(b, g) ? `tftTexte(${textOf(b, g, 'TEXT')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'SIZE', Order.NONE, '2')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${tftCol(b, g, 'BG', '0')});\n` : notWired(b));
 f['comp_tft_rect'] = (b, g) => (useTft(b, g) ? `tftRect(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '10')}, ${g.value(b, 'H', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
 f['comp_tft_circle'] = (b, g) => (useTft(b, g) ? `tftCercle(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'R', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
@@ -3461,7 +3462,7 @@ ${mixed ? `uint8_t ecrGenre = ${ECR_GENRE[kinds[0]]};  // l'écran choisi : 0 LC
 #define ECR_LIG (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_LIGNES' : 2} : ecrGenre == 1 ? ${g.ecrKinds.has('oled') ? 'OLED_PAGES' : 8} : 20)` : `#define ECR_COL ${size(kind, 'c')}
 #define ECR_LIG ${size(kind, 'l')}`}
 void ecrEcrire(String s, int c, int l) { ${per({ lcd: 'lcdEcrire(s, c, l);', oled: 'oledEcrire(s, c, l, 1);', tft: 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' })} }
-void ecrEffacer() { ${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
+void ecrEffacer() { ${marquees(g).length ? 'ecrDefStop(); ' : ''}${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
 int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
   int n = 0;
   for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
@@ -5242,6 +5243,117 @@ void testerEgal(const char *nom, float obtenu, float attendu) {
 }`);
   g.setups.set('test:' + b.id, `testerEgal(${g.quote_(String(b.getFieldValue('NOM') || 'test'))}, ${g.value(b, 'VALUE', Order.NONE, '0')}, ${g.value(b, 'EXPECTED', Order.NONE, '0')});`);
   return '';
+};
+
+/* ---- A long text that scrolls while the program goes on; an element shown only when… ---- */
+const marquees = (g: Gen) => (g.ws?.getBlocksByType('comp_scr_marquee', false) ?? []).filter((b) => b.isEnabled());
+/** After a new page, the texts of the old one must not scroll any more. */
+const stopMarquees = (g: Gen) => (marquees(g).length ? 'ecrDefStop();\n' : '');
+f['comp_scr_marquee'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const all = marquees(g), k = Math.max(0, all.findIndex((x) => x.id === b.id));
+  const two = screenIndex(g).length > 1;
+  g.prototypes.set('ecrdefile', 'void ecrDefStop();');
+  g.definitions.set('ecrdefile', `// Textes qui défilent : chacun avance tout seul, même pendant les attentes
+struct EcrDefile { String s; uint8_t l; uint16_t ms; uint8_t vu; int pos; };
+EcrDefile ecrDef[${Math.max(1, all.length)}];
+void ecrDefDessine(EcrDefile &d) {
+  int n = ecrLong(d.s), pos = 0;
+  if (n > ECR_COL) pos = max(0, (int)((millis() / max((uint16_t)1, d.ms)) % (n + 7)) - 4);  // il s'arrête un peu au début
+  if (pos == d.pos) return;
+  d.pos = pos;
+  String vue = "";
+  int c = -1;
+  for (uint8_t tour = 0; tour < 2 && c < pos + ECR_COL; tour++) {  // le texte, 3 espaces, puis le texte encore
+    for (unsigned int i = 0; i < d.s.length(); i++) {
+      if (((uint8_t)d.s[i] & 0xC0) != 0x80) c++;
+      if (c >= pos && c < pos + ECR_COL) vue += d.s[i];
+    }
+    if (n <= ECR_COL) break;
+    for (uint8_t i = 0; i < 3; i++) if (++c >= pos && c < pos + ECR_COL) vue += ' ';
+  }
+  ecrAligne(vue, d.l, 0);
+}
+void ecrDefile(uint8_t k, String s, int l, int ms) {
+  EcrDefile &d = ecrDef[k];
+  if (!d.vu || d.l != l || d.s != s) { d.s = s; d.l = l; d.pos = -1; }
+  d.ms = ms;
+  d.vu = 2;
+  ecrDefDessine(d);
+}
+void ecrDefStop() { for (EcrDefile &d : ecrDef) d.vu = 0; }
+void ecrDefTour() { for (EcrDefile &d : ecrDef) if (d.vu && d.vu < 255) d.vu--; }  // un texte que le programme n'écrit plus s'arrête
+void ecrDefTout() {
+${all.map((x, i) => `  if (ecrDef[${i}].vu) { ${two ? chooseScreen(g, String(x.getFieldValue('PART'))).replace(/ *\/\/.*\n|\n/, ' ') : ''}ecrDefDessine(ecrDef[${i}]); }`).join('\n')}
+}`);
+  event(g, 'ecrDefTout();');
+  // written only once (start, event): it goes on scrolling until the screen is cleared
+  const top = b.getRootBlock();
+  const inLoop = top.type.startsWith('procedures_') || !!top.getInputTargetBlock('LOOP')?.getDescendants(false).includes(b);
+  return `ecrDefile(${k}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'MS', Order.NONE, '300')});\n${inLoop ? '' : `ecrDef[${k}].vu = 255;  // écrit une seule fois : il défile jusqu'à la prochaine page\n`}`;
+};
+/** What takes a block away from the screen. */
+function eraser(b: Blockly.Block, g: Gen): string {
+  const v = (n: string, d = '0') => g.value(b, n, Order.NONE, d), kind = partOf(String(b.getFieldValue('PART') ?? ''))?.type;
+  const zone = (x: string, y: string, w: string, h: string) => (kind === 'tft' ? `tftRempli(${x}, ${y}, ${w}, ${h}, 0x0000);\n` : `oledRectangle(${x}, ${y}, ${w}, ${h}, 2);\n`);
+  const blank = (size: string) => `ecrBlancs(${textOf(b, g, 'TEXT')}, ${v('COL', '1')}, ${v('ROW', '1')}, ${size});\n`;
+  if (b.type === 'comp_scr_marquee') return `ecrDef[${Math.max(0, marquees(g).findIndex((x) => x.id === b.id))}].vu = 0;\necrLigneVide(${v('ROW', '1')});\n`;
+  if (/^comp_(scr_(align|value|blink)|lcd_(center|bar|scroll))$/.test(b.type)) return `ecrLigneVide(${v('ROW', '1')});\n`;
+  if (/^comp_(lcd_print|scr_text)$/.test(b.type)) return blank('1');
+  if (b.type === 'comp_oled_print') return blank(b.getFieldValue('SIZE') || '1');
+  if (/^comp_(scr|lcd)_icon$/.test(b.type)) return `ecrEcrire(" ", ${v('COL', '1')}, ${v('ROW', '1')});\n`;
+  if (/^comp_(oled_text_xy|tft_text)$/.test(b.type)) {
+    const size = b.type === 'comp_tft_text' ? v('SIZE', '2') : b.getFieldValue('SIZE') || '1';
+    return zone(v('X'), v('Y'), `ecrLong(${textOf(b, g, 'TEXT')}) * 6 * (${size})`, `8 * (${size})`);
+  }
+  if (/^comp_(oled|tft)_(rect|bar|graph|pattern|button|gradient)$/.test(b.type)) return zone(v('X'), v('Y'), v('W', '10'), v('H', '10'));
+  if (/^comp_(oled|tft)_(circle|gauge)$/.test(b.type)) return zone(`(${v('X')}) - (${v('R', '10')})`, `(${v('Y')}) - (${v('R', '10')})`, `2 * (${v('R', '10')}) + 1`, `2 * (${v('R', '10')}) + 1`);
+  if (b.type === 'comp_oled_pixel') return zone(v('X'), v('Y'), '1', '1');
+  if (/^comp_(oled|tft)_line$/.test(b.type)) return zone(`min(${v('X1')}, ${v('X2')})`, `min(${v('Y1')}, ${v('Y2')})`, `abs((${v('X2')}) - (${v('X1')})) + 1`, `abs((${v('Y2')}) - (${v('Y1')})) + 1`);
+  return '';
+}
+f['comp_scr_show'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const inside = chain(b, 'DO'), id = String(b.getFieldValue('PART')), fx = b.getFieldValue('FX') || '0';
+  const erase = inside.filter((x) => x.isEnabled() && String(x.getFieldValue('PART') ?? '') === id).map((x) => eraser(x, g)).join('');
+  const draw = g.statementToCode(b, 'DO');
+  if (/oledRectangle/.test(erase)) oledDraw(b, g, '');
+  ecrOf(b, g);
+  g.definitions.set('ecrmontre', `// Écrit des espaces à la place d'un texte
+void ecrBlancs(String s, int c, int l, int taille) {
+  String v = "";
+  for (int i = ecrLong(s); i > 0; i--) v += ' ';
+  ${g.ecrKinds.has('oled') ? `${g.ecrKinds.size > 1 ? 'if (ecrGenre == 1) ' : ''}oledEcrire(v, c, l, taille);${g.ecrKinds.size > 1 ? '\n  else ecrEcrire(v, c, l);' : ''}` : 'ecrEcrire(v, c, l);'}
+}`);
+  const cond = g.value(b, 'COND', Order.NONE, 'true');
+  const show = b.getFieldValue('MODE') === 'blink' ? `!(${cond}) || (millis() / 400) % 2 == 0` : cond;
+  const lines = (c: string, d: number) => g.prefixLines(c, g.INDENT.repeat(d)).replace(/[ \t]+$/, '');
+  let arrive = '';
+  if (fx === '1') arrive = `    if (!montre) for (uint8_t i = 0; i < 3; i++) {  // il arrive en clignotant\n${lines(draw, 2)}      delay(120);\n${lines(erase, 3)}      delay(120);\n    }\n`;
+  const first = inside[0];
+  if (fx === '2' && first && (/^comp_(lcd_print|scr_text|scr_align|lcd_center)$/.test(first.type) || (first.type === 'comp_oled_print' && first.getFieldValue('SIZE') !== '2'))) {
+    g.definitions.set('ecrlettres', `// Un texte qui arrive lettre à lettre (c = 0 : placé selon mode, 0 à gauche, 1 au centre, 2 à droite)
+void ecrLettres(String s, int c, int l, int mode) {
+  int n = min(ecrLong(s), (int)ECR_COL);
+  if (c == 0) c = mode == 0 ? 1 : mode == 1 ? (ECR_COL - n) / 2 + 1 : ECR_COL - n + 1;
+  for (unsigned int i = 1; i <= s.length(); i++) {
+    if (i < s.length() && ((uint8_t)s[i] & 0xC0) == 0x80) continue;
+    ecrEcrire(s.substring(0, i), c, l);
+    delay(60);
+  }
+}`);
+    const col = first.getInput('COL') ? g.value(first, 'COL', Order.NONE, '1') : '0';
+    arrive = `    if (!montre) ecrLettres(${textOf(first, g, 'TEXT')}, ${col}, ${g.value(first, 'ROW', Order.NONE, '1')}, ${first.type === 'comp_lcd_center' ? 1 : first.getField('ALIGN') ? ecrAlign(first) : 0});\n`;
+  }
+  return `{
+  static bool montre = false;
+  if (${show}) {
+${arrive}${lines(draw, 1)}    montre = true;
+  } else if (montre) {
+${lines(erase, 2)}    montre = false;
+  }
+}
+`;
 };
 
 /* ---- Several screens: each block says on which one it writes ---- */

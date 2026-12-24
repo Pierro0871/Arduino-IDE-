@@ -1514,11 +1514,12 @@ function swapTo(id: string, target: Target) {
   };
   setStatus(`${name} → ${t(target.label)}`, 'ok');
 }
-function writeOnScreen(p: CPart) {
+function writeOnScreen(p: CPart, select?: string) {
   studioOn(p.id);
   openLiveScreen({
     ws, part: p, label: partLabel(ed.circuit, p), t,
-    values: valueChoices,
+    values: valueChoices, select,
+    conds: () => ed.circuit.parts.filter((x) => x.type === 'button').map((x) => ({ label: `${partLabel(ed.circuit, x)} ${t('appuyé')}`, json: { type: 'comp_button', fields: { PART: x.id } } })),
     tools: [], // the other editors are in the bar of the studio
   });
 }
@@ -6357,6 +6358,10 @@ function runBlockLint() {
       if (part) ed.rewire(part);
       ed.onChange();
     });
+    // a text that goes out of its screen
+    for (const p of ed.circuit.parts) if (screenKind(p))
+      for (const v of screenViews(ws, p, t)) for (const i of v.items) if (i.over > 0 && !blockIssues.some((x) => x.block === i.b))
+        blockIssues.push({ block: i.b as Blockly.BlockSvg, text: `${t('Texte trop long pour l’écran')} : ${i.over} ${t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran')}.`, fixLabel: 'Choisir comment l’arranger', fix: () => writeOnScreen(p, i.b.id) });
   } catch {
     blockIssues = [];
   }

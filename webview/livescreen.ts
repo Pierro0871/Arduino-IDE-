@@ -18,6 +18,8 @@ export interface LiveHost {
   t: (s: string) => string;
   tools: [string, () => void][]; // other windows: drawings, animations…
   closed?: () => void;
+  select?: string; // a block to show first
+  conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
 interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number }
 interface View { name: string; items: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View }
@@ -152,6 +154,7 @@ const SHAPES: Record<string, Shape> = {
   comp_lcd_center: (b, g) => aligned(b, g, txt(b), 1, at(b, 'ROW', 1)),
   comp_scr_align: (b, g) => aligned(b, g, txt(b), Number(b.getFieldValue('ALIGN')) || 0, at(b, 'ROW', 1)),
   comp_scr_blink: (b, g) => aligned(b, g, txt(b), Number(b.getFieldValue('ALIGN')) || 0, at(b, 'ROW', 1)),
+  comp_scr_marquee: (b, g) => ({ ...aligned(b, g, txt(b), 0, at(b, 'ROW', 1)), over: 0 }),
   comp_lcd_scroll: (b, g) => ({ ...line(b, g, txt(b), 1, at(b, 'ROW', 1)), over: 0 }),
   comp_scr_value: (b, g) => aligned(b, g, `${txt(b, 'LABEL')} : ${markup(input(b, 'VALUE'), true)}${txt(b, 'UNIT') ? ' ' + txt(b, 'UNIT') : ''}`, 0, at(b, 'ROW', 1)),
   comp_scr_icon: (b, g) => icon(b, g, ECR_ICONES[Number(b.getFieldValue('ICON')) || 0][1].split(',').map(Number)),
@@ -207,8 +210,9 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
         for (let p = input(b, 'PAGES'); p; p = p.getNextBlock()) walk(input(p, 'DO'), open(`${t('Page')} ${k++}`, p.getInput('DO')!.connection));
         continue;
       }
-      if (mine && b.type !== 'comp_scr_sleep' && b.type.startsWith('comp_') && b.previousConnection) v.other.push(b);
+      if (mine && !/^comp_scr_(sleep|show)$/.test(b.type) && b.type.startsWith('comp_') && b.previousConnection) v.other.push(b);
       for (const i of b.inputList) if (i.type === Blockly.inputs.inputTypes.STATEMENT) v = walk(i.connection!.targetBlock(), v);
+      if (b.type === 'comp_scr_show' && mine && v.after?.getSurroundParent() === b) v.after = b; // what is added comes after, not under the same condition
     }
     return v;
   };
@@ -269,6 +273,35 @@ export function paintView(cv: HTMLCanvasElement, part: CPart, v: View, k: number
   for (const i of v.items) i.draw(pen);
 }
 
+/* ---------- A text that is too long ---------- */
+const TOKENS = /\{[^{}]+\}|\s+|[^\s{}]+|[{}]/g;
+const sampleLen = (s: string) => len(s.replace(/\{[^{}]+\}/g, '12'));
+/** The words that fit in `room` letters, and what remains. */
+export function cutText(s: string, room: number): [string, string] {
+  let a = '';
+  for (const w of s.match(TOKENS) ?? []) {
+    if (sampleLen(a + w.trimEnd()) > room) break;
+    a += w;
+  }
+  if (!a.trim()) a = [...s].slice(0, Math.max(1, room)).join('');
+  return [a.trimEnd(), s.slice(a.length).trimStart()];
+}
+/** Takes letters away from the longest word until it fits; the values are never touched. */
+export function shorten(s: string, extra: number): string {
+  if (!/\{[^{}]+\}/.test(s)) return [...s].slice(0, Math.max(1, len(s) - extra)).join('').trimEnd();
+  const parts = s.match(TOKENS) ?? [];
+  for (; extra > 0; extra--) {
+    let k = -1;
+    parts.forEach((w, i) => { if (!/^\{.+\}$|^\s+$/.test(w) && len(w) > 1 && (k < 0 || len(w) > len(parts[k]))) k = i; });
+    if (k < 0) { // only values and spaces remain
+      k = parts.findIndex((w) => /^\s+$/.test(w));
+      if (k < 0) break;
+      parts.splice(k, 1);
+    } else parts[k] = [...parts[k]].slice(0, -1).join('');
+  }
+  return parts.join('');
+}
+
 /* ---------- The window ---------- */
 let box: HTMLElement | null = null;
 export function closeLiveScreen() {
@@ -297,7 +330,7 @@ export function openLiveScreen(host: LiveHost) {
   const scale = () => cv.getBoundingClientRect().width / g.w || K;
   const step = (f: () => void, id?: string) => {
     const old = Blockly.Events.getGroup();
-    Blockly.Events.setGroup(id || true);
+    Blockly.Events.setGroup(id || old || true); // a step inside a step: undone together
     try { f(); } finally { Blockly.Events.setGroup(old); }
     refresh();
   };
@@ -321,6 +354,142 @@ export function openLiveScreen(host: LiveHost) {
     return `<label>${esc(label)} <select data-f="${n}">${f.getOptions(false).map((o) => (!Array.isArray(o) ? '' : `<option value="${esc(o[1])}"${o[1] === f.getValue() ? ' selected' : ''}>${esc(String(o[0]))}</option>`)).join('')}</select></label>`;
   };
   const choices = (sel_: string, attr: string) => `<select ${attr}><option value="">${esc(sel_)}</option>${host.values().map((v) => `<option>${esc(v.label)}</option>`).join('')}</select>`;
+  /** The line under a text is free and there is one. */
+  const nextFree = (b: B, row: number) => {
+    const y = row * g.ch * sizeOf(b);
+    return y + g.ch * sizeOf(b) <= g.h && ![...view().items, ...(view().back?.items ?? [])].some((i) => i.b !== b && i.y < y + g.ch * sizeOf(b) && i.y + i.h > y);
+  };
+  const OPS: [string, string][] = [['GT', '>'], ['LT', '<'], ['GTE', '≥'], ['LTE', '≤'], ['EQ', '='], ['NEQ', '≠']];
+  const showOf = (b: B) => { const p = b.getSurroundParent(); return p?.type === 'comp_scr_show' ? p : null; };
+  const conds = () => host.conds?.() ?? [];
+  /** « Le montrer » : always, only if…, blinking if… */
+  const showProps = (b: B) => {
+    const s = showOf(b), c = s && input(s, 'COND');
+    const mode = s ? s.getFieldValue('MODE') : '';
+    const opt = (v: string, l: string, on: boolean) => `<option value="${esc(v)}"${on ? ' selected' : ''}>${esc(l)}</option>`;
+    let what = '';
+    if (s) {
+      const cmp = c?.type === 'logic_compare' && input(c, 'B')?.type === 'math_number' ? c : null;
+      const name = cmp ? nameOf(input(cmp, 'A') ?? c!) : c ? nameOf(c) : '';
+      const all = [...host.values(), ...conds()];
+      what = `<select data-show="what">${all.some((v) => v.label === name) ? '' : opt('', name || '?', true)}${all.map((v) => opt(v.label, v.label, v.label === name)).join('')}</select>${cmp ? `<select data-show="op">${OPS.map(([v, l]) => opt(v, l, cmp.getFieldValue('OP') === v)).join('')}</select><input data-show="n" type="number" step="any" value="${constant(cmp, 'B')}">` : ''}`;
+      const n = b.getPreviousBlock() !== s || b.getNextBlock() ? `<span class="hint">${esc(t('avec les autres éléments du même groupe'))}</span>` : '';
+      what += n;
+    }
+    return `<div class="lv-row lv-show"><label>👁 ${esc(t('Le montrer'))} <select data-show="mode">${opt('', t('toujours'), !s)}${opt('if', t('seulement si'), mode === 'if')}${opt('blink', t('il clignote si'), mode === 'blink')}</select></label>${what}${s ? `<label>${esc(t('Arrivée'))} <select data-show="fx">${[['0', 'normale'], ['1', 'en clignotant'], ['2', 'lettre à lettre']].map(([v, l]) => opt(v, t(l), s.getFieldValue('FX') === v)).join('')}</select></label>` : ''}</div>`;
+  };
+  const condJson = (c: ValueChoice | undefined): any => !c ? { type: 'logic_boolean', fields: { BOOL: 'TRUE' } }
+    : conds().some((x) => x.label === c.label) ? c.json
+      : { type: 'logic_compare', fields: { OP: 'GT' }, inputs: { A: { block: c.json }, B: { shadow: N(25) } } };
+  const setShow = (what: string, value: string) => {
+    const b = item()!.b, s = showOf(b);
+    step(() => {
+      if (what === 'mode' && !value && s) {
+        const first = input(s, 'DO')!, prev = s.previousConnection!.targetConnection;
+        first.previousConnection!.disconnect();
+        const next = s.getNextBlock();
+        next?.previousConnection!.disconnect();
+        s.dispose(false);
+        prev?.connect(first.previousConnection!);
+        let last = first;
+        while (last.getNextBlock()) last = last.getNextBlock()!;
+        if (next) last.nextConnection!.connect(next.previousConnection!);
+      } else if (what === 'mode' && !s) {
+        const made = Blockly.serialization.blocks.append({ type: 'comp_scr_show', fields: { PART: part.id, MODE: value, FX: '0' }, inputs: { COND: { block: condJson(host.values()[0] ?? conds()[0]) } } }, ws, { recordUndo: true });
+        let prev = b.previousConnection!.targetConnection;
+        const loop = ws.getBlocksByType('arduino_programme', false)[0]?.getInput('LOOP')?.connection;
+        const inSetup = !!ws.getBlocksByType('arduino_programme', false)[0]?.getInputTargetBlock('SETUP')?.getDescendants(false).includes(b);
+        b.unplug(true);
+        if (inSetup && loop) prev = loop; // the condition must be looked at all the time
+        prev?.connect(made.previousConnection!);
+        made.getInput('DO')!.connection!.connect(b.previousConnection!);
+      } else if (!s) return;
+      else if (what === 'mode' || what === 'fx') s.setFieldValue(value, what === 'mode' ? 'MODE' : 'FX');
+      else {
+        const c = input(s, 'COND');
+        if (what === 'op') c?.setFieldValue(value, 'OP');
+        else if (what === 'n') plug(c!, 'B', N(Number(value) || 0));
+        else {
+          const v = [...host.values(), ...conds()].find((x) => x.label === value);
+          if (!v) return;
+          if (c?.type === 'logic_compare' && !conds().includes(v) && !conds().some((x) => x.label === value)) plug(c, 'A', v.json);
+          else plug(s, 'COND', condJson(v));
+        }
+      }
+    });
+    const k = views.findIndex((v) => v.items.some((i) => i.b.id === b.id));
+    if (k >= 0) cur = k;
+    pick(b.id);
+  };
+  /** The four ways to make a long text fit. */
+  const tooLong = (how: string) => {
+    const i = item()!, b = i.b, tx = textInput(b)!;
+    const known = [...values(input(b, 'VALUE'))].map(([label, json]) => ({ label, json }));
+    const choices = [...known, ...host.values()];
+    if (how === 'cut') return step(() => setMarkup(b, tx, shorten(markup(input(b, tx)), i.over), choices), undefined), props();
+    if (how === 'small') return step(() => b.setFieldValue('1', 'SIZE')), props();
+    if (how === 'roll') {
+      let id = '';
+      step(() => {
+        const row = input(b, 'ROW');
+        const whole = b.type === 'comp_scr_value' ? `${markup(input(b, 'LABEL'))} : ${markup(input(b, 'VALUE'))} ${markup(input(b, 'UNIT'))}`.trim() : markup(input(b, 'TEXT'));
+        const made = Blockly.serialization.blocks.append({ type: 'comp_scr_marquee', fields: { PART: part.id }, inputs: { TEXT: sh(T('')), ROW: { shadow: N(1), ...(row && !row.isShadow() ? { block: Blockly.serialization.blocks.save(row) } : { shadow: N(constant(b, 'ROW') ?? 1) }) }, MS: sh(N(300)) } } as any, ws, { recordUndo: true });
+        setMarkup(made, 'TEXT', whole, [...[...values(input(b, 'TEXT'))].map(([label, json]) => ({ label, json })), ...choices]);
+        const prev = b.previousConnection!.targetConnection;
+        b.unplug(true);
+        prev?.connect(made.previousConnection!);
+        b.dispose(false);
+        id = made.id;
+      });
+      return pick(id);
+    }
+    const col = constant(b, 'COL') ?? 1, row = constant(b, 'ROW')!, cols = Math.floor(g.cols / sizeOf(b));
+    const src = [...[...values(input(b, 'TEXT'))].map(([label, json]) => ({ label, json })), ...choices];
+    const [keep, rest] = cutText(markup(input(b, 'TEXT')), cols - col + 1);
+    const again = (r: number): any => { // the same block for what remains
+      const j: any = Blockly.serialization.blocks.save(b, { addCoordinates: false, saveIds: false });
+      delete j.next;
+      j.inputs.TEXT = sh(T(''));
+      j.inputs.ROW = sh(N(r));
+      return j;
+    };
+    if (how === 'line') {
+      let id = '';
+      step(() => {
+        const made = Blockly.serialization.blocks.append(again(row + 1), ws, { recordUndo: true });
+        setMarkup(made, 'TEXT', rest, src);
+        setMarkup(b, 'TEXT', keep, src);
+        b.nextConnection!.connect(made.previousConnection!);
+        id = made.id;
+      });
+      return pick(id);
+    }
+    const page = b.getSurroundParent();
+    const fill = (made: B) => (setMarkup(made, 'TEXT', rest, src), setMarkup(b, 'TEXT', keep, src));
+    if (page?.type === 'comp_scr_page') {
+      let id = '';
+      step(() => {
+        const made = Blockly.serialization.blocks.append(again(row), ws, { recordUndo: true });
+        const next = Blockly.serialization.blocks.append({ type: 'comp_scr_page' }, ws, { recordUndo: true });
+        next.getInput('DO')!.connection!.connect(made.previousConnection!);
+        page.nextConnection!.connect(next.previousConnection!);
+        fill(made);
+        id = made.id;
+      });
+      return void ((cur = views.findIndex((v) => v.items.some((x) => x.b.id === id))), pick(id));
+    }
+    const grp = Blockly.utils.idGenerator.genUid();
+    step(() => newPage(), grp);
+    const v = view();
+    let id = '';
+    step(() => {
+      const made = Blockly.serialization.blocks.append(again(row), ws, { recordUndo: true });
+      v.after!.nextConnection!.connect(made.previousConnection!);
+      fill(made);
+      id = made.id;
+    }, grp);
+    pick(id);
+  };
   const props = () => {
     const i = item();
     if (!i) {
@@ -329,11 +498,18 @@ export function openLiveScreen(host: LiveHost) {
       return;
     }
     const b = i.b, tx = textInput(b);
-    prop.innerHTML = `${i.over ? `<div class="lv-warn">⚠ ${esc(t('Trop long'))} : ${i.over} ${esc(t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran'))}</div>` : ''}<div class="lv-row">
+    const row = constant(b, 'ROW'), fixes = i.over ? [
+      `<button data-l="cut">✂ ${esc(t('Raccourcir'))}</button>`,
+      ...(sizeOf(b) === 2 ? [`<button data-l="small">${esc(t('Petites lettres'))}</button>`] : []),
+      ...(b.getInput('ROW') && sizeOf(b) === 1 ? [`<button data-l="roll">⇠ ${esc(t('Faire défiler'))}</button>`] : []),
+      ...(row !== null && tx === 'TEXT' && nextFree(b, row) ? [`<button data-l="line">↵ ${esc(t('Suite sur la ligne'))} ${row + 1}</button>`] : []),
+      ...(row !== null && tx === 'TEXT' ? [`<button data-l="page">⧉ ${esc(t('Suite sur une autre page'))}</button>`] : []),
+    ].join('') : '';
+    prop.innerHTML = `${i.over ? `<div class="lv-warn">⚠ ${esc(t('Trop long'))} : ${i.over} ${esc(t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran'))} ${fixes}</div>` : ''}<div class="lv-row">
       ${tx ? `<label class="lv-text">${esc(t(tx === 'LABEL' ? 'Nom' : 'Texte'))} <input data-t="${tx}" value="${esc(markup(input(b, tx)))}"></label>${tx === 'TEXT' ? choices('+ ' + t('valeur'), 'data-ins="TEXT"') : ''}` : ''}
       ${b.getInput('VALUE') ? `<label>${esc(t('Valeur'))} <b>${esc(markup(input(b, 'VALUE')))}</b></label>${choices(t('changer…'), 'data-src="VALUE"')}` : ''}${b.getInput('UNIT') ? `<label>${esc(t('Unité'))} <input data-t="UNIT" size="4" value="${esc(markup(input(b, 'UNIT')))}"></label>` : ''}</div>
       <div class="lv-row">${num('ROW', t('Ligne'), 1, g.rows)}${num('COL', t('Colonne'), 1, g.cols)}${num('X', 'x', 0, g.w - 1)}${num('Y', 'y', 0, g.h - 1)}${num('W', t('Largeur'), 1, g.w)}${num('H', t('Hauteur'), 1, g.h)}${num('R', t('Rayon'), 1, 200)}
-      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>`;
+      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${b.type === 'comp_scr_marquee' ? `<div class="lv-row"><label>${esc(t('Vitesse'))} <select data-ms>${[[500, 'lente'], [300, 'normale'], [150, 'rapide']].map(([v, l]) => `<option value="${v}"${constant(b, 'MS') === v ? ' selected' : ''}>${esc(t(String(l)))}</option>`).join('')}</select></label></div>` : ''}${showProps(b)}`;
   };
   const refresh = (withProps = true) => {
     choicesNow = host.values();
@@ -470,6 +646,26 @@ export function openLiveScreen(host: LiveHost) {
     put(textJson(sh(T('')), Math.min(g.cols, Math.floor(p.x / g.cw) + 1), Math.min(g.rows, Math.floor(p.y / g.ch) + 1)));
     edit();
   };
+  function newPage() {
+    // the page before stays 2 seconds, and in the loop the new one too
+    const v = view(), wait = () => ({ type: 'arduino_delay', inputs: { MS: sh(N(2000)) } });
+    const loops = v.name.startsWith(t('En boucle')), waits = v.after?.getNextBlock()?.type === 'arduino_delay';
+    const clear: any = kind === 'tft' ? { type: 'comp_tft_clear', fields: { PART: part.id }, inputs: { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x0000' } }) } } : { type: 'comp_screen_clear', fields: { PART: part.id } };
+    if (loops && v.back && v.items.length) step(() => { // the first page also starts by clearing: the last one comes before it
+      const first = Blockly.serialization.blocks.append(clear, ws, { recordUndo: true });
+      let head = v.blocks[0];
+      while (head.getSurroundParent()?.previousConnection) head = head.getSurroundParent()!; // not inside a « si »
+      const prev = head.previousConnection!.targetConnection;
+      prev?.disconnect();
+      prev?.connect(first.previousConnection!);
+      first.nextConnection!.connect(head.previousConnection!);
+    });
+    if (loops && !waits) clear.next = { block: wait() };
+    put(v.items.length ? { ...wait(), next: { block: clear } } : clear);
+    const made = ws.getBlockById(sel!)!, at = made.type === 'arduino_delay' ? made.getNextBlock()! : made;
+    const k = views.findIndex((x) => x.blocks.some((b) => b.id === at.id));
+    if (k >= 0) cur = k;
+  }
   const remove = () => {
     const i = item();
     if (i) step(() => i.b.dispose(true)), pick(null);
@@ -486,6 +682,7 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'undo' || d.l === 'redo') return void (ws.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
     if (d.l === 'go') return go(sel!);
+    if (/^(cut|small|roll|line|page)$/.test(d.l ?? '')) return void tooLong(d.l!);
     if (d.go) return go(d.go);
     if (d.tool) return void (close(), host.tools[Number(d.tool)][1]());
     const r = d.add ? freeRow() : 1, v0 = host.values()[0]?.json ?? N(42);
@@ -498,24 +695,7 @@ export function openLiveScreen(host: LiveHost) {
       put(kind === 'lcd' ? { type: 'comp_lcd_bar', fields: { PART: part.id }, inputs: { VALUE: V, ROW: sh(N(r)) } }
         : { type: `comp_${kind}_bar`, fields: { PART: part.id }, inputs: { VALUE: V, X: sh(N(4)), Y: sh(N((r - 1) * g.ch)), W: sh(N(g.w - 8)), H: sh(N(kind === 'tft' ? 16 : 8)), ...(kind === 'tft' ? { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x07E0' } }) } : {}) } }, true);
     } else if (d.add === 'clear') {
-      // the page before stays 2 seconds, and in the loop the new one too
-      const v = view(), wait = () => ({ type: 'arduino_delay', inputs: { MS: sh(N(2000)) } });
-      const loops = v.name.startsWith(t('En boucle')), waits = v.after?.getNextBlock()?.type === 'arduino_delay';
-      const clear: any = kind === 'tft' ? { type: 'comp_tft_clear', fields: { PART: part.id }, inputs: { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x0000' } }) } } : { type: 'comp_screen_clear', fields: { PART: part.id } };
-      if (loops && v.back && v.items.length) step(() => { // the first page also starts by clearing: the last one comes before it
-        const first = Blockly.serialization.blocks.append(clear, ws, { recordUndo: true });
-        let head = v.blocks[0];
-        while (head.getSurroundParent()?.previousConnection) head = head.getSurroundParent()!; // not inside a « si »
-        const prev = head.previousConnection!.targetConnection;
-        prev?.disconnect();
-        prev?.connect(first.previousConnection!);
-        first.nextConnection!.connect(head.previousConnection!);
-      });
-      if (loops && !waits) clear.next = { block: wait() };
-      put(v.items.length ? { ...wait(), next: { block: clear } } : clear);
-      const made = ws.getBlockById(sel!)!, at = made.type === 'arduino_delay' ? made.getNextBlock()! : made;
-      const k = views.findIndex((x) => x.blocks.some((b) => b.id === at.id));
-      if (k >= 0) cur = k;
+      newPage();
       pick(null);
     }
   };
@@ -529,6 +709,8 @@ export function openLiveScreen(host: LiveHost) {
     const f = e.target as HTMLInputElement, i = item(), d = f.dataset;
     if (d.l === 'view') return void ((cur = Number(f.value)), pick(null));
     if (!i) return;
+    if (d.show) return setShow(d.show, f.value);
+    if ('ms' in d) return step(() => plug(i.b, 'MS', N(Number(f.value))));
     const c = d.ins || d.src ? host.values().find((v) => v.label === f.value) : null;
     if (d.ins && c) step(() => setMarkup(i.b, 'TEXT', `${markup(input(i.b, 'TEXT'))}{${c.label}}`, host.values()));
     else if (d.src && c) step(() => {
@@ -607,6 +789,8 @@ export function openLiveScreen(host: LiveHost) {
   const full = views.findIndex((v) => v.items.length);
   const loopAt = views.findIndex((v) => v.name === t('En boucle') && v.items.length);
   cur = loopAt >= 0 ? loopAt : Math.max(0, full);
-  refresh();
+  const asked = views.findIndex((v) => v.items.some((i) => i.b.id === host.select));
+  if (host.select && asked >= 0) (cur = asked), pick(host.select);
+  else refresh();
   $('.lv-stage').focus();
 }

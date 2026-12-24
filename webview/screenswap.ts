@@ -196,7 +196,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
       }
       case 'lcd_scroll': {
         const p = place(b, null);
-        if (p) become(b, 'comp_scr_align', { ALIGN: '0' }, { TEXT: b.inputs?.TEXT, ROW: p.ROW }), note('check', b, 'le texte ne défile plus : vérifie qu’il tient');
+        if (p) become(b, 'comp_scr_marquee', {}, { TEXT: b.inputs?.TEXT, ROW: p.ROW, MS: b.inputs?.MS ?? num(300) });
         return;
       }
       case 'lcd_bar': {
