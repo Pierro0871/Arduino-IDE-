@@ -203,6 +203,8 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
 /** Writes the sketch, then uploads it: with the IDE's own command when it exists, else with arduino-cli. */
 let output: vscode.OutputChannel | undefined;
 async function upload(code: string, fqbn: string) {
+  // Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory
+  if (fqbn === 'esp32:esp32:esp32' && code.includes('BluetoothSerial.h')) fqbn += ':PartitionScheme=huge_app';
   if (!(await writeSketch(code, true))) return;
   const commands = await vscode.commands.getCommands(true);
   const retry = () => void upload(code, fqbn);

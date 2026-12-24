@@ -35,6 +35,13 @@ const pinChoice = (uno: [string, string][], kind: 'all' | 'analog') => function 
 };
 
 const C_ARDUINO = 180;
+/** The settings of the web page, by kind. */
+const webOptions = (...kinds: WebKind[]) => function (this: Blockly.FieldDropdown): [string, string][] {
+  const list = (state.web?.items ?? []).filter((i) => kinds.includes(i.kind)).map((i): [string, string] => [i.name, i.name]);
+  const cur = this?.getValue?.();
+  if (cur && !list.some(([, v]) => v === cur)) list.push([cur + ' ⚠', cur]);
+  return list.length ? list : [['(à créer dans l’éditeur de page)', '']];
+};
 const C_OUT = 20;
 const C_IN = 260;
 const C_TIME = 120;
@@ -367,9 +374,17 @@ export const toolbox = translateBlockJson({
     {
       kind: 'category', name: 'Wi-Fi (ESP32)', colour: 200, contents: [
         { kind: 'label', text: 'Pour la carte ESP32 (Carte › Modèle de carte)' },
-        { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' },
+        { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_create' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' },
+        { kind: 'label', text: 'Page web' },
+        { kind: 'button', text: '🎨 Éditeur de page web', callbackKey: 'webEditor' },
         { kind: 'block', type: 'web_start' }, { kind: 'block', type: 'web_value', inputs: { VALUE: num(0) } }, { kind: 'block', type: 'web_on_button' },
-        { kind: 'block', type: 'wifi_time' },
+        { kind: 'block', type: 'web_on_change' }, { kind: 'block', type: 'web_read' }, { kind: 'block', type: 'web_on' }, { kind: 'block', type: 'web_color' },
+        { kind: 'label', text: 'Internet' },
+        { kind: 'block', type: 'wifi_time' }, { kind: 'block', type: 'net_weather' }, { kind: 'block', type: 'net_get' },
+        { kind: 'block', type: 'net_notify', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Il y a quelqu’un !' } } } } },
+        { kind: 'label', text: 'Bluetooth' },
+        { kind: 'block', type: 'bt_start' }, { kind: 'block', type: 'event_bt' }, { kind: 'block', type: 'comp_bt_text' }, { kind: 'block', type: 'comp_bt_number' },
+        { kind: 'block', type: 'comp_bt_is', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'on' } } } } }, { kind: 'block', type: 'comp_bt_send', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Bonjour' } } } } },
       ],
     },
     { kind: 'sep' },
@@ -510,6 +525,8 @@ defineBlocks([
 /* ------------------------------------------------------------------ */
 import { state } from './state';
 import './segedit';
+import type { WebKind } from './webpage';
+import { WEATHER } from './netgen';
 import { board, boardPins, onEsp, pinName } from './boards';
 import { blockItems, pageScreens, allScreens } from './menus';
 import type { PartType } from './circuit';
@@ -519,6 +536,7 @@ const C_COMP = 200;
 function partOptions(...types: PartType[]): () => [string, string][] {
   return () => {
     const list = state.circuit.parts.filter((p) => types.includes(p.type)).map((p) => [state.label(p), p.id] as [string, string]);
+    if (!list.length && onEsp() && types[0] === 'bt') return [['l’ESP32', '']]; // the Bluetooth of the board
     return list.length ? list : [[t('(ajoute-le au montage)'), '']];
   };
 }
@@ -933,8 +951,17 @@ defineBlocks([
   { type: 'wifi_ok', message0: 'Wi-Fi connecté ?', output: 'Boolean', colour: 200 },
   { type: 'wifi_ip', message0: 'adresse de la carte (IP)', output: null, colour: 200, tooltip: 'Par exemple 192.168.1.42 : tape-la dans le navigateur du téléphone.' },
   { type: 'web_start', message0: '🌐 ouvrir la page web %1', args0: [{ type: 'field_input', name: 'TITLE', text: 'Ma maison' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Après la connexion Wi-Fi : la carte devient un petit site, avec tes boutons et tes valeurs.' },
-  { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule toutes les 2 secondes.' },
+  { type: 'web_value', message0: 'montrer sur la page web %1 = %2', args0: [{ type: 'field_input', name: 'LABEL', text: 'Température' }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'La valeur s’affiche sur la page et se met à jour toute seule. Le même nom que dans l’éditeur de page : la jauge, la courbe ou le réglage de ce nom prend la valeur.' },
   { type: 'web_on_button', message0: 'quand on clique le bouton web %1 %2 %3', args0: [{ type: 'field_input', name: 'LABEL', text: 'Allumer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Un bouton sur la page web ; les blocs se lancent quand on le touche sur le téléphone.' },
+  { type: 'wifi_create', message0: '📶 créer le Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MonESP32' }, { type: 'field_input', name: 'PASS', text: '' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. La carte fait son propre Wi-Fi, sans box ni Internet : le téléphone s’y connecte et la page s’ouvre (adresse 192.168.4.1). Mot de passe : 8 caractères au moins, ou rien.' },
+  { type: 'web_on_change', message0: 'quand %1 change sur la page web %2 %3', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle', 'slider', 'color') }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 200, tooltip: 'Les blocs se lancent quand on bouge ce curseur, cet interrupteur ou cette couleur sur le téléphone.' },
+  { type: 'web_read', message0: 'réglage web %1', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('slider') }], output: 'Number', colour: 200, tooltip: 'La position du curseur de la page web.' },
+  { type: 'web_on', message0: 'interrupteur web %1 allumé ?', args0: [{ type: 'field_dropdown', name: 'LABEL', options: webOptions('toggle') }], output: 'Boolean', colour: 200 },
+  { type: 'web_color', message0: '%1 de la couleur web %2 (0-255)', args0: [{ type: 'field_dropdown', name: 'C', options: [['rouge', '16'], ['vert', '8'], ['bleu', '0']] }, { type: 'field_dropdown', name: 'LABEL', options: webOptions('color') }], output: 'Number', colour: 200, tooltip: 'Pour une LED RGB ou un ruban : la part de rouge, de vert ou de bleu de la couleur choisie sur le téléphone.' },
+  { type: 'net_weather', message0: '🌤 %1 à %2', args0: [{ type: 'field_dropdown', name: 'WHAT', options: WEATHER }, { type: 'field_input', name: 'CITY', text: 'Paris' }], output: null, colour: 200, tooltip: 'La météo d’Internet (open-meteo.com, gratuit, sans compte), relue toutes les 10 minutes. Trois villes au plus.' },
+  { type: 'net_get', message0: '🌍 lire %1 donnée %2 toutes les %3 min, en %4', args0: [{ type: 'field_input', name: 'URL', text: 'https://api.coinbase.com/v2/prices/BTC-EUR/spot' }, { type: 'field_input', name: 'PATH', text: 'data.amount' }, { type: 'field_number', name: 'MIN', value: 10, min: 1, max: 1440, precision: 1 }, { type: 'field_dropdown', name: 'AS', options: [['nombre', 'n'], ['texte', 't']] }], output: null, colour: 200, tooltip: 'Lit une adresse qui répond en JSON et y prend une valeur : « data.amount », « results.0.name » (0 = le premier). Laisse vide pour toute la réponse. 8 blocs au plus.' },
+  { type: 'net_notify', message0: '🔔 notification sur le canal %1 : %2', args0: [{ type: 'field_input', name: 'TOPIC', text: 'mon-canal-secret-4821' }, { type: 'input_value', name: 'TEXT' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Envoie une notification au téléphone par Internet. Sur le téléphone : l’appli gratuite « ntfy », puis s’abonner au même canal. Le canal est public : choisis un nom difficile à deviner et n’envoie rien de privé. 5 secondes au moins entre deux.' },
+  { type: 'bt_start', message0: '🔵 Bluetooth de la carte, nommée %1', args0: [{ type: 'field_input', name: 'NAME', text: 'MonESP32' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 : le Bluetooth est dans la carte, pas besoin de module. Android : associe « MonESP32 », puis ouvre l’appli « Serial Bluetooth Terminal ». Pas pour iPhone (Apple bloque ce Bluetooth-là).' },
   { type: 'wifi_time', message0: 'heure d’Internet (HH:MM:SS)', output: null, colour: 200, tooltip: 'L’heure exacte, prise sur Internet (heure de Paris, été/hiver automatiques).' },
   { type: 'event_rfid', message0: 'quand un badge est posé %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60, tooltip: 'Les blocs à lancer une fois quand on pose un badge sur le lecteur RC522 (« numéro du badge » donne lequel).' },
   { type: 'event_bt', message0: 'quand un message Bluetooth arrive %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: 60, tooltip: 'Les blocs à lancer quand le téléphone envoie un message (une ligne).' },

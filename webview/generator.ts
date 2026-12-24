@@ -8,6 +8,8 @@ import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
 import { partLabel, pinName } from './circuit';
+import { WebPage, pageOf } from './webpage';
+import { SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
 import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
@@ -61,7 +63,9 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     );
   }
 
+  ws: Blockly.Workspace | null = null;
   init(workspace: Blockly.Workspace) {
+    this.ws = workspace;
     super.init(workspace);
     this.definitions = new Map();
     this.prototypes = new Map();
@@ -156,6 +160,9 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const letters = lettersIn(all);
     for (const [mark, row] of this.letterRows) for (const [k, v] of this.definitions) if (v.includes(mark)) this.definitions.set(k, v.replace(mark, () => letters.map((l) => row(l.ch)).join('\n')));
     for (const [k, v] of this.definitions) this.definitions.set(k, fillLetters(v, letters).replace('@LCD_RESERVE@', this.lcdReserve ? ` = {${Array(lcdList(this).length || 1).fill(`{${Array(this.lcdReserve).fill(255).join(', ')}}`).join(', ')}}` : ''));
+    // in the simulation, a pin number computed by the program (a list, a variable) goes through this table
+    if (onEsp() && !espCode() && /\bbroche\(/.test(this.mainSetup + this.mainLoop + [...this.functions.values(), ...this.setups.values()].join('')))
+      this.definitions.set('broche', `// Simulation : la broche de la puce simulée qui joue une broche de l'ESP32\nuint8_t broche(int n) {\n  switch (n) {\n${Object.entries(ESP_TWIN).map(([a, b]) => `    case ${a}: return ${b};`).join('\n')}\n${ESP_ANALOG.map((a, k) => `    case ${a}: return A${k};`).join('\n')}\n  }\n  return 49;\n}`);
     if (espCode())
       for (const [k, v] of this.definitions) this.definitions.set(k, v.replace(/uint8_t sreg = SREG;\s*cli\(\);/g, 'noInterrupts();').replace(/SREG = sreg;/g, 'interrupts();').replace(/^void irChangement\(\)/m, 'void IRAM_ATTR irChangement()'));
     if (onEsp()) {
@@ -311,6 +318,12 @@ const rawPin = (b: Blockly.Block, field: string): string => {
   if (/^A[0-5]$/.test(v)) return 'D' + ESP_ANALOG[Number(v[1])];
   return /^\d+$/.test(v) && (Number(v) in ESP_TWIN || ESP_ANALOG.includes(Number(v))) ? 'D' + v : v;
 };
+/** A pin given by a value: « D13 » when it is written there, a computed number otherwise. */
+const pinValue = (b: Blockly.Block, g: Gen): string => {
+  const v = g.value(b, 'PIN', Order.NONE);
+  if (!onEsp()) return v;
+  return /^\d+$/.test(v) && (Number(v) in ESP_TWIN || ESP_ANALOG.includes(Number(v))) ? 'D' + v : espCode() ? v : `broche(${v})`;
+};
 const outputPin = (g: Gen, pin: string) => g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
 
 /* ---- Arduino ---- */
@@ -327,22 +340,22 @@ f['arduino_led'] = (b, g) => {
   return `digitalWrite(${pin}, ${b.getFieldValue('STATE')});\n`;
 };
 f['arduino_digital_write'] = (b, g) =>
-  `digitalWrite(${g.value(b, 'PIN', Order.NONE)}, ${b.getFieldValue('STATE')});\n`;
+  `digitalWrite(${pinValue(b, g)}, ${b.getFieldValue('STATE')});\n`;
 f['arduino_pin_mode'] = (b, g) =>
-  `pinMode(${g.value(b, 'PIN', Order.NONE)}, ${b.getFieldValue('MODE')});\n`;
+  `pinMode(${pinValue(b, g)}, ${b.getFieldValue('MODE')});\n`;
 f['arduino_analog_write'] = (b, g) => {
   const pin = rawPin(b, 'PIN');
   outputPin(g, pin);
   return `analogWrite(${pin}, ${g.value(b, 'VALUE', Order.NONE)});\n`;
 };
-f['arduino_pin_number'] = (b) => [rawPin(b, 'PIN'), Order.ATOMIC];
+f['arduino_pin_number'] = (b) => [onEsp() ? rawPin(b, 'PIN').replace(/^D/, '') : rawPin(b, 'PIN'), Order.ATOMIC];
 f['arduino_button'] = (b, g) => {
   const pin = rawPin(b, 'PIN');
   g.setups.set('pin' + pin, `pinMode(${pin}, INPUT_PULLUP);`);
   return [`(digitalRead(${pin}) == LOW)`, Order.ATOMIC];
 };
-f['arduino_button_var'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == LOW)`, Order.ATOMIC];
-f['arduino_digital_read'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == HIGH)`, Order.ATOMIC];
+f['arduino_button_var'] = (b, g) => [`(digitalRead(${pinValue(b, g)}) == LOW)`, Order.ATOMIC];
+f['arduino_digital_read'] = (b, g) => [`(digitalRead(${pinValue(b, g)}) == HIGH)`, Order.ATOMIC];
 f['arduino_analog_read'] = (b) => [`analogRead(${rawPin(b, 'PIN')})`, Order.POSTFIX];
 f['arduino_delay'] = (b, g) => `delay(${g.value(b, 'MS', Order.NONE)});\n`;
 /** Steps cut at each « attendre »: at every turn of loop(), the next step runs if its time has come. */
@@ -2859,117 +2872,123 @@ f['serial_number'] = (_b, g) => {
   useSerialIn(g);
   return ['serieMessage.toFloat()', Order.POSTFIX];
 };
-/* ---- Wi-Fi et page web (ESP32) ---- */
+/* ---- Wi-Fi, page web, Internet (ESP32) : le C++ est dans netgen.ts ---- */
 const NOT_ESP = '// ⚠ Wi-Fi : choisis la carte ESP32 (Carte › Modèle de carte)\n';
+const event = (g: Gen, line: string) => { if (!g.events.includes(g.INDENT + line + '\n')) g.events.unshift(g.INDENT + line + '\n'); };
+function useLink(g: Gen) {
+  if (espCode()) return;
+  g.definitions.set('simtel', SIM_LINK);
+  if (!g.setups.has('simtel')) g.setups.set('simtel', "Serial3.begin(250000);\n  Serial3.print(F(\"S0=\\n\"));\n  simAttendre(30);");
+  event(g, 'simLire();');
+}
 function useWifi(g: Gen) {
   g.setups.set('serial', 'Serial.begin(9600);');
-  g.definitions.set('wifi', `// Wi-Fi de l'ESP32
-#include <WiFi.h>
-void wifiConnecter(const char *nom, const char *mdp) {
-  WiFi.mode(WIFI_STA);
-  WiFi.begin(nom, mdp);
-  Serial.print("Connexion au Wi-Fi ");
-  Serial.println(nom);
-  unsigned long debut = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - debut < 15000) delay(250);
-  if (WiFi.status() == WL_CONNECTED) {
-    Serial.print("Wi-Fi OK. Dans le navigateur : http://");
-    Serial.println(WiFi.localIP().toString());
-  } else Serial.println("Pas de Wi-Fi : vérifie le nom et le mot de passe (Wi-Fi 2,4 GHz seulement).");
-}`);
+  useLink(g);
+  g.definitions.set('wifi', wifiCode());
 }
 function useWeb(g: Gen, ws: Blockly.Workspace) {
   useWifi(g);
-  const labels = ws.getBlocksByType('web_on_button', false).filter((x) => x.isEnabled()).map((x) => String(x.getFieldValue('LABEL')));
-  const cstr = (s2: string) => '"' + s2.replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ') + '"';
-  g.definitions.set('web', `// La page web de la carte : des valeurs qui se mettent à jour et des boutons
-#include <WebServer.h>
-WebServer serveurWeb(80);
-String webTitre = "Ma carte";
-const uint8_t WEB_MAX = 10;
-String webNoms[WEB_MAX], webValeurs[WEB_MAX];
-uint8_t webNb = 0;
-int webClic = -1;  // le bouton touché sur la page, en attente
-const char *WEB_BOUTONS[] = {${labels.map(cstr).join(', ') || '""'}};
-const uint8_t WEB_NB_BOUTONS = ${labels.length};
-void webMontrer(const String &nom, const String &valeur) {
-  for (uint8_t i = 0; i < webNb; i++)
-    if (webNoms[i] == nom) { webValeurs[i] = valeur; return; }
-  if (webNb < WEB_MAX) { webNoms[webNb] = nom; webValeurs[webNb++] = valeur; }
+  const page = pageOf(ws);
+  g.definitions.set('web', webCode(page));
+  if (espCode()) event(g, 'serveurWeb.handleClient();  // répond au téléphone');
+  return page;
 }
-String webLesValeurs() {
-  String h = "";
-  for (uint8_t i = 0; i < webNb; i++) h += "<div class=v>" + webNoms[i] + " : <b>" + webValeurs[i] + "</b></div>";
-  return h;
-}
-void webPage() {
-  String h = "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>" + webTitre + "</title>"
-    "<style>body{font-family:sans-serif;background:#1e1e1e;color:#eee;padding:16px;max-width:520px;margin:auto}h1{font-size:24px}"
-    ".v{font-size:22px;margin:8px 0}button{font-size:20px;margin:6px 6px 0 0;padding:14px 22px;border:0;border-radius:12px;background:#378ef0;color:#fff}button:active{background:#1d5fbf}</style>"
-    "<h1>" + webTitre + "</h1><div id=v>" + webLesValeurs() + "</div>";
-  for (uint8_t i = 0; i < WEB_NB_BOUTONS; i++) h += "<button onclick=\\"fetch('/b?n=" + String(i) + "')\\">" + String(WEB_BOUTONS[i]) + "</button>";
-  h += "<script>setInterval(()=>fetch('/v').then(r=>r.text()).then(t=>document.getElementById('v').innerHTML=t),2000)</script>";
-  serveurWeb.send(200, "text/html", h);
-}
-void webValeursSeules() { serveurWeb.send(200, "text/html", webLesValeurs()); }
-void webBouton() {
-  webClic = serveurWeb.arg("n").toInt();
-  serveurWeb.send(200, "text/plain", "ok");
-}
-void webDemarrer(const String &titre) {
-  webTitre = titre;
-  serveurWeb.on("/", webPage);
-  serveurWeb.on("/v", webValeursSeules);
-  serveurWeb.on("/b", webBouton);
-  serveurWeb.begin();
-}`);
-  if (!g.events.some((e) => e.includes('serveurWeb.handleClient'))) g.events.unshift(g.INDENT + 'serveurWeb.handleClient();  // répond au téléphone\n');
-  return labels;
-}
+const webIndex = (page: WebPage, b: Blockly.Block) => page.items.findIndex((i) => i.name === String(b.getFieldValue('LABEL')).trim());
 f['wifi_connect'] = (b, g) => {
   if (!onEsp()) return NOT_ESP;
   useWifi(g);
   return `wifiConnecter(${g.quote_(String(b.getFieldValue('SSID')))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
 };
-f['wifi_ok'] = (b, g) => (!onEsp() ? ['false', Order.ATOMIC] : (useWifi(g), ['(WiFi.status() == WL_CONNECTED)', Order.ATOMIC]));
-f['wifi_ip'] = (b, g) => (!onEsp() ? ['""', Order.ATOMIC] : (useWifi(g), ['WiFi.localIP().toString()', Order.POSTFIX]));
+f['wifi_create'] = (b, g) => {
+  if (!onEsp()) return NOT_ESP;
+  useWifi(g);
+  g.definitions.set('wifiap', apCode());
+  if (espCode()) event(g, 'dnsCarte.processNextRequest();');
+  return `wifiCreer(${g.quote_(String(b.getFieldValue('SSID')))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
+};
+f['wifi_ok'] = (b, g) => (!onEsp() ? ['false', Order.ATOMIC] : (useWifi(g), ['wifiOk()', Order.POSTFIX]));
+f['wifi_ip'] = (b, g) => (!onEsp() ? ['""', Order.ATOMIC] : (useWifi(g), ['wifiAdresse()', Order.POSTFIX]));
 f['web_start'] = (b, g) => {
   if (!onEsp()) return NOT_ESP;
   useWeb(g, b.workspace);
-  return `webDemarrer(${g.quote_(String(b.getFieldValue('TITLE')))});\n`;
+  return 'webDemarrer();\n';
 };
 f['web_value'] = (b, g) => {
   if (!onEsp()) return NOT_ESP;
-  useWeb(g, b.workspace);
+  const n = webIndex(useWeb(g, b.workspace), b);
+  if (n < 0) return '';
   useTexte(g);
-  return `webMontrer(${g.quote_(String(b.getFieldValue('LABEL')))}, texte(${g.value(b, 'VALUE', Order.NONE, '""')}));\n`;
+  return `webMontrer(${n}, texte(${g.value(b, 'VALUE', Order.NONE, '""')}));\n`;
 };
-f['web_on_button'] = (b, g) => {
+const webEvent = (b: Blockly.Block, g: Gen) => {
   if (!onEsp()) return null;
-  const labels = useWeb(g, b.workspace);
-  const i = b.workspace.getBlocksByType('web_on_button', false).filter((x) => x.isEnabled()).indexOf(b);
-  g.events.push(g.prefixLines(`// quand on clique le bouton web « ${String(labels[i] ?? '').replace(/[\r\n]/g, ' ')} »
-if (webClic == ${i}) {
-  webClic = -1;
+  const n = webIndex(useWeb(g, b.workspace), b);
+  const label = String(b.getFieldValue('LABEL')).replace(/[\r\n]/g, ' ');
+  if (n < 0) return null;
+  g.events.push(g.prefixLines(`// quand « ${label} » change sur la page web
+if (webChange(${n})) {
 ${g.statementToCode(b, 'DO')}}
 `, g.INDENT));
   return null;
 };
+f['web_on_button'] = webEvent;
+f['web_on_change'] = webEvent;
+f['web_read'] = (b, g) => {
+  if (!onEsp()) return ['0', Order.ATOMIC];
+  const n = webIndex(useWeb(g, b.workspace), b);
+  return n < 0 ? ['0', Order.ATOMIC] : [`webValeurs[${n}].toFloat()`, Order.POSTFIX];
+};
+f['web_on'] = (b, g) => {
+  if (!onEsp()) return ['false', Order.ATOMIC];
+  const n = webIndex(useWeb(g, b.workspace), b);
+  return n < 0 ? ['false', Order.ATOMIC] : [`(webValeurs[${n}].toInt() != 0)`, Order.ATOMIC];
+};
+f['web_color'] = (b, g) => {
+  if (!onEsp()) return ['0', Order.ATOMIC];
+  const n = webIndex(useWeb(g, b.workspace), b);
+  return n < 0 ? ['0', Order.ATOMIC] : [`((webValeurs[${n}].toInt() >> ${Number(b.getFieldValue('C'))}) & 255)`, Order.ATOMIC];
+};
 f['wifi_time'] = (b, g) => {
   if (!onEsp()) return ['""', Order.ATOMIC];
   useWifi(g);
-  g.definitions.set('heureinternet', `// L'heure d'Internet (serveurs NTP), heure de Paris avec l'heure d'été
-#include <time.h>
-String heureInternet() {
-  static bool pret = false;
-  if (!pret) { configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org"); pret = true; }
-  struct tm t;
-  if (!getLocalTime(&t, 200)) return "--:--:--";
-  char b[9];
-  strftime(b, sizeof b, "%H:%M:%S", &t);
-  return String(b);
-}`);
+  g.definitions.set('heureinternet', timeCode());
   return ['heureInternet()', Order.POSTFIX];
+};
+function useNet(g: Gen, what: 'get' | 'weather') {
+  useWifi(g);
+  if (espCode()) g.definitions.set('internet', getCode());
+  g.definitions.set(what === 'get' ? 'donnee' : 'meteo', what === 'get' ? fetchCode() : weatherCode());
+  if (espCode()) return;
+  g.definitions.delete('netrecu');  // after the values that it fills
+  g.definitions.set('netrecu', simNetCode(g.definitions.has('donnee'), g.definitions.has('meteo')));
+  g.setups.set('simtel', "Serial3.begin(250000);\n  simNet = netRecu;\n  Serial3.print(F(\"S0=\\n\"));\n  simAttendre(30);");
+}
+f['net_weather'] = (b, g) => {
+  if (!onEsp()) return ['""', Order.ATOMIC];
+  useNet(g, 'weather');
+  const k = String(b.getFieldValue('WHAT'));
+  const call = `meteo(${g.quote_(String(b.getFieldValue('CITY')))}, ${k})`;
+  return [k === '4' ? call : `${call}.toFloat()`, Order.POSTFIX];
+};
+f['net_get'] = (b, g) => {
+  if (!onEsp()) return ['""', Order.ATOMIC];
+  useNet(g, 'get');
+  const n = b.workspace.getBlocksByType('net_get', true).filter((x) => x.isEnabled()).indexOf(b as any);
+  const call = `donneeInternet(${n}, ${g.quote_(String(b.getFieldValue('URL')))}, ${g.quote_(String(b.getFieldValue('PATH')))}, ${Math.max(1, Number(b.getFieldValue('MIN')) || 10)})`;
+  return [b.getFieldValue('AS') === 'n' ? call + '.toFloat()' : call, Order.POSTFIX];
+};
+f['net_notify'] = (b, g) => {
+  if (!onEsp()) return NOT_ESP;
+  useWifi(g);
+  useTexte(g);
+  g.definitions.set('notifier', notifyCode());
+  return `notifier(${g.quote_(String(b.getFieldValue('TOPIC')).replace(/[^\w-]/g, '-'))}, texte(${g.value(b, 'TEXT', Order.NONE, '""')}));\n`;
+};
+f['bt_start'] = (b, g) => {
+  if (!onEsp()) return '// ⚠ Bluetooth de la carte : choisis la carte ESP32 (Carte › Modèle de carte)\n';
+  if (state.sim?.mods.some((x) => x.type === 'bt')) return '// Le module HC-05 est branché : c’est lui qui sert\n';
+  useBt(g);
+  return '';
 };
 
 /* ---- Lecteur de badges RFID RC522 (SPI, sans bibliothèque) ---- */
@@ -3073,6 +3092,14 @@ f['comp_rfid_is'] = (b, g) => {
 /* ---- Bluetooth HC-05 (liaison série logicielle) ---- */
 function useBt(g: Gen): boolean {
   const m = state.sim?.mods.find((x) => x.type === 'bt');
+  const own = !m && onEsp() ? g.ws?.getBlocksByType('bt_start', false).find((x) => x.isEnabled()) : undefined;
+  if (own) {
+    const name = String(own.getFieldValue('NAME'));
+    useLink(g);
+    g.definitions.set('bluetooth', btCode(name));
+    g.setups.set('bluetooth', espCode() ? `bluetooth.begin(${cstr(name)});` : `simBt = btLigneRecue;\n  simDire('D', 0, ${cstr(name)});`);
+    return true;
+  }
   if (!m) return false;
   const rx = pinName(m.pins.TXD), tx = pinName(m.pins.RXD);
   g.definitions.set('bluetooth', `// Bluetooth HC-05 : son TXD va sur la broche ${rx}, son RXD sur la broche ${tx} (par un pont diviseur 1 kΩ / 2 kΩ : il accepte 3,3 V)

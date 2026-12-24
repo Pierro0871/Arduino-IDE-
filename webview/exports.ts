@@ -20,7 +20,7 @@ const PIO_LIBS: Record<string, string[]> = {
 export function platformioIni(boardId: string, code = ''): string {
   const [platform, board] = PIO_BOARDS[boardId] ?? PIO_BOARDS.uno;
   const libs = [...new Set([...code.matchAll(/#include\s*<([^>]+)>/g)].flatMap((m) => (boardId === 'esp32' && m[1] === 'SD.h' ? [] : PIO_LIBS[m[1]] ?? [])))];
-  return ['; Généré par Blocs Arduino. Ce fichier va à la racine du projet PlatformIO.', '', '[env:' + board + ']', 'platform = ' + platform, 'board = ' + board, 'framework = arduino', 'monitor_speed = 9600', ...(libs.length ? ['lib_deps =', ...libs.map((l) => '  ' + l)] : []), ''].join('\n');
+  return ['; Généré par Blocs Arduino. Ce fichier va à la racine du projet PlatformIO.', '', '[env:' + board + ']', 'platform = ' + platform, 'board = ' + board, 'framework = arduino', 'monitor_speed = 9600', ...(boardId === 'esp32' && code.includes('BluetoothSerial.h') ? ['board_build.partitions = huge_app.csv'] : []), ...(libs.length ? ['lib_deps =', ...libs.map((l) => '  ' + l)] : []), ''].join('\n');
 }
 /** src/main.cpp: the Arduino IDE adds Arduino.h and announces the functions by itself, PlatformIO does not. */
 export function platformioMain(code: string): string {

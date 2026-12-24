@@ -1,3 +1,4 @@
+import { onEsp } from './boards';
 /* Clear block errors: what is wrong with a block, in one sentence, and a « Réparer » that does the usual fix. */
 import * as Blockly from 'blockly/core';
 import { state } from './state';
@@ -27,7 +28,7 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
   for (const b of ws.getAllBlocks(false) as Blockly.BlockSvg[]) {
     if (b.isShadow() || b.isInFlyout) continue;
     // 1. left beside the programme: it never runs
-    if (!b.getParent() && !HATS.has(b.type) && !b.type.startsWith('event_') && !b.type.startsWith('menu_on_') && b.type !== 'web_on_button' && (b.previousConnection || b.outputConnection)) {
+    if (!b.getParent() && !HATS.has(b.type) && !b.type.startsWith('event_') && !b.type.startsWith('menu_on_') && !b.type.startsWith('web_on_') && (b.previousConnection || b.outputConnection)) {
       out.push({
         block: b,
         text: `« ${short(b)} » n’est pas dans le programme : il ne fait rien.`,
@@ -47,7 +48,7 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
     }
     // 2. a component that is no longer in the circuit
     const part = b.getField('PART') ? String(b.getFieldValue('PART') ?? '') : null;
-    if (part !== null && b.type !== 'comp_button' && (!part || (!partIds.has(part) && part !== 'uno'))) {
+    if (part !== null && b.type !== 'comp_button' && !(onEsp() && !part && b.type.startsWith('comp_bt_') && ws.getBlocksByType('bt_start', false).length) && (!part || (!partIds.has(part) && part !== 'uno'))) {
       out.push({ block: b, text: `« ${short(b)} » : ce composant n’est pas dans le montage. Ajoute-le (Montage › Ajouter) ou choisis-en un autre dans le bloc.` });
       continue;
     }

@@ -1,3 +1,4 @@
+import type { WebPage } from './webpage';
 import type { Circuit, CPart, SimMap } from './circuit';
 
 /** A drawing for the OLED screen: one or more 128×64 frames (base64 of 1024 bytes, 8 pages × 128 columns). */
@@ -111,6 +112,7 @@ export const state = {
   sim: null as SimMap | null,
   drawings: [] as Drawing[],
   lcdAnims: [] as LcdAnim[],
+  web: null as WebPage | null, // the web page of the ESP32, made with its editor
   menus: [] as MenuApp[],
   pages: [] as ScreenPage[],
   sprites: [] as Sprite[],

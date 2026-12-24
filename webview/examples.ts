@@ -9,6 +9,7 @@ export interface Project {
   circuit: Part[] | Circuit | any[];
   drawings?: Drawing[];
   lcdAnims?: LcdAnim[];
+  web?: any; // the web page of the ESP32
   menus?: MenuApp[];
   pages?: ScreenPage[];
   sprites?: Sprite[];
@@ -837,9 +838,47 @@ export function carillonProject(): Project {
   return { version: 1, workspace: ws1(null, null, [ring]), circuit: [{ id: 'sonnette', type: 'button', name: 'Sonnette', color: 'yellow', pin: 2 }, { id: 'bip', type: 'buzzer', name: 'Haut-parleur', pin: 8 }, { id: 'lampe', type: 'led', name: 'Lampe', color: 'yellow', pin: 4 }] };
 }
 
+export function maisonProject(): Project {
+  const setup = seq(B('wifi_connect', { SSID: 'MaBox', PASS: 'motdepasse' }), B('web_start', { TITLE: 'Ma maison' }));
+  const show = (name: string, v: Blk) => B('web_value', { LABEL: name }, { VALUE: v });
+  const weather = (WHAT: string) => B('net_weather', { WHAT, CITY: 'Paris' });
+  const line = (row: number, text: Blk) => B('comp_scr_align', P('oled', { ALIGN: '0' }), { TEXT: text, ROW: N(row) });
+  const loop = seq(
+    show('Salon', B('comp_temp', P('thermo'))), show('Dehors', weather('0')), show('Ciel', weather('4')),
+    line(1, B('wifi_time')),
+    line(3, B('text_join', {}, { ADD0: T('Salon : '), ADD1: B('comp_temp', P('thermo')), ADD2: T(' °C') }, { itemCount: 3 })),
+    line(5, B('text_join', {}, { ADD0: T('Dehors : '), ADD1: weather('0'), ADD2: T(' °C') }, { itemCount: 3 })),
+    line(7, weather('4')), W(500),
+  );
+  const at = (b: Blk, y: number): Blk => ({ ...b, x: 660, y });
+  const lamp = at(B('web_on_change', { LABEL: 'Lampe' }, { DO: B('comp_led_pwm', P('lampe'), { VALUE: B('web_read', { LABEL: 'Lampe' }) }) }), 20);
+  const off = at(B('web_on_button', { LABEL: 'Tout éteindre' }, { DO: seq(show('Lampe', N(0)), B('comp_led_pwm', P('lampe'), { VALUE: N(0) })) }), 130);
+  const w = (a: string, b: string, color: string) => ({ id: 'w' + a, a, b, color });
+  return {
+    version: 1, workspace: ws1(setup, loop, [lamp, off]),
+    web: { title: 'Ma maison', theme: 2, items: [
+      { kind: 'gauge', name: 'Salon', min: 0, max: 40, unit: '°C', color: '#e8912d', half: true }, { kind: 'gauge', name: 'Dehors', min: -10, max: 40, unit: '°C', color: '#14a3a8', half: true },
+      { kind: 'value', name: 'Ciel' }, { kind: 'slider', name: 'Lampe', min: 0, max: 100, unit: '%', color: '#e8912d' }, { kind: 'button', name: 'Tout éteindre', color: '#6b7280' },
+    ] },
+    circuit: {
+      version: 2, board: 'esp32',
+      parts: [
+        { id: 'lampe', type: 'led', name: 'Lampe', color: 'yellow', x: -130, y: 10 }, { id: 'r1', type: 'resistor', value: 100, x: -111, y: 72 },
+        { id: 'thermo', type: 'temp', name: 'Thermomètre', x: -190, y: 230 }, { id: 'oled', type: 'oled', name: 'Écran', x: 190, y: 40 },
+      ],
+      wires: [
+        w('lampe:A', 'r1:1', '#c9a400'), w('r1:2', 'uno:D13', '#c9a400'), w('lampe:C', 'uno:GND.2', '#2b2b2b'),
+        w('thermo:VCC', 'uno:3V3', '#d9342b'), w('thermo:GND', 'uno:GND.1', '#2b2b2b'), w('thermo:OUT', 'uno:D34', '#2e9e4f'),
+        w('oled:VCC', 'uno:3V3', '#d9342b'), w('oled:GND', 'uno:GND.1', '#2b2b2b'), w('oled:SDA', 'uno:D21', '#1e6fd9'), w('oled:SCL', 'uno:D22', '#e07b00'),
+      ],
+    },
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
+  maison: { label: 'Exemple : maison connectée (ESP32, page web, météo)', make: maisonProject },
   feu: { label: 'Exemple : feu tricolore', make: feuProject },
   piano: { label: 'Exemple : piano 4 touches', make: pianoProject },
   de: { label: 'Exemple : dé électronique', make: deProject },

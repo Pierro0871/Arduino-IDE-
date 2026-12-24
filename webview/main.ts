@@ -65,9 +65,12 @@ import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, pa
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
-import { closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
+import { startPhone } from './phone';
+import { pageOf } from './webpage';
+import { openWebEditor } from './webedit';
+import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
 import { letterDrawn } from './letters';
-import { onEsp, pinNumber, A, BOARDS, BoardId, board, boardPins } from './boards';
+import { megaChip, onEsp, pinNumber, planTwin, setTwin, simFqbn, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
@@ -86,7 +89,7 @@ app.innerHTML = `
   <button id="home-open" title="Accueil : exemples, leçons, nouveau projet">🏠</button>
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
-  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit (téléversement seulement)</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
+  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
@@ -635,6 +638,7 @@ function drawingsChanged() {
 /* ---------------- Circuit editor ---------------- */
 const ed = new CircuitEditor($('#stage'));
 (window as any).__ed = ed;
+let phone: { close: () => void } | null = null; // the simulated phone of the ESP32
 let loading = false;
 
 state.label = (p) => partLabel(ed.circuit, p);
@@ -650,8 +654,18 @@ function generateBlocks(instrument = false): string {
   state.circuit = ed.circuit;
   state.sim = analyze(ed.circuit, null).sim; // pins of the named blocks come from the wires
   arduino.stepping = instrument;
-  const code = arduino.workspaceToCode(ws);
-  arduino.stepping = false;
+  if (onEsp() && instrument) {
+    const mods = state.sim.mods, gpio = (n?: number) => (n === undefined ? -1 : Number(pinName(n).slice(1)));
+    planTwin(ed.circuit.parts.some((p) => ['tft', 'touch', 'sd', 'rfid'].includes(p.type)), mods.filter((m) => m.type === 'ir').map((m) => gpio(m.pins.DAT)), mods.filter((m) => m.type === 'bt').map((m) => gpio(m.pins.TXD)));
+    setTwin(true);
+  }
+  let code = '';
+  try {
+    code = arduino.workspaceToCode(ws);
+  } finally {
+    setTwin(false);
+    arduino.stepping = false;
+  }
   if (instrument) {
     step.ids = [...arduino.stepIds];
     step.vars = [...arduino.stepVars];
@@ -1174,7 +1188,7 @@ function wiringNote(before: string | undefined, after: Circuit) {
       if (i < 0 || !after.parts.some((x) => end.startsWith(x.id + ':')) || end.split(':')[0] === other.split(':')[0]) continue;
       const w = add[i];
       const to = w.a === end ? w.b : w.a;
-      lines.push(`↻ ${name(after, end)} : ${name(old, other)} → ${name(after, to)}`);
+      if (name(old, other) !== name(after, to) || !to.startsWith(UNO + ':')) lines.push(`↻ ${name(after, end)} : ${name(old, other)} → ${name(after, to)}`);
       add.splice(i, 1);
       rem.splice(rem.indexOf(r), 1);
       break;
@@ -1328,25 +1342,53 @@ function drawSegments(p: CPart, block?: Blockly.Block) {
     },
   });
 }
+/** The web page of the ESP32. */
+function webEditor() {
+  if (!onEsp()) return confirmEsp(() => webEditor());
+  openWebEditor({
+    ws, t, values: valueChoices,
+    parts: () => ed.circuit.parts.map((part) => ({ part, label: partLabel(ed.circuit, part) })),
+    done: (made) => { scheduleSave(); refreshCode(); setStatus(made ? `${t('Page prête')} · ${made} ${t('bloc(s) ajouté(s)')}` : t('Page prête'), 'ok'); },
+  });
+}
+/** Wi-Fi, web page: offers to pass the project to the ESP32. */
+function confirmEsp(then: () => void) {
+  void confirmBox(t('La page web demande une carte ESP32. Passer ce projet à l’ESP32 ? Les fils et les broches s’adaptent tout seuls.')).then((ok) => {
+    if (!ok) return;
+    boardSel.value = 'esp32';
+    boardSel.dispatchEvent(new Event('change'));
+    then();
+  });
+}
+ws.registerButtonCallback('webEditor', () => webEditor());
 onSegField((b) => {
   const p = ed.circuit.parts.find((x) => x.id === b.getFieldValue('PART')) ?? ed.circuit.parts.find(isSeg);
   if (p) drawSegments(p, b);
   else setStatus(t('Ajoute d’abord un afficheur 7 segments au montage'), 'err');
 });
-/** « Écrire sur l’écran » : the page is edited on a big picture of the screen, in both directions with the blocks. */
-function writeOnScreen(p: CPart) {
+/** What can be shown on a screen or on the web page: the variables, the sensors, the settings of the phone. */
+function valueChoices(): ValueChoice[] {
   const units: Record<string, string> = { comp_temp: '°C', comp_light: '%', comp_soil: '%', comp_sound: '%', comp_gas: '%', comp_distance: 'cm', comp_hx711: 'g' };
   const shorts: Record<string, string> = { comp_temp: 'Temp', comp_light: 'Lumière', comp_soil: 'Terre', comp_sound: 'Son', comp_gas: 'Gaz', comp_distance: 'Distance', comp_hx711: 'Poids', comp_pot: 'Bouton' };
   const numbers: Partial<Record<CPart['type'], [string, any?, string?][]>> = {
     pot: [['comp_pot']], light: [['comp_light']], soil: [['comp_soil']], temp: [['comp_temp']], ultrasonic: [['comp_distance']], sound: [['comp_sound']], gas: [['comp_gas']], hx711: [['comp_hx711']],
     dht: [['comp_dht', { WHAT: 'T' }, 'température'], ['comp_dht', { WHAT: 'H' }, 'humidité']],
   };
+  return [
+    ...ws.getAllVariables().filter((v) => v.type === '' || v.type === TEXT_TYPE).map((v) => ({ label: v.name, json: { type: v.type === TEXT_TYPE ? 'texte_get' : 'variables_get', fields: { VAR: { id: v.getId() } } } })),
+    ...ed.circuit.parts.flatMap((x) => (numbers[x.type] ?? []).map(([type, fields, what]) => ({ label: partLabel(ed.circuit, x) + (what ? ' ' + what : ''), json: { type, fields: { PART: x.id, ...fields } }, short: shorts[type] ?? (fields ? (fields.WHAT === 'T' ? 'Temp' : 'Humidité') : undefined), unit: units[type] ?? (fields?.WHAT === 'T' ? '°C' : fields?.WHAT === 'H' ? '%' : '') }))),
+    ...(onEsp() ? [
+      ...(state.web?.items ?? []).filter((i) => i.kind === 'slider').map((i) => ({ label: `${t('réglage web')} ${i.name}`, json: { type: 'web_read', fields: { LABEL: i.name } }, short: i.name, unit: i.unit ?? '' })),
+      ...[['0', 'Météo', '°C'], ['4', 'Ciel', ''], ['1', 'Humidité dehors', '%'], ['2', 'Vent', 'km/h']].map(([WHAT, l, unit]) => ({ label: `${t(l)} (${t('Internet')})`, json: { type: 'net_weather', fields: { WHAT, CITY: 'Paris' } }, short: t(l), unit })),
+      { label: `${t('Heure')} (${t('Internet')})`, json: { type: 'wifi_time', fields: {} }, short: t('Heure'), unit: '' },
+    ] : []),
+  ];
+}
+/** « Écrire sur l’écran » : the page is edited on a big picture of the screen, in both directions with the blocks. */
+function writeOnScreen(p: CPart) {
   openLiveScreen({
     ws, part: p, label: partLabel(ed.circuit, p), t,
-    values: () => [
-      ...ws.getAllVariables().filter((v) => v.type === '' || v.type === TEXT_TYPE).map((v) => ({ label: v.name, json: { type: v.type === TEXT_TYPE ? 'texte_get' : 'variables_get', fields: { VAR: { id: v.getId() } } } })),
-      ...ed.circuit.parts.flatMap((x) => (numbers[x.type] ?? []).map(([type, fields, what]) => ({ label: partLabel(ed.circuit, x) + (what ? ' ' + what : ''), json: { type, fields: { PART: x.id, ...fields } }, short: shorts[type] ?? (fields ? (fields.WHAT === 'T' ? 'Temp' : 'Humidité') : undefined), unit: units[type] ?? (fields?.WHAT === 'T' ? '°C' : fields?.WHAT === 'H' ? '%' : '') }))),
-    ],
+    values: valueChoices,
     tools: p.type === 'oled' ? [['🖌 ' + t('Dessins'), () => openDrawings(drawingsChanged, insertDrawing)]] : p.type === 'lcd' ? [['🎞 ' + t('Animations'), lcdAnimDialog]] : [],
   });
 }
@@ -2501,6 +2543,7 @@ function loadProject(p: Project | undefined | null) {
   const project = p && p.workspace ? p : emptyProject();
   state.drawings = Array.isArray(project.drawings) ? project.drawings : [];
   state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
+  state.web = project.web && Array.isArray(project.web.items) ? project.web : null;
   state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.pages = Array.isArray(project.pages) ? project.pages : [];
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
@@ -3000,14 +3043,14 @@ $('#sim-pause').onclick = () => {
   setStatus(runner.paused ? t('Simulation en pause') : t('Simulation reprise'), 'ok');
 };
 $('#step').onclick = () => {
-  if (noSimulation()) return;
+  if (handWritten()) return;
   const code = generate(true);
   refreshCode();
   step.on = true;
   step.mode = 'pause';
   setStatus('Compilation…', 'busy');
   lastCompiledCode = code;
-  vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
+  vscode.postMessage({ type: 'compile', code, fqbn: simFqbn() });
 };
 const resume = () => {
   if (runner) runner.paused = false;
@@ -3036,9 +3079,9 @@ $('#st-pause').onclick = () => {
 
 /* ---------------- Power: current drawn and battery life ---------------- */
 const SUPPLIES: Record<string, [string, number]> = { usb: ['USB', 0], '9v': ['pile 9 V', 500], aa: ['4 piles AA', 2000], bank: ['batterie USB', 6000] };
-const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75 };
+const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75, esp32: 50 };
 /** The board when the microcontroller sleeps: what stays on (USB chip, regulator, ON LED). */
-const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35 };
+const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35, esp32: 8 };
 /** Most current each part can take (mA), for the estimate before simulating. */
 function maxCurrent(p: CPart): number {
   const s = analysis.sim;
@@ -3181,7 +3224,9 @@ function stopSim() {
   $<HTMLButtonElement>('#sim-pause').disabled = true;
   setIcon($('#sim-pause'), 'pause', '');
   const uno = ed.elementFor(UNO);
-  uno.led13 = false;
+  uno.led13 = uno.led1 = false;
+  phone?.close();
+  phone = null;
   uno.ledTX = false;
   for (const part of ed.circuit.parts) {
     const el = ed.elementFor(part.id);
@@ -3262,8 +3307,7 @@ function scenarios_() {
   if (ed.circuit.parts.some((p) => p.noise)) notes.push(t('Un capteur a du bruit de mesure : ses valeurs changent à chaque fois, le résultat peut différer un peu.'));
   if (ed.circuit.parts.some((p) => p.type === 'rtc')) notes.push(t('L’horloge donne l’heure du moment : elle ne sera pas la même en rejouant.'));
   const go = (play?: Scenario) => {
-    if (noSimulation()) return;
-    scNext = { play };
+      scNext = { play };
     $('#run').click();
   };
   scenarioDialog({ list: scenarios, results: scResults, notes, record: () => go(), play: go, changed: scheduleSave });
@@ -3360,7 +3404,7 @@ function startSim(hex: string) {
   r.speed = simSpeed;
   {
     // the deepest point of the stack: sampled every 1000 cycles (63 µs)
-    const end = RAM_END[board.id];
+    const end = RAM_END[onEsp() ? 'mega' : board.id];
     if (end) {
       const sample = () => {
         if (runner !== r) return;
@@ -3383,8 +3427,10 @@ function startSim(hex: string) {
   const updaters: (() => void)[] = [];
   const sim = analysis.sim;
 
-  const led13 = new DutyMeter(r, 13);
-  updaters.push(() => (uno.led13 = led13.sample() > 0.05));
+  phone?.close();
+  phone = r.phone ? startPhone(r, pageOf(ws), t) : null;
+  const led13 = new DutyMeter(r, onEsp() ? 2 : 13);
+  updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13.sample() > 0.05));
 
   let txFlash = 0;
   const utf8 = new TextDecoder();
@@ -4164,20 +4210,20 @@ function startSim(hex: string) {
     let v: string;
     let dutyN: number | undefined; // read once per measure: a second read in the same instant gives 0
     if (sigs.includes('GND')) v = '0 V (GND)';
-    else if (sigs.includes('5V')) v = '5 V';
+    else if (sigs.includes('5V')) v = onEsp() && sigs.includes('3.3V') ? '3,3 V' : '5 V';
     else if (sigs.includes('3.3V')) v = '3,3 V';
     else if (n === undefined) v = 'pas relié à l’Arduino';
     else {
-      const pr = r.probe(n);
+      const pr = r.probe(n), hi = onEsp() ? '3,3 V' : '5 V';
       if (!meters.has(n)) meters.set(n, new DutyMeter(r, n));
       const duty = meters.get(n)!.sample();
       dutyN = duty;
       if (pr.output) {
-        v = duty > 0.98 ? '5 V (sortie HAUT)' : duty < 0.02 ? '0 V (sortie BAS)' : `${(duty * 5).toFixed(1).replace('.', ',')} V en moyenne (PWM ${Math.round(duty * 100)} %)`;
+        v = duty > 0.98 ? hi + ' (sortie HAUT)' : duty < 0.02 ? '0 V (sortie BAS)' : `${(duty * (onEsp() ? 3.3 : 5)).toFixed(1).replace('.', ',')} V en moyenne (PWM ${Math.round(duty * 100)} %)`;
       } else if (n >= A && sim.pots.concat(sim.lights as any, sim.temps as any).some((x: any) => x.channel === n - A)) {
         const volts = r.adc.channelValues[n - A] ?? 0;
-        v = `${volts.toFixed(2).replace('.', ',')} V (analogRead ≈ ${Math.round((volts / 5) * 1023)})`;
-      } else v = pr.high ? '5 V (entrée lue HAUT)' : '0 V (entrée lue BAS)';
+        v = `${((volts * (onEsp() ? 3.3 : 5)) / 5).toFixed(2).replace('.', ',')} V (analogRead ≈ ${Math.round((volts / 5) * 1023)})`;
+      } else v = pr.high ? hi + ' (entrée lue HAUT)' : '0 V (entrée lue BAS)';
     }
     if (viaResistor && n !== undefined) v = `broche ${pinName(n)} à travers la résistance : ${v}`;
     // current through a LED: its current when lit × the share of time it is lit (PWM)
@@ -4370,21 +4416,21 @@ function togglePresent(on?: boolean) {
 }
 $('#present').onclick = () => togglePresent();
 
-/** The simulator runs AVR chips only: an ESP32 project is checked and uploaded, not simulated. */
-function noSimulation(): boolean {
-  if (board.id !== 'esp32') return false;
-  setStatus('Simulation indisponible pour l’ESP32 : téléverse le programme sur la carte (⬆).', 'busy');
+/** Code typed by hand for the ESP32 (its libraries and registers) cannot run on the simulated chip. */
+const handWritten = () => {
+  if (codeOverride === null || !onEsp()) return false;
+  setStatus('Code modifié à la main : pour l’ESP32, il se téléverse mais ne se simule pas. Reviens aux blocs pour simuler.', 'busy');
   return true;
-}
+};
 $('#run').onclick = () => {
-  if (noSimulation()) return;
+  if (handWritten()) return;
   step.on = false;
   const code = generate(true);
   compiledMap = new Map(arduino.lineMap);
   setStatus('Compilation…', 'busy');
   $<HTMLButtonElement>('#run').disabled = true;
   lastCompiledCode = code;
-  vscode.postMessage({ type: 'compile', code, fqbn: board.fqbn });
+  vscode.postMessage({ type: 'compile', code, fqbn: simFqbn() });
 };
 $('#stop').onclick = () => {
   stopSim();
@@ -4405,6 +4451,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
     { ok: !bad.length, text: bad.length ? `${t('Montage')} : ${bad.length} ${t('erreur(s)')} — ${bad[0].text}` : warn.length ? `${t('Montage')} : ${warn.length} ${t('remarque(s), mais pas d’erreur')}` : t('Montage : tout est bien branché'), fix: 'checks' },
     { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
     { ok: !flash || Number(flash) < 95, text: flash ? `${t('Mémoire')} : ${flash} % ${t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
+    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › Huge APP (3MB No OTA).') }] : []),
     { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
     { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
   ];
@@ -4862,7 +4909,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -5144,6 +5191,7 @@ window.addEventListener('keydown', (e) => {
     ['Montage', [
       { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
+      { label: 'Éditeur de page web (ESP32)…', run: () => setTimeout(webEditor, 0) },
       { label: 'Éditeur de mélodie…', run: () => setTimeout(() => editMelody(null), 0) },
       { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
@@ -5656,11 +5704,12 @@ function flashUse(hex: string, sizes?: { flash: number[] | null; ram: number[] |
   mem.flash = sizes?.flash?.[0] ?? n;
   mem.flashMax = sizes?.flash?.[1] ?? max[board.id] ?? 32256;
   mem.ram = sizes?.ram?.[0] ?? -1;
-  mem.ramMax = sizes?.ram?.[1] ?? (board.id === 'mega' ? 8192 : 2048);
+  mem.ramMax = sizes?.ram?.[1] ?? (megaChip() ? 8192 : 2048);
   mem.stackPeak = 0;
   memText();
 }
 function memText() {
+  if (onEsp()) return void (lastFlash = ''); // the simulated chip has another memory than the ESP32
   const pc = (a: number, b: number) => Math.round((a * 100) / b);
   const used = mem.ram >= 0 ? mem.ram + mem.stackPeak : mem.stackPeak;
   lastFlash = `Flash ${pc(mem.flash, mem.flashMax)} %` + (mem.ram >= 0 || mem.stackPeak ? ` · RAM ${pc(used, mem.ramMax)} %` : '');

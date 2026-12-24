@@ -60,7 +60,21 @@ const MEGA: Board = {
  * D36 (VP), D39 (VN), D34, D35 (inputs only), then D32 and D33. The simulator runs the program on an AVR chip, see `ports`. */
 export const ESP_ANALOG = [36, 39, 34, 35, 32, 33];
 /** Which pin of the ATmega2560 plays each pin of the ESP32 in the simulation. */
-export const ESP_TWIN: Record<number, number> = { 2: 2, 4: 3, 5: 5, 12: 6, 13: 7, 14: 8, 15: 9, 16: 44, 17: 45, 18: 52, 19: 50, 21: 20, 22: 21, 23: 51, 25: 10, 26: 46, 27: 12 };
+export const ESP_TWIN: Record<number, number> = { 2: 13, 4: 3, 5: 4, 12: 9, 13: 7, 14: 8, 15: 10, 16: 6, 17: 5, 18: 52, 19: 50, 21: 20, 22: 21, 23: 51, 25: 44, 26: 45, 27: 46 };
+const TWIN0 = { ...ESP_TWIN };
+/** Adapts the table to the project: D18, D19, D23 get PWM pins when no SPI module uses them; `irq` (infrared) and
+ * `rx` (HC-05) go to pins that can interrupt the ATmega2560. */
+export function planTwin(spi: boolean, irq: number[], rx: number[]) {
+  Object.assign(ESP_TWIN, TWIN0, spi ? {} : { 18: 2, 19: 11, 23: 12 });
+  const swap = (pin: number, to: number) => {
+    if (!(pin in ESP_TWIN)) return;
+    const other = Object.keys(ESP_TWIN).find((k) => ESP_TWIN[Number(k)] === to);
+    if (other) ESP_TWIN[Number(other)] = ESP_TWIN[pin];
+    ESP_TWIN[pin] = to;
+  };
+  irq.forEach((p) => swap(p, 3));
+  rx.forEach((p) => swap(p, 10));
+}
 const ESP32: Board = {
   id: 'esp32', label: 'ESP32 DevKit', tag: 'wokwi-esp32-devkit-v1', fqbn: 'esp32:esp32:esp32', w: 200, h: 130,
   digital: 40, analog: 6, analogOnly: [A, A + 1, A + 2, A + 3], pwm: new Set([...Object.keys(ESP_TWIN).map(Number), A + 4, A + 5]),
@@ -85,6 +99,9 @@ let twin = false;
 export const setTwin = (on: boolean) => (twin = on);
 /** The code is for a real ESP32 (not for the simulator). */
 export const espCode = () => board.id === 'esp32' && !twin;
+/** Chip of the simulation. */
+export const megaChip = () => board.id === 'mega' || board.id === 'esp32';
+export const simFqbn = () => (onEsp() ? MEGA.fqbn : board.fqbn);
 /** Chip of the code being written. */
 export const megaCode = () => board.id === 'mega' || (board.id === 'esp32' && twin);
 
@@ -107,7 +124,7 @@ export const pinNumber = (s: string): number | null => {
 };
 
 /** Pins to use first: on the ESP32, those without a role when the board starts. */
-const ESP_FIRST = [13, 14, 27, 26, 25, 4, 16, 17, A + 5, A + 4, 23, 19, 18, 5, 15, 2, 12];
+const ESP_FIRST = [13, 14, 27, 26, 25, 4, 16, 17, 23, 19, 18, A + 5, A + 4, 5, 15, 2, 12];
 export function firstPins(uno: number[]): number[] {
   if (!onEsp()) return uno;
   return uno[0] >= A ? [A + 2, A + 3, A, A + 1, A + 4, A + 5] : ESP_FIRST;

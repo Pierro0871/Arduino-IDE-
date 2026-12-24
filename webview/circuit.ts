@@ -665,10 +665,10 @@ export function partLabel(circuit: Circuit, part: CPart): string {
 const partLabelBase = (p: CPart) => p.type + ':' + (p.color ?? '') + ':' + (p.value ?? '');
 /** Forward voltage of a LED by colour (V). */
 export const ledVoltage = (color?: string) => ({ red: 2.0, orange: 2.1, yellow: 2.1, green: 2.2, blue: 3.0, white: 3.0 } as Record<string, number>)[color ?? 'red'] ?? 2.0;
-export const ledCurrent = (color: string | undefined, ohms: number, supply = 5) => (Math.max(0, supply - ledVoltage(color)) / ohms) * 1000;
+export const ledCurrent = (color: string | undefined, ohms: number, supply = onEsp() ? 3.3 : 5) => (Math.max(0, supply - ledVoltage(color)) / ohms) * 1000;
 const E12 = [10, 12, 15, 18, 22, 27, 33, 39, 47, 56, 68, 82];
 /** Smallest standard (E12) resistor giving at most the wanted current. */
-export function suggestResistor(color?: string, mA = 15, supply = 5): number {
+export function suggestResistor(color?: string, mA = onEsp() ? 8 : 15, supply = onEsp() ? 3.3 : 5): number {
   const exact = (supply - ledVoltage(color)) / (mA / 1000);
   for (let dec = 1; dec <= 1e6; dec *= 10) for (const v of E12) if (v * dec >= exact) return v * dec;
   return 1e6;

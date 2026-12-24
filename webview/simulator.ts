@@ -4,7 +4,7 @@ import {
   usart0Config, adcConfig, AVRTWI, twiConfig, AVRSPI, spiConfig, AVREEPROM, EEPROMMemoryBackend, eepromConfig,
   portAConfig, portEConfig, portFConfig, portGConfig, portHConfig, portJConfig, portKConfig, portLConfig, AVRWatchdog, watchdogConfig, AVRClock, clockConfig,
 } from 'avr8js';
-import { board, boardPins, portOf } from './boards';
+import { boardPins, megaChip, onEsp, portOf } from './boards';
 
 const PORT_CONFIGS: Record<string, any> = {
   A: portAConfig, B: portBConfig, C: portCConfig, D: portDConfig, E: portEConfig, F: portFConfig,
@@ -106,10 +106,12 @@ type PinListener = (high: boolean, cycles: number) => void;
 export class AVRRunner {
   /** The logic analyzer listens to the I2C bus here. */
   tap: { i2cAddr(t: number, a: number, w: boolean, ack: boolean): void; i2cByte(t: number, v: number, d: 'w' | 'r'): void; i2cEnd(t: number): void } | null = null;
-  readonly program = new Uint16Array(board.id === 'mega' ? 0x20000 : 0x4000);
+  readonly program = new Uint16Array(megaChip() ? 0x20000 : 0x4000);
   readonly cpu: CPU;
   readonly ports = new Map<string, AVRIOPort>();
   readonly usart: AVRUSART;
+  /** ESP32: the link with the simulated phone and Internet (Serial3 of the ATmega2560). */
+  readonly phone: AVRUSART | null = null;
   readonly adc: AVRADC;
   readonly twi: AVRTWI;
   readonly spi: AVRSPI;
@@ -123,18 +125,19 @@ export class AVRRunner {
 
   constructor(hex: string, rand: () => number = Math.random) {
     loadHex(hex, new Uint8Array(this.program.buffer));
-    this.cpu = new CPU(this.program, board.id === 'mega' ? 0x2200 : 8192); // Mega: 8 Ko de RAM à partir de 0x200
+    this.cpu = new CPU(this.program, megaChip() ? 0x2200 : 8192); // Mega: 8 Ko de RAM à partir de 0x200
     this.cpu.writeHooks[0x3e] = (value) => {
       this.onDebug?.(value, this.cpu.data[0x4a] | (this.cpu.data[0x4b] << 8));
       return false;
     };
-    const mega = board.id === 'mega';
+    const mega = megaChip();
     for (const t of mega ? MEGA_TIMERS() : [timer0Config, timer1Config, timer2Config]) lazyTimer(new AVRTimer(this.cpu, t), t, this.cpu);
     for (const n of boardPins()) {
       const po = portOf(n);
       if (po && !this.ports.has(po[0])) this.ports.set(po[0], new AVRIOPort(this.cpu, PORT_CONFIGS[po[0]]));
     }
     this.usart = new AVRUSART(this.cpu, mega ? { ...usart0Config, rxCompleteInterrupt: 0x32, dataRegisterEmptyInterrupt: 0x34, txCompleteInterrupt: 0x36 } : usart0Config, CPU_HZ);
+    if (onEsp()) this.phone = new AVRUSART(this.cpu, { ...usart0Config, rxCompleteInterrupt: 0x6c, dataRegisterEmptyInterrupt: 0x6e, txCompleteInterrupt: 0x70, UCSRA: 0x130, UCSRB: 0x131, UCSRC: 0x132, UBRRL: 0x134, UBRRH: 0x135, UDR: 0x136 }, CPU_HZ);
     this.adc = new AVRADC(this.cpu, mega ? { ...adcConfig, adcInterrupt: 0x3a } : adcConfig);
     // Unconnected analog inputs float: give them random noise so randomSeed() varies.
     for (let i = 0; i < 8; i++) this.adc.channelValues[i] = rand() * 5;
@@ -165,8 +168,8 @@ export class AVRRunner {
     new AVREEPROM(this.cpu, new EEPROMMemoryBackend(mega ? 4096 : 1024), mega ? { ...eepromConfig, eepromReadyInterrupt: 0x3e } : eepromConfig);
     // watchdog: wakes the board from « dormir » (power-down sleep)
     new AVRWatchdog(this.cpu, mega ? { ...watchdogConfig, watchdogInterrupt: 0x18 } : watchdogConfig, new AVRClock(this.cpu, CPU_HZ, clockConfig));
-    this.spi = new AVRSPI(this.cpu, board.id === 'mega' ? { ...spiConfig, spiInterrupt: 0x30 } : spiConfig, CPU_HZ);
-    this.twi = new AVRTWI(this.cpu, board.id === 'mega' ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
+    this.spi = new AVRSPI(this.cpu, megaChip() ? { ...spiConfig, spiInterrupt: 0x30 } : spiConfig, CPU_HZ);
+    this.twi = new AVRTWI(this.cpu, megaChip() ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
     let current: I2CDevice | null = null;
     const twi = this.twi;
     twi.eventHandler = {

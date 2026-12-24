@@ -1,0 +1,325 @@
+/* C++ of the ESP32's radio: Wi-Fi, web page, Internet, Bluetooth. Each piece exists twice: for the real board, and for
+ * the simulation, where the « Téléphone » window answers on Serial3 (one line per message, its first letter says what). */
+import { espCode } from './boards';
+import { WebPage, isInput, pageHtml } from './webpage';
+
+export const cstr = (s: string) => '"' + s.replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ') + '"';
+const comment = (s: string) => s.replace(/[\r\n]/g, ' ').replace(/\\$/, '');
+
+/** Simulation: the link with the « Téléphone » window. */
+export const SIM_LINK = `// Simulation : le téléphone, la box et Internet sont joués par la fenêtre « Téléphone » (liaison Serial3)
+String simLigne = "";
+bool simBox = true;            // la box est allumée
+long simHeure = -1;            // l'heure envoyée par l'ordinateur, en secondes
+unsigned long simHeureA = 0;
+void (*simPage)(int, const String &) = nullptr;
+void (*simNet)(char, int, const String &) = nullptr;
+void (*simBt)(const String &) = nullptr;
+void simLire() {
+  while (Serial3.available()) {
+    char c = Serial3.read();
+    if (c != '\\n') { if (simLigne.length() < 160) simLigne += c; continue; }
+    char genre = simLigne[0];
+    int egal = simLigne.indexOf('=');
+    int n = simLigne.substring(1, egal).toInt();
+    String v = simLigne.substring(egal + 1);
+    simLigne = "";
+    if (genre == 'w') simBox = n;
+    else if (genre == 't') { simHeure = v.toInt(); simHeureA = millis(); }
+    else if (genre == 'p' && simPage) simPage(n, v);
+    else if ((genre == 'g' || genre == 'm') && simNet) simNet(genre, n, v);
+    else if (genre == 'b' && simBt) simBt(v);
+  }
+}
+void simAttendre(unsigned int ms) { unsigned long debut = millis(); while (millis() - debut < ms) simLire(); }
+void simDire(char genre, int n, const String &texte) { Serial3.print(genre); Serial3.print(n); Serial3.print('='); Serial3.print(texte); Serial3.print('\\n'); }`;
+
+export const wifiCode = () => espCode() ? `// Wi-Fi de l'ESP32
+#include <WiFi.h>
+void wifiConnecter(const char *nom, const char *mdp) {
+  WiFi.mode(WIFI_STA);
+  WiFi.begin(nom, mdp);
+  Serial.print("Connexion au Wi-Fi ");
+  Serial.println(nom);
+  unsigned long debut = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - debut < 15000) delay(250);
+  if (WiFi.status() == WL_CONNECTED) {
+    Serial.print("Wi-Fi OK. Dans le navigateur : http://");
+    Serial.println(WiFi.localIP().toString());
+  } else Serial.println("Pas de Wi-Fi : vérifie le nom et le mot de passe (Wi-Fi 2,4 GHz seulement).");
+}
+bool wifiOk() { return WiFi.status() == WL_CONNECTED; }
+String wifiAdresse() { return WiFi.getMode() == WIFI_AP ? WiFi.softAPIP().toString() : WiFi.localIP().toString(); }`
+: `// Wi-Fi simulé
+bool wifiDemande = false, wifiPropre = false;
+void wifiConnecter(const char *nom, const char *mdp) {
+  wifiDemande = true;
+  Serial.print("Connexion au Wi-Fi ");
+  Serial.println(nom);
+  simDire('C', 0, nom);
+  simAttendre(900);
+  if (simBox) Serial.println("Wi-Fi OK (simulation). Dans le navigateur : http://192.168.1.42");
+  else Serial.println("Pas de Wi-Fi : la box est éteinte (simulation).");
+}
+bool wifiOk() { simLire(); return wifiDemande && simBox; }
+String wifiAdresse() { return wifiPropre ? "192.168.4.1" : wifiOk() ? "192.168.1.42" : "0.0.0.0"; }`;
+
+export const apCode = () => espCode() ? `// Le Wi-Fi de la carte, sans box : le téléphone s'y connecte et la page s'ouvre toute seule
+#include <DNSServer.h>
+DNSServer dnsCarte;
+void wifiCreer(const char *nom, const char *mdp) {
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(nom, strlen(mdp) >= 8 ? mdp : NULL);  // un mot de passe a 8 caractères au moins
+  dnsCarte.start(53, "*", WiFi.softAPIP());
+  Serial.print("Wi-Fi « ");
+  Serial.print(nom);
+  Serial.print(strlen(mdp) >= 8 ? " » prêt" : " » prêt, sans mot de passe");
+  Serial.print(". Dans le navigateur : http://");
+  Serial.println(WiFi.softAPIP().toString());
+}`
+: `// Le Wi-Fi de la carte, simulé
+void wifiCreer(const char *nom, const char *mdp) {
+  wifiPropre = true;
+  simDire('A', strlen(mdp) >= 8, nom);
+  Serial.println("Wi-Fi de la carte prêt (simulation). Dans le navigateur : http://192.168.4.1");
+}`;
+
+/** The page: its values are texts, one per item; `webNouveau` is set when the phone changes one. */
+export function webCode(p: WebPage): string {
+  const n = Math.max(1, p.items.length);
+  const names = p.items.map((i, k) => `//   ${k} : ${comment(i.name)}${isInput(i.kind) ? ' (réglé sur le téléphone)' : ''}`).join('\n');
+  const start = p.items.map((i) => (i.kind === 'toggle' ? '"0"' : i.kind === 'slider' ? cstr(String(i.min ?? 0)) : i.kind === 'color' ? '"16777215"' : '""')).join(', ') || '""';
+  const common = `// La page web de la carte. Ses éléments :
+${names || '//   (aucun)'}
+const uint8_t WEB_N = ${n};
+String webValeurs[WEB_N] = {${start}};
+bool webNouveau[WEB_N];  // changé sur le téléphone, pas encore traité
+bool webChange(uint8_t n) { bool oui = webNouveau[n]; webNouveau[n] = false; return oui; }`;
+  if (!espCode()) return `${common}
+void webMontrer(uint8_t n, const String &valeur) {
+  if (webValeurs[n] == valeur) return;
+  webValeurs[n] = valeur;
+  simDire('V', n, valeur);
+}
+void webRecu(int n, const String &v) { if (n >= 0 && n < WEB_N) { webValeurs[n] = v; webNouveau[n] = true; } }
+void webDemarrer() {
+  simPage = webRecu;
+  simDire('O', 0, "");
+  for (uint8_t i = 0; i < WEB_N; i++) simDire('V', i, webValeurs[i]);
+}`;
+  const html = pageHtml(p);
+  const lines: string[] = [];
+  for (const l of html.split('\n')) for (let i = 0; i < l.length || i === 0; i += 180) lines.push(cstr(l.slice(i, i + 180) + (i + 180 >= l.length ? '\u0004' : '')).replace('\u0004', '\\n'));
+  return `${common}
+void webMontrer(uint8_t n, const String &valeur) { webValeurs[n] = valeur; }
+
+#include <WebServer.h>
+WebServer serveurWeb(80);
+const char WEB_PAGE[] PROGMEM =
+${lines.map((l) => '  ' + l).join('\n')};
+String webTexte(const String &s) {  // un texte pour le téléphone (JSON)
+  String t = "\\"";
+  for (unsigned int i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '"' || c == '\\\\') t += '\\\\';
+    t += (uint8_t)c < 32 ? ' ' : c;
+  }
+  return t + "\\"";
+}
+void webLesValeurs() {
+  String t = "[";
+  for (uint8_t i = 0; i < WEB_N; i++) { if (i) t += ','; t += webTexte(webValeurs[i]); }
+  serveurWeb.send(200, "application/json; charset=utf-8", t + "]");
+}
+void webRegler() {  // un bouton ou un réglage touché sur le téléphone
+  int n = serveurWeb.arg("n").toInt();
+  if (serveurWeb.hasArg("n") && n >= 0 && n < WEB_N) { webValeurs[n] = serveurWeb.arg("v"); webNouveau[n] = true; }
+  serveurWeb.send(200, "text/plain", "ok");
+}
+void webAccueil() { serveurWeb.send_P(200, "text/html; charset=utf-8", WEB_PAGE); }
+void webDemarrer() {
+  serveurWeb.on("/", webAccueil);
+  serveurWeb.on("/v", webLesValeurs);
+  serveurWeb.on("/b", webRegler);
+  serveurWeb.onNotFound([]() { serveurWeb.sendHeader("Location", "http://" + wifiAdresse() + "/"); serveurWeb.send(302, "text/plain", ""); });
+  serveurWeb.begin();
+}`;
+}
+
+export const timeCode = () => espCode() ? `// L'heure d'Internet (serveurs NTP), heure de Paris avec l'heure d'été
+#include <time.h>
+String heureInternet() {
+  static bool pret = false;
+  if (!pret) { configTzTime("CET-1CEST,M3.5.0,M10.5.0/3", "pool.ntp.org"); pret = true; }
+  struct tm t;
+  if (!getLocalTime(&t, 200)) return "--:--:--";
+  char b[9];
+  strftime(b, sizeof b, "%H:%M:%S", &t);
+  return String(b);
+}` : `// L'heure d'Internet : celle de l'ordinateur (simulation)
+String heureInternet() {
+  if (!wifiOk() || simHeure < 0) return "--:--:--";
+  unsigned long s = (simHeure + (millis() - simHeureA) / 1000) % 86400UL;
+  char b[9];
+  sprintf(b, "%02d:%02d:%02d", (int)(s / 3600), (int)(s / 60 % 60), (int)(s % 60));
+  return String(b);
+}`;
+
+export const getCode = () => `// Lire une adresse d'Internet
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+String internetLire(const String &adresse) {
+  if (!wifiOk()) return "";
+  HTTPClient http;
+  WiFiClientSecure sur;
+  sur.setInsecure();  // la liaison est chiffrée, mais le certificat du site n'est pas vérifié
+  bool pret = adresse.startsWith("https") ? http.begin(sur, adresse) : http.begin(adresse);
+  if (!pret) return "";
+  http.setTimeout(8000);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  int code = http.GET();
+  String page = code == 200 ? http.getString() : String("");
+  if (code != 200) { Serial.print("Internet : réponse "); Serial.println(code); }
+  http.end();
+  return page;
+}
+// Cherche une valeur dans une réponse JSON : "current.temperature_2m", "results.0.name"… (chemin vide : toute la réponse)
+String jsonValeur(const String &json, const String &chemin) {
+  int p = 0;
+  String reste = chemin;
+  while (reste.length()) {
+    int point = reste.indexOf('.');
+    String cle = point < 0 ? reste : reste.substring(0, point);
+    reste = point < 0 ? String("") : reste.substring(point + 1);
+    if (cle.length() && isDigit(cle[0])) {  // le n-ième élément d'une liste
+      p = json.indexOf('[', p);
+      if (p < 0) return "";
+      p++;
+      for (int n = cle.toInt(), niveau = 0; n > 0; p++) {
+        if (p >= (int)json.length()) return "";
+        char c = json[p];
+        if (c == '[' || c == '{') niveau++;
+        else if (c == ']' || c == '}') { if (--niveau < 0) return ""; }
+        else if (c == ',' && niveau == 0) n--;
+      }
+    } else {
+      p = json.indexOf("\\"" + cle + "\\":", p);
+      if (p < 0) { p = -1; return ""; }
+      p += cle.length() + 3;
+    }
+  }
+  if (!chemin.length()) return json;
+  while (json[p] == ' ') p++;
+  if (json[p] == '"') return json.substring(p + 1, json.indexOf('"', p + 1));
+  int fin = p;
+  while (fin < (int)json.length() && json[fin] != ',' && json[fin] != '}' && json[fin] != ']') fin++;
+  return json.substring(p, fin);
+}`;
+
+export const fetchCode = () => espCode() ? `// Une donnée d'Internet, relue de temps en temps (entre deux lectures, la dernière valeur est rendue)
+String donneeInternet(uint8_t n, const char *adresse, const char *chemin, unsigned long minutes) {
+  static String valeurs[8];
+  static unsigned long quand[8];
+  if (n > 7) return "";
+  if (!quand[n] || millis() - quand[n] > (valeurs[n].length() ? minutes * 60000UL : 30000UL)) {
+    String v = jsonValeur(internetLire(adresse), chemin);
+    if (v.length()) valeurs[n] = v;
+    quand[n] = millis() | 1;
+  }
+  return valeurs[n];
+}` : `// Une donnée d'Internet : la valeur tapée dans la fenêtre « Téléphone » (simulation)
+String netValeurs[8];
+bool netDemande[8];
+String donneeInternet(uint8_t n, const char *adresse, const char *chemin, unsigned long minutes) {
+  if (n > 7 || !wifiOk()) return "";
+  if (!netDemande[n]) { netDemande[n] = true; simDire('G', n, String(chemin) + " " + adresse); simAttendre(200); }
+  return netValeurs[n];
+}`;
+
+export const WEATHER: [string, string][] = [['température (°C)', '0'], ['humidité (%)', '1'], ['vent (km/h)', '2'], ['pluie (mm)', '3'], ['ciel (texte)', '4'], ['maximum du jour (°C)', '5'], ['minimum du jour (°C)', '6']];
+const SKY = `String meteoCiel(int c) {
+  return c == 0 ? "soleil" : c <= 2 ? "éclaircies" : c == 3 ? "nuages" : c <= 48 ? "brouillard" : c <= 67 ? "pluie" : c <= 77 ? "neige" : c <= 82 ? "averses" : c <= 86 ? "neige" : "orage";
+}`;
+export const weatherCode = () => espCode() ? `// La météo (open-meteo.com, gratuit et sans compte), relue toutes les 10 minutes
+${SKY}
+String meteo(const String &ville, uint8_t quoi) {
+  static String villes[3], lieux[3], valeurs[3][7];
+  static unsigned long quand[3];
+  uint8_t k = 0;
+  while (k < 2 && villes[k].length() && villes[k] != ville) k++;
+  if (villes[k] != ville) { villes[k] = ville; lieux[k] = ""; quand[k] = 0; for (uint8_t i = 0; i < 7; i++) valeurs[k][i] = ""; }
+  if (!quand[k] || millis() - quand[k] > (valeurs[k][0].length() ? 600000UL : 30000UL)) {
+    quand[k] = millis() | 1;
+    if (!lieux[k].length()) {  // où est la ville ?
+      String nom = "";
+      for (unsigned int i = 0; i < ville.length(); i++) {
+        char h[4];
+        if (isalnum((unsigned char)ville[i])) nom += ville[i]; else { sprintf(h, "%%%02X", (uint8_t)ville[i]); nom += h; }
+      }
+      String r = internetLire("https://geocoding-api.open-meteo.com/v1/search?count=1&language=fr&name=" + nom);
+      String lat = jsonValeur(r, "latitude");
+      if (lat.length()) lieux[k] = "latitude=" + lat + "&longitude=" + jsonValeur(r, "longitude");
+    }
+    if (lieux[k].length()) {
+      String r = internetLire("https://api.open-meteo.com/v1/forecast?" + lieux[k] + "&current=temperature_2m,relative_humidity_2m,wind_speed_10m,precipitation,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto");
+      const char *cles[7] = {"current.temperature_2m", "current.relative_humidity_2m", "current.wind_speed_10m", "current.precipitation", "current.weather_code", "daily.temperature_2m_max.0", "daily.temperature_2m_min.0"};
+      if (r.length()) for (uint8_t i = 0; i < 7; i++) valeurs[k][i] = jsonValeur(r, cles[i]);
+    }
+  }
+  if (!valeurs[k][quoi].length()) return "?";
+  return quoi == 4 ? meteoCiel(valeurs[k][4].toInt()) : valeurs[k][quoi];
+}` : `// La météo : celle réglée dans la fenêtre « Téléphone » (simulation)
+${SKY}
+String meteoValeurs[7];
+String meteo(const String &ville, uint8_t quoi) {
+  static String demandee = "";
+  if (!wifiOk()) return "?";
+  if (demandee != ville) { demandee = ville; simDire('M', 0, ville); simAttendre(200); }
+  if (!meteoValeurs[quoi].length()) return "?";
+  return quoi == 4 ? meteoCiel(meteoValeurs[4].toInt()) : meteoValeurs[quoi];
+}`;
+export const simNetCode = (get: boolean, weather: boolean) => `void netRecu(char genre, int n, const String &v) {
+${weather ? "  if (genre == 'm' && n >= 0 && n < 7) meteoValeurs[n] = v;\n" : ''}${get ? "  if (genre == 'g' && n >= 0 && n < 8) netValeurs[n] = v;\n" : ''}}`;
+
+export const notifyCode = () => espCode() ? `// Une notification sur le téléphone, avec l'application gratuite ntfy (ntfy.sh). Le nom du canal est public : choisis-le difficile à deviner.
+#include <HTTPClient.h>
+#include <WiFiClientSecure.h>
+void notifier(const String &canal, const String &texte) {
+  static unsigned long avant = 0;
+  if (avant && millis() - avant < 5000) { Serial.println("Notification ignorée : 5 secondes au moins entre deux."); return; }
+  if (!wifiOk()) return;
+  avant = millis() | 1;
+  HTTPClient http;
+  WiFiClientSecure sur;
+  sur.setInsecure();  // la liaison est chiffrée, mais le certificat du site n'est pas vérifié
+  if (!http.begin(sur, "https://ntfy.sh/" + canal)) return;
+  int code = http.POST((uint8_t *)texte.c_str(), texte.length());
+  Serial.println(code == 200 ? "Notification envoyée." : "Notification refusée.");
+  http.end();
+}` : `// Une notification sur le téléphone simulé
+void notifier(const String &canal, const String &texte) {
+  static unsigned long avant = 0;
+  if (avant && millis() - avant < 5000) { Serial.println("Notification ignorée : 5 secondes au moins entre deux."); return; }
+  if (!wifiOk()) return;
+  avant = millis() | 1;
+  simDire('N', 0, canal + "|" + texte);
+}`;
+
+const BT_READ = `String btMessage = "", btLigne = "";`;
+export const btCode = (name: string) => espCode() ? `// Bluetooth de l'ESP32 : le téléphone voit « ${comment(name)} » (Android, avec l'appli « Serial Bluetooth Terminal »)
+#include <BluetoothSerial.h>
+BluetoothSerial bluetooth;
+${BT_READ}
+bool btRecu() {  // vrai quand une ligne entière est arrivée
+  while (bluetooth.available()) {
+    char c = bluetooth.read();
+    if (c == '\\n') { btMessage = btLigne; btMessage.trim(); btLigne = ""; return true; }
+    if (c != '\\r' && btLigne.length() < 60) btLigne += c;
+  }
+  return false;
+}` : `// Bluetooth simulé
+struct { void println(const String &s) { simDire('B', 0, s); } } bluetooth;
+String btMessage = "";
+bool btArrive = false;
+void btLigneRecue(const String &s) { btMessage = s; btArrive = true; }
+bool btRecu() { simLire(); bool oui = btArrive; btArrive = false; return oui; }`;
