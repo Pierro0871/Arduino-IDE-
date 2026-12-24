@@ -10,6 +10,7 @@ export interface Project {
   drawings?: Drawing[];
   lcdAnims?: LcdAnim[];
   web?: any; // the web page of the ESP32
+  screenTests?: any; // the tests of the screen
   menus?: MenuApp[];
   pages?: ScreenPage[];
   sprites?: Sprite[];

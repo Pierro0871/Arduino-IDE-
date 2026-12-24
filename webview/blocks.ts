@@ -430,6 +430,7 @@ export const toolbox = translateBlockJson({
     { kind: 'category', name: 'Listes', colour: C_LIST, custom: 'LISTES' },
     { kind: 'category', name: 'Fonctions', categorystyle: 'procedure_category', custom: 'PROCEDURE' },
     { kind: 'category', name: 'Tests', colour: 290, contents: [
+      { kind: 'button', text: '✅ Vérifier l’écran tout seul', callbackKey: 'screenTests' },
       { kind: 'block', type: 'test_egal', inputs: { VALUE: num(0), EXPECTED: num(0) } },
     ] },
   ],

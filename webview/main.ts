@@ -69,6 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
+import { isScreen, linesOf, ScreenTest, shows, testDialog, TestResult } from './screentest';
 import { ESP_RAM, estimateEsp, espPartition } from './espsize';
 import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
@@ -1460,6 +1461,7 @@ initStudio({
   ],
 });
 ws.registerButtonCallback('webEditor', () => webEditor());
+ws.registerButtonCallback('screenTests', () => testsOpen());
 onSegField((b) => {
   const p = ed.circuit.parts.find((x) => x.id === b.getFieldValue('PART')) ?? ed.circuit.parts.find(isSeg);
   if (p) drawSegments(p, b);
@@ -2703,6 +2705,9 @@ function loadProject(p: Project | undefined | null) {
   const project = p && p.workspace ? p : emptyProject();
   state.drawings = Array.isArray(project.drawings) ? project.drawings : [];
   state.lcdAnims = Array.isArray(project.lcdAnims) ? project.lcdAnims : [];
+  screenTests = Array.isArray(project.screenTests) ? project.screenTests : [];
+  testResults.clear();
+  document.getElementById('st-dlg')?.remove();
   state.web = project.web && Array.isArray(project.web.items) ? project.web : null;
   state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.pages = Array.isArray(project.pages) ? project.pages : [];
@@ -3548,6 +3553,112 @@ function endScenario() {
   scenarios.push(run.rec);
   scheduleSave();
   setTimeout(scenarios_, 0);
+}
+
+/* ---- The tests of the screen ---- */
+let screenTests: ScreenTest[] = [];
+const testResults = new Map<string, TestResult>();
+let testRun: { ids: string[]; suggest?: boolean; hex?: string; back: ReturnType<typeof allReadings> } | null = null, testDraw: (() => void) | null = null;
+const testsOpen = () => {
+  testDraw = testDialog({
+    parts: () => ed.circuit.parts, label: (p) => partLabel(ed.circuit, p), ranges: sensorRanges, tests: screenTests, results: testResults, changed: scheduleSave,
+    run: (ids) => testStart({ ids, back: allReadings() }), suggest: () => testStart({ ids: [], suggest: true, back: allReadings() }), busy: () => (testRun ? testRun.ids[0] ?? '…' : null),
+  }, t);
+};
+function testStart(run: NonNullable<typeof testRun>) {
+  if (!run.ids.length && !run.suggest) return;
+  for (const id of run.ids) testResults.delete(id);
+  testRun = run;
+  testDraw?.();
+  $('#run').click();
+}
+function testStop() {
+  if (!testRun) return;
+  const back = testRun.back;
+  testRun = null;
+  Object.entries(back).forEach(([id, o]) => setReading(id, o));
+  testDraw?.();
+}
+/** Plays the first test of the list with the program that starts; then the next one, from the start again. */
+function testPlay(r: AVRRunner, updaters: (() => void)[]) {
+  const run = testRun!, at = () => r.cpu.cycles / 16e6;
+  r.speed = 8; // as fast as the computer can
+  cleanups.push(() => (r.speed = simSpeed));
+  const press = (id: string, down: boolean) => (ed.elementFor(id) as HTMLElement | null)?.dispatchEvent(new CustomEvent(down ? 'button-press' : 'button-release'));
+  const next = () => setTimeout(() => {
+    if (testRun !== run || runner !== r) return;
+    Object.entries(run.back).forEach(([id, o]) => setReading(id, o));
+    if (run.ids.length) startSim(run.hex!);
+    else {
+      stopSim();
+      testStop();
+      const ko = screenTests.filter((x) => testResults.get(x.id)?.ok === false).length, n = screenTests.filter((x) => testResults.has(x.id)).length;
+      setStatus(run.suggest ? t('Tests écrits : relis-les, puis « Tout vérifier »') : ko ? `${ko} ${t('test(s) à revoir sur')} ${n}` : `✅ ${n} ${t('test(s) réussi(s)')}`, ko ? 'err' : 'ok');
+    }
+  }, 0);
+  if (run.suggest) return testSuggest(r, updaters, press, next);
+  const test = screenTests.find((x) => x.id === run.ids[0]);
+  let i = 0, from = 0.4, held: string | null = null, over = false, looked = 0;
+  const end = (ok: boolean, saw?: string) => {
+    over = true;
+    if (test) testResults.set(test.id, { ok, at: i, saw });
+    run.ids.shift();
+    testDraw?.();
+    next();
+  };
+  updaters.push(() => {
+    if (over || testRun !== run) return;
+    const now = at();
+    if (now < from) return;
+    if (held) (press(held, false), (held = null), (from = now + 0.1), i++);
+    const s = test?.steps[i];
+    if (!s) return end(true);
+    if (now < from) return;
+    const p = ed.circuit.parts.find((x) => x.id === s.part), el = p && (ed.elementFor(p.id) as any);
+    if (s.do === 'wait') (from = now + (s.value ?? 1)), i++;
+    else if (!p || !el) return end(false, t('ce composant n’est plus là'));
+    else if (s.do === 'press') press((held = p.id), true), (from = now + 0.2);
+    else if (s.do === 'set') setReading(p.id, { [s.key === 'pot' ? 'value' : s.key ?? 'sensor']: s.value ?? 0 }), (from = now + 0.1), i++;
+    else if (performance.now() - looked < 60) return; // reading the pixels of a screen takes time
+    else {
+      looked = performance.now();
+      const good = s.do === 'see' ? shows(p, el, s.text ?? '') : s.do === 'notsee' ? !shows(p, el, s.text ?? '') : !!el.value === (s.do === 'on');
+      if (good && s.do !== 'notsee' && s.do !== 'off') i++; // seen
+      else if (good && now - from > 0.5) (from = now), i++; // still not there after half a second
+      else if (!good && now - from > 3) return end(false, isScreen(p) ? linesOf(p, el)?.filter((x) => x.trim()).join(' ⏎ ') ?? undefined : undefined);
+      if (i > (test!.steps.indexOf(s))) from = now;
+    }
+  });
+}
+/** « Écrire les tests pour moi »: what the screen shows today, at the start and after each button. */
+function testSuggest(r: AVRRunner, updaters: (() => void)[], press: (id: string, down: boolean) => void, next: () => void) {
+  const screens = ed.circuit.parts.filter(isScreen), buttons = ed.circuit.parts.filter((p) => p.type === 'button').slice(0, 4);
+  const look = () => screens.map((p) => linesOf(p, ed.elementFor(p.id)) ?? []);
+  const plan: { at: number; run: () => void }[] = [];
+  let a: string[][] = [], before: string[][] = [], clock = 2.5;
+  const steady = () => look().map((l, k) => l.map((x, n) => (a[k][n] === x ? x : ''))); // what moves by itself is left out
+  const steps = (now: string[][], old?: string[][]) => now.flatMap((l, k) => l.map((x, n) => ({ x: x.trim(), was: old?.[k][n]?.trim(), id: screens[k].id })).filter((y) => y.x && !/\?/.test(y.x) && y.x !== y.was).slice(0, 2).map((y) => ({ do: 'see' as const, part: y.id, text: y.x })));
+  const add = (name: string, list: ScreenTest['steps']) => list.length && screenTests.push({ id: 't' + Date.now().toString(36) + screenTests.length, name, steps: list });
+  plan.push({ at: clock, run: () => (a = look()) }, { at: (clock += 1.2), run: () => { before = steady(); const s = steps(before); if (s.length) add(t('Au démarrage'), [{ do: 'wait', value: 2 }, ...s]); } });
+  const past: ScreenTest['steps'] = [];
+  for (const b of buttons) {
+    plan.push({ at: (clock += 0.1), run: () => press(b.id, true) }, { at: (clock += 0.2), run: () => press(b.id, false) }, { at: (clock += 1), run: () => (a = look()) },
+      { at: (clock += 1.2), run: () => {
+        const now = steady(), s = steps(now, before);
+        past.push({ do: 'press', part: b.id });
+        if (s.length) add(`${partLabel(ed.circuit, b)}`, [{ do: 'wait', value: 2 }, ...past, ...s]);
+        past.push({ do: 'wait', value: 1 });
+        before = now;
+      } });
+  }
+  // a screen made of pixels cannot be read: the user writes what must be there
+  plan.push({ at: clock + 0.1, run: () => {
+    const px = screens.find((p) => ['oled', 'tft'].includes(p.type));
+    if (px) add(t('À compléter'), [{ do: 'wait', value: 2 }, ...(buttons[0] ? [{ do: 'press' as const, part: buttons[0].id }] : []), { do: 'see', part: px.id, text: '' }]);
+    scheduleSave();
+    next();
+  } });
+  updaters.push(() => { while (plan.length && plan[0].at <= r.cpu.cycles / 16e6) plan.shift()!.run(); });
 }
 
 /** The bar under the circuit that goes back in time. */
@@ -4474,6 +4585,7 @@ function startSim(hex: string) {
 
   followCurves(r, appliers);
   if (sc) startScenario(r, sc, seed, appliers, updaters);
+  if (testRun) testRun.hex = hex, testPlay(r, updaters);
   const past = startRewind(r);
   r.start(() => {
     if (past.rw.on) return; // the user looks at the past: nothing moves
@@ -4694,6 +4806,7 @@ $('#run').onclick = () => {
   vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
 };
 $('#stop').onclick = () => {
+  testStop();
   stopSim();
   setStatus('Simulation arrêtée');
 };
@@ -5221,7 +5334,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -5345,6 +5458,7 @@ window.addEventListener('message', (event) => {
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
       scNext = null;
+      testStop();
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
@@ -5534,6 +5648,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
       { label: 'Vitesse', sub: fromSelect('sim-speed') },
       { label: 'Grand écran (double-clic sur un écran)', run: () => setTimeout(() => bigScreen(), 0), off: () => !runner }, '-',
+      { label: 'Vérifier l’écran tout seul…', run: () => setTimeout(testsOpen, 0) },
       { label: 'Scénarios (enregistrer, rejouer)…', run: () => setTimeout(scenarios_, 0) },
       { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',
       { label: 'Mémoire de la carte…', run: () => setTimeout(memoryDialog, 0) },
