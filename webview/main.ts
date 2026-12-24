@@ -63,6 +63,8 @@ import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
 import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
+import { isSeg } from './segments';
+import { onSegField, openSegEditor } from './segedit';
 import { closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
 import { letterDrawn } from './letters';
 import { A, BOARDS, BoardId, board, boardPins } from './boards';
@@ -1302,8 +1304,34 @@ function currentPin(part: CPart): number | undefined {
 
 // double-clic sur un écran : ses outils de dessin / d’animation
 ed.onPartDouble = (p) => {
-  if (screenKind(p) && !ed.locked) writeOnScreen(p);
+  if (ed.locked) return;
+  if (screenKind(p)) writeOnScreen(p);
+  else if (isSeg(p)) drawSegments(p);
 };
+/** Draws on a 7-segment display: a new block, at the end of the loop. */
+function drawSegments(p: CPart, block?: Blockly.Block) {
+  openSegEditor({
+    ws, t, part: p.id, block,
+    insert: (json) => {
+      const start = ws.getBlocksByType('arduino_programme', false)[0];
+      Blockly.Events.setGroup(true);
+      const b = Blockly.serialization.blocks.append(json, ws, { recordUndo: true }) as Blockly.BlockSvg;
+      const last = start?.getInput('LOOP')?.connection;
+      let end = last?.targetBlock() ?? null;
+      while (end?.getNextBlock()) end = end.getNextBlock();
+      const to = end ? end.nextConnection : last;
+      if (to) to.connect(b.previousConnection!);
+      Blockly.Events.setGroup(false);
+      b.select();
+      setStatus(t('Dessin ajouté dans la boucle'), 'ok');
+    },
+  });
+}
+onSegField((b) => {
+  const p = ed.circuit.parts.find((x) => x.id === b.getFieldValue('PART')) ?? ed.circuit.parts.find(isSeg);
+  if (p) drawSegments(p, b);
+  else setStatus(t('Ajoute d’abord un afficheur 7 segments au montage'), 'err');
+});
 /** « Écrire sur l’écran » : the page is edited on a big picture of the screen, in both directions with the blocks. */
 function writeOnScreen(p: CPart) {
   const units: Record<string, string> = { comp_temp: '°C', comp_light: '%', comp_soil: '%', comp_sound: '%', comp_gas: '%', comp_distance: 'cm', comp_hx711: 'g' };
@@ -1395,6 +1423,7 @@ ed.onSelect = (sel) => {
   if (p.type === 'sd') html += `<button id="insp-sdfiles">📂 ${esc(t('Voir les fichiers de la carte…'))}</button>`;
   if (p.type === 'oled' || p.type === 'tft') html += `<button id="insp-wizard">🧩 ${esc(t('Assistant d’écran…'))}</button>`;
   if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
+  if (isSeg(p)) html += `<button id="insp-segs" class="primary">✏ ${esc(t('Dessiner avec les segments'))}</button><div class="hint">${esc(t('Ou double-clic sur l’afficheur du montage.'))}</div>`;
   if (p.type === 'oled') {
     html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
     if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
@@ -1484,6 +1513,7 @@ ed.onSelect = (sel) => {
     refreshCode();
     ed.select({ part: p.id });
   });
+  document.getElementById('insp-segs')?.addEventListener('click', () => drawSegments(p));
   document.getElementById('insp-anode')?.addEventListener('change', (e) => {
     p.anode = (e.target as HTMLSelectElement).value === 'anode' ? true : undefined;
     if (p.type === 'seg7') ed.rewire(p);
