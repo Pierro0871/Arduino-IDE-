@@ -214,3 +214,18 @@ var show=client(document.getElementById("p"),${jsonSafe(pageSpec(p))},function(n
 function lire(){fetch("/v").then(function(r){return r.json()}).then(show,function(){show(null)}).then(function(){setTimeout(lire,700)})}
 lire()
 </script></html>`;
+
+/** The names of the messages between boards, from the blocks. */
+export function nowNames(ws: Blockly.Workspace): { name: string; on: boolean; in: boolean }[] {
+  const all: { name: string; on: boolean; in: boolean }[] = [];
+  for (const b of ws.getAllBlocks(false)) {
+    if (!/^now_(send|on|value|text|age)$/.test(b.type) || !b.isEnabled() || b.isInFlyout) continue;
+    const name = nowName(b);
+    let x = all.find((y) => y.name === name);
+    if (!x) all.push((x = { name, on: false, in: false }));
+    if (b.type === 'now_on') x.on = true;
+    if (b.type !== 'now_send') x.in = true;
+  }
+  return all.sort((a, b) => (a.name < b.name ? -1 : 1));
+}
+export const nowName = (b: Blockly.Block) => String(b.getFieldValue('NAME') ?? '').replace(/[|\r\n]/g, ' ').trim() || 'message';

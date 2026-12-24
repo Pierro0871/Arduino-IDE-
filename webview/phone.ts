@@ -5,10 +5,10 @@ import { DAY_POINTS, WebPage, WEB_CSS, pageClient, pageSpec } from './webpage';
 import { WEATHER } from './netgen';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-type Tab = 'wifi' | 'page' | 'net' | 'bt' | 'notif';
+type Tab = 'wifi' | 'page' | 'net' | 'bt' | 'notif' | 'now';
 const SIM_DAY = 2;
 /** What the user set stays for the next simulation. */
-const world = { box: true, weather: ['18.5', '62', '12', '0', '1', '22', '11'], net: {} as Record<string, string>, home: '' };
+const world = { box: true, weather: ['18.5', '62', '12', '0', '1', '22', '11'], net: {} as Record<string, string>, home: '', sent: {} as Record<string, string> };
 const AROUND = ['MaBox', 'Freebox-7A2C', 'Livebox-Voisin'];
 const SKY: [string, string][] = [['☀ soleil', '0'], ['🌤 éclaircies', '1'], ['☁ nuages', '3'], ['🌫 brouillard', '45'], ['🌧 pluie', '61'], ['🌦 averses', '80'], ['❄ neige', '71'], ['⛈ orage', '95']];
 
@@ -27,7 +27,7 @@ export function dragWindow(el: HTMLElement, head: HTMLElement) {
   };
 }
 
-export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string, save: (name: string, text: string) => void): { close: () => void } {
+export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; in: boolean }[], t: (s: string) => string, save: (name: string, text: string) => void): { close: () => void } {
   const uart = r.phone;
   if (!uart) return { close: () => {} };
   let el: HTMLElement | null = null, tab: Tab = 'page', line: number[] = [], ap = '', wifi = '', opened = false, bt = '';
@@ -44,6 +44,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     d.lo = k.length ? Math.min(...k) : null;
     d.hi = k.length ? Math.max(...k) : null;
   }), SIM_DAY * 1000);
+  const heard = new Map<number, { v: string; h: string }>(); // what our board sent, read by the « other board »
   const asked: { n: number; what: string }[] = [];
   let city = '', portal = '', wrong = '';
   const queue: number[] = [];
@@ -57,6 +58,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     ...(page.items.length || opened ? [['page', '🌐 ' + t('Page')] as [Tab, string]] : []),
     ...(city || asked.length ? [['net', '🌤 ' + t('Internet')] as [Tab, string]] : []),
     ...(notes.length ? [['notif', '🔔 ' + notes.length] as [Tab, string]] : []),
+    ...(names.length ? [['now', '📡 ' + t('Autre carte')] as [Tab, string]] : []),
     ...(bt ? [['bt', '🔵 Bluetooth'] as [Tab, string]] : []),
   ];
   const q = <E extends HTMLElement>(s: string) => el!.querySelector<E>(s)!;
@@ -88,6 +90,10 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     if (!list.some(([k]) => k === tab) && list.length) tab = list[0][0];
     q('.ph-tabs').innerHTML = list.length > 1 ? list.map(([k, l]) => `<button data-t="${k}" class="${k === tab ? 'on' : ''}">${esc(l)}</button>`).join('') : '';
     el.querySelectorAll<HTMLElement>('[data-t]').forEach((b) => (b.onclick = () => ((tab = b.dataset.t as Tab), draw())));
+  };
+  const drawHeard = () => {
+    const h = el?.querySelector('.ph-heard');
+    if (h) h.innerHTML = heard.size ? [...heard].map(([n, x]) => `<div class="ph-note"><small>${esc(names[n]?.name ?? '?')} · ${x.h}</small>${esc(x.v)}</div>`).join('') : `<p class="ph-hint">${esc(t('Rien pour l’instant.'))}</p>`;
   };
   const draw = () => {
     make();
@@ -122,6 +128,17 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
       scr.querySelectorAll<HTMLInputElement>('[data-g]').forEach((i) => (i.oninput = () => { const a = asked.find((x) => x.n === Number(i.dataset.g))!; world.net[a.what] = i.value; say(`g${a.n}=${i.value}`); }));
     } else if (tab === 'notif') {
       scr.innerHTML = `<div class="ph-pad">${notes.map((n) => `<div class="ph-note"><small>${esc(n.a)} · ${n.h}</small>${esc(n.b)}</div>`).join('')}</div>`;
+    } else if (tab === 'now') {
+      const ins = names.map((x, n) => ({ ...x, n })).filter((x) => x.in);
+      scr.innerHTML = `<div class="ph-pad"><p class="ph-hint">${esc(t('Ici, tu joues la deuxième carte.'))}</p><b>${esc(t('Elle reçoit'))}</b><div class="ph-heard"></div>
+        ${ins.length ? `<b>${esc(t('Elle envoie'))}</b>${ins.map((x) => `<form class="ph-now" data-n="${x.n}"><span>${esc(x.name)}</span><input value="${esc(world.sent[x.name] ?? '1')}"><button>${esc(t('Envoyer'))}</button></form>`).join('')}` : ''}</div>`;
+      scr.querySelectorAll<HTMLFormElement>('.ph-now').forEach((fm) => (fm.onsubmit = (e) => {
+        e.preventDefault();
+        const n = Number(fm.dataset.n), v = fm.querySelector('input')!.value;
+        world.sent[names[n].name] = v;
+        say(`r${n}=${v}`);
+      }));
+      drawHeard();
     } else {
       scr.innerHTML = `<div class="ph-chat"><div class="ph-hint">${esc(t('Connecté à'))} ${esc(bt)}</div>${chat.map((c) => `<div class="${c.me ? 'me' : 'it'}">${esc(c.s)}</div>`).join('')}</div><form class="ph-send"><input placeholder="${esc(t('Message…'))}" maxlength="60"><button>➤</button></form>`;
       const box = q('.ph-chat');
@@ -144,11 +161,13 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     const k = s[0], eq = s.indexOf('='), n = Number(s.slice(1, eq)), v = s.slice(eq + 1);
     if (k === 'S') {
       const d = new Date();
+      if (names.length && !el) (tab = 'now'), draw();
       say(`w${world.box ? 1 : 0}=`);
       say(`t0=${d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()}`);
     } else if (k === 'V') { values[n] = v; later(); }
     else if (k === 'C') { wifi = v; draw(); }
     else if (k === 'P') { portal = v; tab = 'wifi'; if (world.home) say('c0=' + world.home); draw(); }
+    else if (k === 'R') { heard.set(n, { v, h: new Date().toTimeString().slice(0, 8) }); el ? drawHeard() : draw(); }
     else if (k === 'A') { ap = v; draw(); }
     else if (k === 'O') { opened = true; tab = 'page'; draw(); }
     else if (k === 'M') { city = v; world.weather.forEach((x, i) => say(`m${i}=${x}`)); if (tab !== 'page' || !opened) tab = 'net'; draw(); }

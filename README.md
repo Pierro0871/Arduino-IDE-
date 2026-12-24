@@ -339,3 +339,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - ESP32 : le Wi-Fi de la maison se choisit sur le téléphone au premier démarrage (bloc « choisir le Wi-Fi sur le téléphone »), la carte le garde ; bouton BOOT pour en changer.
 - ESP32 : « Téléverser par Wi-Fi » (menu Carte). Une première fois avec le câble, puis le programme part sans fil, avec un mot de passe ; la carte se cherche toute seule sur le réseau.
 - Page web de l'ESP32 : une courbe peut garder 24 heures (min, max, valeur sous le doigt) et se télécharger en tableau pour Excel ou LibreOffice.
+- Deux ESP32 qui se parlent sans box : blocs « envoyer aux autres cartes » et « quand une autre carte envoie » (ESP-NOW) ; dans la simulation, tu joues la deuxième carte sur le téléphone.

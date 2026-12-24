@@ -16,6 +16,7 @@ void (*simPage)(int, const String &) = nullptr;
 void (*simNet)(char, int, const String &) = nullptr;
 void (*simBt)(const String &) = nullptr;
 void (*simChoix)(int, const String &) = nullptr;
+void (*simCarte)(int, const String &) = nullptr;
 void simLire() {
   while (Serial3.available()) {
     char c = Serial3.read();
@@ -31,6 +32,7 @@ void simLire() {
     else if ((genre == 'g' || genre == 'm') && simNet) simNet(genre, n, v);
     else if (genre == 'b' && simBt) simBt(v);
     else if (genre == 'c' && simChoix) simChoix(n, v);
+    else if (genre == 'r' && simCarte) simCarte(n, v);
   }
 }
 void simAttendre(unsigned int ms) { unsigned long debut = millis(); while (millis() - debut < ms) simLire(); }
@@ -494,3 +496,148 @@ void otaDemarrer(const char *nom, const char *mdp) {
 }`;
 /** A name that the network accepts: letters, digits and « - ». */
 export const hostName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 31) || 'ma-carte';
+
+/** The names that the boards send to each other; `on`: an event block waits for it, `in`: this board reads it. */
+export interface NowName { name: string; on: boolean; in: boolean }
+/** Several ESP32 talk without a box (ESP-NOW). */
+export const nowCode = (group: string, names: NowName[]) => {
+  const q = (s: string) => JSON.stringify(s).replace(/\?\?/g, '?\\?'), n = Math.max(1, names.length);
+  const common = `const uint8_t NOW_N = ${n};
+const char *const NOW_NOMS[NOW_N] = {${names.length ? names.map((x) => q(x.name)).join(', ') : '""'}};
+const bool NOW_QUAND[NOW_N] = {${names.length ? names.map((x) => x.on).join(', ') : 'false'}};  // un bloc « quand » attend ce nom
+String nowValeurs[NOW_N];              // reçues des autres cartes
+unsigned long nowA[NOW_N];             // à quel moment
+bool nowVu[NOW_N], nowNeuf[NOW_N];
+bool nowArrive(uint8_t n) { bool oui = nowNeuf[n]; nowNeuf[n] = false; return oui; }
+float nowDepuis(uint8_t n) { return nowVu[n] ? (millis() - nowA[n]) / 1000.0 : 9999; }
+float nowNombre(uint8_t n) { String s = nowValeurs[n]; s.replace(',', '.'); return s.toFloat(); }
+void nowRecu(uint8_t n, const String &valeur) { nowValeurs[n] = valeur; nowA[n] = millis(); nowVu[n] = true; nowNeuf[n] = NOW_QUAND[n]; }
+String nowEnvoye[NOW_N];
+unsigned long nowEnvoyeA[NOW_N];
+bool nowPareil(uint8_t n, const String &valeur) {  // la même valeur, en boucle : 3 fois par seconde suffisent
+  if (nowEnvoyeA[n] && valeur == nowEnvoye[n] && (long)(millis() - nowEnvoyeA[n]) < 300) return true;
+  nowEnvoye[n] = valeur;
+  nowEnvoyeA[n] = millis() | 1;
+  return false;
+}`;
+  if (!espCode()) return `// Une autre carte : dans la simulation, c'est l'onglet « Autre carte » du téléphone
+${common}
+void nowRecuSim(int n, const String &v) { if (n < NOW_N) nowRecu(n, v); }
+void nowTour() { simCarte = nowRecuSim; }
+void nowEnvoyer(uint8_t n, const String &valeur) { if (!nowPareil(n, valeur)) simDire('R', n, valeur); }`;
+  return `// Les cartes ESP32 se parlent directement, sans box (ESP-NOW)
+#include <WiFi.h>
+#include <esp_now.h>
+#include <esp_wifi.h>
+const char NOW_GROUPE[] = ${q(group)};  // le même sur toutes les cartes
+${common}
+struct NowPaquet { uint8_t taille; char t[240]; };
+NowPaquet nowFile[12];
+volatile uint8_t nowDebut = 0, nowFin = 0;
+portMUX_TYPE nowVerrou = portMUX_INITIALIZER_UNLOCKED;
+void nowRange(const uint8_t *data, int taille) {  // appelé par le Wi-Fi : on range, on lira plus tard
+  if (taille < 1 || taille > 239 || strncmp((const char *)data, "BLOCS|", min(taille, 6))) return;
+  portENTER_CRITICAL(&nowVerrou);
+  uint8_t suivant = (nowFin + 1) % 12;
+  if (suivant != nowDebut) {
+    memcpy(nowFile[nowFin].t, data, taille);
+    nowFile[nowFin].t[taille] = 0;
+    nowFile[nowFin].taille = taille;
+    nowFin = suivant;
+  }
+  portEXIT_CRITICAL(&nowVerrou);
+}
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+void nowQuandRecu(const esp_now_recv_info_t *, const uint8_t *data, int taille) { nowRange(data, taille); }
+#else
+void nowQuandRecu(const uint8_t *, const uint8_t *data, int taille) { nowRange(data, taille); }
+#endif
+const uint8_t NOW_TOUS[6] = {255, 255, 255, 255, 255, 255};
+bool nowPret = false;
+uint16_t nowMoi, nowNumero = 0;
+uint8_t nowCanal = 1, nowSonde = 1;                      // sans box : on se retrouve sur le canal 1
+unsigned long nowBalise = 0, nowFixeA = 0, nowSautA = 0;  // nowFixeA : une carte reliée à une box a parlé
+String nowMessage[NOW_N], nowDernier[NOW_N];
+uint8_t nowReste[NOW_N];
+unsigned long nowRepete[NOW_N];
+bool nowFixe() { return WiFi.status() == WL_CONNECTED || (WiFi.getMode() & WIFI_AP); }  // le canal est celui de la box
+void nowCanalMettre(uint8_t c) { esp_wifi_set_channel(c, WIFI_SECOND_CHAN_NONE); }
+bool nowDemarrer() {
+  if (nowPret) return true;
+  if (WiFi.getMode() == WIFI_OFF) WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);  // une carte qui dort n'entend pas les autres
+  if (esp_now_init() != ESP_OK) return false;
+  esp_now_register_recv_cb(nowQuandRecu);
+  esp_now_peer_info_t tous = {};
+  memcpy(tous.peer_addr, NOW_TOUS, 6);
+  tous.ifidx = WiFi.getMode() == WIFI_AP ? WIFI_IF_AP : WIFI_IF_STA;
+  esp_now_add_peer(&tous);
+  nowMoi = esp_random();
+  if (!nowFixe()) nowCanalMettre(nowCanal);
+  return nowPret = true;
+}
+void nowPoster(const String &corps) {
+  esp_now_peer_info_t tous = {};
+  if (esp_now_get_peer(NOW_TOUS, &tous) == ESP_OK) {
+    wifi_interface_t par = WiFi.getMode() == WIFI_AP ? WIFI_IF_AP : WIFI_IF_STA;
+    if (tous.ifidx != par) { tous.ifidx = par; esp_now_mod_peer(&tous); }
+  }
+  String m = String("BLOCS|") + (nowFixe() ? "F|" : "L|") + NOW_GROUPE + "|" + corps;
+  esp_now_send(NOW_TOUS, (const uint8_t *)m.c_str(), min((int)m.length(), 239));
+}
+void nowEnvoyer(uint8_t n, const String &valeur) {
+  if (nowPareil(n, valeur) || !nowDemarrer()) return;
+  nowMessage[n] = String(nowMoi) + "-" + String(++nowNumero) + "|" + NOW_NOMS[n] + "|" + valeur;
+  if (!nowFixe()) { nowCanalMettre(nowCanal); nowSautA = millis(); }
+  nowPoster(nowMessage[n]);
+  nowReste[n] = 2;  // répété deux fois, au cas où : l'autre carte n'en garde qu'un
+  nowRepete[n] = millis();
+}
+void nowLire(const String &m) {  // BLOCS|F ou L|groupe|numéro|nom|valeur
+  int a = m.indexOf('|', 8), b = m.indexOf('|', a + 1), c = m.indexOf('|', b + 1);
+  if (a < 0 || m.substring(8, a) != NOW_GROUPE) return;
+  if (m[6] == 'F') nowFixeA = millis() | 1;
+  if (b < 0 || c < 0) return;
+  String numero = m.substring(a + 1, b), nom = m.substring(b + 1, c);
+  for (uint8_t n = 0; n < NOW_N; n++) if (nom == NOW_NOMS[n] && nowDernier[n] != numero) {
+    nowDernier[n] = numero;
+    nowRecu(n, m.substring(c + 1));
+  }
+}
+void nowTour() {
+  if (!nowDemarrer()) return;
+  while (nowDebut != nowFin) {
+    bool attend = false;  // un message à la fois pour les blocs « quand »
+    for (bool x : nowNeuf) attend |= x;
+    if (attend) break;
+    NowPaquet p;
+    portENTER_CRITICAL(&nowVerrou);
+    p = nowFile[nowDebut];
+    nowDebut = (nowDebut + 1) % 12;
+    portEXIT_CRITICAL(&nowVerrou);
+    nowLire(String(p.t));
+  }
+  unsigned long t = millis();
+  bool ici = nowFixe();
+  for (uint8_t n = 0; n < NOW_N; n++) if (nowReste[n] && t - nowRepete[n] > 160) {
+    nowReste[n]--;
+    nowRepete[n] = t;
+    if (!ici) { nowCanalMettre(nowCanal); nowSautA = t; }
+    nowPoster(nowMessage[n]);
+  }
+  if (ici) {  // cette carte ne peut pas changer de canal : elle se signale, les autres la rejoignent
+    if (t - nowBalise > 100) { nowBalise = t; nowPoster(""); }
+  } else if (nowFixeA && (long)(t - nowFixeA) < 4000) {
+    if (nowSonde) { nowCanal = nowSonde; nowSonde = 0; }  // trouvée : on reste avec elle
+  } else {  // la plupart du temps sur le canal 1, avec un coup d'oeil aux autres
+    nowFixeA = 0;
+    nowCanal = 1;
+    if (t - nowSautA > (nowSonde > 1 ? 130UL : 200UL)) {
+      static uint8_t prochain = 1;
+      nowSautA = t;
+      if (nowSonde > 1) nowSonde = 1; else nowSonde = prochain = prochain % 13 + 1;
+      nowCanalMettre(nowSonde);
+    }
+  }
+}`;
+};

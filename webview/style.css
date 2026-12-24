@@ -1033,3 +1033,4 @@ body.studio-live { padding-top: 46px !important; box-sizing: border-box; } body.
 .insp-row[hidden] { display: none; }
 .ph-pad button { background: #378ef0; color: #fff; border: 0; border-radius: 10px; padding: 10px; font-weight: 600; } .ph-pad select[data-w], .ph-pad input[data-w] { width: 150px; }
 .wup { margin: 0 0 10px; padding-left: 20px; line-height: 1.6; } .wup-say { min-height: 20px; } .wup-say.ok { color: #4cc27a; } .wup-say.error { color: #e5a13d; }
+.ph-now { display: flex; gap: 6px; align-items: center; } .ph-now span { flex: 1; overflow-wrap: anywhere; } .ph-now input { width: 80px !important; }

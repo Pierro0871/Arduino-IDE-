@@ -8,8 +8,8 @@ import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
 import { partLabel, pinName } from './circuit';
-import { WebPage, pageOf } from './webpage';
-import { hostName, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
+import { nowName, nowNames, WebPage, pageOf } from './webpage';
+import { hostName, nowCode, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
 import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
@@ -2920,6 +2920,28 @@ f['ota_start'] = (b, g) => {
   if (espCode()) event(g, 'ArduinoOTA.handle();  // un nouveau programme par Wi-Fi ?');
   return `otaDemarrer(${g.quote_(hostName(String(b.getFieldValue('NAME'))))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
 };
+/* ---- Deux ESP32 qui se parlent ---- */
+function useNow(g: Gen, b: Blockly.Block) {
+  g.setups.set('serial', 'Serial.begin(9600);');
+  useLink(g);
+  const names = nowNames(b.workspace), start = b.workspace.getBlocksByType('now_start', false).find((x) => x.isEnabled());
+  g.definitions.set('now', nowCode(String(start?.getFieldValue('GROUP') ?? 'blocs').replace(/[|\r\n]/g, ' ').trim().slice(0, 30) || 'blocs', names));
+  event(g, 'nowTour();  // les messages des autres cartes');
+  return names.findIndex((x) => x.name === nowName(b));
+}
+f['now_start'] = (b, g) => (!onEsp() ? NOT_ESP : (useNow(g, b), ''));
+f['now_send'] = (b, g) => (!onEsp() ? NOT_ESP : `nowEnvoyer(${useNow(g, b)}, ${textOf(b, g, 'VALUE')});  // ${nowName(b)}\n`);
+f['now_on'] = (b, g) => {
+  if (!onEsp()) return null;
+  g.events.push(g.prefixLines(`// quand une autre carte envoie « ${nowName(b)} »
+if (nowArrive(${useNow(g, b)})) {
+${g.statementToCode(b, 'DO')}}
+`, g.INDENT));
+  return null;
+};
+f['now_value'] = (b, g) => (!onEsp() ? ['0', Order.ATOMIC] : [`nowNombre(${useNow(g, b)})`, Order.POSTFIX]);
+f['now_text'] = (b, g) => (!onEsp() ? ['String("")', Order.ATOMIC] : [`nowValeurs[${useNow(g, b)}]`, Order.POSTFIX]);
+f['now_age'] = (b, g) => (!onEsp() ? ['0', Order.ATOMIC] : [`nowDepuis(${useNow(g, b)})`, Order.POSTFIX]);
 f['wifi_ok'] = (b, g) => (!onEsp() ? ['false', Order.ATOMIC] : (useWifi(g), ['wifiOk()', Order.POSTFIX]));
 f['wifi_ip'] = (b, g) => (!onEsp() ? ['""', Order.ATOMIC] : (useWifi(g), ['wifiAdresse()', Order.POSTFIX]));
 f['web_start'] = (b, g) => {

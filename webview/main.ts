@@ -69,7 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
-import { pageOf } from './webpage';
+import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
 import { initStudio, openStudio, studioOn } from './studio';
@@ -3588,7 +3588,7 @@ function startSim(hex: string) {
   const sim = analysis.sim;
 
   phone?.close();
-  phone = r.phone ? startPhone(r, pageOf(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content })) : null;
+  phone = r.phone ? startPhone(r, pageOf(ws), nowNames(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content })) : null;
   const led13 = new DutyMeter(r, onEsp() ? 2 : 13);
   updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13.sample() > 0.05));
 
@@ -4662,7 +4662,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
     { ok: !bad.length, text: bad.length ? `${t('Montage')} : ${bad.length} ${t('erreur(s)')} — ${bad[0].text}` : warn.length ? `${t('Montage')} : ${warn.length} ${t('remarque(s), mais pas d’erreur')}` : t('Montage : tout est bien branché'), fix: 'checks' },
     { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
     { ok: !flash || Number(flash) < 95, text: flash ? `${t('Mémoire')} : ${flash} % ${t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
-    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › ') + (ws.getBlocksByType('ota_start', false).some((b) => b.isEnabled()) ? 'Minimal SPIFFS (1.9MB APP with OTA)' : 'Huge APP (3MB No OTA)') }] : []),
+    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_|now_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › ') + (ws.getBlocksByType('ota_start', false).some((b) => b.isEnabled()) ? 'Minimal SPIFFS (1.9MB APP with OTA)' : 'Huge APP (3MB No OTA)') }] : []),
     { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
     { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
   ];
