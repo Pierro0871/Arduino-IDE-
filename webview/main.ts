@@ -17,7 +17,7 @@ import * as Blockly from 'blockly/core';
 import 'blockly/blocks';
 import * as Fr from 'blockly/msg/fr';
 import * as En from 'blockly/msg/en';
-import { lang, setLang, t, translateDom } from './i18n';
+import { lang, setLang, t, translateDom, translateLater } from './i18n';
 import '@wokwi/elements';
 import { TEXT_TYPE, toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
@@ -281,6 +281,7 @@ app.innerHTML = `
 </div>`;
 
 translateDom(app);
+translateLater();
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 $<HTMLSelectElement>('#lang').value = lang;
 $<HTMLSelectElement>('#lang').onchange = (e) => {

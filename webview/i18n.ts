@@ -1,5 +1,7 @@
 /* French → English. The interface is written in French; in English mode every known text is swapped. */
 
+import { EN_MORE } from './i18n_en';
+
 export const lang: 'fr' | 'en' = (() => {
   try {
     return localStorage.getItem('blocs-lang') === 'en' ? 'en' : 'fr';
@@ -203,7 +205,7 @@ const EN: Record<string, string> = {
   'Simulation en cours': 'Simulation running', 'Simulation arrêtée': 'Simulation stopped', 'Compilation…': 'Compiling…', 'Code copié': 'Code copied',
 };
 
-export const t = (fr: string) => (lang === 'en' ? EN[fr] ?? fr : fr);
+export const t = (fr: string) => (lang === 'en' ? EN[fr] ?? EN_MORE[fr] ?? fr : fr);
 
 /** Translates the texts of a Blockly JSON block definition (messages, tooltips, menus). */
 export function translateBlockJson<T>(o: T): T {
@@ -225,20 +227,53 @@ export function translateBlockJson<T>(o: T): T {
   return walk(o);
 }
 
-/** Translates the static texts of the page (text, title, placeholder). */
+/** A text of the page: as it is, or after its emoji or arrow (« 🔎 Chercher »), or before its colon. */
+const PATTERNS: [RegExp, string][] = [
+  [/^Arduino : broche (.*?)( \(analogique\))?$/, 'Arduino: pin $1'],
+  [/^(.+) branchée? sur la broche (.+?) et le$/, '$1 connected to pin $2 and'],
+  [/^(.+) branchée? sur la broche (.+?)(?: \(résistance (.+?), ≈ (.+?)\))?\.$/, '$1 connected to pin $2.'],
+  [/^(.*)branchée? \($/, '$1connected ('],
+  [/^(.*)\((\d+) mA au maximum\)( ?:)?$/, '$1($2 mA at most):'],
+  [/^(.+) \(par une résistance\)$/, '$1 (through a resistor)'],
+];
+function known(s: string): string {
+  const m = /^([^\p{L}\p{N}(«%°]*)(.*?)(\s*[:›▾]?)$/su.exec(s);
+  const whole = t(s);
+  if (whole !== s || !m) return whole;
+  for (const [re, to] of PATTERNS) if (re.test(s)) return s.replace(re, to);
+  return m[1] + t(m[2]) + (m[3].includes(':') ? ':' : m[3]);
+}
+/** What the user writes, the code and the blocks are left alone. */
+const OWN = '#blockly, .blocklyWidgetDiv, .blocklyDropDownDiv, #code, #code-pane, #serial, pre, code, textarea, script, style';
+/** Translates the texts of the page (text, title, placeholder). */
 export function translateDom(root: HTMLElement) {
-  if (lang === 'fr') return;
+  if (lang === 'fr' || root.closest(OWN)) return;
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const n of nodes) {
     const s = n.nodeValue?.trim();
-    if (s && EN[s]) n.nodeValue = n.nodeValue!.replace(s, EN[s]);
+    if (!s || !/\p{L}{2}/u.test(s) || n.parentElement?.closest(OWN)) continue;
+    const e = known(s);
+    if (e !== s) n.nodeValue = n.nodeValue!.replace(s, () => e);
   }
-  root.querySelectorAll<HTMLElement>('[title],[placeholder]').forEach((el) => {
+  for (const el of [root, ...Array.from(root.querySelectorAll<HTMLElement>('[title],[placeholder]'))])
     for (const a of ['title', 'placeholder']) {
-      const v = el.getAttribute(a);
-      if (v && EN[v]) el.setAttribute(a, EN[v]);
+      const v = el.getAttribute(a), e = v && known(v);
+      if (v && e && e !== v) el.setAttribute(a, e);
     }
-  });
+}
+/** The windows that open later: translated as they arrive. */
+export function translateLater() {
+  if (lang === 'fr') return;
+  new MutationObserver((l) => {
+    for (const m of l)
+      m.addedNodes.forEach((n) => {
+        if (n instanceof HTMLElement) translateDom(n);
+        else if (n.nodeType === 3 && m.target instanceof HTMLElement && n.nodeValue?.trim() && !m.target.closest(OWN)) {
+          const s = n.nodeValue.trim(), e = known(s);
+          if (e !== s) n.nodeValue = n.nodeValue.replace(s, () => e);
+        }
+      });
+  }).observe(document.body, { childList: true, subtree: true });
 }

@@ -346,3 +346,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Simulation : « Vérifier l'écran tout seul ». On écrit ce que l'écran doit montrer (LCD, OLED, couleur, 7 segments), un clic rejoue tout et dit ce qui ne va plus ; les tests peuvent s'écrire tout seuls.
 - Un seul Ctrl+Z : il annule et refait blocs, montage et dessins dans l'ordre où tu les as faits, où que soit la souris.
 - Affichage : « Interface simple » ou « Interface complète ». La simple garde l'essentiel des blocs, menus et boutons ; les projets ne changent pas et la recherche trouve toujours tout.
+- Anglais : blocs, menus, studio d'écran, modèles, téléphone, éditeur de page web, changement d'écran et tutoriels sont traduits (plus de 2 000 textes). Restent en français : les défis, le glossaire et les fiches des composants.
