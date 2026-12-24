@@ -14,18 +14,25 @@ const DIGITAL_PINS: [string, string][] = [];
 /** The pins for an LED, each with the name of the LED wired on it (« 9 · Alarme »), so the LED is found by its name. */
 function ledPinOptions(): [string, string][] {
   const leds = (state.sim?.leds ?? []) as { id: string; pin: number | null }[];
-  const base: [string, string][] = [['13 (intégrée)', '13'], ...DIGITAL_PINS.filter((p) => p[0] !== '13')];
+  const base: [string, string][] = onEsp() ? [['D2 (intégrée)', '2'], ...pinChoice(DIGITAL_PINS, 'all').call(undefined as any).filter((p) => p[1] !== '2')] : [['13 (intégrée)', '13'], ...DIGITAL_PINS.filter((p) => p[0] !== '13')];
   return base.map(([label, value]) => {
     const led = leds.find((l) => l.pin !== null && pinNameOf(l.pin) === value);
     const part = led && state.circuit.parts.find((p) => p.id === led.id);
     return part ? [`${label} · ${state.label(part)}`, value] : [label, value];
   });
 }
-const pinNameOf = (n: number) => (n >= 100 ? 'A' + (n - 100) : String(n));
+const pinNameOf = (n: number) => (onEsp() ? pinName(n).slice(1) : n >= 100 ? 'A' + (n - 100) : String(n));
 for (let i = 2; i <= 13; i++) DIGITAL_PINS.push([String(i), String(i)]);
 for (let i = 0; i <= 5; i++) DIGITAL_PINS.push(['A' + i, 'A' + i]);
 const ANALOG_PINS: [string, string][] = [0, 1, 2, 3, 4, 5].map((i) => ['A' + i, 'A' + i]);
 const PWM_PINS: [string, string][] = ['3', '5', '6', '9', '10', '11'].map((p) => [p, p]);
+/** The pins offered by the blocks: those of the board. A pin of another board stays readable. */
+const pinChoice = (uno: [string, string][], kind: 'all' | 'analog') => function (this: Blockly.FieldDropdown): [string, string][] {
+  if (!onEsp()) return uno;
+  const list = boardPins().filter((n) => (kind === 'analog' ? n >= 100 : !board.analogOnly.includes(n))).map((n): [string, string] => [pinName(n), pinName(n).slice(1)]).sort((a, b) => Number(a[1]) - Number(b[1]));
+  const cur = this?.getValue?.();
+  return cur && !list.some(([, v]) => v === cur) ? [...list, [cur + ' ⚠', cur]] : list;
+};
 
 const C_ARDUINO = 180;
 const C_OUT = 20;
@@ -82,7 +89,7 @@ defineBlocks([
     type: 'arduino_analog_write',
     message0: 'intensité broche %1 à %2 (0-255)',
     args0: [
-      { type: 'field_dropdown', name: 'PIN', options: PWM_PINS },
+      { type: 'field_dropdown', name: 'PIN', options: pinChoice(PWM_PINS, 'all') },
       { type: 'input_value', name: 'VALUE', check: 'Number' },
     ],
     inputsInline: true, previousStatement: null, nextStatement: null, colour: C_OUT,
@@ -91,14 +98,14 @@ defineBlocks([
   {
     type: 'arduino_pin_number',
     message0: 'broche %1',
-    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: pinChoice(DIGITAL_PINS, 'all') }],
     output: 'Number', colour: C_OUT,
   },
   // ---- Entrées
   {
     type: 'arduino_button',
     message0: 'bouton broche %1 appuyé ?',
-    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: pinChoice(DIGITAL_PINS, 'all') }],
     output: 'Boolean', colour: C_IN,
     tooltip: 'Vrai quand le bouton (relié entre la broche et GND) est appuyé.',
   },
@@ -119,7 +126,7 @@ defineBlocks([
   {
     type: 'arduino_analog_read',
     message0: 'valeur analogique %1 (0-1023)',
-    args0: [{ type: 'field_dropdown', name: 'PIN', options: ANALOG_PINS }],
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: pinChoice(ANALOG_PINS, 'analog') }],
     output: 'Number', colour: C_IN,
     tooltip: 'analogRead : lit une tension (potentiomètre, capteur de lumière…).',
   },
@@ -163,7 +170,7 @@ defineBlocks([
     message0: 'jouer note %1 Hz sur broche %2',
     args0: [
       { type: 'input_value', name: 'FREQ', check: 'Number' },
-      { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
+      { type: 'field_dropdown', name: 'PIN', options: pinChoice(DIGITAL_PINS, 'all') },
     ],
     inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SOUND,
     tooltip: 'tone : joue un son continu sur un buzzer jusqu’à « arrêter le son ».',
@@ -174,7 +181,7 @@ defineBlocks([
     args0: [
       { type: 'input_value', name: 'FREQ', check: 'Number' },
       { type: 'input_value', name: 'DURATION', check: 'Number' },
-      { type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS },
+      { type: 'field_dropdown', name: 'PIN', options: pinChoice(DIGITAL_PINS, 'all') },
     ],
     inputsInline: true, previousStatement: null, nextStatement: null, colour: C_SOUND,
     tooltip: 'Joue un son puis attend la fin de la note.',
@@ -182,7 +189,7 @@ defineBlocks([
   {
     type: 'arduino_no_tone',
     message0: 'arrêter le son broche %1',
-    args0: [{ type: 'field_dropdown', name: 'PIN', options: DIGITAL_PINS }],
+    args0: [{ type: 'field_dropdown', name: 'PIN', options: pinChoice(DIGITAL_PINS, 'all') }],
     previousStatement: null, nextStatement: null, colour: C_SOUND,
   },
   {
@@ -219,9 +226,9 @@ defineBlocks([
     type: 'arduino_display_setup',
     message0: 'afficheur 2 chiffres (74HC595) : données %1 horloge %2 verrou %3',
     args0: [
-      { type: 'field_dropdown', name: 'DATA', options: DIGITAL_PINS },
-      { type: 'field_dropdown', name: 'CLOCK', options: DIGITAL_PINS },
-      { type: 'field_dropdown', name: 'LATCH', options: DIGITAL_PINS },
+      { type: 'field_dropdown', name: 'DATA', options: pinChoice(DIGITAL_PINS, 'all') },
+      { type: 'field_dropdown', name: 'CLOCK', options: pinChoice(DIGITAL_PINS, 'all') },
+      { type: 'field_dropdown', name: 'LATCH', options: pinChoice(DIGITAL_PINS, 'all') },
     ],
     previousStatement: null, nextStatement: null, colour: C_DISPLAY,
     tooltip: 'Déclare un afficheur 7 segments à 2 chiffres piloté par deux registres 74HC595 chaînés. À mettre au démarrage.',
@@ -503,6 +510,7 @@ defineBlocks([
 /* ------------------------------------------------------------------ */
 import { state } from './state';
 import './segedit';
+import { board, boardPins, onEsp, pinName } from './boards';
 import { blockItems, pageScreens, allScreens } from './menus';
 import type { PartType } from './circuit';
 

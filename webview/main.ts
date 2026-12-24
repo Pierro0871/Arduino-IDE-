@@ -67,7 +67,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
 import { letterDrawn } from './letters';
-import { A, BOARDS, BoardId, board, boardPins } from './boards';
+import { onEsp, pinNumber, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
@@ -634,6 +634,7 @@ function drawingsChanged() {
 
 /* ---------------- Circuit editor ---------------- */
 const ed = new CircuitEditor($('#stage'));
+(window as any).__ed = ed;
 let loading = false;
 
 state.label = (p) => partLabel(ed.circuit, p);
@@ -2471,7 +2472,25 @@ $('#fit').onclick = () => ed.fit();
 const boardSel = $<HTMLSelectElement>('#board');
 boardSel.onchange = () => {
   if (runner) stopSim();
-  const removed = ed.changeBoard(boardSel.value as BoardId);
+  // the pins written in the blocks follow those of the wires
+  const wasEsp = onEsp();
+  const num = (v: string) => (wasEsp ? pinNumber('D' + v) : pinNumber(v));
+  const raw = ws.getAllBlocks(false).flatMap((b) => ['PIN', 'DATA', 'CLOCK', 'LATCH'].filter((k) => b.getField(k) && (k !== 'DATA' || b.getField('CLOCK')) && /^(\d+|A\d+)$/.test(String(b.getFieldValue(k)))).map((k) => ({ b, k, n: num(String(b.getFieldValue(k))) })));
+  // lists of pin numbers (« 9, 10, 11 »): lists read in the PIN input of a block
+  const pinLists = new Set(ws.getAllBlocks(false).flatMap((b) => b.getInputTargetBlock('PIN')?.getDescendants(false).map((x) => x.getFieldValue('LIST')) ?? []).filter(Boolean));
+  const lists = ws.getAllBlocks(false).filter((b) => b.type === 'liste_remplir' && pinLists.has(b.getFieldValue('LIST')) && /^\s*\d+(\s*,\s*\d+)*\s*$/.test(b.getFieldValue('VALUES')));
+  const inLists = lists.map((b) => String(b.getFieldValue('VALUES')).split(',').map((v) => num(v.trim())));
+  const removed = ed.changeBoard(boardSel.value as BoardId, [...raw.map((r) => r.n), ...inLists.flat()].filter((n): n is number => n !== null));
+  if (wasEsp !== onEsp()) lists.forEach((b, i) => b.setFieldValue(inLists[i].map((n) => (n === null ? 0 : pinName(ed.moved.get(n) ?? n).replace(/^D/, ''))).join(', '), 'VALUES'));
+  if (wasEsp !== onEsp())
+    for (const { b, k, n } of raw) {
+      if (n === null) continue;
+      // the LED on the board itself: 13, or D2 on the ESP32
+      const alone = !ed.circuit.wires.length || !ed.usedPins().has(ed.moved.get(n) ?? -1);
+      const to = alone && n === (wasEsp ? 2 : 13) ? (onEsp() ? 2 : 13) : ed.moved.get(n);
+      (b.getField(k) as Blockly.FieldDropdown).getOptions(false);  // the list of this board
+      if (to !== undefined) b.setFieldValue(pinName(to).replace(/^D/, ''), k);
+    }
   setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''} · choisis aussi cette carte dans l’Arduino IDE pour téléverser`, removed ? 'busy' : 'ok');
 };
 

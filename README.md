@@ -62,7 +62,7 @@ La catégorie « Tests » contient le bloc « tester … doit valoir … ». Le 
 
 ## ESP32
 
-L'ESP32 DevKit peut être choisi comme carte : les blocs se traduisent, et le téléversement utilise le cœur ESP32 d'Arduino IDE (à installer dans le gestionnaire de cartes). **La simulation n'existe que pour les cartes AVR (Uno, Nano, Mega).** Les broches analogiques A0 à A5 sont mappées sur les broches ADC de l'ESP32, et les modules qui demandent du 5 V ne se câblent pas automatiquement sur cette carte.
+L'ESP32 DevKit peut être choisi comme carte : les blocs se traduisent, et le téléversement utilise le cœur ESP32 d'Arduino IDE (à installer dans le gestionnaire de cartes). **La simulation n'existe que pour les cartes AVR (Uno, Nano, Mega).** En passant de l'Uno à l'ESP32 (ou l'inverse), les fils et les broches écrites dans les blocs changent tout seuls. Le câblage automatique alimente les modules en 3,3 V (3V3), ou en 5 V (VIN) pour ceux qui en ont besoin, et le vérificateur signale ce qui peut abîmer la carte : 5 V sur une broche, broche qui empêche le démarrage, entrée seulement (D34, D35, VP, VN).
 
 ## Mode présentation
 
@@ -327,3 +327,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Écrire directement sur l’écran** : double-clic sur un LCD, un OLED ou un écran couleur du montage. L’écran s’ouvre en grand : double-clic pour écrire sur place, glisser pour déplacer, textes avec valeurs ({température}), icônes, barres, rectangles, nouvelles pages ; les blocs changent en même temps, et l’image suit les blocs. Un texte trop long est signalé.
 - **Afficheurs 7 segments** : textes qui défilent (HELP, Err, On), nombres avec virgule, unité, zéros devant ; horloge aux deux-points clignotants, compte à rebours, chronomètre, score — sans bloquer le programme. Nouvel afficheur 4 chiffres sans module (12 broches, anode ou cathode commune), et plusieurs afficheurs à la fois.
 - **Éditeur de segments** : double-clic sur un afficheur 7 segments, puis clique sur les segments pour dessiner. Plusieurs images font une animation (8 toutes prêtes), jouée sans bloquer le programme. Le dessin se voit dans le bloc : un clic dessus rouvre l’éditeur.
+- **ESP32, câblage et broches sûrs** : passer de l’Uno à l’ESP32 change les fils et les broches des blocs tout seul, alimentation 3V3 ou VIN choisie selon le module, alertes (5 V sur une broche, broches de démarrage, entrées seulement). Servomoteurs, rubans de LEDs, Bluetooth HC-05 et mesures analogiques marchent aussi sur ESP32.

@@ -4,7 +4,7 @@ import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { CPart } from './circuit';
 import { pinName } from './circuit';
-import { board } from './boards';
+import { espCode } from './boards';
 
 export const SEG_TYPES = ['tm1637', 'seg4', 'display', 'seg7'] as const;
 export const isSeg = (p?: { type: string }) => !!p && (SEG_TYPES as readonly string[]).includes(p.type);
@@ -55,12 +55,12 @@ export function fourCode(): string {
   const n = list.length;
   const row = (keys: string[]) => list.map((x) => `{${keys.map((k) => x.pins[k]).join(', ')}}`).join(', ');
   const anode = list.map((x) => (x.p.anode ? 'true' : 'false')).join(', ');
-  return `${board.id === 'esp32' ? '#include <esp_timer.h>\n' : ''}// Afficheur 4 chiffres sans module : les chiffres s'allument l'un après l'autre, 250 fois par seconde
+  return `${espCode() ? '#include <esp_timer.h>\n' : ''}// Afficheur 4 chiffres sans module : les chiffres s'allument l'un après l'autre, 250 fois par seconde
 const uint8_t QUATRE_SEG[${n}][8] = {${row(SEGS)}};  // A B C D E F G et le point
 const uint8_t QUATRE_CHIFFRE[${n}][4] = {${row(DIGS)}};    // le commun de chaque chiffre
 const bool QUATRE_ANODE[${n}] = {${anode}};                // anode commune : tout est à l'envers
 volatile uint8_t quatreCases[${n}][4];
-void ${board.id === 'esp32' ? 'quatreBalayer(void *)' : 'quatreBalayer()'} {
+void ${espCode() ? 'quatreBalayer(void *)' : 'quatreBalayer()'} {
   static uint8_t c = 0;
   uint8_t avant = c;
   c = (c + 1) & 3;
@@ -70,12 +70,12 @@ void ${board.id === 'esp32' ? 'quatreBalayer(void *)' : 'quatreBalayer()'} {
     digitalWrite(QUATRE_CHIFFRE[a][c], QUATRE_ANODE[a]);
   }
 }
-${board.id === 'esp32' ? '' : 'ISR(TIMER0_COMPA_vect) { quatreBalayer(); }  // toutes les millisecondes, avec le compteur de millis()\n'}void quatreDemarrer() {
+${espCode() ? '' : 'ISR(TIMER0_COMPA_vect) { quatreBalayer(); }  // toutes les millisecondes, avec le compteur de millis()\n'}void quatreDemarrer() {
   for (uint8_t a = 0; a < ${n}; a++) {
     for (uint8_t i = 0; i < 4; i++) { pinMode(QUATRE_CHIFFRE[a][i], OUTPUT); digitalWrite(QUATRE_CHIFFRE[a][i], !QUATRE_ANODE[a]); }
     for (uint8_t i = 0; i < 8; i++) pinMode(QUATRE_SEG[a][i], OUTPUT);
   }
-${board.id === 'esp32' ? `  esp_timer_create_args_t reglage = {};
+${espCode() ? `  esp_timer_create_args_t reglage = {};
   reglage.callback = quatreBalayer;
   reglage.name = "afficheur";
   static esp_timer_handle_t minuterie;

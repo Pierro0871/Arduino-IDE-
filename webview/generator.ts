@@ -8,7 +8,7 @@ import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
 import { partLabel, pinName } from './circuit';
-import { board } from './boards';
+import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
 import type { Sprite } from './state';
@@ -131,7 +131,6 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       }
       if (regs) this.mainSetup = regs + '\n' + this.mainSetup;
     }
-    if (board.id === 'esp32') this.definitions.set('esp32', '// ESP32 : broches analogiques (ADC1)\n#define A0 36\n#define A1 39\n#define A2 34\n#define A3 35\n#define A4 32\n#define A5 33');
     // before the definitions are read: the screens' animations may need their own set-up
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
@@ -157,6 +156,24 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const letters = lettersIn(all);
     for (const [mark, row] of this.letterRows) for (const [k, v] of this.definitions) if (v.includes(mark)) this.definitions.set(k, v.replace(mark, () => letters.map((l) => row(l.ch)).join('\n')));
     for (const [k, v] of this.definitions) this.definitions.set(k, fillLetters(v, letters).replace('@LCD_RESERVE@', this.lcdReserve ? ` = {${Array(lcdList(this).length || 1).fill(`{${Array(this.lcdReserve).fill(255).join(', ')}}`).join(', ')}}` : ''));
+    if (espCode())
+      for (const [k, v] of this.definitions) this.definitions.set(k, v.replace(/uint8_t sreg = SREG;\s*cli\(\);/g, 'noInterrupts();').replace(/SREG = sreg;/g, 'interrupts();').replace(/^void irChangement\(\)/m, 'void IRAM_ATTR irChangement()'));
+    if (onEsp()) {
+      // the pins that the program names
+      let text = this.mainSetup + this.mainLoop;
+      for (const m of [this.definitions, this.functions, this.setups]) for (const v of m.values()) text += v;
+      const used = (re: RegExp) => [...new Set([...text.matchAll(re)].map((m) => Number(m[1])))].sort((x, y) => x - y);
+      const dn = used(/\bD(\d+)\b/g).filter((n) => n in ESP_TWIN || ESP_ANALOG.includes(n)), an = used(/\bA([0-5])\b/g);
+      const real = (n: number) => (ESP_ANALOG.includes(n) ? (espCode() ? n : 54 + ESP_ANALOG.indexOf(n)) : espCode() ? n : ESP_TWIN[n]);
+      const lines = [dn.length ? `const uint8_t ${dn.map((n) => `D${n} = ${real(n)}`).join(', ')};` : '', ...(espCode() ? an.map((k) => `#define A${k} ${ESP_ANALOG[k]}`) : [])].filter(Boolean);
+      if (lines.length) {
+        const rest = [...this.definitions];
+        this.definitions.clear();
+        this.definitions.set('esp32', `// Broches de l'ESP32${espCode() ? '' : ' (simulation : le programme tourne sur une puce ATmega2560)'}\n${lines.join('\n')}`);
+        for (const [k, v] of rest) this.definitions.set(k, v);
+      }
+      if (espCode() && /analogRead\(/.test(text)) this.setups = new Map([['adc', 'analogReadResolution(10);  // des mesures de 0 à 1023, comme sur les autres cartes'], ...this.setups]);
+    }
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     const defs = [...this.definitions.values()];
     if (this.prototypes.size) defs.splice(1, 0, [...this.prototypes.values()].join('\n'));
@@ -167,7 +184,8 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     const fns = [...this.functions.values()];
     if (fns.length) parts.push(fns.join('\n\n'), '');
     super.finish('');
-    return this.stripMarkers(parts.join('\n').replace(/\n{3,}/g, '\n\n'));
+    // texte(0): the compiler cannot choose between the number and the empty pointer
+    return this.stripMarkers(parts.join('\n').replace(/\n{3,}/g, '\n\n').replace(/\btexte\((0|0x0+)\)/g, 'texte("0")'));
   }
 
   /** Removes the block markers and records the lines of each block. */
@@ -286,6 +304,13 @@ export const arduino = new ArduinoGenerator();
 
 const f = arduino.forBlock as Record<string, (b: Blockly.Block, g: Gen) => string | Val | null>;
 
+/** Blocks where the user picks a pin number: on the ESP32, « 13 » is D13 (and D13 is another pin in the simulator). */
+const rawPin = (b: Blockly.Block, field: string): string => {
+  const v = String(b.getFieldValue(field));
+  if (!onEsp()) return v;
+  if (/^A[0-5]$/.test(v)) return 'D' + ESP_ANALOG[Number(v[1])];
+  return /^\d+$/.test(v) && (Number(v) in ESP_TWIN || ESP_ANALOG.includes(Number(v))) ? 'D' + v : v;
+};
 const outputPin = (g: Gen, pin: string) => g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
 
 /* ---- Arduino ---- */
@@ -297,7 +322,7 @@ f['arduino_programme'] = (b, g) => {
   return '';
 };
 f['arduino_led'] = (b, g) => {
-  const pin = b.getFieldValue('PIN');
+  const pin = rawPin(b, 'PIN');
   outputPin(g, pin);
   return `digitalWrite(${pin}, ${b.getFieldValue('STATE')});\n`;
 };
@@ -306,19 +331,19 @@ f['arduino_digital_write'] = (b, g) =>
 f['arduino_pin_mode'] = (b, g) =>
   `pinMode(${g.value(b, 'PIN', Order.NONE)}, ${b.getFieldValue('MODE')});\n`;
 f['arduino_analog_write'] = (b, g) => {
-  const pin = b.getFieldValue('PIN');
+  const pin = rawPin(b, 'PIN');
   outputPin(g, pin);
   return `analogWrite(${pin}, ${g.value(b, 'VALUE', Order.NONE)});\n`;
 };
-f['arduino_pin_number'] = (b) => [b.getFieldValue('PIN'), Order.ATOMIC];
+f['arduino_pin_number'] = (b) => [rawPin(b, 'PIN'), Order.ATOMIC];
 f['arduino_button'] = (b, g) => {
-  const pin = b.getFieldValue('PIN');
+  const pin = rawPin(b, 'PIN');
   g.setups.set('pin' + pin, `pinMode(${pin}, INPUT_PULLUP);`);
   return [`(digitalRead(${pin}) == LOW)`, Order.ATOMIC];
 };
 f['arduino_button_var'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == LOW)`, Order.ATOMIC];
 f['arduino_digital_read'] = (b, g) => [`(digitalRead(${g.value(b, 'PIN', Order.NONE)}) == HIGH)`, Order.ATOMIC];
-f['arduino_analog_read'] = (b) => [`analogRead(${b.getFieldValue('PIN')})`, Order.POSTFIX];
+f['arduino_analog_read'] = (b) => [`analogRead(${rawPin(b, 'PIN')})`, Order.POSTFIX];
 f['arduino_delay'] = (b, g) => `delay(${g.value(b, 'MS', Order.NONE)});\n`;
 /** Steps cut at each « attendre »: at every turn of loop(), the next step runs if its time has come. */
 f['arduino_sequence'] = (b, g) => {
@@ -349,7 +374,7 @@ ${I}}
 };
 f['arduino_sleep'] = (b, g) => {
   const sec = g.value(b, 'S', Order.NONE, '8');
-  if (board.id === 'esp32') return `esp_sleep_enable_timer_wakeup((uint64_t)(${sec}) * 1000000ULL);\nesp_light_sleep_start();  // veille légère : le programme continue après\n`;
+  if (espCode()) return `esp_sleep_enable_timer_wakeup((uint64_t)(${sec}) * 1000000ULL);\nesp_light_sleep_start();  // veille légère : le programme continue après\n`;
   g.definitions.set('dormir', `// Veille profonde : le chien de garde (watchdog) réveille la carte
 #include <avr/sleep.h>
 #include <avr/wdt.h>
@@ -385,13 +410,13 @@ void dormir(float secondes) {
 };
 f['arduino_millis'] = () => ['(float)millis()', Order.PREFIX];
 f['arduino_random_seed'] = () => 'randomSeed(analogRead(A5) + micros());\n';
-f['arduino_tone'] = (b, g) => `tone(${b.getFieldValue('PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;
+f['arduino_tone'] = (b, g) => `tone(${rawPin(b, 'PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;
 f['arduino_tone_duration'] = (b, g) => {
-  const pin = b.getFieldValue('PIN');
+  const pin = rawPin(b, 'PIN');
   const d = g.value(b, 'DURATION', Order.NONE, '200');
   return `tone(${pin}, ${g.value(b, 'FREQ', Order.NONE, '440')}, ${d});\ndelay(${d});\n`;
 };
-f['arduino_no_tone'] = (b) => `noTone(${b.getFieldValue('PIN')});\n`;
+f['arduino_no_tone'] = (b) => `noTone(${rawPin(b, 'PIN')});\n`;
 f['arduino_note'] = (b) => [b.getFieldValue('NOTE'), Order.ATOMIC];
 f['arduino_serial_print'] = (b, g) => {
   g.setups.set('serial', 'Serial.begin(9600);');
@@ -442,7 +467,7 @@ void afficherTirets() {
   outputPin(g, latch);
 }
 f['arduino_display_setup'] = (b, g) => {
-  displayHelpers(g, b.getFieldValue('DATA'), b.getFieldValue('CLOCK'), b.getFieldValue('LATCH'));
+  displayHelpers(g, rawPin(b, 'DATA'), rawPin(b, 'CLOCK'), rawPin(b, 'LATCH'));
   return '';
 };
 function ensureDisplay(b: Blockly.Block, g: Gen) {
@@ -728,20 +753,20 @@ float etalon(int lecture, int bas, int haut) {
   float p = (lecture - bas) * 100.0 / (haut - bas);
   return p < 0 ? 0 : p > 100 ? 100 : p;
 }`);
-  return `etalon(analogRead(A${channel}), ${cal.lo}, ${cal.hi})`;
+  return `etalon(analogRead(${pinName(A + channel)}), ${cal.lo}, ${cal.hi})`;
 }
 f['comp_pot'] = (b, g) => {
   const c = comp(b, 'pots');
   const e = c && calibrated(b, g, c.channel);
   if (e) return [`(int)(${e} * 10.23 + 0.5)`, Order.ATOMIC];
-  return c ? [`analogRead(A${c.channel})`, Order.POSTFIX] : notWiredVal(b);
+  return c ? [`analogRead(${pinName(A + c.channel)})`, Order.POSTFIX] : notWiredVal(b);
 };
 f['comp_light'] = (b, g) => {
   const c = comp(b, 'lights');
   const e = c && calibrated(b, g, c.channel);
   if (e) return [e, Order.POSTFIX];
   // The module's output voltage goes down when there is more light.
-  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+  return c ? [`(100 - analogRead(${pinName(A + c.channel)}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
 /* ---- Accéléromètre MPU6050 (I2C) ---- */
 function useMpu(g: Gen) {
@@ -819,11 +844,11 @@ f['comp_seg7_clear'] = (b, g) => {
 };
 f['comp_rain'] = (b) => {
   const c = comp(b, 'lights');
-  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+  return c ? [`(100 - analogRead(${pinName(A + c.channel)}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
 f['comp_slide'] = (b) => {
   const c = comp(b, 'lights');
-  return c ? [`analogRead(A${c.channel})`, Order.POSTFIX] : notWiredVal(b);
+  return c ? [`analogRead(${pinName(A + c.channel)})`, Order.POSTFIX] : notWiredVal(b);
 };
 function useHx711(g: Gen, m: Record<string, string>) {
   g.definitions.set('hx711', `// Balance HX711 : DT sur la broche ${m.DT}, SCK sur la broche ${m.SCK}
@@ -864,13 +889,13 @@ f['comp_soil'] = (b, g) => {
   const e = c && calibrated(b, g, c.channel);
   if (e) return [e, Order.POSTFIX];
   // the voltage of the sensor goes down when the soil is wetter
-  return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+  return c ? [`(100 - analogRead(${pinName(A + c.channel)}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
 for (const k of ['comp_sound', 'comp_gas', 'comp_flame']) {
   // these modules' output voltage goes up with the level
   f[k] = (b) => {
     const c = comp(b, 'lights');
-    return c ? [`(analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
+    return c ? [`(analogRead(${pinName(A + c.channel)}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
   };
 }
 f['comp_temp'] = (b, g) => {
@@ -883,7 +908,7 @@ float temperatureC(int broche) {
   if (v > 1022) v = 1022;
   return 1 / (log(1 / (1023.0 / v - 1)) / 3950 + 1.0 / 298.15) - 273.15;
 }`);
-  return [`temperatureC(A${c.channel})`, Order.POSTFIX];
+  return [`temperatureC(${pinName(A + c.channel)})`, Order.POSTFIX];
 };
 f['comp_rgb'] = (b, g) => {
   const c = comp(b, 'rgbs');
@@ -917,7 +942,29 @@ f['comp_display'] = (b, g) => {
 f['comp_servo'] = (b, g) => {
   const c = comp(b, 'servos');
   if (!c) return notWired(b);
-  g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms toutes les 20 ms (Timer 1)
+  if (espCode()) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde (le PWM de l'ESP32 s'en charge)
+#if ESP_ARDUINO_VERSION_MAJOR < 3
+uint8_t servoCanal[40], servoSuivant = 15;  // en partant de la fin : tone() et analogWrite() prennent les premiers
+#endif
+void servoAttach(uint8_t broche) {
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcAttach(broche, 50, 14);
+#else
+  servoCanal[broche] = servoSuivant--;
+  ledcSetup(servoCanal[broche], 50, 14);
+  ledcAttachPin(broche, servoCanal[broche]);
+#endif
+}
+void servoWrite(uint8_t broche, float angle) {
+  angle = constrain(angle, 0, 180);
+  uint32_t valeur = (544 + angle * (2400 - 544) / 180) * 16384 / 20000;  // la part des 20 ms, sur 14 bits
+#if ESP_ARDUINO_VERSION_MAJOR >= 3
+  ledcWrite(broche, valeur);
+#else
+  ledcWrite(servoCanal[broche], valeur);
+#endif
+}`);
+  else g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms toutes les 20 ms (Timer 1)
 const uint8_t SERVO_MAX = 6;
 volatile uint8_t servoBroches[SERVO_MAX];
 volatile uint16_t servoDurees[SERVO_MAX];
@@ -1975,12 +2022,31 @@ void pasTourner(uint8_t in1, uint8_t in2, uint8_t in3, uint8_t in4, int &phase, 
   return `pasTourner(${m.IN1}, ${m.IN2}, ${m.IN3}, ${m.IN4}, ${ph}, ${dir}(${g.value(b, 'DEG', Order.NONE, '90')}));\n`;
 };
 
-/* ---- Ruban de LEDs WS2812 (NeoPixel) ---- */
-function useStrip(b: Blockly.Block, g: Gen, m: Record<string, string>) {
-  const part = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'));
-  const n = part?.count ?? 8;
-  const buf = 'ruban_' + cname(b);
-  g.definitions.set('ruban', `// Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
+const RUBAN_ESP = `// Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
+portMUX_TYPE rubanVerrou = portMUX_INITIALIZER_UNLOCKED;
+void IRAM_ATTR rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
+  uint32_t us = getCpuFrequencyMhz(), masque = 1UL << (broche & 31);
+  volatile uint32_t *haut = (volatile uint32_t *)(broche < 32 ? GPIO_OUT_W1TS_REG : GPIO_OUT1_W1TS_REG);
+  volatile uint32_t *bas = (volatile uint32_t *)(broche < 32 ? GPIO_OUT_W1TC_REG : GPIO_OUT1_W1TC_REG);
+  uint32_t long1 = us * 8 / 10, long0 = us * 35 / 100, tout = us * 5 / 4;
+  portENTER_CRITICAL(&rubanVerrou);  // le timing doit être exact : 0,35 µs (bit 0) ou 0,8 µs (bit 1) à l'état haut
+  uint32_t t = ESP.getCycleCount();
+  while (octets--) {
+    uint8_t octet = *donnees++;
+    for (uint8_t k = 0; k < 8; k++) {
+      uint32_t duree = (octet & 0x80) ? long1 : long0;
+      while (ESP.getCycleCount() - t < tout) {}
+      t = ESP.getCycleCount();
+      *haut = masque;
+      while (ESP.getCycleCount() - t < duree) {}
+      *bas = masque;
+      octet <<= 1;
+    }
+  }
+  portEXIT_CRITICAL(&rubanVerrou);
+  delayMicroseconds(80);  // pause de plus de 50 µs : les LEDs gardent les couleurs reçues
+}`;
+const RUBAN_AVR = `// Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
 void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
   volatile uint8_t *port = portOutputRegister(digitalPinToPort(broche));
   uint8_t masque = digitalPinToBitMask(broche);
@@ -2006,7 +2072,13 @@ void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
   }
   SREG = sreg;
   delayMicroseconds(80);  // pause de plus de 50 µs : les LEDs gardent les couleurs reçues
-}
+}`;
+/* ---- Ruban de LEDs WS2812 (NeoPixel) ---- */
+function useStrip(b: Blockly.Block, g: Gen, m: Record<string, string>) {
+  const part = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'));
+  const n = part?.count ?? 8;
+  const buf = 'ruban_' + cname(b);
+  g.definitions.set('ruban', `${espCode() ? RUBAN_ESP : RUBAN_AVR}
 
 void rubanCouleur(uint8_t *ruban, int nombre, int n, float r, float v, float b) {
   if (n < 1 || n > nombre) return;
@@ -2855,25 +2927,25 @@ void webDemarrer(const String &titre) {
   return labels;
 }
 f['wifi_connect'] = (b, g) => {
-  if (board.id !== 'esp32') return NOT_ESP;
+  if (!onEsp()) return NOT_ESP;
   useWifi(g);
   return `wifiConnecter(${g.quote_(String(b.getFieldValue('SSID')))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
 };
-f['wifi_ok'] = (b, g) => (board.id !== 'esp32' ? ['false', Order.ATOMIC] : (useWifi(g), ['(WiFi.status() == WL_CONNECTED)', Order.ATOMIC]));
-f['wifi_ip'] = (b, g) => (board.id !== 'esp32' ? ['""', Order.ATOMIC] : (useWifi(g), ['WiFi.localIP().toString()', Order.POSTFIX]));
+f['wifi_ok'] = (b, g) => (!onEsp() ? ['false', Order.ATOMIC] : (useWifi(g), ['(WiFi.status() == WL_CONNECTED)', Order.ATOMIC]));
+f['wifi_ip'] = (b, g) => (!onEsp() ? ['""', Order.ATOMIC] : (useWifi(g), ['WiFi.localIP().toString()', Order.POSTFIX]));
 f['web_start'] = (b, g) => {
-  if (board.id !== 'esp32') return NOT_ESP;
+  if (!onEsp()) return NOT_ESP;
   useWeb(g, b.workspace);
   return `webDemarrer(${g.quote_(String(b.getFieldValue('TITLE')))});\n`;
 };
 f['web_value'] = (b, g) => {
-  if (board.id !== 'esp32') return NOT_ESP;
+  if (!onEsp()) return NOT_ESP;
   useWeb(g, b.workspace);
   useTexte(g);
   return `webMontrer(${g.quote_(String(b.getFieldValue('LABEL')))}, texte(${g.value(b, 'VALUE', Order.NONE, '""')}));\n`;
 };
 f['web_on_button'] = (b, g) => {
-  if (board.id !== 'esp32') return null;
+  if (!onEsp()) return null;
   const labels = useWeb(g, b.workspace);
   const i = b.workspace.getBlocksByType('web_on_button', false).filter((x) => x.isEnabled()).indexOf(b);
   g.events.push(g.prefixLines(`// quand on clique le bouton web « ${String(labels[i] ?? '').replace(/[\r\n]/g, ' ')} »
@@ -2884,7 +2956,7 @@ ${g.statementToCode(b, 'DO')}}
   return null;
 };
 f['wifi_time'] = (b, g) => {
-  if (board.id !== 'esp32') return ['""', Order.ATOMIC];
+  if (!onEsp()) return ['""', Order.ATOMIC];
   useWifi(g);
   g.definitions.set('heureinternet', `// L'heure d'Internet (serveurs NTP), heure de Paris avec l'heure d'été
 #include <time.h>
@@ -3004,8 +3076,7 @@ function useBt(g: Gen): boolean {
   if (!m) return false;
   const rx = pinName(m.pins.TXD), tx = pinName(m.pins.RXD);
   g.definitions.set('bluetooth', `// Bluetooth HC-05 : son TXD va sur la broche ${rx}, son RXD sur la broche ${tx} (par un pont diviseur 1 kΩ / 2 kΩ : il accepte 3,3 V)
-#include <SoftwareSerial.h>
-SoftwareSerial bluetooth(${rx}, ${tx});  // (réception, émission) côté Arduino
+${espCode() ? '#define bluetooth Serial2  // la deuxième liaison série de la carte' : `#include <SoftwareSerial.h>\nSoftwareSerial bluetooth(${rx}, ${tx});  // (réception, émission) côté Arduino`}
 String btMessage = "", btLigne = "";
 bool btRecu() {  // vrai quand une ligne entière est arrivée
   while (bluetooth.available()) {
@@ -3015,7 +3086,7 @@ bool btRecu() {  // vrai quand une ligne entière est arrivée
   }
   return false;
 }`);
-  g.setups.set('bluetooth', 'bluetooth.begin(9600);\n  delay(100);  // le module se prépare');
+  g.setups.set('bluetooth', (espCode() ? `bluetooth.begin(9600, SERIAL_8N1, ${rx}, ${tx});` : 'bluetooth.begin(9600);') + '\n  delay(100);  // le module se prépare');
   return true;
 }
 f['event_bt'] = (b, g) => {
@@ -3085,7 +3156,7 @@ f['texte_upper'] = (b, g) => {
 };
 f['texte_decimales'] = (b, g) => {
   g.definitions.set('decimales', `// 3.14159 avec 2 décimales → "3,14"
-String avecDecimales(float x, byte n) { String s = String(x, n); s.replace('.', ','); return s; }`);
+String avecDecimales(float x, byte n) { String s = String(x, (unsigned int)n); s.replace('.', ','); return s; }`);
   return [`avecDecimales(${g.value(b, 'NUM', Order.NONE)}, ${b.getFieldValue('N')})`, Order.POSTFIX];
 };
 f['texte_number'] = (b, g) => {
@@ -3921,8 +3992,8 @@ f['comp_scr_setting'] = (b, g) => {
     eepromSlots.set(g, slots);
     const a = slots.indexOf(v) * 9;
     g.definitions.set('eeprom', '#include <EEPROM.h>');
-    g.setups.set('eeprom_' + v, `${board.id === 'esp32' ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${a}) == 0xA5) EEPROM.get(${a + 1}, ${v});`);
-    save = `\n  EEPROM.put(${a + 1}, ${v});\n  EEPROM.write(${a}, 0xA5);${board.id === 'esp32' ? '\n  EEPROM.commit();' : ''}`;
+    g.setups.set('eeprom_' + v, `${espCode() ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${a}) == 0xA5) EEPROM.get(${a + 1}, ${v});`);
+    save = `\n  EEPROM.put(${a + 1}, ${v});\n  EEPROM.write(${a}, 0xA5);${espCode() ? '\n  EEPROM.commit();' : ''}`;
   }
   return `{
   double v = ${v};
@@ -4069,7 +4140,7 @@ f['menu_app'] = (b, g) => {
   });
   if (settings.some((x) => x.slot >= 0)) {
     g.definitions.set('eeprom', '#include <EEPROM.h>');
-    for (const x of settings) if (x.slot >= 0) g.setups.set('eeprom_' + x.v, `${board.id === 'esp32' ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${x.slot}) == 0xA5) EEPROM.get(${x.slot + 1}, ${x.v});`);
+    for (const x of settings) if (x.slot >= 0) g.setups.set('eeprom_' + x.v, `${espCode() ? 'EEPROM.begin(512);\n  ' : ''}if (EEPROM.read(${x.slot}) == 0xA5) EEPROM.get(${x.slot + 1}, ${x.v});`);
   }
   // a drawn cursor (sprite) instead of « > »
   const curS = app.cursor ? state.sprites.find((x) => x.id === app.cursor && x.screen === e.kind) : undefined;
@@ -4123,7 +4194,7 @@ ${iconCases.length ? `  switch (e) {\n${iconCases.join('\n')}\n  }\n` : ''}  ret
 }
 ${settings.some((x) => x.slot >= 0) ? `void ${P}Sauver(float v, int adresse) {
   EEPROM.put(adresse + 1, v);
-  EEPROM.write(adresse, 0xA5);${board.id === 'esp32' ? '\n  EEPROM.commit();' : ''}
+  EEPROM.write(adresse, 0xA5);${espCode() ? '\n  EEPROM.commit();' : ''}
 }
 ` : ''}void ${P}Dessiner();
 void ${P}Transition(int sens) {
@@ -4321,10 +4392,11 @@ ${restore.length ? `  switch (${P}Ecran) {\n${S.map((s) => {
 /* ---- Télécommande infrarouge (protocole NEC), décodée par interruption ---- */
 function useIr(g: Gen, m: Record<string, string>) {
   const pin = m.DAT;
-  const n = Number(pin.replace(/^A/, '')) + (pin.startsWith('A') ? (board.id === 'mega' ? 54 : 14) : 0);
-  const ext = board.id === 'esp32' || (board.id === 'mega' ? [2, 3, 18, 19, 20, 21].includes(n) : [2, 3].includes(n));
+  const dn = Number(pin.slice(1));
+  const n = onEsp() ? ESP_TWIN[dn] ?? 54 + ESP_ANALOG.indexOf(dn) : Number(pin.replace(/^A/, '')) + (pin.startsWith('A') ? (megaCode() ? 54 : 14) : 0);
+  const ext = espCode() || (megaCode() ? [2, 3, 18, 19, 20, 21].includes(n) : [2, 3].includes(n));
   // Uno / Nano: pins 0-7 → PCINT2, 8-13 → PCINT0, A0-A5 → PCINT1 ; Mega: 10-13 and 50-53 → PCINT0, A8-A15 → PCINT2
-  const vec = ext ? '' : board.id === 'mega' ? ([10, 11, 12, 13, 50, 51, 52, 53].includes(n) ? 'PCINT0_vect' : n >= 62 && n <= 69 ? 'PCINT2_vect' : '') : n < 8 ? 'PCINT2_vect' : n < 14 ? 'PCINT0_vect' : 'PCINT1_vect';
+  const vec = ext ? '' : megaCode() ? ([10, 11, 12, 13, 50, 51, 52, 53].includes(n) ? 'PCINT0_vect' : n >= 62 && n <= 69 ? 'PCINT2_vect' : '') : n < 8 ? 'PCINT2_vect' : n < 14 ? 'PCINT0_vect' : 'PCINT1_vect';
   g.definitions.set('ir', `// Télécommande infrarouge : récepteur sur la broche ${pin}. Le signal est décodé à chaque changement (interruption).
 const uint8_t IR_BROCHE = ${pin};
 volatile uint8_t irCode = 0;          // la dernière touche reçue

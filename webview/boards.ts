@@ -56,14 +56,20 @@ const MEGA: Board = {
     'L7 L6 L5 L4 L3 L2 L1 L0 B3 B2 B1 B0 F0 F1 F2 F3 F4 F5 F6 F7 K0 K1 K2 K3 K4 K5 K6 K7').split(' '),
 };
 
-/* ESP32 DevKit: upload and blocks only. The simulator runs AVR chips, not the ESP32.
- * Pins are named D<number>; analogRead(A0…A5) is mapped to the ADC pins in the generated code. */
+/* ESP32 DevKit (30 pins). The analog inputs that work together with the Wi-Fi (ADC1) are A0 to A5 inside this program:
+ * D36 (VP), D39 (VN), D34, D35 (inputs only), then D32 and D33. The simulator runs the program on an AVR chip, see `ports`. */
+export const ESP_ANALOG = [36, 39, 34, 35, 32, 33];
+/** Which pin of the ATmega2560 plays each pin of the ESP32 in the simulation. */
+export const ESP_TWIN: Record<number, number> = { 2: 2, 4: 3, 5: 5, 12: 6, 13: 7, 14: 8, 15: 9, 16: 44, 17: 45, 18: 52, 19: 50, 21: 20, 22: 21, 23: 51, 25: 10, 26: 46, 27: 12 };
 const ESP32: Board = {
   id: 'esp32', label: 'ESP32 DevKit', tag: 'wokwi-esp32-devkit-v1', fqbn: 'esp32:esp32:esp32', w: 200, h: 130,
-  digital: 40, analog: 0, analogOnly: [], pwm: new Set(Array.from({ length: 40 }, (_, i) => i)),
-  gnd: ['GND.1', 'GND.2'], v5: [], sda: 21, mosi: 23, miso: 19, sck: 18, scl: 22, sdaPin: 'D21', sclPin: 'D22', aliases: [],
-  hide: /^(EN|VN|VP|RX0|TX0|RX2|TX2|3V3|GND\.\d)$/,
+  digital: 40, analog: 6, analogOnly: [A, A + 1, A + 2, A + 3], pwm: new Set([...Object.keys(ESP_TWIN).map(Number), A + 4, A + 5]),
+  gnd: ['GND.1', 'GND.2'], v5: ['VIN'], sda: 21, mosi: 23, miso: 19, sck: 18, scl: 22, sdaPin: 'D21', sclPin: 'D22', aliases: [['3.3V', '3V3']],
+  hide: /^(EN|RX0|TX0)$/,
 };
+
+/** What an ESP32 gives to a part marked « 5V »: the 5 V of VIN for these, 3.3 V for the others (its pins do not stand 5 V). */
+export const ESP_5V = new Set(['servo', 'relay', 'motor', 'stepper', 'strip', 'lcd', 'ultrasonic', 'pir', 'dfplayer', 'gas', 'bt', 'sd']);
 
 export const BOARDS: Record<BoardId, Board> = { uno: UNO, nano: NANO, mega: MEGA, esp32: ESP32 };
 
@@ -73,26 +79,52 @@ export function setBoard(id: BoardId | undefined) {
   board = BOARDS[id ?? 'uno'] ?? UNO;
 }
 
-export const pinName = (n: number) => (n >= A ? 'A' + (n - A) : board.id === 'esp32' ? 'D' + n : String(n));
+export const onEsp = () => board.id === 'esp32';
+/** While the program for the simulator is written: the ESP32 is played by an ATmega2560. */
+let twin = false;
+export const setTwin = (on: boolean) => (twin = on);
+/** The code is for a real ESP32 (not for the simulator). */
+export const espCode = () => board.id === 'esp32' && !twin;
+/** Chip of the code being written. */
+export const megaCode = () => board.id === 'mega' || (board.id === 'esp32' && twin);
+
+export const pinName = (n: number) => (onEsp() ? 'D' + (n >= A ? ESP_ANALOG[n - A] : n) : n >= A ? 'A' + (n - A) : String(n));
+/** The pin of the board's picture for a name used here. */
+const ESP_SILK: Record<string, string> = { D36: 'VP', D39: 'VN', D16: 'RX2', D17: 'TX2', '5V': 'VIN', '3.3V': '3V3', 'GND.3': 'GND.2', 'GND.4': 'GND.1' };
+export const silk = (name: string) => (onEsp() ? ESP_SILK[name] ?? name : name);
+const ESP_BACK: Record<string, string> = { VP: 'D36', VN: 'D39', RX2: 'D16', TX2: 'D17' };
 export const pinNumber = (s: string): number | null => {
+  if (onEsp()) {
+    const m = /^D(\d+)$/.exec(ESP_BACK[s] ?? s);
+    if (!m) return null;
+    const k = ESP_ANALOG.indexOf(Number(m[1]));
+    return k >= 0 ? A + k : Number(m[1]);
+  }
   if (/^\d+$/.test(s)) return Number(s);
   if (/^D\d+$/.test(s)) return Number(s.slice(1));
   const m = /^A(\d+)$/.exec(s);
   return m ? A + Number(m[1]) : null;
 };
 
+/** Pins to use first: on the ESP32, those without a role when the board starts. */
+const ESP_FIRST = [13, 14, 27, 26, 25, 4, 16, 17, A + 5, A + 4, 23, 19, 18, 5, 15, 2, 12];
+export function firstPins(uno: number[]): number[] {
+  if (!onEsp()) return uno;
+  return uno[0] >= A ? [A + 2, A + 3, A, A + 1, A + 4, A + 5] : ESP_FIRST;
+}
+
 /** All pins of the board in internal numbering. */
 export function boardPins(): number[] {
   const out: number[] = [];
-  for (let i = 0; i < board.digital; i++) out.push(i);
+  for (let i = 0; i < board.digital; i++) if (!onEsp() || i in ESP_TWIN) out.push(i);
   for (let i = 0; i < board.analog; i++) out.push(A + i);
   return out;
 }
 
 /** Port letter and bit of a pin, for the simulator (null: pin without port, e.g. Nano A6). */
 export function portOf(n: number): [string, number] | null {
-  if (board.ports) {
-    const e = board.ports[n >= A ? board.digital + n - A : n];
+  if (board.ports || onEsp()) {
+    const e = MEGA.ports![n >= A ? MEGA.digital + n - A : onEsp() ? ESP_TWIN[n] : n];
     return e ? [e[0], Number(e.slice(1))] : null;
   }
   if (n < 8) return ['D', n];
