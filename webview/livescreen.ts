@@ -1,5 +1,6 @@
 /* « Écrire sur l'écran »: the big picture of a screen, drawn from the blocks. Every change made on it goes straight
  * into the blocks, and every change of the blocks is drawn again: there is no other copy of the page. */
+import { icon as lineIcon } from './icons';
 import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { CPart } from './circuit';
@@ -316,7 +317,7 @@ export function openLiveScreen(host: LiveHost) {
   el.id = 'live-scr';
   el.setAttribute('role', 'dialog');
   const K = kind === 'tft' ? 1 : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
-  el.innerHTML = `<div class="lv-head"><b>✏ ${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select><button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">↶</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">↷</button><button data-l="close">${esc(t('Fermer'))}</button></div>
+  el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select><button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
     <div class="lv-tools"><button data-add="text">T ${esc(t('Texte'))}</button><button data-add="value"># ${esc(t('Valeur'))}</button><button data-add="icon">☺ ${esc(t('Icône'))}</button><button data-add="bar">▬ ${esc(t('Barre'))}</button>${kind === 'lcd' ? '' : `<button data-add="rect">▭ ${esc(t('Rectangle'))}</button>`}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">⎚ ${esc(t('Nouvelle page'))}</button>
       ${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
     <div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas></canvas><div class="lv-sel" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div>
