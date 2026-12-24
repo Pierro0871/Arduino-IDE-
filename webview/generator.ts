@@ -688,12 +688,27 @@ f['comp_no_tone'] = (b) => {
   const c = comp(b, 'buzzers');
   return c ? `noTone(${pinName(c.pin)});\n` : notWired(b);
 };
-f['comp_pot'] = (b) => {
+/** The reading of a sensor calibrated on the real board (« Étalonner les capteurs »), or null. */
+function calibrated(b: Blockly.Block, g: Gen, channel: number): string | null {
+  const cal = state.circuit.parts.find((x) => x.id === b.getFieldValue('PART'))?.cal;
+  if (cal?.lo === undefined || cal.hi === undefined || cal.lo === cal.hi) return null;
+  g.definitions.set('etalon', `// Capteur étalonné sur la vraie carte : bas = lecture à 0 %, haut = lecture à 100 %
+float etalon(int lecture, int bas, int haut) {
+  float p = (lecture - bas) * 100.0 / (haut - bas);
+  return p < 0 ? 0 : p > 100 ? 100 : p;
+}`);
+  return `etalon(analogRead(A${channel}), ${cal.lo}, ${cal.hi})`;
+}
+f['comp_pot'] = (b, g) => {
   const c = comp(b, 'pots');
+  const e = c && calibrated(b, g, c.channel);
+  if (e) return [`(int)(${e} * 10.23 + 0.5)`, Order.ATOMIC];
   return c ? [`analogRead(A${c.channel})`, Order.POSTFIX] : notWiredVal(b);
 };
-f['comp_light'] = (b) => {
+f['comp_light'] = (b, g) => {
   const c = comp(b, 'lights');
+  const e = c && calibrated(b, g, c.channel);
+  if (e) return [e, Order.POSTFIX];
   // The module's output voltage goes down when there is more light.
   return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };
@@ -779,7 +794,7 @@ f['comp_slide'] = (b) => {
 function useHx711(g: Gen, m: Record<string, string>) {
   g.definitions.set('hx711', `// Balance HX711 : DT sur la broche ${m.DT}, SCK sur la broche ${m.SCK}
 const uint8_t HX_DT = ${m.DT}, HX_SCK = ${m.SCK};
-const float HX_ECHELLE = 420.0;  // unités par gramme : à ajuster avec un poids connu
+const float HX_ECHELLE = ${state.circuit.parts.find((x) => x.type === 'hx711')?.cal?.scale?.toFixed(2) ?? '420.0'};  // unités par gramme : à mesurer avec un poids connu (Étalonner les capteurs)
 long hxZero = 0;
 long hxBrut() {
   unsigned long debut = millis();
@@ -810,8 +825,10 @@ f['comp_hx711_tare'] = (b, g) => {
   useHx711(g, m);
   return 'hxTare();\n';
 };
-f['comp_soil'] = (b) => {
+f['comp_soil'] = (b, g) => {
   const c = comp(b, 'lights');
+  const e = c && calibrated(b, g, c.channel);
+  if (e) return [e, Order.POSTFIX];
   // the voltage of the sensor goes down when the soil is wetter
   return c ? [`(100 - analogRead(A${c.channel}) * 100.0 / 1023)`, Order.ATOMIC] : notWiredVal(b);
 };

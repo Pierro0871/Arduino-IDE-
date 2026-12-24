@@ -35,6 +35,7 @@ export interface CPart {
   count?: number; // LED strip length
   cols?: number; // LED matrix: columns (the strip is then a grid of count / cols rows)
   zigzag?: boolean; // matrix wired in a snake: odd rows run backwards
+  cal?: { lo?: number; hi?: number; scale?: number }; // measured on the real sensor: raw reading at 0 % and at 100 %, or units per gram
   noise?: number; // measurement noise in % (sensors)
   curves?: Partial<Record<'sensor' | 'sensor2' | 'pot', Curve>>; // the simulated reading follows a curve
   toggle?: boolean; // the button stays pressed until the next click (a switch)

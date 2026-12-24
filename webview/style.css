@@ -945,3 +945,13 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .note-label { cursor: move; box-shadow: 0 1px 4px rgba(0,0,0,.4); user-select: none; }
 .nt-l { display: flex; flex-direction: column; gap: 4px; } .nt-l input, .nt-l textarea { width: 100%; box-sizing: border-box; font: inherit; }
 .nt-colors { display: flex; gap: 8px; margin: 10px 0; } .nt-colors button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; } .nt-colors button.on { border-color: var(--fg, #fff); outline: 2px solid var(--primary); }
+.cal-panel { width: min(620px, 95vw); } .cmp-panel { width: min(820px, 96vw); }
+.bl-state { font-size: 12px; margin: 6px 0; } .bl-state.ok { color: #2fb67c; } .bl-state.bad { color: #e5786d; }
+.cal-part { border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; margin: 8px 0; }
+.cal-head { display: flex; justify-content: space-between; } .cal-now { font-variant-numeric: tabular-nums; }
+.cal-row { display: flex; align-items: center; gap: 8px; margin: 6px 0; font-size: 12px; } .cal-row > span { flex: 1; } .cal-row > input { width: 90px; }
+.cal-msg { font-size: 12px; }
+.cmp-table { width: 100%; border-collapse: collapse; font-size: 12px; } .cmp-table th { text-align: left; opacity: .7; font-weight: 500; } .cmp-table td, .cmp-table th { padding: 6px 8px 6px 0; border-bottom: 1px solid var(--border); vertical-align: top; } .cmp-table td:nth-child(2), .cmp-table td:nth-child(3) { white-space: nowrap; }
+.cmp-table tr.warn td:last-child { color: #e5a13d; }
+.hist-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 12px; } .hist-row > span { flex: 1; min-width: 0; } .hist-row small { opacity: .7; margin-left: 8px; }
+.hist-diff:not(:empty) { border-left: 3px solid var(--primary); padding: 2px 0 6px 12px; margin: 2px 0 8px; font-size: 12px; } .hist-diff ul { list-style: none; margin: 2px 0 8px; padding: 0; } .hist-diff li { padding: 1px 0; } .hist-diff i { display: inline-block; width: 14px; font-style: normal; font-weight: 700; } .hist-diff .k0 { color: #2fb67c; } .hist-diff .k1 { color: #e5786d; } .hist-diff .k2 { color: #e5a13d; }

@@ -23,6 +23,8 @@ import { toolbox, registerListCategory, registerCircuitCategory } from './blocks
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { Weight, weigh } from './lighten';
 import { setupNotes } from './notes';
+import { CAL_TYPES, Measures, UNIT, canMeasure, i2cOf, measureCode, verdict } from './measure';
+import { Change, changes } from './versions';
 import { extractDialog } from './extractfn';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
@@ -82,6 +84,8 @@ app.innerHTML = `
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
+ <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
+ <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
  <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
   <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
@@ -97,7 +101,7 @@ app.innerHTML = `
   <button id="tinkercad" title="Copier le code et ouvrir Tinkercad Circuits">Tinkercad ↗</button>
   <select id="export" title="Exporter"><option value="">⇩ Exporter…</option><option value="circuit">Montage en image (PNG)</option><option value="blocks">Blocs en image (PNG)</option><option value="pio">Projet PlatformIO (C++)</option><option value="mpy">Programme MicroPython (main.py)</option></select>
   <button id="present" title="Mode présentation : plein écran, texte agrandi, sans les menus (touche Échap pour quitter)">🎬 Présenter</button>
-  <button id="history" title="Versions précédentes du projet (sauvegarde automatique, 7 jours)">🕘 Historique</button>
+  <button id="history" title="Garder des versions du projet, voir ce qui a changé, revenir en arrière">🕘 Versions</button>
   <button id="prefs" title="Préférences : taille du texte, contraste">⚙</button>
   <button id="share" title="Partager : fichier de projet, lien, fiche imprimable">⇪ Partager</button>
   <button id="new-fn" title="Créer une fonction : un nom et ses paramètres, par exemple clignoter(pin, temps)">ƒ Nouvelle fonction</button>
@@ -1322,6 +1326,7 @@ ed.onSelect = (sel) => {
     html += `<details class="fiche"><summary>${esc(t('Fiche du composant'))}</summary><div><b>${esc(fiche.nom)}</b></div><p>${esc(fiche.role)}</p><p>${esc(t('Tension'))} : ${esc(fiche.tension)}<br>${esc(t('Courant'))} : ${esc(fiche.courant)}</p><button id="insp-datasheet">${esc(t('Chercher la datasheet'))}</button></details>`;
   }
   if (p.type === 'led' || p.type === 'button') html += `<label>Couleur ${select(COLORS, p.color ?? 'red', 'insp-color')}</label>`;
+  if (CAL_TYPES.includes(p.type)) html += `<button id="insp-cal" title="${esc(t('Mesurer ce capteur sur la vraie carte'))}">🎯 ${esc(t(p.cal ? 'Étalonné : modifier' : 'Étalonner'))}</button>`;
   if (['ultrasonic', 'light', 'temp', 'pot', 'dht', 'sound', 'gas', 'flame', 'soil'].includes(p.type)) {
     html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
   }
@@ -1419,6 +1424,7 @@ ed.onSelect = (sel) => {
   }
   html += `<button id="insp-del" class="danger">Supprimer</button></div>`;
   box.innerHTML = html;
+  document.getElementById('insp-cal')?.addEventListener('click', () => calibrateDialog(p.id));
   document.getElementById('insp-datasheet')?.addEventListener('click', () => {
     if (fiche) vscode.postMessage({ type: 'openExternal', url: datasheetUrl(fiche) });
   });
@@ -1949,22 +1955,43 @@ $('#new-fn').onclick = () => askName(t('Nom de la fonction et paramètres, sépa
 });
 
 /* ---------------- Automatic history ---------------- */
-let historyItems: { id: string; t: number; size: number }[] = [];
+let historyItems: { id: string; t: number; size: number; name?: string }[] = [];
+const CHANGE_TITLE: Record<Change['what'], string> = { blocs: 'Blocs', composants: 'Composants', fils: 'Fils', dessins: 'Dessins et écrans' };
 function historyDialog() {
   document.getElementById('hist-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'hist-dlg';
-  box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Historique du projet'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
-    <p class="hint">${esc(t('Une version est gardée au plus toutes les 10 minutes, pendant 7 jours. Restaurer ne supprime rien : la version actuelle est gardée aussi.'))}</p>
+  const today = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>🕘 ${esc(t('Versions du projet'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="insp-row"><input id="hist-name" maxlength="60" style="flex:1" placeholder="${esc(`${t('Nom de la version, par exemple')} : ${t('ça marche')}, ${today}`)}" aria-label="${esc(t('Nom de la version'))}"><button data-a="keep" class="primary">${esc(t('Garder cette version'))}</button></div>
+    <p class="hint">${esc(t('Les versions nommées restent jusqu’à ce que tu les supprimes. Les autres sont gardées toutes seules, au plus toutes les 10 minutes, pendant 7 jours. Revenir à une version ne perd rien : la version actuelle est gardée aussi.'))}</p>
     <div id="hist-list">${esc(t('Chargement…'))}</div></div>`;
   document.body.appendChild(box);
+  box.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') box.remove();
+    if (e.key === 'Enter' && (e.target as HTMLElement).id === 'hist-name') box.querySelector<HTMLElement>('[data-a=keep]')!.click();
+  };
   box.onclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
+    if (e.target === box) return box.remove();
     if (!el) return;
+    const id = el.dataset.id;
     if (el.dataset.a === 'close') return box.remove();
     if (el.dataset.a === 'restore') {
-      vscode.postMessage({ type: 'history', op: 'restore', id: el.dataset.id, current: currentProject() });
+      vscode.postMessage({ type: 'history', op: 'restore', id, current: currentProject() });
       box.remove();
+    } else if (el.dataset.a === 'keep') {
+      const input = box.querySelector<HTMLInputElement>('#hist-name')!;
+      vscode.postMessage({ type: 'history', op: 'keep', name: input.value.trim() || `${t('Version du')} ${new Date().toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}`, current: currentProject() });
+      input.value = '';
+    } else if (el.dataset.a === 'diff') {
+      const open = box.querySelector(`.hist-diff[data-id="${id}"]`)!;
+      if (open.innerHTML) open.innerHTML = '';
+      else vscode.postMessage({ type: 'history', op: 'get', id });
+    } else if (el.dataset.a === 'delete') {
+      const h = historyItems.find((x) => x.id === id);
+      void confirmBox(`${t('Supprimer la version')} « ${h?.name ?? ''} » ?`).then((ok) => ok && vscode.postMessage({ type: 'history', op: 'delete', id }));
     }
   };
   vscode.postMessage({ type: 'history', op: 'list' });
@@ -1972,9 +1999,28 @@ function historyDialog() {
 function renderHistory() {
   const host = document.getElementById('hist-list');
   if (!host) return;
-  host.innerHTML = historyItems.length
-    ? '<table class="hist-table">' + historyItems.map((h) => `<tr><td>${esc(new Date(h.t).toLocaleString('fr-FR'))}</td><td>${Math.round(h.size / 1024)} Ko</td><td><button data-a="restore" data-id="${esc(h.id)}">${esc(t('Restaurer'))}</button></td></tr>`).join('') + '</table>'
-    : `<p>${esc(t('Pas encore de version : elle sera gardée au fil de tes modifications.'))}</p>`;
+  const row = (h: (typeof historyItems)[number]) => `<div class="hist-row"><span>${h.name ? `<b>🔖 ${esc(h.name)}</b><small>${esc(new Date(h.t).toLocaleString('fr-FR'))}</small>` : esc(new Date(h.t).toLocaleString('fr-FR'))}</span><button data-a="diff" data-id="${esc(h.id)}">${esc(t('Changements'))}</button><button data-a="restore" data-id="${esc(h.id)}">${esc(t('Revenir'))}</button>${h.name ? `<button data-a="delete" data-id="${esc(h.id)}" title="${esc(t('Supprimer'))}" aria-label="${esc(t('Supprimer'))}">🗑</button>` : ''}</div><div class="hist-diff" data-id="${esc(h.id)}"></div>`;
+  const named = historyItems.filter((h) => h.name), auto = historyItems.filter((h) => !h.name);
+  host.innerHTML = (named.length ? `<div class="section-head">${esc(t('Mes versions'))}</div>${named.map(row).join('')}` : '')
+    + (auto.length ? `<div class="section-head">${esc(t('Gardées automatiquement'))}</div>${auto.map(row).join('')}` : '')
+    || `<p>${esc(t('Pas encore de version : elle sera gardée au fil de tes modifications.'))}</p>`;
+}
+function showChanges(id: string, old: Project) {
+  const host = document.querySelector(`.hist-diff[data-id="${id}"]`);
+  if (!host) return;
+  const list = changes(old, currentProject(), { part: (c, p) => partLabel(c, p), pin: (c, ref) => describePin(c, ref) }, (c, f) => {
+    const was = state.circuit;
+    state.circuit = c?.version === 2 ? c : was;
+    try {
+      return f();
+    } finally {
+      state.circuit = was;
+    }
+  });
+  const groups = (Object.keys(CHANGE_TITLE) as Change['what'][]).map((w) => [w, list.filter((x) => x.what === w)] as const).filter(([, l]) => l.length);
+  host.innerHTML = groups.length
+    ? `<p class="hint">${esc(t('De cette version au projet actuel'))} :</p>` + groups.map(([w, l]) => `<b>${esc(t(CHANGE_TITLE[w]))}</b><ul>${l.slice(0, 40).map((c) => `<li class="k${'+-~↕'.indexOf(c.kind)}"><i>${c.kind}</i> ${c.before !== undefined ? `<s>${esc(c.before)}</s> → ` : ''}${esc(c.text)}${c.kind === '↕' ? ` <small>(${esc(t('déplacé'))})</small>` : ''}</li>`).join('')}${l.length > 40 ? `<li>… ${l.length - 40} ${esc(t('autres'))}</li>` : ''}</ul>`).join('')
+    : `<p class="hint">${esc(t('Rien n’a changé depuis cette version (sauf peut-être la place des composants).'))}</p>`;
 }
 $('#history').onclick = historyDialog;
 
@@ -3078,6 +3124,8 @@ function reading(p: CPart): Reading | null {
   if (p.type === 'rfid') o.badge = el.badge ?? null;
   return Object.keys(o).length ? o : null;
 }
+/** The simulated sensor gives the readings measured on the real one (0 to 1). */
+const calRaw = (cal: CPart['cal'], v: number): number | null => (cal?.lo === undefined || cal.hi === undefined ? null : (cal.lo + (cal.hi - cal.lo) * v) / 1023);
 const allReadings = () => Object.fromEntries(ed.circuit.parts.map((p) => [p.id, reading(p)]).filter(([, r]) => r)) as Record<string, Reading>;
 function setReading(id: string, o: Reading) {
   const p = ed.circuit.parts.find((x) => x.id === id);
@@ -3352,8 +3400,9 @@ function startSim(hex: string) {
   for (const pt of sim.pots) {
     const el = ed.elementFor(pt.id);
     const apply = () => {
-      const v = Number(el.value) / 1023;
-      r.adc.channelValues[pt.channel] = pt.powered ? (pt.inverted ? 1 - v : v) * 5 : Math.random() * 2;
+      const cal = ed.circuit.parts.find((x) => x.id === pt.id)?.cal;
+      const v = calRaw(cal, Number(el.value) / 1023) ?? Number(el.value) / 1023;
+      r.adc.channelValues[pt.channel] = pt.powered ? (pt.inverted && !cal ? 1 - v : v) * 5 : Math.random() * 2;
     };
     // the reading of a worn potentiometer wobbles a little each time
     updaters.push(() => {
@@ -3405,7 +3454,7 @@ function startSim(hex: string) {
   for (const l of sim.lights) {
     const part = ed.circuit.parts.find((p) => p.id === l.id)!;
     // light and soil: the voltage goes down when there is more ; sound, gas, flame: it goes up with the level
-    const apply = () => (r.adc.channelValues[l.channel] = (part.type === 'light' || part.type === 'soil' || part.type === 'rain' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
+    const apply = () => (r.adc.channelValues[l.channel] = (calRaw(part.cal, (part.sensor ?? 50) / 100) !== null ? 5 * calRaw(part.cal, (part.sensor ?? 50) / 100)! : part.type === 'light' || part.type === 'soil' || part.type === 'rain' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
     apply(); // already right for the first reading in setup()
     updaters.push(apply);
     appliers.push(apply);
@@ -3549,7 +3598,7 @@ function startSim(hex: string) {
         // HX711: DT goes LOW when a measure is ready; then 24 pulses on SCK give the bits (MSB first), a 25th chooses the gain
         let bitsLeft = 0, word = 0;
         r.setInput(P.DT, false);
-        const scale = 420; // raw units per gram (like a 5 kg cell)
+        const scale = part.cal?.scale ?? 420; // raw units per gram (like a 5 kg cell)
         r.onPin(P.SCK, (high) => {
           if (!high) return;
           if (bitsLeft === 0) {
@@ -4795,6 +4844,12 @@ window.addEventListener('message', (event) => {
       lastCompileError = '';
       startSim(msg.hex);
       break;
+    case 'historyItem':
+      showChanges(msg.id, msg.project);
+      break;
+    case 'probe':
+      probeMsg?.(msg);
+      break;
     case 'compileError':
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
@@ -4928,7 +4983,7 @@ window.addEventListener('keydown', (e) => {
   const stash = document.createElement('div');
   stash.id = 'cmd-stash';
   stash.hidden = true;
-  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'calibrate', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
     const el = byId(id);
     if (el) stash.appendChild(el);
   }
@@ -4992,7 +5047,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
-      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
@@ -6350,6 +6405,214 @@ function boardTest() {
   };
 }
 $('#board-test').onclick = () => boardTest();
+
+/* ---------------- Reading the real board: calibrate the sensors, compare with the simulation ---------------- */
+let probeMsg: ((m: any) => void) | null = null;
+/** The top of both windows: send the measuring program, follow the board, give the program back. */
+function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: () => void) {
+  state.circuit = ed.circuit;
+  state.sim = analyze(ed.circuit, null).sim;
+  const light = state.light;
+  const made = () => {
+    state.light = false;
+    try {
+      return measureCode(ed.circuit, state.sim!, (w) => arduino.workspaceToCode(w)).code;
+    } finally {
+      state.light = light;
+    }
+  };
+  let m = new Measures(ed.circuit);
+  let sent = false, silent = 0;
+  const host = box.querySelector<HTMLElement>('.bl-host')!;
+  const say = (text: string, cls = '') => {
+    const el = host.querySelector('.bl-state')!;
+    el.textContent = text;
+    el.className = 'bl-state ' + cls;
+  };
+  host.innerHTML = `<div class="insp-row"><button data-l="start" class="primary">🔌 ${esc(t('Mesurer sur la vraie carte'))}</button><button data-l="restore" hidden>⬆ ${esc(t('Remettre mon programme'))}</button></div>
+    <div class="bl-state">${esc(t('Branche la carte en USB. Un petit programme de mesure remplace le tien le temps des mesures ; ton sketch n’est pas modifié.'))}</div>`;
+  const stop = () => {
+    clearTimeout(silent);
+    vscode.postMessage({ type: 'probe', op: 'stop' });
+  };
+  host.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-l]')?.dataset.l;
+    if (a === 'start') {
+      m = new Measures(ed.circuit);
+      onRestart();
+      sent = true;
+      say(t('Préparation…'), 'busy');
+      vscode.postMessage({ type: 'probe', op: 'start', code: made(), fqbn: board.fqbn });
+    } else if (a === 'restore') {
+      say(t('Envoi de ton programme…'), 'busy');
+      vscode.postMessage({ type: 'probe', op: 'restore', code: generate(), fqbn: board.fqbn });
+    }
+  };
+  probeMsg = (msg) => {
+    if (!document.body.contains(host)) return;
+    const btn = host.querySelector<HTMLButtonElement>('[data-l=start]')!, back = host.querySelector<HTMLButtonElement>('[data-l=restore]')!;
+    if (msg.data) {
+      clearTimeout(silent);
+      m.feed(String(msg.data));
+      if (m.turns) say('🟢 ' + t('La carte répond : valeurs en direct'), 'ok');
+      onData(m);
+      return;
+    }
+    clearTimeout(silent);
+    btn.disabled = back.disabled = ['compile', 'send'].includes(msg.state);
+    if (msg.state === 'compile') say(t('Préparation du programme de mesure…'), 'busy');
+    else if (msg.state === 'send') say(`${t('Envoi sur la carte')} (${msg.text ?? ''})…`, 'busy');
+    else if (msg.state === 'listen') {
+      back.hidden = false;
+      say(t('Programme envoyé, j’attends les mesures…'), 'busy');
+      silent = window.setTimeout(() => say(t('La carte n’envoie rien : ferme le moniteur série de l’IDE s’il est ouvert, puis recommence.'), 'bad'), 8000);
+    } else if (msg.state === 'restored') (sent = false), (back.hidden = true), say('✔ ' + t('Ton programme est de nouveau sur la carte'), 'ok');
+    else if (msg.state === 'error') (back.hidden = !sent), say('⚠ ' + String(msg.text ?? ''), 'bad');
+  };
+  return { stop, measures: () => m };
+}
+
+/** « Étalonner les capteurs » */
+function calibrateDialog(only?: string) {
+  const parts = ed.circuit.parts.filter((p) => CAL_TYPES.includes(p.type));
+  document.getElementById('cal-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'cal-dlg';
+  box.className = 'modal-dlg';
+  const ENDS: Record<string, [string, string]> = {
+    soil: [t('Terre sèche (ou capteur à l’air)'), t('Très mouillé (dans un verre d’eau, sans dépasser le trait)')],
+    light: [t('Dans le noir (cache le capteur avec le doigt)'), t('En pleine lumière (lampe tout près)')],
+    pot: [t('Tourné à fond du côté « 0 »'), t('Tourné à fond de l’autre côté')],
+  };
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>🎯 ${esc(t('Étalonner les capteurs'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${parts.length ? '<div class="bl-host"></div>' : `<p>${esc(t('Ce montage n’a pas de capteur à étalonner : humidité du sol, lumière, potentiomètre ou balance.'))}</p>`}
+    ${parts.map((p) => `<div class="cal-part" data-id="${esc(p.id)}"><div class="cal-head"><b>${esc(partLabel(ed.circuit, p))}</b><span class="cal-now">—</span></div>
+      ${p.type === 'hx711'
+        ? `<div class="cal-row"><span>1. ${esc(t('Plateau vide'))}</span><button data-c="lo">${esc(t('Mesurer'))}</button><input data-i="lo" type="number" aria-label="${esc(t('Lecture à vide'))}"></div>
+           <div class="cal-row"><span>2. ${esc(t('Pose un objet dont tu connais le poids'))} : <input data-i="g" type="number" min="1" value="100" style="width:64px"> g</span><button data-c="hi">${esc(t('Mesurer'))}</button><input data-i="hi" type="number" aria-label="${esc(t('Lecture avec le poids'))}"></div>`
+        : (['lo', 'hi'] as const).map((k, i) => `<div class="cal-row"><span>${i + 1}. ${esc(ENDS[p.type][i])}</span><button data-c="${k}">${esc(t('Mesurer'))}</button><input data-i="${k}" type="number" min="0" max="1023" value="${p.cal?.[k] ?? ''}" aria-label="${esc(t('Lecture'))} ${i + 1}"></div>`).join('')}
+      <div class="insp-row"><button data-c="save" class="primary">${esc(t('Utiliser ces réglages'))}</button><button data-c="reset"${p.cal ? '' : ' hidden'}>${esc(t('Revenir aux réglages d’origine'))}</button><span class="cal-msg">${p.cal ? '✔ ' + esc(t('Déjà étalonné')) : ''}</span></div></div>`).join('')}
+    ${parts.length ? `<p class="hint">${esc(t('Pas de carte sous la main ? Tape les lectures toi-même (valeurs brutes de 0 à 1023). Les blocs de ces capteurs et la simulation utilisent ensuite tes réglages.'))}</p>` : ''}</div>`;
+  document.body.appendChild(box);
+  if (only) box.querySelector(`.cal-part[data-id="${CSS.escape(only)}"]`)?.scrollIntoView();
+  const link = parts.length ? boardLink(box, (m) => {
+    for (const p of parts) {
+      const v = m.steady(p.id + '#');
+      if (v !== undefined) box.querySelector(`.cal-part[data-id="${CSS.escape(p.id)}"] .cal-now`)!.textContent = `${t('lecture')} : ${v}`;
+    }
+  }, () => {}) : null;
+  const close = () => (link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (e.target === box || el?.dataset.a === 'close') return close();
+    const row = el?.closest<HTMLElement>('.cal-part'), k = el?.dataset.c;
+    const p = row && parts.find((x) => x.id === row.dataset.id);
+    if (!p || !k) return;
+    const field = (n: string) => row.querySelector<HTMLInputElement>(`[data-i=${n}]`)!;
+    const msg = (s: string) => (row.querySelector('.cal-msg')!.textContent = s);
+    const done = () => {
+      row.querySelector<HTMLElement>('[data-c=reset]')!.hidden = !p.cal;
+      ed.onChange();
+      refreshCode();
+      scheduleSave();
+    };
+    if (k === 'lo' || k === 'hi') {
+      const v = link!.measures().steady(p.id + '#');
+      if (v === undefined) return void msg('⚠ ' + t('Clique d’abord sur « Mesurer sur la vraie carte », ou tape la lecture.'));
+      field(k).value = String(v);
+      msg('');
+    } else if (k === 'reset') {
+      delete p.cal;
+      if (p.type !== 'hx711') field('lo').value = field('hi').value = '';
+      msg(t('Réglages d’origine'));
+      done();
+    } else {
+      const lo = field('lo').value === '' ? NaN : Number(field('lo').value), hi = field('hi').value === '' ? NaN : Number(field('hi').value);
+      if (Number.isNaN(lo) || Number.isNaN(hi)) return void msg('⚠ ' + t('Il manque une des deux mesures.'));
+      if (p.type === 'hx711') {
+        const g = Number(field('g').value);
+        if (!(g > 0)) return void msg('⚠ ' + t('Donne le poids de l’objet, en grammes.'));
+        const scale = (hi - lo) / g;
+        if (Math.abs(scale) < 1) return void msg('⚠ ' + t('Les deux mesures sont presque pareilles : le poids est-il bien posé ?'));
+        p.cal = { scale: Math.round(scale * 100) / 100 };
+        msg(`✔ ${p.cal.scale!.toLocaleString('fr-FR')} ${t('unités par gramme')}`);
+      } else {
+        if (lo < 0 || hi < 0 || lo > 1023 || hi > 1023) return void msg('⚠ ' + t('Les lectures vont de 0 à 1023.'));
+        if (Math.abs(hi - lo) < 30) return void msg('⚠ ' + t('Les deux mesures sont presque pareilles : change plus la lumière, l’eau ou la position, et vérifie le câblage.'));
+        p.cal = { lo: Math.round(lo), hi: Math.round(hi) };
+        msg('✔ ' + t('Réglages mis dans les blocs'));
+      }
+      done();
+    }
+  };
+}
+$('#calibrate').onclick = () => calibrateDialog();
+
+/** « Comparer carte et simulation » */
+function compareDialog() {
+  const parts = ed.circuit.parts.filter((p) => canMeasure(p) || i2cOf(p) !== null);
+  document.getElementById('cmp-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'cmp-dlg';
+  box.className = 'modal-dlg';
+  /** The value of the simulated sensor, in the unit of its block. */
+  const simOf = (p: CPart, k = ''): number | null => {
+    if (p.type === 'button') return 0;
+    if (p.type === 'pot') return Number((ed.elementFor(p.id) as any)?.value ?? 0);
+    if (k) return p.sensor2 ?? null;
+    return p.type === 'slide' ? Math.round((p.sensor ?? 50) * 10.23) : p.sensor ?? null;
+  };
+  const fmt = (v: number | null | undefined, p: CPart) => v === null || v === undefined ? '—' : Number.isNaN(v) ? '?' : p.type === 'button' || p.type === 'pir' ? t(v ? 'oui' : 'non') : `${v.toLocaleString('fr-FR', { maximumFractionDigits: 1 })} ${UNIT[p.type] ?? '°C'}`;
+  box.innerHTML = `<div class="dr-panel cal-panel cmp-panel"><div class="dr-head"><b>⚖ ${esc(t('Comparer carte et simulation'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${parts.length ? `<div class="bl-host"></div><table class="cmp-table"><thead><tr><th>${esc(t('Composant'))}</th><th>${esc(t('Vraie carte'))}</th><th>${esc(t('Simulation'))}</th><th></th></tr></thead><tbody></tbody></table>
+    <div class="insp-row"><button data-a="copy" disabled>⇦ ${esc(t('Mettre les valeurs de la carte dans la simulation'))}</button></div>` : `<p>${esc(t('Ajoute des capteurs, des boutons ou un écran I2C au montage : ce sont eux que l’on compare.'))}</p>`}</div>`;
+  document.body.appendChild(box);
+  const render = (m: Measures) => {
+    box.querySelector('tbody')!.innerHTML = parts.map((p) => {
+      const v = verdict(p, m, simOf(p));
+      const both = p.type === 'dht' ? `${fmt(m.steady(p.id), p)} · ${m.steady(p.id + '+') ?? '—'} %` : canMeasure(p) ? fmt(p.type === 'button' || p.type === 'pir' ? m.last(p.id) : m.steady(p.id), p) : m.bus ? (m.bus.includes(i2cOf(p)!) ? t('trouvé') : t('absent')) : '—';
+      const sim = p.type === 'dht' ? `${fmt(simOf(p), p)} · ${simOf(p, '+') ?? '—'} %` : canMeasure(p) ? fmt(simOf(p), p) : '0x' + i2cOf(p)!.toString(16).toUpperCase();
+      return `<tr class="${v.level}"><td>${esc(partLabel(ed.circuit, p))}</td><td><b>${esc(both)}</b></td><td>${esc(sim)}</td><td>${v.level === 'warn' ? '⚠' : v.level === 'ok' ? '✔' : ''} ${esc(t(v.text))}${v.addr !== undefined ? ` <button data-addr="${v.addr}" data-id="${esc(p.id)}">${esc(t('Corriger l’adresse'))}</button>` : ''}</td></tr>`;
+    }).join('');
+    box.querySelector<HTMLButtonElement>('[data-a=copy]')!.disabled = !m.values.size;
+  };
+  // drawn at most 4 times per second: a button under the mouse must stay there
+  let late = 0;
+  const link = parts.length ? boardLink(box, (m) => {
+    if (!late) late = window.setTimeout(() => ((late = 0), box.isConnected && render(m)), 250);
+  }, () => render(link!.measures())) : null;
+  if (link) render(link.measures());
+  const close = () => (link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (e.target === box || el?.dataset.a === 'close') return close();
+    if (el?.dataset.addr) {
+      const p = ed.circuit.parts.find((x) => x.id === el.dataset.id);
+      if (!p) return;
+      p.i2cAddr = Number(el.dataset.addr);
+      ed.onChange();
+      refreshCode();
+      render(link!.measures());
+      setStatus(t('Adresse corrigée : remets ton programme sur la carte'), 'ok');
+    } else if (el?.dataset.a === 'copy') {
+      const m = link!.measures();
+      let n = 0;
+      for (const p of parts) {
+        const v = m.steady(p.id), h = m.steady(p.id + '+');
+        if (v === undefined || p.type === 'button' || verdict(p, m, null).level === 'warn') continue;
+        n++;
+        if (p.type === 'pot') setReading(p.id, { value: v });
+        else setReading(p.id, { sensor: p.type === 'slide' ? Math.round(v / 10.23) : Math.round(v * 10) / 10, ...(h !== undefined ? { sensor2: Math.round(h) } : {}) });
+      }
+      ed.onChange();
+      render(m);
+      setStatus(`${n} ${t('capteurs réglés comme sur la vraie carte')}`, 'ok');
+    }
+  };
+}
+$('#board-compare').onclick = compareDialog;
 $('#open-dash').onclick = () => dashboardEditor();
 /* « Vue photo » : the montage drawn like a photo of the table (only the look changes) */
 function setPhotoView(on: boolean) {

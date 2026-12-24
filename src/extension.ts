@@ -146,20 +146,29 @@ const HISTORY_KEY = 'blocsArduino.history';
 const HISTORY_EVERY_MS = 10 * 60 * 1000;
 const HISTORY_KEEP_MS = 7 * 24 * 60 * 60 * 1000;
 const HISTORY_MAX = 80;
-type HistoryEntry = { id: string; t: number; project: unknown };
+const NAMED_MAX = 50; // versions kept by the user: they do not expire
+type HistoryEntry = { id: string; t: number; project: unknown; name?: string };
 function historyOf(context: vscode.ExtensionContext, key: string): HistoryEntry[] {
   const all = context.globalState.get<Record<string, HistoryEntry[]>>(HISTORY_KEY) ?? {};
   return all[key] ?? [];
 }
-function recordHistory(context: vscode.ExtensionContext, key: string, project: unknown) {
-  const all = context.globalState.get<Record<string, HistoryEntry[]>>(HISTORY_KEY) ?? {};
-  const list = (all[key] ?? []).filter((h) => Date.now() - h.t < HISTORY_KEEP_MS);
-  const last = list[0];
-  if (last && Date.now() - last.t < HISTORY_EVERY_MS) return;
-  if (last && JSON.stringify(last.project) === JSON.stringify(project)) return; // nothing changed
-  list.unshift({ id: Date.now().toString(36), t: Date.now(), project });
-  all[key] = list.slice(0, HISTORY_MAX);
-  void context.globalState.update(HISTORY_KEY, all);
+/** force: keep the project now, even if a version was kept a moment ago. */
+async function recordHistory(context: vscode.ExtensionContext, key: string, project: unknown, force = false, name?: string) {
+  const list = historyOf(context, key).filter((h) => h.name || Date.now() - h.t < HISTORY_KEEP_MS);
+  const last = list.find((h) => !h.name);
+  if (!name) {
+    if (!force && last && Date.now() - last.t < HISTORY_EVERY_MS) return;
+    const text = JSON.stringify(project);
+    if ((last && JSON.stringify(last.project) === text) || (force && list.some((h) => JSON.stringify(h.project) === text))) return; // nothing changed
+  }
+  list.unshift({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), t: Date.now(), project, ...(name ? { name } : {}) });
+  await setHistory(context, key, list);
+}
+async function setHistory(context: vscode.ExtensionContext, key: string, list: HistoryEntry[]) {
+  const all = { ...(context.globalState.get<Record<string, HistoryEntry[]>>(HISTORY_KEY) ?? {}) };
+  let autos = 0, named = 0;
+  all[key] = list.filter((h) => (h.name ? ++named <= NAMED_MAX : ++autos <= HISTORY_MAX));
+  await context.globalState.update(HISTORY_KEY, all);
 }
 
 async function writeSketch(code: string, forUpload = false): Promise<boolean> {
@@ -241,6 +250,49 @@ async function upload(code: string, fqbn: string) {
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/* The measuring program (« Étalonner », « Comparer »): sent from a temporary folder, the user's sketch does not change. */
+let probe: ReturnType<typeof spawn> | undefined;
+let probeTurn = 0;
+function stopProbe() {
+  probeTurn++;
+  probe?.kill();
+  probe = undefined;
+}
+async function runProbe(webview: vscode.Webview, msg: any) {
+  stopProbe();
+  if (msg.op === 'stop') return;
+  const turn = probeTurn;
+  const tell = (m: object) => turn === probeTurn && void webview.postMessage({ type: 'probe', ...m });
+  const cli = findCli();
+  if (!cli) return tell({ state: 'error', text: 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).' });
+  if (typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
+  tell({ state: 'compile' });
+  const ports = (await listPorts(cli)).map((p) => ({ label: p.address, description: p.name }));
+  if (!ports.length) return tell({ state: 'error', text: 'Aucune carte trouvée : branche l’Arduino en USB, puis recommence.' });
+  const pick = ports.length === 1 ? ports[0] : await vscode.window.showQuickPick(ports, { placeHolder: 'Sur quel port est branchée la carte ?' });
+  if (turn !== probeTurn) return;
+  if (!pick) return tell({ state: 'error', text: 'Aucun port choisi.' });
+  const dir = path.join(os.tmpdir(), 'blocs-arduino', 'mesure');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'mesure.ino'), msg.code);
+  const made = await cliRun(cli, ['compile', '--fqbn', msg.fqbn, dir]);
+  if (turn !== probeTurn) return;
+  if (!made.ok) return tell({ state: 'error', text: explainFix(made.out + made.err)?.text ?? 'Le programme ne se compile pas : ' + made.err.trim().split('\n')[0] });
+  tell({ state: 'send', text: pick.label });
+  const sent = await cliRun(cli, ['upload', '-p', pick.label, '--fqbn', msg.fqbn, dir]);
+  if (turn !== probeTurn) return;
+  if (!sent.ok) return tell({ state: 'error', text: explainFix(sent.out + sent.err)?.text ?? 'Envoi impossible : ferme le moniteur série de l’IDE, vérifie le câble USB et la carte choisie.' });
+  if (msg.op === 'restore') return tell({ state: 'restored' });
+  tell({ state: 'listen' });
+  // stdin stays open: the monitor stops when it closes
+  const p = (probe = spawn(cli, ['monitor', '-p', pick.label, '--config', 'baudrate=9600', '--quiet', ...cliConfig()]));
+  let err = '';
+  p.stdout!.on('data', (d: Buffer) => tell({ data: d.toString() }));
+  p.stderr!.on('data', (d: Buffer) => (err += d));
+  p.on('error', (e) => tell({ state: 'error', text: e.message }));
+  p.on('close', () => tell({ state: 'error', text: err.trim().split('\n')[0] || 'La lecture s’est arrêtée : la carte a-t-elle été débranchée ?' }));
 }
 
 /** An upload problem explained, with a button that fixes it when it can. */
@@ -687,15 +739,20 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
       case 'history': {
         const key = sketchFolder() ?? 'sans-sketch';
+        if (msg.op === 'keep' && typeof msg.name === 'string' && msg.name.trim()) await recordHistory(context, key, msg.current, true, msg.name.trim().slice(0, 60));
+        if (msg.op === 'delete') await setHistory(context, key, historyOf(context, key).filter((h) => h.id !== msg.id));
         const list = historyOf(context, key);
-        if (msg.op === 'list') {
-          webview.postMessage({ type: 'history', items: list.map((h) => ({ id: h.id, t: h.t, size: JSON.stringify(h.project).length })) });
+        if (msg.op === 'get') {
+          const entry = list.find((h) => h.id === msg.id);
+          if (entry) webview.postMessage({ type: 'historyItem', id: entry.id, project: entry.project });
+        } else if (['list', 'keep', 'delete'].includes(msg.op)) {
+          webview.postMessage({ type: 'history', items: list.map((h) => ({ id: h.id, t: h.t, name: h.name, size: JSON.stringify(h.project).length })) });
         } else if (msg.op === 'restore') {
           const entry = list.find((h) => h.id === msg.id);
           if (!entry) break;
           // restoring keeps the current state too, so the restore can itself be undone
-          recordHistory(context, key, msg.current);
-          webview.postMessage({ type: 'load', project: entry.project, from: 'version du ' + new Date(entry.t).toLocaleString('fr-FR') });
+          await recordHistory(context, key, msg.current, true);
+          webview.postMessage({ type: 'load', project: entry.project, from: entry.name ? `version « ${entry.name} »` : 'version du ' + new Date(entry.t).toLocaleString('fr-FR') });
         }
         break;
       }
@@ -794,6 +851,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         webview.postMessage({ type: 'boards', noCli: !cli, ports: cli ? await listPorts(cli) : [] });
         break;
       }
+      case 'probe':
+        await runProbe(webview, msg);
+        break;
       case 'upload':
         await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno');
         break;
@@ -818,5 +878,5 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
     }
   });
-  panel.onDidDispose(() => (panel = undefined));
+  panel.onDidDispose(() => ((panel = undefined), stopProbe()));
 }
