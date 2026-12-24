@@ -373,16 +373,17 @@ function showIdeas(part: CPart) {
   }
 }
 installTooltips(); // before the blocks are shown: each one gets its tooltip
+const MEDIA = (() => {
+  const src = document.querySelector<HTMLScriptElement>('script[src*="webview.js"]')?.src;
+  return src ? new URL('media/', src).href : 'media/';
+})();
 const ws = Blockly.inject('blockly', {
   toolbox: toolbox as any,
   theme,
   renderer: 'blocs',
   sounds: false,
   // the pictures of Blockly are in the extension (next to this script), not on the Internet
-  media: (() => {
-    const src = document.querySelector<HTMLScriptElement>('script[src*="webview.js"]')?.src;
-    return src ? new URL('media/', src).href : 'media/';
-  })(),
+  media: MEDIA,
   trashcan: true,
   zoom: { controls: true, wheel: true, startScale: 0.85 },
   grid: { spacing: 24, length: 2, colour: dark ? '#333' : '#dde', snap: true },
@@ -2879,14 +2880,16 @@ const homeOn = () => {
 };
 let homeRecent: ((items: any[]) => void) | null = null;
 let demoRunning = false; // a video tutorial is playing: no home page, no bubbles over it
-function showHome() {
+function showHome(page?: 'examples') {
   const h = openHome(
     {
       example: (id) => {
         examples.value = id;
         examples.dispatchEvent(new Event('change'));
       },
-      blank: () => newProject(),
+      blank: () => void newProject().then((ok) => ok && goStep('monter')),
+      pic: (name) => MEDIA + name,
+      phrase: () => phraseAssistant(),
       projects: () => $('#gallery-open').click(),
       askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
       wizard: () => projectWizard(),
@@ -2903,7 +2906,8 @@ function showHome() {
         }
       },
     },
-    new Set(Object.keys(EXAMPLES)),
+    Object.fromEntries(Object.entries(EXAMPLES).map(([id, e]) => [id, e.label])),
+    page,
   );
   homeRecent = h.setRecent;
 }
@@ -6424,7 +6428,55 @@ function refreshProject() {
   projTimer = window.setTimeout(drawProject, 30);
 }
 let projTimer = 0;
+/** Nothing yet: an invitation in the middle of the circuit, or beside the empty program. */
+const invite = (host: string, id: string, html: string) => {
+  const box = document.createElement('div');
+  box.id = id;
+  box.className = 'invite';
+  box.hidden = true;
+  box.innerHTML = html;
+  $(host).append(box);
+  return box;
+};
+const emptyStage = invite('#stage-wrap', 'stage-empty', `<b>${esc(t('Ajoute ton premier composant'))}</b><div class="iv-parts"></div>
+  <p>${esc(t('Tous les autres sont à droite. Les fils se font tout seuls.'))}</p><button data-a="examples">${esc(t('Partir d’un exemple'))}</button>`);
+for (const k of ['led', 'button', 'lcd', 'servo'] as PartType[]) {
+  const b = document.createElement('button');
+  b.dataset.add = k;
+  const pic = CircuitEditor.picture(k);
+  const box = document.createElement('span');
+  if (pic) {
+    const s = Math.min(76 / pic.w, 54 / pic.h, 1.3);
+    pic.el.style.cssText += `;position:absolute;left:50%;top:50%;width:${pic.w}px;height:${pic.h}px;transform:translate(-50%,-50%) scale(${s});pointer-events:none`;
+    box.append(pic.el);
+  }
+  const name = document.createElement('small');
+  name.textContent = t(label0(k)).replace(/ \(.*\)$/, '');
+  b.append(box, name);
+  emptyStage.querySelector('.iv-parts')!.append(b);
+}
+emptyStage.onclick = (e) => {
+  const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (el?.dataset.a) return showHome('examples');
+  if (el?.dataset.add) ed.addFunction(el.dataset.add as PartType);
+};
+const emptyProg = invite('#center', 'prog-empty', '');
+emptyProg.onclick = (e) => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.a;
+  if (a === 'phrase') phraseAssistant();
+  else if (a === 'parts') showParts();
+  else if (a) ws.getToolbox()?.selectItemByPosition(0);
+};
 function drawProject() {
+  const top = ws.getBlocksByType('arduino_programme', false)[0];
+  emptyStage.hidden = ed.circuit.parts.length > 0 || !!runner;
+  emptyProg.hidden = !!(top?.getInputTargetBlock('LOOP') || top?.getInputTargetBlock('SETUP')) || ws.getTopBlocks(false).length > 1 || codeOverride !== null || !!runner;
+  const some = ed.circuit.parts.length > 0;
+  if (!emptyProg.hidden && emptyProg.dataset.some !== String(some)) {
+    emptyProg.dataset.some = String(some);
+    emptyProg.innerHTML = `<b>${esc(some ? t('Glisse un bloc dans « répéter indéfiniment »') : t('Choisis d’abord tes composants'))}</b><p>${esc(some ? t('Les blocs de tes composants sont dans « Mon montage ».') : t('Chaque composant apporte ses propres blocs.'))}</p>
+      <div class="iv-row"><button class="primary" data-a="${some ? 'mine' : 'parts'}">${esc(some ? t('Voir les blocs de mon montage') : t('Ajouter un composant'))}</button><button data-a="phrase">${esc(t('Dis-moi ce que tu veux'))}</button></div>`;
+  }
   const box = byIdOpt('proj-insp');
   if (!box) return;
   box.hidden = !$('#inspector').hidden || !$('#block-insp').hidden;

@@ -1,16 +1,21 @@
-/* Welcome page: what to make, as cards (examples by theme, lessons, my projects). */
+/* Home page, like the Adobe apps: a column on the left (new, open, pages), then what can be started, with real pictures. */
+import { icon } from './icons';
+import { t } from './i18n';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
-const GROUPS: [string, [string, string, string][]][] = [
-  ['Premiers pas', [['blink', '💡', 'Clignotement'], ['feu', '🚦', 'Feu tricolore'], ['piano', '🎹', 'Piano 4 touches'], ['de', '🎲', 'Dé électronique'], ['servopot', '🦾', 'Servo et potentiomètre']]],
-  ['Écrans et menus', [['menu', '🧭', 'Menu sur LCD'], ['pages', '📄', 'Station météo à pages'], ['tft', '🌈', 'Tableau de bord couleur'], ['matrice', '🟩', 'Matrice de LEDs'], ['meteo', '🌤', 'Station météo OLED'], ['courbes', '📈', 'Textes et courbes']]],
-  ['Mini-jeux', [['dino', '🦖', 'Le dino qui saute'], ['pommes', '🍎', 'Attrape les pommes'], ['simon', '🧠', 'Jeu Simon'], ['chrono', '⏱', 'Chrono de réflexe']]],
-  ['Capteurs et modules', [['radar', '📡', 'Radar de recul'], ['alarme', '🚨', 'Alarme gaz'], ['encodeur', '🎚', 'Volume à la molette'], ['ventilo', '🌀', 'Ventilateur automatique'], ['horloge', '🕰', 'Horloge'], ['veilleuse', '🌙', 'Veilleuse à détecteur'], ['code', '🔐', 'Verrou au clavier'], ['joystick', '🕹', 'Moteur au joystick']]],
-  ['Son et communication', [['musique', '🎵', 'Boîte à musique'], ['perroquet', '🦜', 'Perroquet (moniteur série)'], ['evenements', '👆', 'Compteur d’appuis']]],
+const GROUPS: [string, string[]][] = [
+  ['Premiers pas', ['feu', 'blink', 'piano', 'de', 'servopot', 'evenements', 'compteur7', 'de7']],
+  ['Écrans et menus', ['menu', 'pages', 'horloge', 'tft', 'matrice', 'meteo', 'thermo', 'courbes']],
+  ['Mini-jeux', ['dino', 'pommes', 'simon', 'chrono']],
+  ['Capteurs et modules', ['radar', 'alarme', 'arrosage', 'balance', 'niveau', 'fenetre', 'encodeur', 'ventilo', 'veilleuse', 'joystick']],
+  ['Son et communication', ['musique', 'carillon', 'perroquet', 'maison', 'badge', 'code', 'telecommande']],
 ];
+/** The examples shown on the first page. */
+const PICKS = ['feu', 'radar', 'horloge', 'simon', 'tft', 'maison', 'alarme', 'dino', 'meteo', 'piano'];
 
 export interface Recent { id: string; name: string; date: number; thumb?: string }
+type Page = 'home' | 'recent' | 'examples' | 'learn';
 export interface HomeHost {
   example: (id: string) => void;
   blank: () => void;
@@ -18,121 +23,125 @@ export interface HomeHost {
   lessons: () => [string, () => void][];
   showAtStart: boolean;
   setShowAtStart: (on: boolean) => void;
+  /** Address of a picture of the extension. */
+  pic: (name: string) => string;
   /** Asks for the saved projects; setRecent is called when they arrive. */
   askRecent?: () => void;
   wizard?: () => void;
+  phrase?: () => void;
   games?: () => void;
   demos?: () => [string, () => void][];
   openRecent?: (id: string) => void;
 }
 
-const LOGO = '<svg width="22" height="22" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="10" height="10" rx="1"/><path d="M8 2.5v2.5M12 2.5v2.5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5"/></svg>';
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
-/** Home page, like the Adobe apps: a column on the left (new, open, sections), recent projects, lessons and examples. */
-export function openHome(host: HomeHost, known: Set<string>): { setRecent: (items: Recent[]) => void } {
+/** Labels are « Exemple : radar de recul (ultrason, LCD) »: a title and what it is made of. */
+function split(label: string): [string, string] {
+  const m = t(label).replace(/^[^:]*:\s*/, '').match(/^(.*?)(?:\s*\((.*)\))?$/)!;
+  return [m[1].charAt(0).toUpperCase() + m[1].slice(1), (m[2] ?? '').replace(/^./, (c) => c.toUpperCase())];
+}
+
+export function openHome(host: HomeHost, labels: Record<string, string>, first: Page = 'home'): { setRecent: (items: Recent[]) => void } {
   document.getElementById('home')?.remove();
   const box = document.createElement('div');
   box.id = 'home';
   box.className = 'home-adobe';
   const lessons = host.lessons();
   const demos = host.demos?.() ?? [];
-  const groups = GROUPS.map(([title, items]) => [title, items.filter(([id]) => known.has(id))] as const).filter(([, l]) => l.length);
+  const known = (ids: string[]) => ids.filter((id) => labels[id]);
+  const card = (id: string) => {
+    const [name, made] = split(labels[id]);
+    return `<button class="hm-card" data-ex="${id}" data-find="${esc(plain(name + ' ' + made))}"><img loading="lazy" src="${esc(host.pic('ex/' + id + '.webp'))}" alt=""><span class="hm-cap">${esc(name)}</span><small>${esc(made)}</small></button>`;
+  };
+  const start = (a: string, ic: string, name: string, what: string, main = false) => `<button class="hm-start${main ? ' main' : ''}" data-a="${a}"><i>${icon(ic, 22)}</i><b>${esc(t(name))}</b><small>${esc(t(what))}</small></button>`;
+  const row = (attr: string, ic: string, name: string) => `<button class="hm-row" ${attr}><i>${icon(ic)}</i><span>${esc(t(name))}</span></button>`;
+  const link = (p: Page, ic: string, name: string) => `<button data-page="${p}">${icon(ic)}<span>${esc(t(name))}</span></button>`;
   box.innerHTML = `
   <nav class="hm-nav">
-    <div class="hm-brand">${LOGO}<b>Blocs Arduino</b></div>
-    <button class="hm-new" data-a="blank">＋ Nouveau projet</button>
-    <button class="hm-open" data-a="projects">Ouvrir…</button>
-    <div class="hm-links">
-      <button class="on" data-go="hm-top">Accueil</button>
-      <button data-go="hm-recent">Récents</button>
-      ${lessons.length || demos.length ? '<button data-go="hm-learn">Apprendre</button>' : ''}
-      <button data-go="hm-examples">Exemples</button>
-    </div>
-    <label class="hm-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> Afficher l’accueil au démarrage</label>
+    <div class="hm-brand">${icon('chip', 22)}<b>Blocs Arduino</b></div>
+    <button class="hm-new primary" data-a="blank">${esc(t('Nouveau projet'))}</button>
+    <button class="hm-open" data-a="projects">${esc(t('Ouvrir…'))}</button>
+    <div class="hm-links">${link('home', 'home', 'Accueil')}${link('recent', 'folder', 'Mes projets')}${link('examples', 'blocks', 'Exemples')}${link('learn', 'book', 'Apprendre')}</div>
+    <label class="hm-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> ${esc(t('Afficher l’accueil au démarrage'))}</label>
   </nav>
   <main class="hm-main">
-    <button class="hm-close" data-a="close" title="Fermer (Échap)">✕</button>
-    <section id="hm-top" class="hm-hero">
-      <h1>Bienvenue dans Blocs Arduino</h1>
-      <p>Assemble des blocs, câble ton montage, simule-le, puis envoie-le sur ta carte.</p>
-      <div class="hm-quick">
-        <button data-a="blank"><span class="hm-q-ic">＋</span><b>Partir de zéro</b><small>Un projet vide, à toi de jouer</small></button>
-        ${host.wizard ? '<button data-a="wizard"><span class="hm-q-ic">🧙</span><b>Assistant de projet</b><small>Station météo, alarme, radar… montage et blocs faits pour toi</small></button>' : ''}
-        ${lessons.length ? '<button data-go="hm-learn"><span class="hm-q-ic">🎓</span><b>Suivre une leçon</b><small>Pas à pas, avec des bulles d’aide</small></button>' : ''}
-        ${host.games ? '<button data-a="games"><span class="hm-q-ic">🎮</span><b>Créer un jeu</b><small>Course, serpent, casse-briques… sur écran OLED</small></button>' : ''}
-        <button data-go="hm-examples"><span class="hm-q-ic">⚡</span><b>Partir d’un exemple</b><small>Un montage qui marche déjà</small></button>
+    <button class="hm-close" data-a="close" title="${esc(t('Fermer (Échap)'))}" aria-label="${esc(t('Fermer (Échap)'))}">${icon('close')}</button>
+    <section data-in="home">
+      <h1>${esc(t('Que veux-tu créer ?'))}</h1>
+      <div class="hm-starts">
+        ${start('blank', 'plus', 'Projet vide', 'Choisis tes composants, puis assemble les blocs', true)}
+        ${host.phrase ? start('phrase', 'bulb', 'Dis-moi ce que tu veux', '« Allume la LED quand il fait noir »') : ''}
+        ${host.wizard ? start('wizard', 'gear', 'Assistant de projet', 'Station météo, alarme… montage et blocs prêts') : ''}
+        ${host.games ? start('games', 'sprite', 'Créer un jeu', 'Course, serpent, casse-briques sur écran OLED') : ''}
       </div>
     </section>
-    <section id="hm-recent"><h2>Récents</h2><div class="hm-recent"><p class="hm-empty">Chargement…</p></div></section>
-    ${lessons.length || demos.length ? `<section id="hm-learn"><h2>Apprendre</h2>${demos.length ? `<h3>Tutoriels vidéo</h3><div class="hm-cards">${demos.map(([t], i) => `<button class="hm-card" data-demo="${i}"><span class="hm-tile t${(i + 3) % 6}">▶</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div>` : ''}${lessons.length ? `<h3>Leçons guidées</h3><div class="hm-cards">${lessons.map(([t], i) => `<button class="hm-card" data-lesson="${i}"><span class="hm-tile t${i % 6}">🎓</span><span class="hm-cap">${esc(t)}</span></button>`).join('')}</div>` : ''}</section>` : ''}
-    <section id="hm-examples"><h2>Exemples</h2>
-      ${groups.map(([title, items], g) => `<h3>${esc(title)}</h3><div class="hm-cards">${items.map(([id, emoji, label]) => `<button class="hm-card" data-ex="${id}"><span class="hm-tile t${g % 6}">${emoji}</span><span class="hm-cap">${esc(label)}</span></button>`).join('')}</div>`).join('')}
+    <section data-in="home recent"><h2>${esc(t('Mes projets'))}</h2><div class="hm-recent"><p class="hm-empty">${esc(t('Chargement…'))}</p></div></section>
+    <section data-in="home"><h2>${esc(t('Partir d’un exemple'))} <button class="hm-more" data-page="examples">${esc(t('Tout voir'))}</button></h2><div class="hm-cards">${known(PICKS).map(card).join('')}</div></section>
+    <section data-in="examples">
+      <h1>${esc(t('Exemples'))}</h1>
+      <input type="search" class="hm-find" placeholder="${esc(t('Chercher : écran, moteur, jeu…'))}">
+      ${GROUPS.map(([title, ids]) => `<div class="hm-group"><h2>${esc(t(title))}</h2><div class="hm-cards">${known(ids).map(card).join('')}</div></div>`).join('')}
+      <p class="hm-empty hm-none" hidden>${esc(t('Aucun exemple ne correspond.'))}</p>
+    </section>
+    <section data-in="learn">
+      <h1>${esc(t('Apprendre'))}</h1>
+      ${lessons.length ? `<h2>${esc(t('Leçons pas à pas'))}</h2><p class="hm-sub">${esc(t('Des bulles te guident, et tu fais chaque geste.'))}</p><div class="hm-rows">${lessons.map(([n], i) => row(`data-lesson="${i}"`, 'book', n)).join('')}</div>` : ''}
+      ${demos.length ? `<h2>${esc(t('Tutoriels vidéo'))}</h2><p class="hm-sub">${esc(t('Regarde le logiciel faire, en une demi-minute.'))}</p><div class="hm-rows">${demos.map(([n], i) => row(`data-demo="${i}"`, 'play', n)).join('')}</div>` : ''}
     </section>
   </main>`;
   const close = () => {
     box.remove();
-    document.removeEventListener('keydown', esc_);
+    document.removeEventListener('keydown', onKey);
   };
-  const esc_ = (e: KeyboardEvent) => e.key === 'Escape' && close();
-  document.addEventListener('keydown', esc_);
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+  document.addEventListener('keydown', onKey);
   const main = box.querySelector<HTMLElement>('.hm-main')!;
+  const show = (p: Page) => {
+    box.querySelectorAll<HTMLElement>('[data-in]').forEach((s) => (s.hidden = !s.dataset.in!.split(' ').includes(p)));
+    box.querySelectorAll<HTMLElement>('.hm-links button').forEach((b) => b.classList.toggle('on', b.dataset.page === p));
+    main.scrollTop = 0;
+  };
+  // a picture that is missing leaves its place empty, not a broken image
+  box.addEventListener('error', (e) => e.target instanceof HTMLImageElement && (e.target.style.visibility = 'hidden'), true);
   box.addEventListener('click', (e) => {
-    const t = e.target as HTMLElement;
-    const go = t.closest<HTMLElement>('[data-go]')?.dataset.go;
-    if (go) {
-      box.querySelector(`#${go}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      box.querySelectorAll('.hm-links button').forEach((b) => b.classList.toggle('on', (b as HTMLElement).dataset.go === go));
-      return;
-    }
-    const ex = t.closest<HTMLElement>('[data-ex]')?.dataset.ex;
-    if (ex) {
-      close();
-      return host.example(ex);
-    }
-    const rc = t.closest<HTMLElement>('[data-recent]')?.dataset.recent;
-    if (rc) {
-      close();
-      return host.openRecent?.(rc);
-    }
-    const dm = t.closest<HTMLElement>('[data-demo]')?.dataset.demo;
-    if (dm !== undefined) {
-      close();
-      return demos[Number(dm)][1]();
-    }
-    const ls = t.closest<HTMLElement>('[data-lesson]')?.dataset.lesson;
-    if (ls !== undefined) {
-      close();
-      return lessons[Number(ls)][1]();
-    }
-    const a = t.closest<HTMLElement>('[data-a]')?.dataset.a;
-    if (a === 'close') close();
-    else if (a === 'blank') {
-      close();
-      host.blank();
-    } else if (a === 'games') {
-      close();
-      host.games?.();
-    } else if (a === 'wizard') {
-      close();
-      host.wizard?.();
-    } else if (a === 'projects') {
-      close();
-      host.projects();
-    }
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!el) return;
+    const d = el.dataset;
+    if (d.page) return show(d.page as Page);
+    const run: (() => void) | undefined = d.ex ? () => host.example(d.ex!) : d.recent ? () => host.openRecent?.(d.recent!) : d.demo ? demos[Number(d.demo)][1] : d.lesson ? lessons[Number(d.lesson)][1]
+      : ({ close: () => {}, blank: host.blank, projects: host.projects, wizard: host.wizard, phrase: host.phrase, games: host.games } as Record<string, (() => void) | undefined>)[d.a ?? ''];
+    if (!run) return;
+    close();
+    run();
   });
   box.addEventListener('change', (e) => {
-    const t = e.target as HTMLInputElement;
-    if (t.dataset.a === 'atstart') host.setShowAtStart(t.checked);
+    const el = e.target as HTMLInputElement;
+    if (el.dataset.a === 'atstart') host.setShowAtStart(el.checked);
+  });
+  box.querySelector<HTMLInputElement>('.hm-find')!.addEventListener('input', (e) => {
+    const words = plain((e.target as HTMLInputElement).value).split(/\s+/).filter(Boolean);
+    let any = false;
+    box.querySelectorAll<HTMLElement>('.hm-group').forEach((g) => {
+      const inTitle = words.every((w) => plain(g.querySelector('h2')!.textContent!).includes(w));
+      let n = 0;
+      g.querySelectorAll<HTMLElement>('.hm-card').forEach((c) => {
+        c.hidden = !(inTitle || words.every((w) => c.dataset.find!.includes(w)));
+        if (!c.hidden) n++;
+      });
+      g.hidden = !n;
+      any ||= n > 0;
+    });
+    box.querySelector<HTMLElement>('.hm-none')!.hidden = any;
   });
   document.body.appendChild(box);
-  main.scrollTop = 0;
+  show(first);
   const setRecent = (items: Recent[]) => {
-    const host2 = box.querySelector('.hm-recent');
-    if (!host2) return;
-    const list = [...items].sort((a, b) => b.date - a.date).slice(0, 8);
-    host2.innerHTML = list.length
-      ? list.map((r) => `<button class="hm-rcard" data-recent="${esc(r.id)}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : '<span class="hm-noimg">▦</span>'}<span class="hm-cap">${esc(r.name)}</span><small>${new Date(r.date).toLocaleDateString('fr-FR')}</small></button>`).join('')
-      : '<p class="hm-empty">Pas encore de projet enregistré : « Fichier › Mes projets… » garde tes créations ici.</p>';
+    const list = box.querySelector('.hm-recent');
+    if (!list) return;
+    list.innerHTML = items.length
+      ? [...items].sort((a, b) => b.date - a.date).map((r) => `<button class="hm-card" data-recent="${esc(r.id)}">${r.thumb ? `<img src="${esc(r.thumb)}" alt="">` : `<span class="hm-noimg">${icon('board', 28)}</span>`}<span class="hm-cap">${esc(r.name)}</span><small>${new Date(r.date).toLocaleDateString('fr-FR')}</small></button>`).join('')
+      : `<p class="hm-empty">${esc(t('Rien pour l’instant. Avec Fichier › Mes projets…, tu gardes tes créations ici.'))}</p>`;
   };
   if (host.askRecent) host.askRecent();
   else setRecent([]);
