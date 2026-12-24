@@ -688,7 +688,7 @@ export function parseSizes(out: string) {
   return { flash: f ? [Number(f[1]), Number(f[2])] : null, ram: r ? [Number(r[1]), Number(r[2])] : null };
 }
 let lastSizes: ReturnType<typeof parseSizes> = { flash: null, ram: null };
-function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
+function compile(code: string, fqbn = 'arduino:avr:uno', header?: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const cli = findCli();
     if (!cli) {
@@ -704,6 +704,9 @@ function compile(code: string, fqbn = 'arduino:avr:uno'): Promise<string> {
     const buildDir = path.join(base, 'build');
     fs.mkdirSync(sketchDir, { recursive: true });
     fs.writeFileSync(path.join(sketchDir, SIM_SKETCH + '.ino'), code);
+    // the functions of the ESP32, for a program typed by hand
+    if (header) fs.writeFileSync(path.join(sketchDir, 'espsim.h'), header);
+    else fs.rmSync(path.join(sketchDir, 'espsim.h'), { force: true });
 
     if (!/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(fqbn)) fqbn = 'arduino:avr:uno';
     const args = ['compile', '--fqbn', fqbn, '--build-path', buildDir + '-' + fqbn.split(':')[2]];
@@ -811,7 +814,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       }
       case 'compile':
         try {
-          const hex = await compile(msg.code, msg.fqbn);
+          const hex = await compile(msg.code, msg.fqbn, typeof msg.header === 'string' ? msg.header : undefined);
           webview.postMessage({ type: 'compiled', hex, sizes: lastSizes });
         } catch (e) {
           webview.postMessage({ type: 'compileError', message: (e as Error).message });

@@ -69,6 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
+import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
@@ -3202,7 +3203,7 @@ $('#sim-pause').onclick = () => {
   setStatus(runner.paused ? t('Simulation en pause') : t('Simulation reprise'), 'ok');
 };
 $('#step').onclick = () => {
-  if (handWritten()) return;
+  if (codeOverride !== null) return setStatus(t('Le pas à pas suit les blocs : reviens aux blocs pour l’utiliser.'), 'busy');
   const code = generate(true);
   refreshCode();
   step.on = true;
@@ -4646,21 +4647,50 @@ function togglePresent(on?: boolean) {
 }
 $('#present').onclick = () => togglePresent();
 
-/** Code typed by hand for the ESP32 (its libraries and registers) cannot run on the simulated chip. */
-const handWritten = () => {
-  if (codeOverride === null || !onEsp()) return false;
-  setStatus('Code modifié à la main : pour l’ESP32, il se téléverse mais ne se simule pas. Reviens aux blocs pour simuler.', 'busy');
-  return true;
-};
+/** Code typed by hand for the ESP32: made ready for the simulated chip. null: something cannot be played. */
+function handCode(): { code: string; header: string } | null {
+  // both versions of what the blocks write: the real one is looked for in the text, the other one takes its place
+  const take = () => [arduino.definitions, arduino.functions, arduino.setups].map((m) => new Map(m as Map<string, string>));
+  generateBlocks();
+  const real = take();
+  const mods = state.sim!.mods, gpio = (n?: number) => (n === undefined ? -1 : Number(pinName(n).slice(1)));
+  planTwin(ed.circuit.parts.some((p) => ['tft', 'touch', 'sd', 'rfid'].includes(p.type)), [...mods.filter((m) => m.type === 'ir').map((m) => gpio(m.pins.DAT)), ...irqPins(codeOverride!)], mods.filter((m) => m.type === 'bt').map((m) => gpio(m.pins.TXD)));
+  setTwin(true);
+  let sim: Map<string, string>[];
+  try {
+    arduino.workspaceToCode(ws);
+    sim = take();
+  } finally {
+    setTwin(false);
+  }
+  const pieces: Piece[] = [];
+  real.forEach((m, k) => m.forEach((text, key) => {
+    const other = sim[k].get(key);
+    if (key !== 'esp32' && k !== 1 && other !== undefined && other !== text) pieces.push({ real: text, sim: other });
+  }));
+  // only on the real board: taken away; only in the simulation: written after the piece that comes before it
+  for (const [key, text] of real[0]) if (!sim[0].has(key)) pieces.push({ real: text, sim: '' });
+  let before: Piece | undefined;
+  for (const [key, text] of sim[0]) {
+    if (real[0].has(key)) before = pieces.find((p) => p.real === real[0].get(key)) ?? before;
+    else if (before && !['simtel', 'broche'].includes(key)) before.sim += '\n' + text;
+  }
+  refreshCode();
+  const out = espToSim(codeOverride!, pieces, sim[2].get('simtel'));
+  if (!out.unknown.length) return out;
+  setStatus(`${t('La simulation ne sait pas jouer')} : ${out.unknown.join(', ')}. ${t('Ce programme se téléverse quand même sur la carte.')}`, 'err');
+  return null;
+}
 $('#run').onclick = () => {
-  if (handWritten()) return;
   step.on = false;
-  const code = generate(true);
+  const hand = codeOverride !== null && onEsp() ? handCode() : undefined;
+  if (hand === null) return;
+  const code = hand ? codeOverride! : generate(true);
   compiledMap = new Map(arduino.lineMap);
   setStatus('Compilation…', 'busy');
   $<HTMLButtonElement>('#run').disabled = true;
   lastCompiledCode = code;
-  vscode.postMessage({ type: 'compile', code, fqbn: simFqbn() });
+  vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
 };
 $('#stop').onclick = () => {
   stopSim();
