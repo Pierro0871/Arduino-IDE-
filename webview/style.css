@@ -108,7 +108,7 @@ ba-oled { display: block; width: 140px; height: 92px; }
 .oled-pins span { position: absolute; transform: translateX(-50%); }
 .oled-pins span:nth-child(1) { left: 46px; } .oled-pins span:nth-child(2) { left: 62px; } .oled-pins span:nth-child(3) { left: 78px; } .oled-pins span:nth-child(4) { left: 94px; }
 #drawings { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
-.dr-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 96vw; max-height: 96vh; overflow: auto; }
+.dr-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; max-width: calc(96vw - 34px); max-height: calc(96vh - 30px); overflow: auto; }
 .dr-head { display: flex; align-items: center; gap: 12px; } .dr-head button { margin-left: auto; }
 .dr-hint { font-size: 12px; opacity: .7; }
 .dr-body { display: flex; gap: 10px; }
@@ -549,7 +549,7 @@ body.adobe .has-ic { display: inline-flex; align-items: center; gap: 6px; }
 #menubar .mb-top { background: transparent; border: 0; border-radius: 3px; padding: 3px 9px; color: #d6d6d6; font-size: 12px; }
 #menubar .mb-top:hover, #menubar .mb-top.open { background: #3d3d3d; color: #fff; }
 #menubar .mb-fill { flex: 1; }
-.mb-drop { position: fixed; z-index: 400; min-width: 230px; padding: 4px 0; background: #2f2f2f; border: 1px solid #1a1a1a; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.55); display: flex; flex-direction: column; color: #e3e3e3; font-size: 12px; }
+.mb-drop { max-height: calc(100vh - 14px); box-sizing: border-box; overflow-y: auto; position: fixed; z-index: 400; min-width: 230px; padding: 4px 0; background: #2f2f2f; border: 1px solid #1a1a1a; border-radius: 4px; box-shadow: 0 8px 24px rgba(0,0,0,.55); display: flex; flex-direction: column; color: #e3e3e3; font-size: 12px; }
 body:not(.adobe) .mb-drop { background: var(--panel); color: var(--fg); border-color: var(--border); }
 .mb-item { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 4px; width: 100%; text-align: left; background: transparent !important; border: 0 !important; border-radius: 0 !important; padding: 5px 14px 5px 8px !important; color: inherit; }
 .mb-item:not(:disabled):hover { background: var(--primary) !important; color: #fff; }
@@ -765,7 +765,7 @@ body:not(.adobe) .sm-canvas { background: var(--bg); }
 .sm-side label { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .sm-act { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; padding: 4px; border: 1px solid var(--border); border-radius: 4px; }
 #dash-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(8,10,14,.55); backdrop-filter: blur(3px); display: flex; align-items: center; justify-content: center; }
-.db-panel { width: min(900px, 96vw); max-height: 96vh; overflow: auto; }
+.db-panel { width: min(900px, calc(96vw - 34px)); max-height: calc(96vh - 30px); overflow: auto; }
 .db-body { display: flex; gap: 14px; flex-wrap: wrap; align-items: flex-start; }
 .db-screen { position: relative; background: #000; border: 10px solid #222; border-radius: 8px; box-sizing: content-box; flex-shrink: 0; overflow: hidden; }
 .db-w { position: absolute; box-sizing: border-box; border: 1px dashed rgba(255,255,255,.25); cursor: move; font: 600 13px monospace; display: flex; align-items: center; overflow: hidden; white-space: nowrap; user-select: none; }
@@ -955,3 +955,9 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .cmp-table tr.warn td:last-child { color: #e5a13d; }
 .hist-row { display: flex; align-items: center; gap: 6px; padding: 4px 0; font-size: 12px; } .hist-row > span { flex: 1; min-width: 0; } .hist-row small { opacity: .7; margin-left: 8px; }
 .hist-diff:not(:empty) { border-left: 3px solid var(--primary); padding: 2px 0 6px 12px; margin: 2px 0 8px; font-size: 12px; } .hist-diff ul { list-style: none; margin: 2px 0 8px; padding: 0; } .hist-diff li { padding: 1px 0; } .hist-diff i { display: inline-block; width: 14px; font-style: normal; font-weight: 700; } .hist-diff .k0 { color: #2fb67c; } .hist-diff .k1 { color: #e5786d; } .hist-diff .k2 { color: #e5a13d; }
+/* low windows (small laptop, IDE with its own panels): the whole circuit stays visible */
+@media (max-height: 720px) {
+  #stage-wrap, body[data-space="montage"] #stage-wrap, body[data-space="blocs"] #stage-wrap, body[data-space="simulation"] #stage-wrap { height: max(230px, calc(100vh - 255px)); }
+}
+/* the block being run: a bright outline, its text stays readable (Blockly made it nearly white) */
+.blocklyPath[filter*="mboss"] { filter: none; stroke: #ffd84a; stroke-width: 3px; }

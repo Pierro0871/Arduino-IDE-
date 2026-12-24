@@ -2869,7 +2869,7 @@ function showVarBadges(r: AVRRunner | null) {
     if (val === undefined) continue;
     const box = (b as Blockly.BlockSvg).getSvgRoot().getBoundingClientRect();
     if (box.right < area.left || box.top > area.bottom || box.bottom < area.top || box.left > area.right) continue;
-    html += `<div class="var-badge" style="left:${Math.round(Math.min(box.right + 4, area.right - 60))}px;top:${Math.round(box.top + 2)}px">${esc(name!)} = ${esc(val.length > 24 ? val.slice(0, 24) + '…' : val)}</div>`;
+    html += `<div class="var-badge" style="left:${Math.round(Math.min(box.right + 4, area.right - 60))}px;top:${Math.round(box.top + 2)}px;transform:translateX(min(0px, calc(${Math.round(area.right - Math.min(box.right + 4, area.right - 60) - 6)}px - 100%)))">${esc(name!)} = ${esc(val.length > 24 ? val.slice(0, 24) + '…' : val)}</div>`;
   }
   layer.innerHTML = html;
 }
