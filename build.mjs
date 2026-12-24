@@ -10,7 +10,7 @@ await esbuild.build({
   entryPoints: ['webview/main.ts'], bundle: true, platform: 'browser', format: 'iife',
   target: 'es2020', outfile: 'dist/webview.js', minify: true, legalComments: 'linked',
 });
-fs.copyFileSync('webview/style.css', 'dist/webview.css');
+fs.writeFileSync('dist/webview.css', fs.readFileSync('webview/style.css', 'utf8') + fs.readFileSync('webview/ui.css', 'utf8'));
 // Blockly's pictures (zoom buttons, bin, cursors): inside the extension, the IDE has no Internet for them
 fs.mkdirSync('dist/media', { recursive: true });
 for (const f of fs.readdirSync('node_modules/blockly/media')) if (/\.(png|svg|gif|cur)$/.test(f)) fs.copyFileSync('node_modules/blockly/media/' + f, 'dist/media/' + f);

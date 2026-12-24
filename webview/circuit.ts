@@ -1848,7 +1848,17 @@ export class CircuitEditor {
     if (done?.then) done.then(() => this.refresh());
   }
 
-  private createPartElement(p: CPart) {
+  /** The picture of a part, for the lists: the same drawing as in the montage. */
+  static picture(type: PartType, rows?: number): { el: HTMLElement; w: number; h: number } {
+    const p = { id: 'pic', type, x: 0, y: 0, ...(rows ? { rows } : {}) } as CPart;
+    const [w, h] = type === 'lcd' && rows === 4 ? [355, 184] : SIZES[type];
+    const el = CircuitEditor.drawingOf(p);
+    if (type === 'led') el.setAttribute('color', 'red');
+    if (type === 'button') el.setAttribute('color', 'blue');
+    return { el, w, h };
+  }
+
+  private static drawingOf(p: CPart): any {
     const tag: Record<PartType, string> = {
       led: 'wokwi-led', resistor: 'wokwi-resistor', button: 'wokwi-pushbutton', buzzer: 'wokwi-buzzer', pot: 'wokwi-potentiometer', display: 'ba-afficheur',
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
@@ -1869,6 +1879,11 @@ export class CircuitEditor {
       el.setAttribute('color', p.custom.color);
       el.setAttribute('pins', p.custom.pins.join(','));
     }
+    return el;
+  }
+
+  private createPartElement(p: CPart) {
+    const el = CircuitEditor.drawingOf(p);
     this.addElement(p.id, el, p.x, p.y);
     this.applyAttrs(p);
     if (p.sensor !== undefined) this.addSensorControl(p);

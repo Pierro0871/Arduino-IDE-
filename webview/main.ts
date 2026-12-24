@@ -63,7 +63,7 @@ import { ficheOf, datasheetUrl } from './fiches';
 import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
-import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins } from './circuit';
+import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
@@ -132,9 +132,11 @@ app.innerHTML = `
   <span id="status"></span>
 </div>
 <div id="main">
+  <div id="center">
   <div id="blockly"></div>
   <div id="code-pane" hidden><div class="code-pane-head"><b>C++ en direct</b><span class="hint">clique une ligne pour trouver son bloc</span><button id="code-pane-close" title="Fermer">✕</button></div></div>
   <textarea id="code-edit" hidden spellcheck="false" aria-label="Code C++ du programme"></textarea>
+  </div>
   <div id="splitter" title="Glisser pour redimensionner"></div>
   <div id="side">
     <div id="tabs">
@@ -278,6 +280,9 @@ app.innerHTML = `
       <pre id="code"></pre>
     </div>
   </div>
+  <div id="dock"><div id="block-insp" hidden></div><div id="proj-insp"></div></div>
+  <div id="send-page"></div>
+  <aside id="help-pane" hidden></aside>
 </div>`;
 
 translateDom(app);
@@ -480,7 +485,7 @@ function screenWizard(first?: string) {
       }
       scheduleSave();
       if (own) refreshCode(), ws.refreshToolboxSelection();
-      setStatus(`« ${own ? what.title : t(what.title)} » ${t('ajouté au programme : clique sur Simuler')}${asleep ? ` (${asleep} ${t('blocs ne vont pas sur cet écran : ils sont en gris')})` : ''}`, 'ok');
+      setStatus(`« ${own ? what.title : t(what.title)} » ${t('ajouté au programme : clique sur Lancer')}${asleep ? ` (${asleep} ${t('blocs ne vont pas sur cet écran : ils sont en gris')})` : ''}`, 'ok');
     },
   });
 }
@@ -1207,7 +1212,7 @@ function toolboxForBoard() {
   if (state.simple && toolboxBoard !== board.id) ws.updateToolbox(currentToolbox());
   toolboxBoard = board.id;
 }
-ed.onAdded = (part) => showIdeas(part);
+ed.onAdded = () => refreshProject(); // the ideas for this part wait in its properties: no window in the way
 /** « Écran LCD RS », « Arduino broche 7 »… for a pin reference "part:pin". */
 function refName(c: Circuit, ref: string): string {
   const [id, pin] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
@@ -1763,6 +1768,7 @@ ed.onSelect = (sel) => {
       .map((g) => `<tr class="${g.ok ? 'ok' : 'ko'}"><td><b>${esc(g.pin)}</b></td><td>→ ${esc(t(g.need))}</td><td>${g.ok ? '✓' : '✕'} ${esc(g.now)}</td></tr>`)
       .join('')}</table></details>`;
   }
+  if (ideasFor(p.type).length) html += `<button id="insp-ideas">💡 ${esc(t('Idées de code'))}</button>`;
   html += `<button id="insp-del" class="danger">Supprimer</button></div>`;
   box.innerHTML = html;
   document.getElementById('insp-cal')?.addEventListener('click', () => calibrateDialog(p.id));
@@ -1968,6 +1974,8 @@ ed.onSelect = (sel) => {
     };
   }
   $('#insp-del').onclick = () => ed.removePart(p);
+  const ideasBtn = document.getElementById('insp-ideas');
+  if (ideasBtn) ideasBtn.onclick = () => showIdeas(p);
 };
 
 /* ---------------- Adding parts ---------------- */
@@ -2396,7 +2404,7 @@ function applyPrefs() {
   const size = prefs.size ?? 1;
   document.body.style.setProperty('--ui-zoom', String(size));
   document.body.classList.toggle('contrast', !!prefs.contrast);
-  for (const id of ['#toolbar', '#side']) (document.querySelector<HTMLElement>(id)!).style.zoom = String(size);
+  for (const id of ['#toolbar', '#side', '#dock', '#send-page']) (document.querySelector<HTMLElement>(id) ?? document.createElement('i')).style.zoom = String(size);
 }
 function savePrefs() {
   try {
@@ -3476,6 +3484,7 @@ function stopSim() {
   $('#lock-note').hidden = true;
   $('#lock-big').hidden = true;
   $('#stage-wrap').classList.remove('running');
+  document.body.classList.remove('sim-on');
   $<HTMLButtonElement>('#stop').disabled = true;
   $<HTMLButtonElement>('#sim-pause').disabled = true;
   setIcon($('#sim-pause'), 'pause', '');
@@ -3850,6 +3859,7 @@ function startSim(hex: string) {
   $('#lock-note').hidden = false;
   $('#lock-big').hidden = !ed.circuit.parts.some(isDisplay);
   $('#stage-wrap').classList.add('running');
+  document.body.classList.add('sim-on');
   serialEl.textContent = '';
   const uno = ed.elementFor(UNO);
   const updaters: (() => void)[] = [];
@@ -4896,6 +4906,8 @@ $('#run').onclick = () => {
 $('#stop').onclick = () => {
   testStop();
   stopSim();
+  if (beforeRun && curStep === 'simuler') goStep(beforeRun);
+  beforeRun = null;
   setStatus('Simulation arrêtée');
 };
 $('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
@@ -4970,6 +4982,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
   ];
 }
 function doUpload() {
+  went.sent = true;
   vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
 }
 $('#upload').onclick = () => {
@@ -5114,16 +5127,24 @@ $<HTMLInputElement>('#mute').onchange = (e) => {
   beeper.muted = (e.target as HTMLInputElement).checked;
 };
 
+/** Shows one of the pages of the work area (montage, wiring, code, diagram). */
+function showTab(name: string) {
+  document.querySelectorAll('#tabs button, #side .tab').forEach((x) => x.classList.remove('active'));
+  document.querySelector(`#tabs [data-tab=${name}]`)?.classList.add('active');
+  $('#tab-' + name).classList.add('active');
+  document.body.dataset.tab = name;
+  if (name === 'code') refreshCode();
+  else if (name === 'schema') renderSchema();
+  else if (name === 'cablage') renderWiringPage();
+  else requestAnimationFrame(() => ed.refresh());
+}
 document.querySelectorAll<HTMLButtonElement>('#tabs button').forEach((b) => {
   b.onclick = () => {
-    document.querySelectorAll('#tabs button, .tab').forEach((x) => x.classList.remove('active'));
-    b.classList.add('active');
-    $('#tab-' + b.dataset.tab).classList.add('active');
-    if (b.dataset.tab === 'code') refreshCode();
-    else if (b.dataset.tab === 'schema') renderSchema();
-    else if (b.dataset.tab === 'cablage') renderWiringPage();
-    else if (b.dataset.tab === 'aide') renderAide();
-    else requestAnimationFrame(() => ed.refresh());
+    const name = b.dataset.tab!;
+    if (name === 'aide' || name === 'defis') return openHelp(name);
+    const at = curStep; // each page belongs to a step
+    if (name === 'code' ? at !== 'programmer' : name === 'sim' ? at === 'envoyer' : at !== 'monter') goStep(name === 'code' ? 'programmer' : 'monter');
+    showTab(name);
   };
 });
 
@@ -5383,42 +5404,39 @@ function renderChallenges() {
 }
 renderChallenges();
 
-/* ---------------- Side panel size ---------------- */
-const side = $('#side');
-const setSide = (w: number) => {
-  const max = window.innerWidth * 0.8;
-  side.style.width = Math.max(320, Math.min(max, w)) + 'px';
-  Blockly.svgResize(ws);
-};
-try {
-  const saved = Number(localStorage.getItem('blocs-side'));
-  if (saved) setSide(saved);
-} catch {
-  /* storage unavailable */
+/* ---------------- Width of the column on the right ---------------- */
+const dockWidth: Record<string, number> = (() => {
+  try {
+    return JSON.parse(localStorage.getItem('blocs-dock') ?? '{}');
+  } catch {
+    return {};
+  }
+})();
+function setDock(w?: number) {
+  if (w) dockWidth[curStep] = w;
+  const def = curStep === 'programmer' ? Math.max(innerWidth > 1000 ? 320 : 260, innerWidth * 0.27) : innerWidth > 1000 ? 304 : 264;
+  const max = Math.max(260, innerWidth * 0.55);
+  document.body.style.setProperty('--dock', Math.round(Math.max(248, Math.min(max, dockWidth[curStep] ?? def))) + 'px');
 }
-let splitDrag: number | null = null;
+let splitDrag = false;
 $('#splitter').addEventListener('pointerdown', (e) => {
-  splitDrag = e.clientX + side.offsetWidth;
+  splitDrag = true;
   $('#splitter').setPointerCapture(e.pointerId);
 });
 $('#splitter').addEventListener('pointermove', (e) => {
-  if (splitDrag !== null) setSide(splitDrag - e.clientX);
+  if (splitDrag) setDock(innerWidth - e.clientX), Blockly.svgResize(ws);
 });
 $('#splitter').addEventListener('pointerup', () => {
-  splitDrag = null;
+  splitDrag = false;
   try {
-    localStorage.setItem('blocs-side', String(side.offsetWidth));
+    localStorage.setItem('blocs-dock', JSON.stringify(dockWidth));
   } catch {
-    /* ignore */
+    /* not kept */
   }
   ed.fit();
 });
-$('#widen').onclick = () => {
-  const wide = side.offsetWidth > window.innerWidth * 0.5;
-  setSide(wide ? 420 : window.innerWidth * 0.68);
-  $('#widen').textContent = t(wide ? '⇔ Agrandir le montage' : '⇔ Réduire le montage');
-  requestAnimationFrame(() => ed.fit());
-};
+$('#splitter').addEventListener('dblclick', () => (delete dockWidth[curStep], setDock(), Blockly.svgResize(ws)));
+$('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
@@ -5713,7 +5731,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Préférences…', run: click('prefs') },
     ]],
     ['Montage', [
-      { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(() => document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click(), 0) },
+      { label: 'Ajouter un composant…', key: 'A', run: () => setTimeout(showParts, 0) },
       { label: 'Tableau de bord (écran couleur)…', run: () => setTimeout(dashboardEditor, 0) },
       { label: 'Éditeur de page web (ESP32)…', run: () => setTimeout(webEditor, 0) },
       { label: 'Éditeur de mélodie…', run: () => setTimeout(() => editMelody(null), 0) },
@@ -5748,7 +5766,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Affichage', [
       { label: 'Interface simple', check: () => state.simple, run: () => setInterface(true) }, { label: 'Interface complète', check: () => !state.simple, run: () => setInterface(false) }, '-',
-      { label: 'Espace de travail', sub: () => SPACES.map(([v, l]) => ({ label: l, check: () => document.body.dataset.space === v, run: () => applySpace(v) })) }, '-',
+{ label: 'Étape', sub: () => STEPS.map(([v, , l], k) => ({ label: l, key: `Alt+${k + 1}`, check: () => curStep === v, run: () => goStep(v) })) }, '-',
       { label: 'Thème', sub: fromSelect('theme') }, { label: 'Langue', sub: fromSelect('lang') }, '-',
       { label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Code C++', run: tab('code') }, { label: 'Schéma', run: tab('schema') }, '-',
       { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
@@ -5834,15 +5852,13 @@ window.addEventListener('keydown', (e) => {
   mid.className = 'tb-group tb-mid';
   const right = document.createElement('div');
   right.className = 'tb-group tb-right';
-  left.append(byId('home-open')!, byId('board')!);
+  left.append(byId('home-open')!, byId('board')!, byId('b-undo')!, byId('b-redo')!);
   const run = document.createElement('div');
   run.className = 'tb-seg';
-  run.append(byId('run')!, byId('sim-pause')!, byId('step')!, byId('stop')!);
-  mid.append(run, byId('sim-speed')!, byId('upload')!, byId('write')!);
-  const undo = document.createElement('div');
-  undo.className = 'tb-seg';
-  undo.append(byId('b-undo')!, byId('b-redo')!);
-  right.append(undo);
+  run.append(byId('step')!, byId('sim-pause')!, byId('run')!, byId('stop')!);
+  mid.id = 'steps';
+  right.append(byId('sim-speed')!, run);
+  stash.append(byId('upload')!, byId('write')!, byId('help')!);
   bar.replaceChildren(left, mid, right);
 
   // ---- status bar at the bottom: messages, board, memory, zoom, simulation, problems
@@ -5899,28 +5915,60 @@ window.addEventListener('keydown', (e) => {
   const others = [...names.keys()].filter((k) => !used.has(k));
   const fams = FAMILY.map(([n, l]) => [n, [...l, ...(n.includes('Divers') ? others : [])].filter((k) => names.has(k))] as [string, string[]]);
   palWrap.innerHTML = `<button class="tb-menu-btn primary" title="${esc(t('Ajouter un composant au montage'))}">➕ ${esc(t('Ajouter'))} <span class="caret">▾</span></button>
-    <div class="tb-menu palette" hidden><input class="pal-search" placeholder="${esc(t('Chercher : LED, écran, capteur…'))}">
-    ${fams.map(([n, l]) => `<div class="pal-fam"><div class="tb-menu-head">${esc(t(n))}</div><div class="pal-grid">${l.map((k) => `<button data-pal="${k}">${esc(names.get(k)!)}</button>`).join('')}</div></div>`).join('')}</div>`;
+    <div class="palette"><input class="pal-search" placeholder="${esc(t('Chercher : LED, écran, capteur…'))}">
+    ${fams.map(([n, l]) => `<div class="pal-fam"><div class="tb-menu-head">${esc(t(n).replace(/^[^\p{L}]+/u, ''))}</div><div class="pal-grid">${l.map((k) => `<button data-pal="${k}" draggable="true" title="${esc(names.get(k)!)}"><span class="pal-pic"></span><span class="pal-n">${esc(names.get(k)!.replace(/ \(.*\)$/, ''))}</span></button>`).join('')}</div></div>`).join('')}</div>`;
   const pal = palWrap.querySelector<HTMLElement>('.palette')!;
-  palWrap.querySelector<HTMLElement>('.tb-menu-btn')!.onclick = (e) => {
-    e.stopPropagation();
-    const open = pal.hidden;
-    for (const m of menus) m.hidden = true;
-    pal.hidden = !open;
-    if (open) pal.querySelector<HTMLInputElement>('.pal-search')!.focus();
-  };
   pal.addEventListener('click', (e) => {
     const k = (e.target as HTMLElement).closest<HTMLElement>('[data-pal]')?.dataset.pal;
-    if (!k) return;
-    pal.hidden = true;
-    add(k);
+    if (k) add(k);
+  });
+  // pictures of the parts, drawn when they come into sight
+  const pics = new IntersectionObserver((seen) => {
+    for (const s of seen) {
+      if (!s.isIntersecting) continue;
+      pics.unobserve(s.target);
+      const k = (s.target as HTMLElement).dataset.pal!, host = s.target.querySelector<HTMLElement>('.pal-pic')!;
+      const alias: Record<string, [PartType, number?]> = { lcd4: ['lcd', 4], lcdp: ['lcd'] };
+      const [type, rows] = alias[k] ?? [k as PartType];
+      try {
+        const { el, w, h } = CircuitEditor.picture(type, rows);
+        const f = Math.min(1, 76 / w, 48 / h);
+        el.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;margin:${-h / 2}px 0 0 ${-w / 2}px;transform:scale(${f.toFixed(3)});pointer-events:none`;
+        host.appendChild(el);
+      } catch {
+        host.innerHTML = icon('chip', 24); // no drawing for this one
+      }
+    }
+  });
+  pal.querySelectorAll('[data-pal]').forEach((b) => pics.observe(b));
+  // drag a part from the list to a place of the montage
+  let dragged = '';
+  pal.addEventListener('dragstart', (e) => {
+    dragged = (e.target as HTMLElement).closest<HTMLElement>('[data-pal]')?.dataset.pal ?? '';
+    e.dataTransfer?.setData('text/plain', dragged);
+  });
+  pal.addEventListener('dragend', () => (dragged = ''));
+  const stage = byId('stage')!;
+  stage.addEventListener('dragover', (e) => dragged && e.preventDefault());
+  stage.addEventListener('drop', (e) => {
+    if (!dragged) return;
+    e.preventDefault();
+    const before = new Set(ed.circuit.parts.map((x) => x.id));
+    add(dragged);
+    const fresh = ed.circuit.parts.filter((x) => !before.has(x.id));
+    const main = fresh.find((x) => x.type !== 'resistor') ?? fresh[0];
+    if (!main) return;
+    const at = ed.toWorld(e), [w, h] = sizeOf(main);
+    const dx = at.x - w / 2 - main.x, dy = at.y - h / 2 - main.y;
+    for (const x of fresh) (x.x = Math.round(x.x + dx)), (x.y = Math.round(x.y + dy));
+    ed.refresh();
+    ed.onChange();
   });
   pal.querySelector<HTMLInputElement>('.pal-search')!.addEventListener('input', (e) => {
     const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
     pal.querySelectorAll<HTMLElement>('[data-pal]').forEach((b) => (b.hidden = !!q && !b.textContent!.toLowerCase().includes(q)));
     pal.querySelectorAll<HTMLElement>('.pal-fam').forEach((f) => (f.hidden = !Array.from(f.querySelectorAll<HTMLElement>('[data-pal]')).some((b) => !b.hidden)));
   });
-  menus.push(pal);
   const screens = document.createElement('div');
   makeMenu(screens, '🖥 ' + t('Écrans'), 'Dessins, sprites, pages, menus et animations pour les écrans', ['open-studio', head('Tout prêt'), 'open-models', head('Dessiner'), 'open-drawings', 'open-sprites', head('Mettre en page'), 'open-pages', 'open-menus', 'open-dash', head('Écran LCD'), 'open-lcd-anims', 'open-glyphs', head('Lettres'), 'open-fonts']);
   const modes = cbar.querySelector<HTMLElement>('.mode-btns')!;
@@ -5932,12 +5980,16 @@ window.addEventListener('keydown', (e) => {
   more.className = 'tb-end';
   const auto = byId('autowire')!.closest('label')!;
   makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'photo-view', 'bb-mount', 'c-tidy', 'note-label', 'note-frame', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
-  cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
+  palWrap.id = 'parts-body';
+  palWrap.querySelector('.tb-menu-btn')!.remove();
+  keep.append(cundo);
+  document.body.appendChild(palWrap);
+  cbar.replaceChildren(screens.firstElementChild!, modes, more.firstElementChild!, keep);
 
   // ---- line icons instead of emoji (label kept, or icon only with the label as tooltip)
   const IC: [string, string, string?][] = [
-    ['home-open', 'home', ''], ['run', 'play', t('Simuler')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
-    ['upload', 'upload', t('Téléverser')], ['write', 'write', t('Écrire')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
+    ['home-open', 'home', ''], ['run', 'play', t('Lancer')], ['sim-pause', 'pause', ''], ['step', 'step', t('Pas à pas')], ['stop', 'stop', t('Arrêter')],
+    ['upload', 'upload', t('Téléverser par USB')], ['write', 'write', t('Écrire dans le sketch')], ['b-undo', 'undo', ''], ['b-redo', 'redo', ''], ['c-undo', 'undo', ''], ['c-redo', 'redo', ''],
     ['m-normal', 'hand', ''], ['m-select', 'marquee', ''], ['m-pencil', 'pencil', ''],
     ['open-drawings', 'draw'], ['open-sprites', 'sprite'], ['open-pages', 'page'], ['open-models', 'page'], ['open-studio', 'screen'], ['open-menus', 'menu'], ['open-lcd-anims', 'anim'], ['open-glyphs', 'glyph'], ['open-fonts', 'glyph'], ['open-dash', 'chart'],
     ['bb-mount', 'bread'], ['c-tidy', 'tidy'], ['measure', 'ruler'], ['open-library', 'library'], ['c-clear', 'trash'],
@@ -5947,8 +5999,7 @@ window.addEventListener('keydown', (e) => {
     const b = document.querySelector<HTMLElement>(sel);
     if (b) b.innerHTML = icon(name) + (label ? `<span>${esc(label)}</span>` : '') + ' <span class="caret">▾</span>';
   };
-  menuBtn('#circuit-bar .tb-menu-btn.primary', 'plus', t('Ajouter'));
-  menuBtn('#circuit-bar > .tb-menu-wrap:nth-child(2) .tb-menu-btn', 'screen', t('Écrans'));
+  menuBtn('#circuit-bar > .tb-menu-wrap:nth-child(1) .tb-menu-btn', 'screen', t('Écrans'));
   menuBtn('#circuit-bar > .tb-end .tb-menu-btn', 'more', '');
 
   // ---- tool bar at the left of the montage, like Photoshop's: one tool at a time, shortcut keys
@@ -5962,7 +6013,7 @@ window.addEventListener('keydown', (e) => {
   addBtn.title = t('Ajouter un composant') + ' (A)';
   addBtn.onclick = (e) => {
     e.stopPropagation();
-    document.querySelector<HTMLElement>('#circuit-bar .tb-menu-btn.primary')?.click();
+    showParts();
   };
   const keyTip: Record<string, string> = { 'm-normal': 'V', 'm-select': 'S', 'm-pencil': 'P', measure: 'M' };
   for (const [id, k] of Object.entries(keyTip)) {
@@ -5985,13 +6036,13 @@ window.addEventListener('keydown', (e) => {
   ctx.id = 'ctx-opts';
   const ctxStash = document.createElement('div');
   ctxStash.hidden = true;
-  ctxStash.append(auto, byId('wire-style')!, byId('c-fond')!);
+  ctxStash.append(auto, byId('wire-style')!);
   document.body.appendChild(ctxStash);
-  cbar.insertBefore(ctx, cundo);
+  cbar.insertBefore(ctx, cbar.firstChild);
   const lbl = (txt: string) => `<span class="ctx-lbl">${esc(txt)}</span>`;
   const renderCtx = () => {
     if (!ctx.isConnected) return;
-    ctxStash.append(auto, byId('wire-style')!, byId('c-fond')!);
+    ctxStash.append(auto, byId('wire-style')!);
     const sel = ed.selection;
     const mode = ed.mode;
     const toolName = { normal: t('Déplacer'), select: t('Sélection'), pencil: t('Fil au crayon') }[mode];
@@ -6004,7 +6055,7 @@ window.addEventListener('keydown', (e) => {
     } else if (sel?.part) {
       const p = ed.circuit.parts.find((x) => x.id === sel.part);
       if (!p) return;
-      ctx.insertAdjacentHTML('beforeend', `<b class="ctx-name">${esc(partLabel(ed.circuit, p))}</b><button data-a="props">${icon('gear')}<span>${esc(t('Propriétés'))}</span></button><button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
+      ctx.insertAdjacentHTML('beforeend', `<b class="ctx-name">${esc(partLabel(ed.circuit, p))}</b><button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
     } else if (mode === 'pencil') {
       ctx.insertAdjacentHTML('beforeend', lbl(t('Forme des fils')));
       ctx.append(byId('wire-style')!);
@@ -6015,7 +6066,6 @@ window.addEventListener('keydown', (e) => {
       ctx.append(auto);
       ctx.insertAdjacentHTML('beforeend', lbl(t('Fils')));
       ctx.append(byId('wire-style')!);
-      ctx.append(byId('c-fond')!);
     }
   };
   ctx.addEventListener('click', (e) => {
@@ -6026,7 +6076,6 @@ window.addEventListener('keydown', (e) => {
       const w = ed.circuit.wires.find((x) => x.id === sel.wire);
       if (w) (w.color = b.dataset.c), ed.onChange(), ed.select({ wire: w.id });
     } else if (b.dataset.a === 'del') document.getElementById('insp-del')?.click();
-    else if (b.dataset.a === 'props') document.getElementById('inspector')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   });
   const prevSelect = ed.onSelect;
   ed.onSelect = (sel) => {
@@ -6049,7 +6098,7 @@ window.addEventListener('keydown', (e) => {
 /* ---------------- Panels on the right, stacked and foldable (like Adobe's) ---------------- */
 const panelOpen = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-panels') ?? '{}') as Record<string, boolean>;
+    return JSON.parse(localStorage.getItem('blocs-panels2') ?? '{}') as Record<string, boolean>;
   } catch {
     return {} as Record<string, boolean>;
   }
@@ -6060,13 +6109,13 @@ function setPanel(id: string, open: boolean) {
   sec.classList.toggle('closed', !open);
   panelOpen[id] = open;
   try {
-    localStorage.setItem('blocs-panels', JSON.stringify(panelOpen));
+    localStorage.setItem('blocs-panels2', JSON.stringify(panelOpen));
   } catch {
     /* not kept */
   }
 }
 {
-  const host = $('#tab-sim');
+  const host = $('#dock');
   const make = (id: string, title: string, ic: string, body: (Element | null)[], head: (Element | null)[] = [], def = true) => {
     const sec = document.createElement('section');
     sec.className = 'pnl';
@@ -6089,9 +6138,11 @@ function setPanel(id: string, open: boolean) {
   const serialHead = q('#serial-head') as HTMLElement | null;
   const lv = q('#livevars') as HTMLDetailsElement | null;
   const lvTable = q('#lv-table');
-  make('props', 'Propriétés', 'gear', [q('#help'), q('#inspector')]);
+  if (lvTable) (lvTable as HTMLElement).dataset.empty = t('Lance le programme : la valeur de chaque variable s’affiche ici.');
+  make('props', 'Propriétés', 'gear', [q('#block-insp'), q('#inspector'), q('#proj-insp')]);
+  make('parts', 'Composants', 'library', [q('#parts-body')]);
   make('checks', 'Vérification', 'check', [q('#checks'), q('#block-issues')], [q('#checks-count')]);
-  make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], [], false);
+  make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], []);
   lv?.remove();
   const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
   make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope'), q('#bus')], serialBtns);
@@ -6101,11 +6152,6 @@ function setPanel(id: string, open: boolean) {
   powerHead?.remove();
   const diag = q('#diagram');
   if (diag) $('#cmd-stash').appendChild(diag);
-  // nothing selected: the panel « Propriétés » says what to do
-  const help = q('#help') as HTMLElement | null;
-  const syncHelp = () => help && (help.hidden = !$('#inspector').hidden);
-  new MutationObserver(syncHelp).observe($('#inspector'), { attributes: true, attributeFilter: ['hidden'] });
-  syncHelp();
 }
 
 /* ---------------- Simple or complete interface ---------------- */
@@ -6120,65 +6166,358 @@ function setInterface(simple: boolean) {
   applyInterface();
   if (simple) {
     if (document.querySelector('#tabs [data-tab=cablage].active, #tabs [data-tab=schema].active')) document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
-    applySpace('tout');
   }
   setStatus(simple ? t('Interface simple : l’essentiel. Le reste revient par Affichage › Interface complète') : t('Interface complète'), 'ok');
 }
 ws.registerButtonCallback('FULLUI', () => setInterface(false));
 setTimeout(applyInterface, 0);
 
-/* ---------------- Workspaces (like Adobe's « Essentials », « Painting »…) ---------------- */
-type Space = 'tout' | 'blocs' | 'montage' | 'simulation' | 'code';
-const SPACES: [Space, string, string][] = [
-  ['tout', 'Tout', 'Les blocs à gauche, le montage et ses panneaux à droite'],
-  ['blocs', 'Blocs', 'Beaucoup de place pour les blocs, un petit montage'],
-  ['montage', 'Montage', 'Un grand montage pour câbler'],
-  ['simulation', 'Simulation', 'Le montage, le moniteur série et les variables ouverts'],
-  ['code', 'Code C++', 'Les blocs et leur code C++ côte à côte'],
+/* ---------------- The four steps (like the modules of Lightroom): each one shows in large what it needs ---------------- */
+type Step = 'monter' | 'programmer' | 'simuler' | 'envoyer';
+const STEPS: [Step, string, string, string][] = [
+  ['monter', 'wire', 'Monter ', 'Choisir les composants et tirer les fils'], // the space: « Monter » alone is « Move up » in English
+  ['programmer', 'blocks', 'Programmer', 'Assembler les blocs'],
+  ['simuler', 'play', 'Simuler', 'Essayer sans la carte'],
+  ['envoyer', 'upload', 'Envoyer', 'Mettre le programme sur la vraie carte'],
 ];
-function applySpace(sp: Space) {
-  document.body.dataset.space = sp;
-  const W = window.innerWidth;
-  const width = { tout: 440, blocs: 340, montage: W * 0.62, simulation: W * 0.5, code: 440 }[sp];
-  setSide(width);
-  const panels: Record<Space, Record<string, boolean>> = {
-    tout: { props: true, checks: true },
-    blocs: { props: true, checks: true, vars: false, serial: false, power: false },
-    montage: { props: true, checks: true, vars: false, serial: false, power: true },
-    simulation: { props: false, checks: false, vars: true, serial: true, power: false },
-    code: { vars: false, power: false },
-  };
-  for (const [id, open] of Object.entries(panels[sp])) setPanel(id, open);
-  const pane = document.getElementById('code-pane');
-  if (pane && (sp === 'code') === pane.hidden) $('#split-code').click();
-  document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
-  const sel = document.getElementById('space-sel') as HTMLSelectElement | null;
-  if (sel) sel.value = sp;
+let curStep: Step = 'monter';
+/** The step to come back to when the simulation stops. */
+let beforeRun: Step | null = null;
+/** What has been done with this project since it was opened. */
+const went = { simulated: false, sent: false };
+/** In « Simuler », the blocks beside the montage (to follow the block being run). */
+let simBlocks = (() => {
   try {
-    localStorage.setItem('blocs-space', sp);
+    return localStorage.getItem('blocs-simblocks') === '1';
   } catch {
-    /* not kept */
+    return false;
   }
+})();
+function setSimBlocks(on: boolean, keep = true) {
+  simBlocks = on;
+  document.body.classList.toggle('sim-blocks', on);
+  byIdOpt('see-blocks')?.setAttribute('aria-pressed', String(on));
+  if (keep) {
+    try {
+      localStorage.setItem('blocs-simblocks', on ? '1' : '');
+    } catch {
+      /* not kept */
+    }
+  }
+  settle();
+}
+const byIdOpt = (id: string) => document.getElementById(id);
+/** After a change of layout: the blocks and the montage take their new size. */
+function settle() {
+  ws.getToolbox()?.setVisible(curStep !== 'simuler'); // beside the simulation, the blocks are only looked at
   requestAnimationFrame(() => {
     Blockly.svgResize(ws);
+    ed.refresh();
     ed.fit();
   });
 }
-{
-  const sel = document.createElement('select');
-  sel.id = 'space-sel';
-  sel.title = t('Espace de travail : range les panneaux pour ce que tu fais');
-  sel.innerHTML = SPACES.map(([v, l, d]) => `<option value="${v}" title="${esc(t(d))}">${esc(t('Espace'))} : ${esc(t(l))}</option>`).join('');
-  sel.onchange = () => applySpace(sel.value as Space);
-  document.querySelector('#menubar .mb-fill')?.after(sel);
-  let saved: Space = 'tout';
+function goStep(s: Step) {
+  curStep = s;
+  document.body.dataset.step = s;
+  document.querySelectorAll<HTMLElement>('#steps [data-step]').forEach((b) => (b.dataset.step === s ? b.setAttribute('aria-current', 'step') : b.removeAttribute('aria-current')));
+  const tab = document.body.dataset.tab ?? 'sim';
+  if (s === 'simuler' || (s === 'monter' && tab === 'code') || (s === 'programmer' && (tab === 'cablage' || tab === 'schema'))) showTab('sim');
+  Blockly.hideChaff();
+  setDock();
+  if (s === 'envoyer') renderSendPage();
+  refreshProject();
   try {
-    saved = (localStorage.getItem('blocs-space') as Space) ?? 'tout';
+    localStorage.setItem('blocs-step', s);
+  } catch {
+    /* not kept */
+  }
+  settle();
+}
+/** The list of the parts, ready to search. */
+function showParts() {
+  if (runner) $('#stop').click();
+  goStep('monter');
+  showTab('sim');
+  setPanel('parts', true);
+  const s = document.querySelector<HTMLInputElement>('.palette .pal-search');
+  s?.focus({ preventScroll: true });
+  s?.select();
+}
+/** Goes to the step where an element can be seen (lessons, videos). */
+function reveal(el: Element | null) {
+  if (!el) return;
+  const on = (sel: string) => !!el.closest(sel);
+  if (on('.palette')) goStep('monter');
+  else if (on('#center')) (curStep === 'programmer' || (curStep === 'simuler' && simBlocks)) || goStep('programmer');
+  else if (on('#send-page')) goStep('envoyer');
+  else if (el.id === 'upload' || el.id === 'write') goStep('envoyer');
+  else if (el.matches('#tabs [data-tab]')) (el as HTMLElement).click();
+  else if (on('#side') && curStep === 'envoyer') goStep('monter');
+}
+window.addEventListener('show-target', (e) => reveal((e as CustomEvent).detail));
+{
+  const nav = $('#steps');
+  nav.setAttribute('role', 'navigation');
+  nav.setAttribute('aria-label', t('Étapes'));
+  nav.innerHTML = STEPS.map(([v, ic, l, d], k) => `<button data-step="${v}" title="${esc(t(d))} (Alt+${k + 1})">${icon(ic, 16)}<span>${esc(t(l))}</span></button>`).join('');
+  nav.onclick = (e) => {
+    const s = (e.target as HTMLElement).closest<HTMLElement>('[data-step]')?.dataset.step as Step | undefined;
+    if (s) (beforeRun = null), goStep(s);
+  };
+  window.addEventListener('keydown', (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || !/^Digit[1-4]$/.test(e.code)) return;
+    e.preventDefault();
+    goStep(STEPS[Number(e.code.slice(5)) - 1][0]);
+  });
+
+  // starting the simulation goes to « Simuler »; stopping it comes back
+  $('#run').addEventListener('click', () => {
+    if (curStep !== 'simuler') (beforeRun = curStep), goStep('simuler');
+    went.simulated = true;
+  });
+  $('#step').addEventListener('click', () => {
+    if (curStep !== 'simuler') (beforeRun = curStep), goStep('simuler');
+    if (!simBlocks) setSimBlocks(true, false); // the block being run must be seen
+  });
+  // a block to show: it must be in sight
+  const centre = ws.centerOnBlock.bind(ws);
+  ws.centerOnBlock = (id: string | null, only?: boolean) => {
+    const b = id && !runner ? (ws.getBlockById(id) as Blockly.BlockSvg | null) : null;
+    if (b) Blockly.common.setSelected(b); // its properties come with it
+    if (curStep === 'simuler') simBlocks || setSimBlocks(true, false);
+    else if (curStep !== 'programmer') goStep('programmer');
+    requestAnimationFrame(() => requestAnimationFrame(() => centre(id, only)));
+    centre(id, only);
+  };
+
+  // the blocks beside the simulation
+  const see = document.createElement('button');
+  see.id = 'see-blocks';
+  see.innerHTML = icon('blocks', 15) + `<span>${esc(t('Voir les blocs'))}</span>`;
+  see.title = t('Montrer le programme à côté du montage : le bloc en cours s’allume');
+  see.onclick = () => setSimBlocks(!simBlocks);
+  document.querySelector('.tb-right')!.prepend(see);
+  setSimBlocks(simBlocks, false);
+
+  // in « Programmer », the small montage has one button: see it in large
+  const big = document.createElement('button');
+  big.id = 'mini-big';
+  big.innerHTML = icon('expand', 14);
+  big.title = t('Voir le montage en grand');
+  big.setAttribute('aria-label', big.title);
+  big.onclick = () => goStep('monter');
+  $('#stage-wrap').appendChild(big);
+
+  // help and challenges: a drawer over the right side, whatever the step
+  const pane = $('#help-pane');
+  const head = document.createElement('div');
+  head.className = 'help-tabs';
+  for (const n of ['aide', 'defis']) head.appendChild(document.querySelector(`#tabs [data-tab=${n}]`)!);
+  const x = document.createElement('button');
+  x.className = 'help-x';
+  x.innerHTML = icon('close', 14);
+  x.title = t('Fermer');
+  x.setAttribute('aria-label', x.title);
+  x.onclick = () => (pane.hidden = true);
+  head.appendChild(x);
+  pane.append(head, $('#tab-aide'), $('#tab-defis'));
+  // lessons first, the libraries (seldom needed) last
+  const help = $('#tab-aide'), libs = $('#libs');
+  help.append(libs.previousElementSibling!.previousElementSibling!, libs.previousElementSibling!, libs);
+  const q = document.createElement('button');
+  q.id = 'help-open';
+  q.innerHTML = icon('help', 18);
+  q.title = t('Aide et défis');
+  q.setAttribute('aria-label', q.title);
+  q.onclick = () => (pane.hidden ? openHelp('aide') : (pane.hidden = true));
+  document.querySelector('.tb-right')!.appendChild(q);
+}
+function openHelp(name: string) {
+  const pane = $('#help-pane');
+  pane.hidden = false;
+  pane.querySelectorAll('.help-tabs [data-tab], .tab').forEach((x) => x.classList.remove('active'));
+  pane.querySelector(`.help-tabs [data-tab=${name}]`)?.classList.add('active');
+  $('#tab-' + name).classList.add('active');
+  if (name === 'aide') renderAide();
+}
+
+/* ---------------- Properties of the selected block ---------------- */
+let shownBlock: string | null = null;
+function renderBlockInsp(id: string | null) {
+  const box = $('#block-insp');
+  const b = id ? (ws.getBlockById(id) as Blockly.BlockSvg | null) : null;
+  shownBlock = b ? id : null;
+  box.hidden = !b;
+  if (b && !$('#inspector').hidden) ed.select(null);
+  refreshProject();
+  if (!b) return;
+  type Row = { label: string; f: Blockly.Field };
+  const rows: Row[] = [];
+  const editable = (f: Blockly.Field) => f instanceof Blockly.FieldDropdown || f instanceof Blockly.FieldNumber || f instanceof Blockly.FieldTextInput || f instanceof Blockly.FieldCheckbox;
+  const scan = (blk: Blockly.Block, first: string, deep: number) => {
+    let label = first;
+    for (const input of blk.inputList) {
+      if (!input.isVisible()) continue;
+      for (const f of input.fieldRow) {
+        if (f instanceof Blockly.FieldLabel) label = f.getText().trim() || label;
+        else if (editable(f)) rows.push({ label, f }), (label = '');
+      }
+      const child = input.connection?.targetBlock();
+      // a simple value (number, text…) is set here; a bigger block has its own properties
+      if (child && input.type === Blockly.inputs.inputTypes.VALUE && deep < 1 && child.inputList.length <= 1 && !child.inputList[0]?.connection) scan(child, label, deep + 1), (label = '');
+    }
+  };
+  scan(b, '', 0);
+  const tip = b.getTooltip();
+  const control = ({ f }: Row, k: number) => {
+    if (f instanceof Blockly.FieldCheckbox) return `<input type="checkbox" data-f="${k}"${f.getValue() === 'TRUE' ? ' checked' : ''}>`;
+    if (f instanceof Blockly.FieldDropdown) {
+      const opts = f.getOptions(false).filter((o): o is [any, string] => Array.isArray(o) && !/^(RENAME|DELETE)_VARIABLE_ID$/.test(o[1]));
+      return `<select data-f="${k}">${opts.map(([l, v]) => `<option value="${esc(v)}"${v === f.getValue() ? ' selected' : ''}>${esc(typeof l === 'string' ? l : l.alt ?? v)}</option>`).join('')}</select>`;
+    }
+    const num = f instanceof Blockly.FieldNumber;
+    return `<input type="${num ? 'number' : 'text'}" step="any" data-f="${k}" value="${esc(String(f.getValue() ?? ''))}">`;
+  };
+  const name = b.toString(60).replace(/\s+/g, ' ').trim();
+  box.innerHTML = `<div class="bi-title"><i style="background:${esc(b.getColour())}"></i><b>${esc(name)}</b></div>
+    ${typeof tip === 'string' && tip ? `<p class="bi-tip">${esc(tip)}</p>` : ''}
+    ${rows.length ? `<div class="bi-rows">${rows.map((r, k) => `<label><span>${esc(r.label || t('Valeur'))}</span>${control(r, k)}</label>`).join('')}</div>` : ''}
+    <div class="bi-btns"><button data-a="copy">${icon('copy', 14)}<span>${esc(t('Dupliquer'))}</span></button><button data-a="why">${icon('help', 14)}<span>${esc(t('Expliquer'))}</span></button><button data-a="del" class="danger">${icon('trash', 14)}<span>${esc(t('Supprimer'))}</span></button></div>`;
+  box.querySelectorAll<HTMLInputElement | HTMLSelectElement>('[data-f]').forEach((el) => {
+    el.onchange = () => {
+      const f = rows[Number(el.dataset.f)].f;
+      const v = el instanceof HTMLInputElement && el.type === 'checkbox' ? (el.checked ? 'TRUE' : 'FALSE') : el.value;
+      f.setValue(v);
+      if (!(el instanceof HTMLInputElement && el.type === 'checkbox')) el.value = String(f.getValue()); // what the block accepted
+    };
+  });
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (!a || b.isDisposed()) return;
+    if (a === 'why') return explainBlock(b);
+    if (a === 'del') return b.isDeletable() ? b.checkAndDelete() : setStatus(t('Ce bloc est le programme : il ne se supprime pas.'), 'busy');
+    if (!b.isDeletable()) return setStatus(t('Il n’y a qu’un seul programme.'), 'busy');
+    const data = b.toCopyData();
+    if (data) Blockly.clipboard.paste(data, ws);
+  };
+}
+ws.addChangeListener((e: any) => {
+  if (e.type === Blockly.Events.SELECTED) renderBlockInsp(e.newElementId ?? null);
+  else if (shownBlock && (e.type === Blockly.Events.BLOCK_DELETE || e.type === Blockly.Events.BLOCK_CHANGE || e.type === Blockly.Events.BLOCK_MOVE)) {
+    if ($('#block-insp').contains(document.activeElement) && ws.getBlockById(shownBlock)) return; // being typed here
+    clearTimeout(blockInspTimer);
+    blockInspTimer = window.setTimeout(() => renderBlockInsp(shownBlock), 60);
+  }
+});
+let blockInspTimer = 0;
+
+/* ---------------- Nothing selected: where the project is, and what comes next ---------------- */
+function refreshProject() {
+  clearTimeout(projTimer);
+  projTimer = window.setTimeout(drawProject, 30);
+}
+let projTimer = 0;
+function drawProject() {
+  const box = byIdOpt('proj-insp');
+  if (!box) return;
+  box.hidden = !$('#inspector').hidden || !$('#block-insp').hidden;
+  if (box.hidden) return;
+  const prog = ws.getBlocksByType('arduino_programme', false)[0];
+  const parts = ed.circuit.parts.filter((p) => p.type !== 'resistor' && p.type !== 'breadboard').length;
+  const bad = analysis.issues.filter((i) => i.level === 'error').length;
+  const blocks = !!(prog?.getInputTargetBlock('LOOP') || prog?.getInputTargetBlock('SETUP')) || codeOverride !== null;
+  const todo: [boolean, string, string][] = [
+    [parts > 0, t('Ajouter un composant'), 'parts'],
+    [parts > 0 && !bad, bad ? `${t('Corriger le câblage')} (${bad})` : t('Relier les fils'), 'wires'],
+    [blocks, t('Assembler le programme'), 'blocks'],
+    [went.simulated, t('Essayer en simulation'), 'sim'],
+    [went.sent, t('Envoyer sur la carte'), 'send'],
+  ];
+  const next = todo.findIndex(([ok]) => !ok);
+  const list = curStep !== 'simuler';
+  const html = (!list ? '' : `<div class="pj-h">${esc(t('Ton projet'))}</div><ol class="pj">${todo.map(([ok, l, a], k) => `<li class="${ok ? 'ok' : k === next ? 'next' : ''}"><button data-go="${a}"><i>${ok ? icon('check', 12) : k + 1}</i><span>${esc(l)}</span></button></li>`).join('')}</ol>`) + `<p class="hint">${esc(t({ monter: 'Tire un fil d’une broche à une autre. Clique sur un composant ou un fil pour voir ses réglages ici.', programmer: 'Clique sur un bloc pour voir ses réglages ici.', simuler: 'Clique sur les boutons du montage pour les essayer.', envoyer: '' }[curStep]))}</p>`;
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+$('#proj-insp').addEventListener('click', (e) => {
+  const a = (e.target as HTMLElement).closest<HTMLElement>('[data-go]')?.dataset.go;
+  if (a === 'parts') showParts();
+  else if (a === 'wires') goStep('monter'), setPanel('checks', true);
+  else if (a === 'blocks') goStep('programmer');
+  else if (a === 'sim') $('#run').click();
+  else if (a === 'send') goStep('envoyer');
+});
+new MutationObserver(() => {
+  if (!$('#inspector').hidden && shownBlock) Blockly.common.setSelected(null as any), renderBlockInsp(null);
+  refreshProject();
+}).observe($('#inspector'), { attributes: true, attributeFilter: ['hidden'] });
+ws.addChangeListener((e: any) => e.isUiEvent || refreshProject());
+
+/* ---------------- « Envoyer »: everything about the real board on one page ---------------- */
+function renderSendPage() {
+  const page = $('#send-page');
+  const up = $('#upload'), write = $('#write');
+  $('#cmd-stash').append(up, write); // kept while the page is drawn again
+  const checks = preUploadChecks();
+  const bad = checks.filter((c) => !c.ok).length;
+  const board_ = ($('#board') as HTMLSelectElement).selectedOptions[0]?.textContent ?? '';
+  const tool = (id: string, ic: string, title: string, text: string) => `<button class="sp-tool" data-do="${id}">${icon(ic, 18)}<span><b>${esc(t(title))}</b><small>${esc(t(text))}</small></span></button>`;
+  page.innerHTML = `<div class="sp-in">
+    <section class="sp-main">
+      <h1>${esc(t('Envoyer sur la carte'))}</h1>
+      <ol class="sp-how"><li>${esc(t('Branche la carte à l’ordinateur avec le câble USB.'))}</li><li>${esc(t('Vérifie que c’est bien une carte'))} <b>${esc(board_)}</b>. ${esc(t('Sinon, change-la en haut à gauche.'))}</li><li>${esc(t('Clique sur le bouton : le programme part sur la carte.'))}</li></ol>
+      <div class="sp-go"></div>
+    </section>
+    <section class="sp-card"><h2>${esc(t('Avant d’envoyer'))} <span class="${bad ? 'bad' : 'good'}">${bad ? `${bad} ${t('à regarder')}` : t('tout est prêt')}</span></h2>
+      <ul class="sp-checks">${checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${icon(c.ok ? 'check' : 'warn', 15)}<span>${esc(c.text)}</span>${!c.ok && c.fix ? `<button data-fix="${c.fix}">${esc(t('Voir'))}</button>` : ''}</li>`).join('')}</ul></section>
+    <section class="sp-card"><h2>${esc(t('Si ça ne marche pas'))}</h2><div class="sp-tools">
+      ${tool('board-check', 'usb', 'Chercher ma carte', 'Trouve la carte branchée et les problèmes de connexion')}
+      ${tool('board-test', 'test', 'Tester ma carte', 'Essaie chaque composant un par un')}
+      ${tool('screen-fix', 'screen', 'Mon écran reste vide', 'Cherche son adresse et vérifie ses fils')}
+      ${tool('calibrate', 'gear', 'Régler les capteurs', 'Mesure les vrais capteurs et corrige les blocs')}
+      ${tool('board-compare', 'split', 'Comparer avec la simulation', 'Trouve un fil mal branché')}
+      ${tool('update-check', 'sync', 'Chercher une mise à jour', 'De l’extension Blocs Arduino')}
+    </div></section></div>`;
+  const go = page.querySelector('.sp-go')!;
+  go.append(up);
+  if (onEsp()) {
+    const w = document.createElement('button');
+    w.innerHTML = icon('wifi', 16) + `<span>${esc(t('Téléverser par Wi-Fi'))}</span>`;
+    w.onclick = () => wifiUploadDialog();
+    go.append(w);
+  }
+  go.append(write);
+  page.onclick = (e) => {
+    const el = e.target as HTMLElement;
+    const id = el.closest<HTMLElement>('[data-do]')?.dataset.do, fix = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;
+    if (id) byIdOpt(id)?.click();
+    if (fix) {
+      goStep('monter');
+      showTab(fix === 'cablage' ? 'cablage' : 'sim');
+      setPanel('checks', true);
+    }
+  };
+}
+$('#board').addEventListener('change', () => setTimeout(() => curStep === 'envoyer' && renderSendPage(), 50));
+{
+  let saved: Step = 'monter';
+  try {
+    saved = (localStorage.getItem('blocs-step') as Step) ?? 'monter';
   } catch {
     /* default */
   }
-  sel.value = SPACES.some(([v]) => v === saved) ? saved : 'tout';
-  document.body.dataset.space = sel.value;
+  document.body.dataset.tab = 'sim';
+  goStep(STEPS.some(([v]) => v === saved) && saved !== 'simuler' ? saved : 'monter');
+}
+window.addEventListener('resize', () => setDock());
+{
+  // the montage always fits its place: window resized, bar of the simulation shown…
+  let w = 0, h = 0;
+  new ResizeObserver(([e]) => {
+    const r = e.contentRect;
+    if (r.width < 40 || r.height < 40 || (Math.abs(r.width - w) < 8 && Math.abs(r.height - h) < 8)) return;
+    (w = r.width), (h = r.height);
+    ed.fit();
+  }).observe($('#stage'));
 }
 
 /* ---------------- Edit windows, Photoshop-like: tools in a column beside the canvas ---------------- */
@@ -6678,7 +7017,7 @@ function buildProject(parts: [string, PartType][], program: (ids: Record<string,
   afterCircuitChange();
   refreshCode();
   scheduleSave();
-  setStatus(`${t('Projet créé')} : ${t(title)} — ${t('clique sur Simuler pour l’essayer')}`, 'ok');
+  setStatus(`${t('Projet créé')} : ${t(title)} — ${t('clique sur Lancer pour l’essayer')}`, 'ok');
 }
 
 /* ---------------- « Dis-moi ce que tu veux » ---------------- */
@@ -6788,7 +7127,7 @@ function gameCreator(first?: string) {
     afterCircuitChange();
     refreshCode();
     scheduleSave();
-    setStatus(t('Jeu créé : clique sur Simuler, puis sur les boutons du montage (touches 1 et 2)'), 'ok');
+    setStatus(t('Jeu créé : clique sur Lancer, puis sur les boutons du montage (touches 1 et 2)'), 'ok');
   });
 }
 
@@ -6915,7 +7254,7 @@ const DEMOS: Demo[] = [
   {
     id: 'led', title: 'Faire clignoter une LED', what: 'Ajouter une LED, prendre un modèle, simuler.',
     steps: () => [
-      { say: 'On commence par le montage : le bouton « Ajouter ».', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click() },
+      { say: 'On commence par le montage : la liste « Composants ».', at: () => $('.palette .pal-search'), click: true, run: () => showParts() },
       { say: 'On choisit une LED : elle se câble toute seule, avec sa résistance.', at: () => document.querySelector('.palette [data-pal=led]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=led]')?.click(), wait: 2200 },
       { say: 'Les blocs prêts sont dans « Modèles ».', at: () => catRow('Modèles'), click: true, run: () => (ws.getToolbox() as any)?.setSelectedItem(demoCategory('Modèles')) },
       { say: '« La LED clignote » : on le glisse dans « répéter indéfiniment ».', at: () => flyoutFirst(), click: true, wait: 900 },
@@ -6927,9 +7266,9 @@ const DEMOS: Demo[] = [
   {
     id: 'bouton', title: 'Un bouton qui allume une LED', what: 'Bouton + LED + le modèle « Quand j’appuie ».',
     steps: () => [
-      { say: 'On ajoute un bouton…', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click() },
+      { say: 'On ajoute un bouton…', at: () => $('.palette .pal-search'), click: true, run: () => showParts() },
       { say: '… le bouton se branche entre une broche et GND.', at: () => document.querySelector('.palette [data-pal=button]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=button]')?.click() },
-      { say: 'Puis une LED.', at: () => $('#circuit-bar .tb-menu-btn.primary'), click: true, run: () => $('#circuit-bar .tb-menu-btn.primary').click(), wait: 700 },
+      { say: 'Puis une LED.', at: () => $('.palette .pal-search'), click: true, run: () => showParts(), wait: 700 },
       { say: 'La LED.', at: () => document.querySelector('.palette [data-pal=led]'), click: true, run: () => document.querySelector<HTMLElement>('.palette [data-pal=led]')?.click() },
       { say: 'Dans « Modèles » : « Quand j’appuie, la LED s’allume ».', at: () => catRow('Modèles'), click: true, run: () => (ws.getToolbox() as any)?.setSelectedItem(demoCategory('Modèles')) },
       { say: 'On le glisse dans la boucle.', at: () => loopSlot(), run: () => demoTemplate(1) },
@@ -6977,7 +7316,7 @@ const DEMOS: Demo[] = [
   {
     id: 'menus', title: 'Un menu sur l’écran LCD', what: 'Deux boutons pour choisir dans un menu.',
     steps: () => [
-      { say: 'On ouvre l’exemple « menu sur écran LCD ».', at: () => $('#examples'), click: true, run: () => loadEx('menu'), wait: 2400 },
+      { say: 'On ouvre l’exemple « menu sur écran LCD ».', at: () => document.querySelector('#menubar .mb-top'), click: true, run: () => loadEx('menu'), wait: 2400 },
       { say: 'Le bloc « menu » : une ligne par choix, et ce qu’on fait quand on le choisit.', at: () => document.querySelector('.blocklyMainBackground'), wait: 2600 },
       { say: 'Bouton vert : choix suivant. Bouton rouge : OK.', at: () => document.querySelector('wokwi-pushbutton'), wait: 2400 },
       { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
@@ -7003,7 +7342,7 @@ const DEMOS: Demo[] = [
   {
     id: 'bluetooth', title: 'Piloter par Bluetooth', what: 'Le téléphone envoie « on » ou « off » au module HC-05.',
     steps: () => [
-      { say: 'On ouvre l’exemple « LED pilotée par Bluetooth ».', at: () => $('#examples'), click: true, run: () => loadEx('telecommande'), wait: 2400 },
+      { say: 'On ouvre l’exemple « LED pilotée par Bluetooth ».', at: () => document.querySelector('#menubar .mb-top'), click: true, run: () => loadEx('telecommande'), wait: 2400 },
       { say: 'Le module HC-05 : TX et RX croisés avec l’Arduino, + et GND.', at: () => document.querySelector('ba-bluetooth'), wait: 2600 },
       { say: 'Les blocs : « si le message Bluetooth = on, allumer la LED ».', at: () => document.querySelector('.blocklyMainBackground'), wait: 2400 },
       { say: 'On simule…', at: () => $('#run'), click: true, run: () => $('#run').click(), wait: 3000 },
@@ -7085,7 +7424,7 @@ function dashboardEditor() {
     if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws, { recordUndo: true }).previousConnection!);
     Blockly.Events.setGroup(false);
     ws.cleanUp();
-    setStatus(t('Blocs du tableau de bord écrits : clique sur Simuler'), 'ok');
+    setStatus(t('Blocs du tableau de bord écrits : clique sur Lancer'), 'ok');
   });
 }
 

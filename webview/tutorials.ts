@@ -14,10 +14,10 @@ export const TUTORIALS: Tutorial[] = [
     title: 'Ma première LED',
     steps: [
       { text: 'Bienvenue ! On va faire clignoter une LED.' },
-      { text: 'Clique sur « LED » pour ajouter une LED au montage.', target: '#circuit-bar [data-add=led]' },
+      { text: 'Dans « Composants », clique sur « LED » pour ajouter une LED au montage.', target: '.palette [data-pal=led]' },
       { text: 'Tire un fil de la patte + de la LED vers la broche 9 de l’Arduino. Avec « câbler tout seul » coché, le fil et la résistance sont faits pour toi.', target: '#stage' },
       { text: 'Dans « Mon montage », prends « allumer » et « éteindre » et mets-les dans « répéter indéfiniment ».', target: '#blockly' },
-      { text: 'Ajoute « attendre 500 ms » entre les deux, puis clique sur Simuler.', target: '#run' },
+      { text: 'Ajoute « attendre 500 ms » entre les deux, puis clique sur Lancer.', target: '#run' },
       { text: 'Quand ça marche, « Téléverser » envoie le programme sur ta vraie carte.', target: '#upload' },
     ],
   },
@@ -25,42 +25,42 @@ export const TUTORIALS: Tutorial[] = [
     title: 'Un bouton qui allume',
     steps: [
       { text: 'On va allumer la LED seulement quand on appuie sur un bouton.' },
-      { text: 'Ajoute un bouton avec « Bouton ».', target: '#circuit-bar [data-add=button]' },
+      { text: 'Dans « Composants », clique sur « Bouton ».', target: '.palette [data-pal=button]' },
       { text: 'Chaque bouton doit être relié à une broche et au GND. Le câblage automatique s’en charge.', target: '#stage' },
       { text: 'Dans « Mon montage », prends « si bouton appuyé ? » et mets « allumer » dedans, « éteindre » dans « sinon ».', target: '#blockly' },
-      { text: 'Clique sur Simuler, puis sur le bouton du montage : la LED s’allume.', target: '#run' },
+      { text: 'Clique sur Lancer, puis sur le bouton du montage : la LED s’allume.', target: '#run' },
     ],
   },
   {
     title: 'Un menu sur écran LCD',
     steps: [
       { text: 'On va faire un menu avec deux boutons : un change de choix, l’autre valide.' },
-      { text: 'Ajoute un écran LCD avec « + Autres… », puis deux boutons avec « Bouton ».', target: '#circuit-bar' },
+      { text: 'Ajoute un écran LCD puis deux boutons depuis « Composants ».', target: '.palette' },
       { text: 'Clique une fois sur l’écran dans le montage : un bouton « 🧩 Assistant d’écran » apparaît à droite.', target: '#stage' },
       { text: 'Dans l’assistant, choisis « Menu à 3 choix » puis « Ajouter au programme ». Les blocs sont prêts.', target: '#blockly' },
       { text: 'Dans chaque « choix », mets les blocs à faire quand on le valide (allumer une LED, écrire un texte…).', target: '#blockly' },
-      { text: 'Clique sur Simuler, puis sur les boutons du montage : « > » montre le choix actuel.', target: '#run' },
+      { text: 'Clique sur Lancer, puis sur les boutons du montage : « > » montre le choix actuel.', target: '#run' },
     ],
   },
   {
     title: 'Dessiner sur l’écran',
     steps: [
       { text: 'On va dessiner une image et la montrer sur l’écran, pixel par pixel.' },
-      { text: 'Ajoute un écran OLED (« + Autres… ») pour un grand dessin, ou un LCD pour de petites images.', target: '#circuit-bar' },
+      { text: 'Ajoute un écran OLED (dans « Composants ») pour un grand dessin, ou un LCD pour de petites images.', target: '.palette' },
       { text: 'Double-clique sur l’écran dans le montage : la fenêtre de dessin s’ouvre.', target: '#stage' },
       { text: 'Dessine avec le crayon, les formes, ou prends une animation toute prête. « ? Aide » explique tout.' },
       { text: 'Clique « ➕ Ajouter au programme » : le bloc qui affiche ton dessin est ajouté.', target: '#blockly' },
-      { text: 'Clique sur Simuler pour le voir sur l’écran.', target: '#run' },
+      { text: 'Clique sur Lancer pour le voir sur l’écran.', target: '#run' },
     ],
   },
   {
     title: 'Une matrice de LEDs',
     steps: [
       { text: 'Une matrice 8×8 est un petit écran de 64 LEDs de couleur.' },
-      { text: 'Ajoute un « Ruban LED » avec « + Autres… ».', target: '#circuit-bar' },
+      { text: 'Ajoute un « Ruban LED » depuis « Composants ».', target: '.palette' },
       { text: 'Clique sur le ruban dans le montage, puis choisis « matrice 8×8 (écran) » dans « Forme ».', target: '#stage' },
       { text: 'Dans « Mon montage », prends « faire défiler … sur la matrice » et mets-le dans « répéter indéfiniment ».', target: '#blockly' },
-      { text: 'Clique sur Simuler : ton texte défile.', target: '#run' },
+      { text: 'Clique sur Lancer : ton texte défile.', target: '#run' },
     ],
   },
 ];
@@ -84,8 +84,9 @@ function showStep() {
   const el = step.target ? document.querySelector<HTMLElement>(step.target) : null;
   if (el) {
     // the lesson may point at a hidden tab: open it
+    window.dispatchEvent(new CustomEvent('show-target', { detail: el })); // the step of the interface where it is
     const tab = el.closest<HTMLElement>('.tab');
-    if (tab) document.querySelector<HTMLButtonElement>(`#tabs button[data-tab="${tab.id.replace('tab-', '')}"]`)?.click();
+    if (tab) document.querySelector<HTMLButtonElement>(`[data-tab="${tab.id.replace('tab-', '')}"]`)?.click();
     el.classList.add('tuto-target');
     highlighted = el;
     el.scrollIntoView({ block: 'nearest' });

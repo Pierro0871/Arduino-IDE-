@@ -21,7 +21,7 @@ export function diagnose(c: DiagCtx): string[] {
     out.push('Le programme ne compile pas : ' + c.compileError.trim().split('\n')[0].slice(0, 200));
     return out;
   }
-  if (!c.running && !c.rec.length) out.push('La simulation n’a pas encore tourné : lance-la (▶ Simuler) pour que je regarde ce qui se passe.');
+  if (!c.running && !c.rec.length) out.push('La simulation n’a pas encore tourné : lance-la (▶ Lancer) pour que je regarde ce qui se passe.');
   for (const i of c.issues) if (i.level === 'error' || i.level === 'warn') out.push(i.text);
 
   const ran = c.rec.length > 20;

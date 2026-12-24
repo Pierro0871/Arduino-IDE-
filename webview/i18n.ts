@@ -233,6 +233,7 @@ const PATTERNS: [RegExp, string][] = [
   [/^(.+) branchée? sur la broche (.+?) et le$/, '$1 connected to pin $2 and'],
   [/^(.+) branchée? sur la broche (.+?)(?: \(résistance (.+?), ≈ (.+?)\))?\.$/, '$1 connected to pin $2.'],
   [/^(.*)branchée? \($/, '$1connected ('],
+  [/^(.+) branchée? \((.+)\)\.$/, '$1 connected ($2).'],
   [/^(.*)\((\d+) mA au maximum\)( ?:)?$/, '$1($2 mA at most):'],
   [/^(.+) \(par une résistance\)$/, '$1 (through a resistor)'],
 ];

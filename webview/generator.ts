@@ -158,7 +158,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     // which special letters are written in the program: known now that everything is there
     let all = this.mainSetup + this.mainLoop;
     for (const m of [this.definitions, this.functions, this.setups]) for (const [k, v] of m) if (k !== 'sansAccent') all += v;
-    const letters = lettersIn(all);
+    const letters = lettersIn(all.replace(/[\u0001\u0003][^\u0002]*\u0002/g, '')); // without the ids of the blocks: random letters
     for (const [mark, row] of this.letterRows) for (const [k, v] of this.definitions) if (v.includes(mark)) this.definitions.set(k, v.replace(mark, () => letters.map((l) => row(l.ch)).join('\n')));
     for (const [k, v] of this.definitions) this.definitions.set(k, fillLetters(v, letters).replace('@LCD_RESERVE@', this.lcdReserve ? ` = {${Array(lcdList(this).length || 1).fill(`{${Array(this.lcdReserve).fill(255).join(', ')}}`).join(', ')}}` : ''));
     // in the simulation, a pin number computed by the program (a list, a variable) goes through this table

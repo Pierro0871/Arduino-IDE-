@@ -52,7 +52,14 @@ export async function playDemo(demo: Demo, end: () => void) {
       const s = steps[i];
       say.textContent = s.say;
       bar.style.width = `${((i + 1) / steps.length) * 100}%`;
-      const target = s.at?.();
+      let target = s.at?.();
+      if (target instanceof Element) {
+        // the step of the interface where it is, then its place there
+        window.dispatchEvent(new CustomEvent('show-target', { detail: target }));
+        target.scrollIntoView({ block: 'nearest' });
+        await sleep(120);
+        target = s.at?.();
+      }
       if (target) {
         const c = center(target);
         ptr.style.left = c.x + 'px';
