@@ -1453,6 +1453,7 @@ initStudio({
     { id: 'caracteres', dlg: 'glyph-dlg', label: '🔤 Caractères', for: ['lcd'], open: press('#open-glyphs') },
     { id: 'polices', dlg: 'font-dlg', label: '🔤 Polices', for: ['oled', 'tft'], open: press('#open-fonts') },
     { id: 'tableau', dlg: 'dash-dlg', label: '📊 Tableau de bord', for: ['tft'], open: press('#open-dash') },
+    { id: 'jeux', dlg: 'game-dlg', label: '🎮 Jeux', for: ['lcd', 'oled', 'tft'], open: (p) => gameCreator(p ? targetOf(p) : undefined) },
   ],
 });
 ws.registerButtonCallback('webEditor', () => webEditor());
@@ -6295,19 +6296,21 @@ function phraseAssistant() {
 }
 
 /* ---------------- Game creator ---------------- */
-function gameCreator() {
+function gameCreator(first?: string) {
   document.getElementById('game-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'game-dlg';
-  let pick = GAMES[0][0], speed = 5, sound = true, ctrl: 'buttons' | 'pot' | 'tilt' = 'buttons', player = '', thing = '';
-  const oledSprites = () => state.sprites.filter((x) => x.screen === 'oled');
+  let pick = GAMES[0][0], speed = 5, sound = true, ctrl: 'buttons' | 'pot' | 'tilt' = 'buttons', player = '', thing = '', on = ['oled64', 'lcd16', 'lcd20', 'oled32', 'tft'].includes(first ?? '') ? first! : 'oled64';
+  const kindNow = () => TARGETS.find((x) => x.id === on)!;
+  const oledSprites = () => state.sprites.filter((x) => x.screen === kindNow().type && x.screen !== 'lcd');
   const render = () => {
-    box.innerHTML = `<div class="dr-panel" style="width:min(720px,96vw)"><div class="dr-head"><b>🎮 ${esc(t('Créateur de jeux'))}</b><span class="dr-hint">${esc(t('Un vrai jeu sur l’écran OLED, avec score et record. Le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+    box.innerHTML = `<div class="dr-panel" style="width:min(720px,96vw)"><div class="dr-head"><b>🎮 ${esc(t('Créateur de jeux'))}</b><span class="dr-hint">${esc(t('Un vrai jeu sur ton écran, avec score et record. Le montage et les blocs sont faits pour toi.'))}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
       <div class="wiz-grid">${GAMES.map(([id, emo, name, how]) => `<button class="wiz-card${id === pick ? ' on' : ''}" data-g="${id}"><span class="wiz-emo">${emo}</span><b>${esc(t(name))}</b><small>${esc(t(how))}</small></button>`).join('')}</div>
       <div class="insp-row wiz-opts"><label>${esc(t('Vitesse'))} <input type="range" min="1" max="10" value="${speed}" data-k="speed"> <b>${speed}</b></label><label><input type="checkbox" data-k="sound"${sound ? ' checked' : ''}> ${esc(t('avec des sons (buzzer)'))}</label></div>
+      <div class="insp-row wiz-opts"><label><b>${esc(t('Écran'))}</b> <select data-k="on">${TARGETS.map((x) => `<option value="${x.id}"${x.id === on ? ' selected' : ''}>${x.icon} ${esc(t(x.label))}</option>`).join('')}</select></label></div>
       <div class="insp-row wiz-opts"><b>${esc(t('Commande'))}</b>${([['buttons', '2 boutons'], ['pot', 'potentiomètre'], ['tilt', 'inclinaison (MPU6050)']] as const).map(([v, l]) => `<label><input type="radio" name="g-ctrl" value="${v}"${ctrl === v ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</div>
-      <div class="insp-row wiz-opts"><b>${esc(t('Mes sprites'))}</b>${oledSprites().length ? (['player', 'thing'] as const).map((k) => `<label>${esc(t(k === 'player' ? 'joueur' : 'objet'))} <select data-k="${k}"><option value="">${esc(t('forme simple'))}</option>${oledSprites().map((x) => `<option value="${esc(x.id)}"${(k === 'player' ? player : thing) === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('') : `<span class="hint">${esc(t('Dessine des sprites OLED (Écrans › Sprites) pour remplacer le joueur et l’objet.'))}</span>`}</div>
-      <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t('Écran OLED, 2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+      <div class="insp-row wiz-opts"${kindNow().type === 'lcd' ? ' hidden' : ''}><b>${esc(t('Mes sprites'))}</b>${oledSprites().length ? (['player', 'thing'] as const).map((k) => `<label>${esc(t(k === 'player' ? 'joueur' : 'objet'))} <select data-k="${k}"><option value="">${esc(t('forme simple'))}</option>${oledSprites().map((x) => `<option value="${esc(x.id)}"${(k === 'player' ? player : thing) === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('') : `<span class="hint">${esc(t('Dessine des sprites pour cet écran (Écrans › Sprites) pour remplacer le joueur et l’objet.'))}</span>`}</div>
+      <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t(kindNow().label))}, ${esc(t('2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
   };
   render();
   document.body.appendChild(box);
@@ -6320,6 +6323,7 @@ function gameCreator() {
   });
   box.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
+    if (el.dataset.k === 'on') (on = el.value), (player = thing = ''), render();
     if (el.dataset.k === 'sound') (sound = el.checked), render();
     if (el.name === 'g-ctrl') (ctrl = el.value as typeof ctrl), render();
     if (el.dataset.k === 'player') player = el.value;
@@ -6339,7 +6343,7 @@ function gameCreator() {
     loading = true;
     let oled: CPart, b1: CPart, b2: CPart, extra: CPart | null = null;
     try {
-      oled = ed.addFunction('oled', undefined, undefined, true);
+      oled = ed.addFunction(kindNow().type as PartType, undefined, undefined, true, kindNow().set as any);
       b1 = ed.addFunction('button', undefined, 'green', true);
       b2 = ed.addFunction('button', undefined, 'blue', true);
       if (sound) ed.addFunction('buzzer', undefined, undefined, true);
@@ -6412,7 +6416,7 @@ document.getElementById('block-issues')?.addEventListener('click', (e) => {
     Blockly.Events.setGroup(true);
     it.fix();
     Blockly.Events.setGroup(false);
-    setStatus(t('Réparé (Ctrl+Z pour annuler)'), 'ok');
+    if (!/^Choisir/.test(it.fixLabel ?? '')) setStatus(t('Réparé (Ctrl+Z pour annuler)'), 'ok');
   }
 });
 let lintTimer = 0;
@@ -6585,7 +6589,7 @@ const DEMOS: Demo[] = [
     ],
   },
   {
-    id: 'jeux', title: 'Créer un jeu', what: 'Un vrai jeu sur l’écran OLED, en 3 clics.',
+    id: 'jeux', title: 'Créer un jeu', what: 'Un vrai jeu sur ton écran, en 3 clics.',
     steps: () => [
       { say: 'Fichier › Créateur de jeux.', at: () => $('#menubar .mb-top'), click: true, run: () => gameCreator() },
       { say: 'On choisit un jeu…', at: () => document.querySelector('#game-dlg [data-g]'), click: true, run: () => document.querySelector<HTMLElement>('#game-dlg [data-g]')?.click() },

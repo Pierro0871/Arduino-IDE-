@@ -627,10 +627,12 @@ export class LcdI2C implements I2CDevice {
       this.cgAddr = b & 0x3f;
     } else if (b & 0x20) this.fourBit = !(b & 0x10);
     else if (b === 0x01) {
+      this.cg = false; // the next letters go to the screen again
       this.ddram.fill(32);
       this.ac = 0;
       this.shift = 0;
     } else if ((b & 0xfe) === 0x02) {
+      this.cg = false;
       this.ac = 0;
       this.shift = 0;
     } else if ((b & 0xf8) === 0x18) this.shift = (this.shift + (b & 4 ? 39 : 1)) % 40;

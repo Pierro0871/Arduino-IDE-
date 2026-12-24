@@ -1,6 +1,6 @@
 import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed } from './segments';
-import { GAME_FN, gameCode, gameCommon, gameHooks } from './games';
+import { GAME_FN, gameCode, gameCommon, gameHooks, gameCommonFor, gameFor, gameHooksTft } from './games';
 import { lighten, pack } from './lighten';
 import { FONT_CHARS } from './fonts';
 import type { UserFont } from './state';
@@ -3546,24 +3546,28 @@ f['comp_scr_align'] = (b, g) => (ecrOf(b, g) ? `ecrAligne(${textOf(b, g, 'TEXT')
 f['comp_scr_text'] = (b, g) => (ecrOf(b, g) ? `ecrEcrire(${textOf(b, g, 'TEXT')}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n` : notWired(b));
 /* ---- Jeux tout faits sur l'écran OLED ---- */
 f['game_play'] = (b, g) => {
-  if (!comp(b, 'oleds')) return notWired(b);
-  const h = oledRowsOf(b);
-  useOled(g, h);
-  useOledTampon(g);
+  const lcd = comp(b, 'lcds');
+  const kind = lcd ? 'lcd' : comp(b, 'oleds') ? 'oled' : partOf(String(b.getFieldValue('PART')))?.type === 'tft' && mod(b) ? 'tft' : null;
+  if (!kind) return notWired(b);
+  const h = kind === 'oled' ? oledRowsOf(b) : 0, rows = lcd && partOf(lcd.id)?.rows === 4 ? 4 : 2;
+  if (kind === 'lcd') (g.lcdReserve = 8), useLcd(g, rows);
+  else if (kind === 'tft') useTft(b, g);
+  else useOled(g, h), useOledTampon(g);
   const id = String(b.getFieldValue('GAME'));
-  const buz = state.sim?.buzzers[0];
-  g.definitions.set('jeux', gameCommon(h, buz ? pinName(buz.pin) : null));
+  const buz = state.sim?.buzzers[0], beep = buz ? pinName(buz.pin) : null;
+  g.definitions.set('jeux', kind === 'oled' ? gameCommon(h, beep) : gameCommonFor(kind, rows, beep));
   // the user's sprites for the player and the object (first picture of each)
   const spr = (field: string) => {
-    const sp = state.sprites.find((x) => x.id === b.getFieldValue(field) && x.screen === 'oled');
-    if (!sp || !sp.parts.length) return null;
-    useSpriteCode(g, 'oled');
-    const names = useSpriteData(g, sp, 'oled');
+    const sp = state.sprites.find((x) => x.id === b.getFieldValue(field) && x.screen === kind);
+    if (!sp || !sp.parts.length || kind === 'lcd') return null;
+    useSpriteCode(g, kind);
+    if (sp.fullColor && kind === 'tft') useSprites16(g);
+    const names = useSpriteData(g, sp, kind);
     const p0 = sp.parts[0];
-    return { w: p0.w, h: p0.h, code: `sprPiece(${names[0]}, ${p0.w}, ${p0.h}, x, y, true, 999);` };
+    return { w: p0.w, h: p0.h, code: `${sp.fullColor && kind === 'tft' ? 'sprPiece16' : 'sprPiece'}(${names[0]}, ${p0.w}, ${p0.h}, x, y, ${kind === 'oled'}, 999);` };
   };
-  g.definitions.set('jeuhooks', gameHooks(id, spr('PLAYER'), spr('THING')));
-  g.definitions.set('jeu_' + id, gameCode(id, h));
+  if (kind !== 'lcd') g.definitions.set('jeuhooks', (kind === 'tft' ? gameHooksTft : gameHooks)(id, spr('PLAYER'), spr('THING')));
+  g.definitions.set('jeu_' + id, kind === 'oled' ? gameCode(id, h) : gameFor(id, kind, rows));
   const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
   const pos = b.getInputTargetBlock('POS') ? `[]() -> int { return constrain((int)(${g.value(b, 'POS', Order.NONE, '50')}), 0, 100); }` : 'nullptr';
   return `${GAME_FN[id]}(${fn('B1')}, ${fn('B2')}, constrain(${g.value(b, 'SPEED', Order.NONE, '5')}, 1, 10), ${pos});  // le jeu ne s'arrête pas\n`;
@@ -4958,15 +4962,7 @@ void sprMontrer() {${kind === 'oled' ? ' oledMontrer(); ' : ' '}}`);
 function spriteOf(b: Blockly.Block) {
   return state.sprites.find((x) => x.id === b.getFieldValue('SPRITE'));
 }
-/** Checks, data, and a function that writes the call drawing one part. */
-function sprCheck(b: Blockly.Block, g: Gen) {
-  const s = spriteOf(b);
-  const scr = sprScreen(b, g);
-  if (!scr) return { err: notWired(b) };
-  if (!s) return { err: '// ⚠ choisis un sprite (bouton « 👾 Sprites »)\n' };
-  if (s.screen !== scr.kind) return { err: `// ⚠ le sprite « ${s.name} » est dessiné pour un écran ${s.screen.toUpperCase()}, pas ${scr.kind.toUpperCase()}\n` };
-  useSpriteCode(g, scr.kind);
-  if (scr.kind === 'tft' && s.fullColor)
+function useSprites16(g: Gen) {
     g.definitions.set('sprites16', `// Sprites en couleurs libres : 2 octets par point (rouge 5 bits, vert 6, bleu 5) ; 0 = noir, transparent pour l'aiguille et les personnages
 void sprPiece16(const uint8_t *d, int w, int h, int x, int y, bool transp, int colonnes) {
   for (int j = 0; j < h; j++)
@@ -4983,6 +4979,16 @@ void sprAiguille16(const uint8_t *d, int w, int h, int cx, int cy, float part) {
       if (c) tftPixel(round(cx + i * co - (j - h / 2) * si), round(cy - i * si - (j - h / 2) * co), c);
     }
 }`);
+}
+/** Checks, data, and a function that writes the call drawing one part. */
+function sprCheck(b: Blockly.Block, g: Gen) {
+  const s = spriteOf(b);
+  const scr = sprScreen(b, g);
+  if (!scr) return { err: notWired(b) };
+  if (!s) return { err: '// ⚠ choisis un sprite (bouton « 👾 Sprites »)\n' };
+  if (s.screen !== scr.kind) return { err: `// ⚠ le sprite « ${s.name} » est dessiné pour un écran ${s.screen.toUpperCase()}, pas ${scr.kind.toUpperCase()}\n` };
+  useSpriteCode(g, scr.kind);
+  if (scr.kind === 'tft' && s.fullColor) useSprites16(g);
   const names = useSpriteData(g, s, scr.kind);
   const slot = scr.kind === 'lcd' ? lcdSlot(g, s) : 0;
   const end = scr.kind === 'lcd' ? lcdSlots.get(g)!.get(s.id + '#end')! : 0;
