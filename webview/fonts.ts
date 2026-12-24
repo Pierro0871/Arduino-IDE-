@@ -190,7 +190,6 @@ export function openFonts(changed: () => void) {
     if (!f) return;
     if (a === 'mv') return move(el.closest<HTMLElement>('[data-d]')!.dataset.d!);
     if (!['clear', 'invert', 'reset', 'bold', 'del'].includes(a ?? '')) return;
-    if (a === 'del' && !confirm(`Supprimer la police « ${f.name} » ?`)) return;
     hist.push();
     const rows = f.g[ch] ?? (f.g[ch] = Array(f.h).fill(0));
     const full = (1 << f.w) - 1;

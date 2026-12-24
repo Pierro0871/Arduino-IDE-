@@ -407,6 +407,7 @@ export function registerListCategory(ws: Blockly.WorkspaceSvg) {
     Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace(), undefined, LIST_TYPE);
   });
   // Variables: a number (also with decimals) or a text, the same blocks
+  ws.registerButtonCallback('CREATE_VARIABLE', (button) => Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace()));
   ws.registerToolboxCategoryCallback('VARIABLE', (workspace) => {
     const items: any[] = [{ kind: 'button', text: Blockly.Msg['NEW_VARIABLE'], callbackKey: 'CREATE_VARIABLE' }];
     const vars = workspace.getVariablesOfType('').sort(Blockly.VariableModel.compareByName);

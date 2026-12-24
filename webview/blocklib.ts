@@ -38,12 +38,32 @@ export function libFlyout(): any[] {
 }
 
 /** A small window to name what is kept (window.prompt does not exist in the IDE). */
-export function askName(title: string, value: string, done: (v: string) => void) {
+/** Our own windows instead of prompt() / confirm() / alert(): the IDE blocks those in a panel. */
+export const tell = (text: string) => void ask(text, ['OK']);
+export const confirmBox = (text: string): Promise<boolean> => ask(text, ['OK', 'Annuler']).then((i) => i === 0);
+function ask(text: string, buttons: string[]): Promise<number> {
+  return new Promise((done) => {
+    document.getElementById('ask-dlg')?.remove();
+    const box = document.createElement('div');
+    box.id = 'ask-dlg';
+    box.innerHTML = `<div class="dr-panel" role="alertdialog" style="width:min(420px,92vw)"><p style="margin:0 0 12px;white-space:pre-wrap">${esc(text)}</p><div class="insp-row">${buttons.map((b, i) => `<button data-i="${i}" class="${i ? '' : 'primary'}">${esc(b)}</button>`).join('')}</div></div>`;
+    document.body.appendChild(box);
+    const end = (i: number) => (box.remove(), done(i));
+    box.querySelector('button')!.focus();
+    box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && end(-1));
+    box.onclick = (e) => {
+      const i = (e.target as HTMLElement).dataset.i;
+      if (i !== undefined) end(Number(i));
+      else if (e.target === box) end(-1);
+    };
+  });
+}
+export function askName(title: string, value: string, done: (v: string) => void, cancel?: () => void) {
   document.getElementById('ask-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'ask-dlg';
   box.innerHTML = `<div class="dr-panel" style="width:min(420px,92vw)"><div class="dr-head"><b>${esc(title)}</b></div>
-    <input value="${esc(value)}" maxlength="40" style="width:100%;box-sizing:border-box">
+    <input value="${esc(value)}" maxlength="90" style="width:100%;box-sizing:border-box">
     <div class="insp-row"><button data-a="ok" class="primary">OK</button><button data-a="cancel">Annuler</button></div></div>`;
   document.body.appendChild(box);
   const input = box.querySelector('input')!;
@@ -52,6 +72,7 @@ export function askName(title: string, value: string, done: (v: string) => void)
   const end = (ok: boolean) => {
     box.remove();
     if (ok) done(input.value);
+    else cancel?.();
   };
   input.addEventListener('keydown', (e) => {
     e.stopPropagation();
@@ -106,7 +127,7 @@ export function manageLibrary(changed: () => void, download: (name: string, text
         changed();
         render();
       } catch {
-        alert('Ce fichier n’est pas une bibliothèque de blocs.');
+        tell('Ce fichier n’est pas une bibliothèque de blocs.');
       }
     }
   });

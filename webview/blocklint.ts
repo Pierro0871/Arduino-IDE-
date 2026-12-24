@@ -64,7 +64,7 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
         fixLabel: 'Mettre une valeur par défaut',
         fix: () => {
           for (const i of empty) {
-            const nb = Blockly.serialization.blocks.append(filler(i), ws) as Blockly.BlockSvg;
+            const nb = Blockly.serialization.blocks.append(filler(i), ws, { recordUndo: true }) as Blockly.BlockSvg;
             nb.setShadow(true);
             i.connection!.connect(nb.outputConnection!);
           }

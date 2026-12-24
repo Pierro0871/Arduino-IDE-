@@ -2,7 +2,7 @@ import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
 import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
 import { Demo, playDemo } from './demos';
-import { askName, keepBlock, manageLibrary } from './blocklib';
+import { askName, confirmBox, tell, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
@@ -21,6 +21,7 @@ import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
+import { extractDialog } from './extractfn';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
@@ -363,7 +364,7 @@ function screenPart(type: 'oled' | 'lcd' | 'tft'): CPart {
 /** Puts a block at the end of « au démarrage » (SETUP) or « répéter indéfiniment » (LOOP), and shows it. */
 function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
-  const block = Blockly.serialization.blocks.append(json, ws) as Blockly.BlockSvg;
+  const block = Blockly.serialization.blocks.append(json, ws, { recordUndo: true }) as Blockly.BlockSvg;
   if (prog) {
     const conn = prog.getInput(where)!.connection!;
     let last = conn.targetBlock();
@@ -458,7 +459,7 @@ function fillMenuInputs(block: Blockly.Block, inputs: Record<string, any>) {
     if (!inp?.connection) continue;
     inp.connection.targetBlock()?.dispose(false);
     if (!inputs[name]) continue;
-    const child = Blockly.serialization.blocks.append(inputs[name].block, ws) as Blockly.BlockSvg;
+    const child = Blockly.serialization.blocks.append(inputs[name].block, ws, { recordUndo: true }) as Blockly.BlockSvg;
     inp.connection.connect(child.outputConnection!);
   }
 }
@@ -485,7 +486,7 @@ function insertMenuWith(app: MenuApp) {
   const right = Math.max(400, ...ws.getTopBlocks(false).map((b) => b.getRelativeToSurfaceXY().x + b.getHeightWidth().width)) + 60;
   const say = (text: string, row: number) => ({ block: { type: 'comp_scr_align', fields: { PART: scr.id, ALIGN: '0' }, inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: text } } }, ROW: { shadow: { type: 'math_number', fields: { NUM: row } } } } } });
   const add = (json: any) => {
-    const b = Blockly.serialization.blocks.append({ ...json, x: right, y }, ws) as Blockly.BlockSvg;
+    const b = Blockly.serialization.blocks.append({ ...json, x: right, y }, ws, { recordUndo: true }) as Blockly.BlockSvg;
     y += b.getHeightWidth().height + 30;
   };
   for (const s of app.screens) {
@@ -584,8 +585,8 @@ function pageEditor() {
       if (where === 'LOOP' || where === 'SETUP') addToProgram(stack, where);
       else {
         let host = ws.getBlocksByType('menu_on_page', false).find((b) => b.getFieldValue('SCREEN') === where);
-        if (!host) host = Blockly.serialization.blocks.append({ type: 'menu_on_page', fields: { SCREEN: where }, x: 40, y: 40 }, ws) as Blockly.BlockSvg;
-        const blk = Blockly.serialization.blocks.append(stack, ws) as Blockly.BlockSvg;
+        if (!host) host = Blockly.serialization.blocks.append({ type: 'menu_on_page', fields: { SCREEN: where }, x: 40, y: 40 }, ws, { recordUndo: true }) as Blockly.BlockSvg;
+        const blk = Blockly.serialization.blocks.append(stack, ws, { recordUndo: true }) as Blockly.BlockSvg;
         const conn = host.getInput('DO')!.connection!;
         let last = conn.targetBlock();
         if (!last) conn.connect(blk.previousConnection!);
@@ -745,7 +746,7 @@ function editMelody(b: Blockly.Block | null) {
       const bz = ed.circuit.parts.find((p) => p.type === 'buzzer');
       if (!bz) return setStatus(t('Ajoute un buzzer au montage pour jouer la mélodie'), 'err');
       const prog = ws.getBlocksByType('arduino_programme', false)[0];
-      const nb = Blockly.serialization.blocks.append({ type: 'music_play', fields: { NOTES: text || 'do', PART: bz.id }, inputs: { TEMPO: { block: { type: 'math_number', fields: { NUM: 120 } } } } }, ws);
+      const nb = Blockly.serialization.blocks.append({ type: 'music_play', fields: { NOTES: text || 'do', PART: bz.id }, inputs: { TEMPO: { block: { type: 'math_number', fields: { NUM: 120 } } } } }, ws, { recordUndo: true });
       const loop = prog?.getInput('LOOP')?.connection;
       if (loop) {
         let last = loop.targetBlock();
@@ -801,6 +802,23 @@ function scheduleSave() {
     vscode.postMessage({ type: 'save', project });
   }, 400);
 }
+
+// Blockly's own questions (« Créer une variable… », « Renommer »…) go through our windows
+Blockly.dialog.setPrompt((message, value, done) => askName(message, value, done, () => done(null)));
+Blockly.dialog.setConfirm((message, done) => void confirmBox(message).then(done));
+Blockly.dialog.setAlert((message, done) => (tell(message), done?.()));
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_extract',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => 'ƒ ' + t('Transformer en fonction…'),
+  preconditionFn: (scope) => (isStep(scope.block) && !!scope.block!.previousConnection ? 'enabled' : 'hidden'),
+  callback: (scope) => scope.block && extractDialog(ws, scope.block, (def, runs) => {
+    ws.refreshToolboxSelection();
+    Blockly.common.setSelected(def);
+    setStatus(`${t('Fonction créée')} : « ${def.getFieldValue('NAME')} »${runs > 1 ? ` (${runs} ${t('endroits remplacés')})` : ''}. ${t('Ctrl+Z pour annuler')}`, 'ok');
+  }),
+  weight: -13,
+});
 
 /* ---------------- Breakpoints: the simulation stops when it reaches the block ---------------- */
 const breakpoints = new Set<string>();
@@ -1912,22 +1930,19 @@ $('#open-sprites').onclick = () => openSpriteEditor(() => {
 });
 
 /* ---------------- New function: a name and its parameters ---------------- */
-$('#new-fn').onclick = () => {
-  const raw = prompt(t('Nom de la fonction et paramètres, séparés par des virgules (ex. clignoter, pin, temps) :'), 'clignoter, pin, temps');
-  if (!raw) return;
-  const [name, ...params] = raw.split(',').map((x) => x.trim().replace(/[^\w]/g, '')).filter(Boolean);
+$('#new-fn').onclick = () => askName(t('Nom de la fonction et paramètres, séparés par des virgules (ex. clignoter, pin, temps) :'), 'clignoter, pin, temps', (raw) => {
+  const [name, ...params] = raw.split(',').map((x) => x.trim().replace(/[^\p{L}\p{N}_]/gu, '')).filter(Boolean);
   if (!name) return;
-  const vars = params.map((pname, i) => ({ name: pname, id: 'fn_' + name + '_' + pname + i }));
-  for (const v of vars) ws.createVariable(v.name, undefined, v.id);
+  const vars = params.map((pname) => ({ name: pname, id: (ws.getVariable(pname, '') ?? ws.createVariable(pname, '')).getId() }));
   const block = Blockly.serialization.blocks.append({
     type: 'procedures_defnoreturn', x: 40, y: 40,
     fields: { NAME: name },
     extraState: { params: vars.map((v) => ({ name: v.name, id: v.id })) },
-  } as any, ws);
+  } as any, ws, { recordUndo: true });
   ws.refreshToolboxSelection();
   Blockly.common.setSelected(block as any);
   setStatus(`Fonction « ${name} » créée : remplis son corps, puis appelle-la dans « répéter indéfiniment ».`, 'ok');
-};
+});
 
 /* ---------------- Automatic history ---------------- */
 let historyItems: { id: string; t: number; size: number }[] = [];
@@ -5620,7 +5635,7 @@ function buildBlockIndex() {
     if (seen.has(key)) return;
     seen.add(key);
     try {
-      const b = Blockly.serialization.blocks.append(item.kind ? { ...item, kind: undefined } : item, hw);
+      const b = Blockly.serialization.blocks.append(item.kind ? { ...item, kind: undefined } : item, hw, { recordUndo: true });
       const text = ' ' + fold(`${b.toString()} ${cat} ${b.tooltip ?? ''}`).replace(/[^a-z0-9]+/g, ' ');
       out.push({ item: { kind: 'block', ...item }, text, words: [...new Set(text.split(' ').filter((w) => w.length >= 3))], mine: cat === t('Mon montage') || cat === 'Mon montage' });
     } catch {
@@ -5745,8 +5760,8 @@ function projectIsEmpty() {
   return ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
 }
 /** Starts from an empty project (the current one stays in « Versions précédentes »). */
-function newProject(ask = true): boolean {
-  if (ask && !projectIsEmpty() && !confirm(t('Commencer un nouveau projet ? Le projet actuel reste dans Fichier › Versions précédentes.'))) return false;
+async function newProject(ask = true): Promise<boolean> {
+  if (ask && !projectIsEmpty() && !await confirmBox(t('Commencer un nouveau projet ? Le projet actuel reste dans Fichier › Versions précédentes.'))) return false;
   loadProject(emptyProject());
   return true;
 }
@@ -5774,7 +5789,7 @@ function projectWizard() {
     if (el.dataset.k === 'sound') opts.sound = el.checked;
     render();
   });
-  box.addEventListener('click', (e) => {
+  box.addEventListener('click', async (e) => {
     const el = e.target as HTMLElement;
     const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
     const p = el.closest<HTMLElement>('[data-p]')?.dataset.p;
@@ -5785,7 +5800,7 @@ function projectWizard() {
     }
     if (a !== 'make') return;
     const P = WIZ_PROJECTS.find((x) => x.id === pick)!;
-    if (!newProject(true)) return;
+    if (!await newProject(true)) return;
     box.remove();
     buildProject(P.parts(opts), (ids) => P.program(ids, opts), P.title);
   });
@@ -5834,7 +5849,7 @@ function phraseAssistant() {
   };
   inp.oninput = update;
   inp.onkeydown = (e) => e.key === 'Enter' && !make.disabled && make.click();
-  box.addEventListener('click', (e) => {
+  box.addEventListener('click', async (e) => {
     const el = e.target as HTMLElement;
     const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
     const x = el.closest<HTMLElement>('[data-x]')?.dataset.x;
@@ -5842,7 +5857,7 @@ function phraseAssistant() {
     if (x) return (inp.value = x), update(), inp.focus();
     if (a !== 'make') return;
     const u = understand(inp.value);
-    if (!u.ok || !newProject(true)) return;
+    if (!u.ok || !await newProject(true)) return;
     box.remove();
     buildProject(u.parts, (ids) => ({ loop: u.program(ids) }), inp.value.trim());
   });
@@ -5880,7 +5895,7 @@ function gameCreator() {
     if (el.dataset.k === 'player') player = el.value;
     if (el.dataset.k === 'thing') thing = el.value;
   });
-  box.addEventListener('click', (e) => {
+  box.addEventListener('click', async (e) => {
     const el = e.target as HTMLElement;
     const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
     const gm = el.closest<HTMLElement>('[data-g]')?.dataset.g;
@@ -5888,7 +5903,7 @@ function gameCreator() {
     if (gm) return (pick = gm), render();
     if (a !== 'make') return;
     const keepSprites = state.sprites; // the sprites drawn for the game go into the new project
-    if (!newProject(true)) return;
+    if (!await newProject(true)) return;
     if (player || thing) state.sprites = keepSprites.filter((x) => x.id === player || x.id === thing);
     box.remove();
     loading = true;
@@ -5996,7 +6011,7 @@ function demoTemplate(i: number) {
   if (!it) return;
   const { kind, ...json } = it;
   void kind;
-  const blk = Blockly.serialization.blocks.append(json, ws);
+  const blk = Blockly.serialization.blocks.append(json, ws, { recordUndo: true });
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   prog?.getInput('LOOP')?.connection?.connect(blk.previousConnection!);
   (ws.getToolbox() as any)?.clearSelection();
@@ -6204,8 +6219,8 @@ function dashboardEditor() {
     if (!prog || !setup) return setStatus(t('Ajoute d’abord un écran couleur TFT au montage'), 'err');
     Blockly.Events.setGroup(true);
     for (const name of ['SETUP', 'LOOP']) prog.getInputTargetBlock(name)?.dispose(false);
-    prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws).previousConnection!);
-    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws).previousConnection!);
+    prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws, { recordUndo: true }).previousConnection!);
+    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws, { recordUndo: true }).previousConnection!);
     Blockly.Events.setGroup(false);
     ws.cleanUp();
     setStatus(t('Blocs du tableau de bord écrits : clique sur Simuler'), 'ok');
@@ -6223,8 +6238,8 @@ function machineEditor() {
     if (!prog) return;
     Blockly.Events.setGroup(true); // one Ctrl+Z puts the old program back
     for (const name of ['SETUP', 'LOOP']) prog.getInputTargetBlock(name)?.dispose(false);
-    if (setup) prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws).previousConnection!);
-    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws).previousConnection!);
+    if (setup) prog.getInput('SETUP')!.connection!.connect(Blockly.serialization.blocks.append(setup, ws, { recordUndo: true }).previousConnection!);
+    if (loop) prog.getInput('LOOP')!.connection!.connect(Blockly.serialization.blocks.append(loop, ws, { recordUndo: true }).previousConnection!);
     Blockly.Events.setGroup(false);
     ws.cleanUp();
     setStatus(t('Blocs de la machine à états écrits : complète les actions si besoin, puis Simuler'), 'ok');

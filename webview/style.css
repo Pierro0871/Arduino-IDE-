@@ -929,3 +929,7 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .replaying #stage { pointer-events: none; }
 #lock-note { pointer-events: none; animation: note-away .6s 5s forwards; }
 @keyframes note-away { to { opacity: 0; } }
+.fn-list { margin: 0; padding: 0 0 0 22px; max-height: 34vh; overflow: auto; font-size: 12px; }
+.fn-list button { width: 100%; text-align: left; margin: 1px 0; opacity: .5; }
+.fn-list button.in { opacity: 1; border-left: 4px solid #4a9eff; }
+.fn-consts { display: flex; flex-direction: column; gap: 4px; max-height: 22vh; overflow: auto; }
