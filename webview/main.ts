@@ -69,6 +69,7 @@ import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
+import { currentToolbox, simpleMenu } from './simpleui';
 import { isScreen, linesOf, ScreenTest, shows, testDialog, TestResult } from './screentest';
 import { ESP_RAM, estimateEsp, espPartition } from './espsize';
 import { espToSim, irqPins, Piece } from './espsim';
@@ -1196,7 +1197,14 @@ function afterCircuitChange() {
   refreshCode();
   runChecks();
   scheduleSave();
+  toolboxForBoard();
   ws.refreshToolboxSelection();
+}
+/** The simple interface shows the Wi-Fi blocks only with an ESP32. */
+let toolboxBoard = '';
+function toolboxForBoard() {
+  if (state.simple && toolboxBoard !== board.id) ws.updateToolbox(currentToolbox());
+  toolboxBoard = board.id;
 }
 ed.onAdded = (part) => showIdeas(part);
 /** « Écran LCD RS », « Arduino broche 7 »… for a pin reference "part:pin". */
@@ -2378,7 +2386,7 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean };
   } catch {
     return {};
   }
@@ -2404,6 +2412,8 @@ function prefsDialog() {
   box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Préférences'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div class="share-row"><div><b>${esc(t('Taille du texte'))}</b></div><div class="insp-row">
       ${[[1, t('Normale')], [1.2, t('Grande')], [1.4, t('Très grande')]].map(([v, l]) => `<button data-a="size" data-v="${v}" class="${prefs.size === v || (!prefs.size && v === 1) ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
+    <div class="share-row"><div><b>${esc(t('Interface'))}</b><div class="hint">${esc(t('Simple : l’essentiel pour débuter. Tes projets ne changent pas, et la recherche trouve toujours tout.'))}</div></div><div class="insp-row">
+      ${[[1, t('Simple')], [0, t('Complète')]].map(([v, l]) => `<button data-a="ui" data-v="${v}" class="${!!prefs.simple === !!v ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Contraste renforcé'))}</b><div class="hint">${esc(t('Bordures et textes plus marqués, pour mieux lire.'))}</div></div>
       <label><input type="checkbox" data-a="contrast"${prefs.contrast ? ' checked' : ''}> ${esc(t('Activer'))}</label></div>
     <p class="hint">${esc(t('Navigation au clavier : Tab pour passer d’un bouton à l’autre, Entrée pour l’activer. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
@@ -2412,6 +2422,7 @@ function prefsDialog() {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
     if (!el) return;
     if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'ui') return setInterface(el.dataset.v === '1'), prefsDialog();
     if (el.dataset.a === 'size') prefs.size = Number(el.dataset.v);
     if (el.dataset.a === 'size' || el.dataset.a === 'contrast') {
       if (el.dataset.a === 'size') prefsDialog();
@@ -2824,6 +2835,7 @@ function loadProject(p: Project | undefined | null) {
     ws.scroll(-ct.left + 16 - (v.left - ws.scrollX), -ct.top + 16 - (v.top - ws.scrollY));
   });
   loading = false;
+  toolboxForBoard();
   setTimeout(maybeHome, 0);
 }
 
@@ -5734,6 +5746,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
+      { label: 'Interface simple', check: () => state.simple, run: () => setInterface(true) }, { label: 'Interface complète', check: () => !state.simple, run: () => setInterface(false) }, '-',
       { label: 'Espace de travail', sub: () => SPACES.map(([v, l]) => ({ label: l, check: () => document.body.dataset.space === v, run: () => applySpace(v) })) }, '-',
       { label: 'Thème', sub: fromSelect('theme') }, { label: 'Langue', sub: fromSelect('lang') }, '-',
       { label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Code C++', run: tab('code') }, { label: 'Schéma', run: tab('schema') }, '-',
@@ -5757,7 +5770,8 @@ window.addEventListener('keydown', (e) => {
     mbar.querySelectorAll('.mb-top.open').forEach((b) => b.classList.remove('open'));
     openTop = null;
   };
-  const drop = (items: MItem[], x: number, y: number, level: number) => {
+  const drop = (all: MItem[], x: number, y: number, level: number) => {
+    const items = simpleMenu(all);
     document.querySelectorAll<HTMLElement>('.mb-drop').forEach((d) => Number(d.dataset.level) >= level && d.remove());
     const d = document.createElement('div');
     d.className = 'mb-drop';
@@ -6092,6 +6106,25 @@ function setPanel(id: string, open: boolean) {
   new MutationObserver(syncHelp).observe($('#inspector'), { attributes: true, attributeFilter: ['hidden'] });
   syncHelp();
 }
+
+/* ---------------- Simple or complete interface ---------------- */
+function applyInterface() {
+  state.simple = !!prefs.simple;
+  document.body.dataset.ui = state.simple ? 'simple' : 'full';
+  ws.updateToolbox(currentToolbox());
+}
+function setInterface(simple: boolean) {
+  prefs.simple = simple;
+  savePrefs();
+  applyInterface();
+  if (simple) {
+    if (document.querySelector('#tabs [data-tab=cablage].active, #tabs [data-tab=schema].active')) document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
+    applySpace('tout');
+  }
+  setStatus(simple ? t('Interface simple : l’essentiel. Le reste revient par Affichage › Interface complète') : t('Interface complète'), 'ok');
+}
+ws.registerButtonCallback('FULLUI', () => setInterface(false));
+setTimeout(applyInterface, 0);
 
 /* ---------------- Workspaces (like Adobe's « Essentials », « Painting »…) ---------------- */
 type Space = 'tout' | 'blocs' | 'montage' | 'simulation' | 'code';

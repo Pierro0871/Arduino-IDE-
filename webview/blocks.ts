@@ -809,10 +809,15 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
   ws.registerToolboxCategoryCallback('BIBLIO', () => libFlyout());
   ws.registerToolboxCategoryCallback('MONTAGE', () => {
     const items: any[] = [];
+    let left = 0; // blocks kept for the complete interface
     const types = new Set(state.circuit.parts.map((p) => p.type));
     for (const d of COMP_BLOCKS) {
       const part = state.circuit.parts.find((p) => d.part.includes(p.type));
       if (!part) continue;
+      if (state.hidden(d.type)) {
+        left++;
+        continue;
+      }
       const inputs: any = {};
       for (const [k, v] of Object.entries(NUM_DEFAULTS[d.type] ?? {})) inputs[k] = num(v);
       if (d.type === 'comp_oled_text_xy') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour' } } };
@@ -908,6 +913,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     }
     if (state.sprites.length >= 1) items.push({ kind: 'block', type: 'sprite_touch', fields: { A: state.sprites[0].id, B: state.sprites[0].id }, inputs: { X1: num(0), Y1: num(0), X2: num(10), Y2: num(0) } });
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
+    if (left) items.push({ kind: 'button', text: '⋯ ' + t('Tous les blocs (interface complète)'), callbackKey: 'FULLUI' });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     return items;
   });

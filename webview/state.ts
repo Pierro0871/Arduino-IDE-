@@ -119,6 +119,8 @@ export const state = {
   fonts: [] as UserFont[],
   light: false, // « Alléger le programme »
   pageVars: (): string[] => [],
+  simple: false, // « Interface simple »
+  hidden: (_type: string): boolean => false, // a block left out of the lists by the simple interface
   undo: (_redo?: boolean): void => {}, // one undo for the blocks, the circuit and the drawings
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],
