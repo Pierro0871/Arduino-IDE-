@@ -115,6 +115,7 @@ export const state = {
   pages: [] as ScreenPage[],
   sprites: [] as Sprite[],
   fonts: [] as UserFont[],
+  light: false, // « Alléger le programme »
   pageVars: (): string[] => [],
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],

@@ -1,4 +1,5 @@
 import { GAME_FN, gameCode, gameCommon, gameHooks } from './games';
+import { lighten, pack } from './lighten';
 import { FONT_CHARS } from './fonts';
 import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
@@ -132,6 +133,12 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
           this.definitions.set(k, v);
         }
     const screensLoop = lcdPartsCode(this).split('\n').map((l) => (l ? this.INDENT + l : l)).join('\n').replace(/\s+$/, '');
+    if (state.light)
+      lighten(this.definitions, (f) => {
+        this.mainSetup = f(this.mainSetup);
+        this.mainLoop = f(this.mainLoop);
+        for (const [k, v] of this.functions) this.functions.set(k, f(v));
+      });
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     const defs = [...this.definitions.values()];
     if (this.prototypes.size) defs.splice(1, 0, [...this.prototypes.values()].join('\n'));
@@ -1605,17 +1612,20 @@ function useDrawing(b: Blockly.Block, g: Gen, id?: string): { name: string; coun
   const name = 'dessin_' + (d.name.normalize('NFD').replace(/[^\w]/g, '_').replace(/^(\d)/, '_$1') || d.id);
   const n = 16 * (d.h ?? 64); // bytes of a frame: 128 columns, 8 rows per byte
   if (!g.definitions.has('dessin:' + d.id)) {
+    const own = d.frames.map((f64) => d.frames.indexOf(f64)); // the same picture twice is written once
     const frames = d.frames.map((f64, i) => {
-      const bytes = Uint8Array.from(atob(f64), (ch) => ch.charCodeAt(0));
-      const hex: string[] = [];
-      for (let k = 0; k < n; k++) hex.push('0x' + (bytes[k] ?? 0).toString(16).padStart(2, '0'));
+      if (own[i] !== i) return '';
+      const raw = Uint8Array.from(atob(f64), (ch) => ch.charCodeAt(0));
+      const full = Array.from({ length: n }, (_, k) => raw[k] ?? 0);
+      const bytes = state.light ? pack(full) : full;
+      const hex = bytes.map((v) => '0x' + v.toString(16).padStart(2, '0'));
       const lines: string[] = [];
-      for (let k = 0; k < n; k += 16) lines.push('  ' + hex.slice(k, k + 16).join(','));
-      return `const uint8_t ${name}_${i + 1}[${n}] PROGMEM = {\n${lines.join(',\n')}\n};`;
+      for (let k = 0; k < bytes.length; k += 16) lines.push('  ' + hex.slice(k, k + 16).join(','));
+      return `const uint8_t ${name}_${i + 1}[${bytes.length}] PROGMEM = {\n${lines.join(',\n')}\n};`;
     });
     g.definitions.set(
       'dessin:' + d.id,
-      `// Dessin « ${d.name} » (${d.frames.length} image${d.frames.length > 1 ? 's' : ''})\n${frames.join('\n')}\nconst uint8_t *const ${name}[] PROGMEM = {${d.frames.map((_, i) => `${name}_${i + 1}`).join(', ')}};`,
+      `// Dessin « ${d.name} » (${d.frames.length} image${d.frames.length > 1 ? 's' : ''})\n${frames.filter(Boolean).join('\n')}\nconst uint8_t *const ${name}[] PROGMEM = {${own.map((i) => `${name}_${i + 1}`).join(', ')}};`,
     );
   }
   return { name, count: d.frames.length, h: d.h ?? 64 };

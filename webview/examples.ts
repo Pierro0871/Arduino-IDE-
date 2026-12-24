@@ -18,6 +18,7 @@ export interface Project {
   dashboard?: any; // the dashboard of the colour screen
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
   scenarios?: Scenario[]; // actions recorded in the simulation
+  light?: boolean; // « Alléger le programme »
   breakpoints?: string[]; // ids of the blocks where the simulation stops
 }
 

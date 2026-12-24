@@ -21,6 +21,7 @@ import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
+import { Weight, weigh } from './lighten';
 import { extractDialog } from './extractfn';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
@@ -2367,6 +2368,7 @@ function loadProject(p: Project | undefined | null) {
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
+  state.light = !!project.light;
   machine = project.machine && Array.isArray(project.machine.states) ? project.machine : null;
   dashboard = project.dashboard && Array.isArray(project.dashboard.widgets) ? project.dashboard : null;
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
@@ -4682,7 +4684,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -4793,6 +4795,7 @@ window.addEventListener('message', (event) => {
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
+      if (/too big|text section exceeds|overflowed by|data section exceeds/i.test(msg.message)) memoryDialog(true);
       break;
   }
 });
@@ -5478,7 +5481,19 @@ function memText() {
   lastFlash = `Flash ${pc(mem.flash, mem.flashMax)} %` + (mem.ram >= 0 || mem.stackPeak ? ` · RAM ${pc(used, mem.ramMax)} %` : '');
 }
 /** The memory window: two gauges and what to do when it is full. */
-function memoryDialog() {
+const WEIGHT_KIND: Record<Weight['kind'], [string, string]> = {
+  dessins: ['🖼 Dessin', 'dessins'], sprites: ['👾 Sprite', 'sprites'], polices: ['🔤 Police', 'polices'], musiques: ['🎵 Mélodie', 'mélodies'], textes: ['💬 Textes du programme (aussi copiés en RAM)', 'textes'], tableaux: ['▦ Tableau', 'tableaux'],
+};
+/** The program as it would be with and without the lighter way. */
+function bothCodes(): [string, string] {
+  const was = state.light;
+  try {
+    return [false, true].map((on) => ((state.light = on), generateBlocks())) as [string, string];
+  } finally {
+    state.light = was;
+  }
+}
+function memoryDialog(tooBig = false) {
   document.getElementById('mem-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'mem-dlg';
@@ -5491,18 +5506,39 @@ function memoryDialog() {
   if (fp > 85) tips.push(t('Le programme est presque trop gros : enlève des dessins, des sprites ou des polices que tu n’utilises pas, ou prends une carte Mega.'));
   if (rp > 75) tips.push(t('La RAM est presque pleine : la carte peut redémarrer toute seule ou faire n’importe quoi. Raccourcis les textes, les listes et les tableaux, et évite les gros sprites sur l’écran OLED (il prend déjà 1 ko de RAM).'));
   if (rp > 50 && ed.circuit.parts.some((p) => p.type === 'oled')) tips.push(t('L’écran OLED peut garder son image en RAM : jusqu’à 1 ko sur les 2 ko de l’Uno.'));
+  if (tooBig) tips.splice(0, 9, t('Le programme est trop gros pour la carte : allège-le ci-dessous, enlève des dessins, ou prends une carte Mega.'));
   if (!tips.length) tips.push(t('Tout va bien : il reste de la place.'));
+  const [plain, light] = codeOverride === null ? bothCodes() : [codeOverride, codeOverride];
+  const now = weigh(state.light ? light : plain);
+  const sum = (w: Weight[], f = (_: Weight) => true) => w.filter(f).reduce((a, x) => a + x.bytes, 0);
+  const inRam = (code: string) => sum(weigh(code.replace(/F\("(?:[^"\\\n]|\\.)*"\)/g, '')), (x) => x.kind === 'textes');
+  const gainF = sum(weigh(plain)) - sum(weigh(light)), gainR = inRam(plain) - inRam(light);
+  const top = Math.max(1, now[0]?.bytes ?? 1);
   box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧠 ${esc(t('Mémoire de la carte'))}</b><span class="dr-hint">${esc(board.label ?? board.id)}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
     ${mem.flash ? `<div><b>Flash</b> (${esc(t('le programme'))}) : ${kb(mem.flash)} / ${kb(mem.flashMax)} — <b>${fp} %</b></div>${bar([[mem.flash, fp > 85 ? '#e5484d' : '#378ef0', 'programme']], mem.flashMax)}
     <div><b>RAM</b> (${esc(t('les variables pendant que ça tourne'))}) : ${mem.ram >= 0 ? `${kb(ram)} ${esc(t('de variables'))} + ` : ''}${kb(mem.stackPeak)} ${esc(t('de pile au plus haut'))}${runner ? ' (' + esc(t('mesuré en direct')) + ')' : ''} / ${kb(mem.ramMax)} — <b>${rp} %</b></div>
     ${bar([[ram, '#8e6cef', 'variables'], [mem.stackPeak, rp > 75 ? '#e5484d' : '#2fb67c', 'pile']], mem.ramMax)}
     <div class="mem-leg"><span><i style="background:#8e6cef"></i>${esc(t('variables (textes, listes, écran…)'))}</span><span><i style="background:#2fb67c"></i>${esc(t('pile : les fonctions en cours'))}</span></div>
-    ${tips.map((x) => `<div class="${rp > 75 || fp > 85 ? 'warn' : 'hint'}">${esc(x)}</div>`).join('')}` : `<div class="hint">${esc(t('Lance une simulation pour mesurer la mémoire.'))}</div>`}</div>`;
+    ${tips.map((x) => `<div class="${rp > 75 || fp > 85 ? 'warn' : 'hint'}">${esc(x)}</div>`).join('')}` : `<div class="${tooBig ? 'warn' : 'hint'}">${esc(tooBig ? tips[0] : t('Lance une simulation pour mesurer la mémoire.'))}</div>`}
+    ${now.length ? `<div class="section-head">${esc(t('Ce qui prend de la place'))}</div>${now.slice(0, 8).map((w) => `<div class="mem-row"><span>${esc(t(WEIGHT_KIND[w.kind][0]))}${w.name ? ` « ${esc(w.name)} »` : ''}</span><i style="width:${Math.max(1, (w.bytes * 120) / top)}px"></i><b>${kb(w.bytes)}</b></div>`).join('')}<p class="hint">${esc(t('Le reste, ce sont les blocs et les bibliothèques des composants.'))}</p>` : ''}
+    ${codeOverride !== null ? '' : state.light
+      ? `<div class="insp-row"><b>✓ ${esc(t('Programme allégé'))}</b><span class="dr-hint">${esc(memGain(gainF, gainR))}</span><button data-a="light">${esc(t('Revenir au programme normal'))}</button></div>`
+      : gainF > 50 || gainR > 20 ? `<div class="insp-row"><button data-a="light" class="primary">🪶 ${esc(t('Alléger le programme'))}</button><span class="dr-hint">${esc(memGain(gainF, gainR))}</span></div><p class="hint">${esc(t('Dessins compressés, lettres inutilisées des polices enlevées, textes laissés en mémoire flash. Rien ne change à l’écran.'))}</p>`
+      : `<p class="hint">${esc(t('Le programme est déjà léger : il n’y a rien à réduire automatiquement.'))}</p>`}</div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
-    if (e.target === box || (e.target as HTMLElement).closest('[data-a=close]')) box.remove();
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (e.target === box || a === 'close') box.remove();
+    if (a === 'light') {
+      state.light = !state.light;
+      refreshCode();
+      scheduleSave();
+      memoryDialog();
+      setStatus(t(state.light ? 'Programme allégé : relance la simulation pour mesurer la mémoire' : 'Programme normal : relance la simulation pour mesurer la mémoire'), 'ok');
+    }
   };
 }
+const memGain = (flash: number, ram: number) => [flash > 0 ? `${t('environ')} ${Math.round(flash / 100) * 100 || flash} ${t('octets de programme en moins')}` : '', ram > 0 ? `${ram} ${t('octets de RAM en moins')}` : ''].filter(Boolean).join(', ');
 function updateStatusBar() {
   const sel = document.getElementById('board') as HTMLSelectElement | null;
   const set = (id: string, html: string) => {

@@ -933,3 +933,4 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .fn-list button { width: 100%; text-align: left; margin: 1px 0; opacity: .5; }
 .fn-list button.in { opacity: 1; border-left: 4px solid #4a9eff; }
 .fn-consts { display: flex; flex-direction: column; gap: 4px; max-height: 22vh; overflow: auto; }
+.mem-row { display: flex; align-items: center; gap: 8px; font-size: 12px; } .mem-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mem-row i { height: 8px; background: #378ef0; border-radius: 2px; } .mem-row b { width: 80px; text-align: right; font-weight: 500; }
