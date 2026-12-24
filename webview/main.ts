@@ -20,6 +20,7 @@ import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom } from './i18n';
 import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
+import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
@@ -36,7 +37,7 @@ import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
-  Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, pinName, wiringGuide,
+  Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide,
   programPinsFromCode, UNO,
 } from './circuit';
 import { toWokwiDiagram } from './wokwi';
@@ -1302,6 +1303,7 @@ ed.onSelect = (sel) => {
   if (['ultrasonic', 'light', 'temp', 'pot', 'dht', 'sound', 'gas', 'flame', 'soil'].includes(p.type)) {
     html += `<label>${esc(t('Bruit de mesure'))} ${select([['0', '0 %'], ['5', '5 %'], ['10', '10 %'], ['20', '20 %']], String(p.noise ?? 0), 'insp-noise')}</label>`;
   }
+  if (sensorRanges(p).length) html += `<button id="insp-curve">📈 ${esc(p.curves ? t('Modifier la courbe…') : t('Faire bouger tout seul…'))}</button>`;
   if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
   if (p.type === 'servo') html += `<label title="${esc(t('Un servo 360° tourne en continu : le bloc « vitesse » règle sa vitesse et son sens au lieu d’un angle.'))}"><input type="checkbox" id="insp-servo360"${p.servo360 ? ' checked' : ''}> ${esc(t('rotation continue (servo 360°)'))}</label>`;
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
@@ -1500,6 +1502,13 @@ ed.onSelect = (sel) => {
   };
   const color = document.getElementById('insp-color') as HTMLSelectElement | null;
   if (color) color.onchange = () => { p.color = color.value; ed.applyAttrs(p); ed.onChange(); ed.select({ part: p.id }); };
+  const curveBtn = document.getElementById('insp-curve');
+  if (curveBtn) curveBtn.onclick = () => curveDialog(partLabel(ed.circuit, p), sensorRanges(p), p, () => {
+    ed.onChange();
+    ed.syncSensor(p.id);
+    ed.select({ part: p.id });
+    setStatus(p.curves ? t('Le capteur suivra cette courbe pendant la simulation') : t('Courbe enlevée'), 'ok');
+  });
   const noise = document.getElementById('insp-noise') as HTMLSelectElement | null;
   if (noise) noise.onchange = () => {
     p.noise = Number(noise.value);
@@ -2363,6 +2372,8 @@ function loadProject(p: Project | undefined | null) {
     b.render();
     b.moveBy(20, 20);
   }
+  scenarios = Array.isArray(project.scenarios) ? project.scenarios : [];
+  scResults.clear();
   breakpoints.clear();
   if (Array.isArray(project.breakpoints)) for (const id of project.breakpoints) ws.getBlockById(id) && breakpoints.add(id);
   paintBreakpoints();
@@ -2997,6 +3008,7 @@ let keyButtons: ((down: boolean) => void)[] = [];
 let cleanups: (() => void)[] = [];
 
 function stopSim() {
+  endScenario();
   runner?.stop();
   runner = null;
   showVarBadges(null);
@@ -3029,10 +3041,162 @@ function stopSim() {
   }
 }
 
+/* ---------------- Sensors that follow a curve ---------------- */
+type Reading = Record<string, any>;
+/** What the user can set on a part: sensor values, potentiometer, joystick, badge. */
+function reading(p: CPart): Reading | null {
+  const el = ed.elementFor(p.id) as any;
+  const o: Reading = {};
+  if (p.sensor !== undefined) o.sensor = p.sensor;
+  if (p.sensor2 !== undefined) o.sensor2 = p.sensor2;
+  if (p.type === 'pot') o.value = Number(el.value);
+  if (p.type === 'joystick') (o.xValue = Number(el.xValue ?? 0)), (o.yValue = Number(el.yValue ?? 0));
+  if (p.type === 'rfid') o.badge = el.badge ?? null;
+  return Object.keys(o).length ? o : null;
+}
+const allReadings = () => Object.fromEntries(ed.circuit.parts.map((p) => [p.id, reading(p)]).filter(([, r]) => r)) as Record<string, Reading>;
+function setReading(id: string, o: Reading) {
+  const p = ed.circuit.parts.find((x) => x.id === id);
+  const el = p && (ed.elementFor(id) as any);
+  if (!p || !el) return; // the part is no longer there
+  for (const [k, v] of Object.entries(o)) {
+    if (k === 'sensor' || k === 'sensor2') p[k] = v;
+    else el[k] = v;
+  }
+  ed.syncSensor(id);
+  if ('value' in o || 'xValue' in o) el.dispatchEvent(new CustomEvent('input', { detail: o.value }));
+}
+function followCurves(r: AVRRunner, appliers: (() => void)[]) {
+  const parts = ed.circuit.parts.filter((p) => p.curves && Object.keys(p.curves).length);
+  if (!parts.length) return;
+  const back = parts.map((p) => [p.id, reading(p)!] as const);
+  cleanups.push(() => back.forEach(([id, o]) => setReading(id, o)));
+  // every 20 ms of the program's time
+  const tick = () => {
+    if (runner !== r) return;
+    const s = r.cpu.cycles / 16e6;
+    for (const p of parts) {
+      const o: Reading = {};
+      for (const { key, min, max } of sensorRanges(p)) {
+        const c = p.curves![key];
+        if (!c) continue;
+        const v = Math.max(min, Math.min(max, curveAt(c, s)));
+        o[key === 'pot' ? 'value' : key] = ['temp', 'dht'].includes(p.type) ? Math.round(v * 10) / 10 : Math.round(v);
+      }
+      setReading(p.id, o);
+    }
+    for (const a of appliers) a();
+    r.cpu.addClockEvent(tick, 320000);
+  };
+  tick();
+}
+
+/* ---------------- Scenarios: what the user does, recorded then replayed ---------------- */
+let scenarios: Scenario[] = [];
+const scResults = new Map<string, string>(); // shown in the window, not kept
+let scNext: { play?: Scenario } | null = null; // for the next start of the simulation
+let scRun: { mode: 'rec' | 'play'; serial: string; rec: Scenario; r: AVRRunner; done?: boolean } | null = null;
+const scRaw = new Map<string, (d: any) => void>(); // inputs that are neither an event nor a value (touch screen)
+const scNote = (e: Omit<ScEvent, 'c'>) => scRun?.mode === 'rec' && scRun.rec.ev.push({ c: scRun.r.cpu.cycles, ...JSON.parse(JSON.stringify(e)) });
+function scenarios_() {
+  const notes: string[] = [];
+  if (ed.circuit.parts.some((p) => p.noise)) notes.push(t('Un capteur a du bruit de mesure : ses valeurs changent à chaque fois, le résultat peut différer un peu.'));
+  if (ed.circuit.parts.some((p) => p.type === 'rtc')) notes.push(t('L’horloge donne l’heure du moment : elle ne sera pas la même en rejouant.'));
+  const go = (play?: Scenario) => {
+    if (noSimulation()) return;
+    scNext = { play };
+    $('#run').click();
+  };
+  scenarioDialog({ list: scenarios, results: scResults, notes, record: () => go(), play: go, changed: scheduleSave });
+}
+function startScenario(r: AVRRunner, sc: { play?: Scenario }, seed: number, appliers: (() => void)[], updaters: (() => void)[]) {
+  const rec: Scenario = sc.play ?? { id: 's' + Date.now().toString(36), name: `${t('Scénario')} ${scenarios.length + 1}`, dur: 0, seed, init: allReadings(), ev: [], serial: '' };
+  const run = (scRun = { mode: sc.play ? 'play' : 'rec', serial: '', rec, r } as NonNullable<typeof scRun>);
+  const bar = document.createElement('div');
+  bar.id = 'sc-bar';
+  bar.className = run.mode;
+  bar.innerHTML = `<b></b><button>${esc(sc.play ? t('Arrêter') : t('Terminer'))}</button>`;
+  bar.querySelector('button')!.onclick = () => {
+    if (runner === r) $('#stop').click();
+  };
+  $('#stage-wrap').after(bar);
+  const fmt = (c: number) => (c / 16e6).toLocaleString('fr-FR', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+  updaters.push(() => (bar.querySelector('b')!.textContent = sc.play ? `▶ ${rec.name} : ${fmt(r.cpu.cycles)} / ${fmt(rec.dur)} s` : `⏺ ${t('Enregistrement')} : ${fmt(r.cpu.cycles)} s · ${rec.ev.length} ${t('actions')}`));
+  cleanups.push(() => bar.remove());
+  if (sc.play) {
+    $('#stage-wrap').classList.add('replaying');
+    cleanups.push(() => $('#stage-wrap').classList.remove('replaying'));
+    r.schedule = rec.ev.map((e) => ({
+      c: e.c,
+      run: () => {
+        if (e.p === 'serial') return sendSerial(e.d);
+        if (e.k === 'raw') return scRaw.get(e.p)?.(e.d);
+        if (e.k === 'set') return setReading(e.p, e.d), appliers.forEach((a) => a());
+        const el = ed.elementFor(e.p) as any;
+        (e.r ? el?.remote : el)?.dispatchEvent(new CustomEvent(e.n!, { detail: e.d }));
+      },
+    }));
+    r.schedule.push({ c: rec.dur, run: () => ((r.paused = true), (run.done = true), setTimeout(() => runner === r && endReplay(run), 0)) });
+    return;
+  }
+  // recording: the events of the parts, and their values looked at before each slice of the program
+  for (const p of ed.circuit.parts) {
+    const el = ed.elementFor(p.id) as any;
+    for (const [target, r1] of [[el, undefined], [el?.remote, 1]] as [HTMLElement | null, 1 | undefined][])
+      for (const n of SC_EVENTS) {
+        const on = (e: Event) => scNote({ p: p.id, k: 'ev', n, ...(r1 ? { r: r1 } : {}), ...((e as CustomEvent).detail != null ? { d: (e as CustomEvent).detail } : {}) });
+        target?.addEventListener(n, on);
+        cleanups.push(() => target?.removeEventListener(n, on));
+      }
+  }
+  const seen = new Map(Object.entries(rec.init).map(([id, o]) => [id, JSON.stringify(o)]));
+  r.onBefore = () => {
+    let changed = false;
+    for (const p of ed.circuit.parts) {
+      if (p.curves || p.type === 'rfid' || !seen.has(p.id)) continue; // curves replay by themselves, badges are events
+      const o = reading(p)!, s = JSON.stringify(o);
+      if (seen.get(p.id) === s) continue;
+      seen.set(p.id, s);
+      scNote({ p: p.id, k: 'set', d: o });
+      changed = true;
+    }
+    if (changed) for (const a of appliers) a();
+  };
+}
+function endReplay(run: NonNullable<typeof scRun>) {
+  const d = firstDiff(run.rec.serial, run.serial);
+  scResults.set(run.rec.id, diffHtml(d, !!run.rec.serial.trim()));
+  stopSim();
+  setStatus(!run.rec.serial.trim() ? t('Scénario rejoué') : d ? `${t('Scénario rejoué : le moniteur série change à la ligne')} ${d.line}` : t('Scénario rejoué : même résultat que l’enregistrement'), d ? 'busy' : 'ok');
+  scenarios_();
+}
+/** The simulation stops: a recording is kept. */
+function endScenario() {
+  const run = scRun;
+  scRun = null;
+  scRaw.clear();
+  if (run?.mode !== 'rec' || run.r.cpu.cycles < 1000) return;
+  run.rec.dur = run.r.cpu.cycles;
+  run.rec.serial = run.serial;
+  scenarios.push(run.rec);
+  scheduleSave();
+  setTimeout(scenarios_, 0);
+}
+
 function startSim(hex: string) {
   stopSim();
   runChecks();
-  const r = new AVRRunner(hex);
+  const sc = scNext;
+  scNext = null;
+  const init = sc?.play?.init;
+  if (init) {
+    const back = allReadings();
+    for (const [id, props] of Object.entries(init)) setReading(id, props);
+    cleanups.push(() => Object.entries(back).forEach(([id, props]) => setReading(id, props)));
+  }
+  const seed = sc?.play?.seed ?? Math.floor(Math.random() * 2 ** 31);
+  const r = new AVRRunner(hex, sc ? seeded(seed) : undefined);
+  const appliers: (() => void)[] = []; // put the readings of the sensors on the pins
   (window as any).__runner = r; // for the tests and the console
   r.speed = simSpeed;
   {
@@ -3072,6 +3236,7 @@ function startSim(hex: string) {
   let busTick = 0;
   updaters.push(() => busTick++ % 8 === 0 && busFrame());
   r.usart.onByteTransmit = (b) => {
+    if (scRun && scRun.serial.length < 100000) scRun.serial += String.fromCharCode(b);
     busLog?.uartByte(r.cpu.cycles, b);
     const ch = utf8.decode(new Uint8Array([b]), { stream: true });
     if (serialAtStart && ch && ch !== '\n' && ch !== '\r' && ($('#ts') as HTMLInputElement).checked) {
@@ -3144,7 +3309,7 @@ function startSim(hex: string) {
       el.removeEventListener('button-press', onDown);
       el.removeEventListener('button-release', onUp);
     });
-    keyButtons.push((down) => (isToggle() ? down && press((latched = !latched)) : press(down)));
+    keyButtons.push((down) => el.dispatchEvent(new CustomEvent(down ? 'button-press' : 'button-release')));
   }
 
   const tones: ToneMeter[] = [];
@@ -3219,6 +3384,7 @@ function startSim(hex: string) {
     const apply = () => (r.adc.channelValues[l.channel] = (part.type === 'light' || part.type === 'soil' || part.type === 'rain' ? 5 * (1 - (part.sensor ?? 50) / 100) : (5 * (part.sensor ?? 0)) / 100) * (1 + noiseOf(part)));
     apply(); // already right for the first reading in setup()
     updaters.push(apply);
+    appliers.push(apply);
     if (part.type === 'slide') {
       const knob = ed.elementFor(part.id) as any;
       updaters.push(() => (knob.level = part.sensor ?? 50));
@@ -3232,6 +3398,7 @@ function startSim(hex: string) {
     };
     apply();
     updaters.push(apply);
+    appliers.push(apply);
   }
   // I2C screens: only the first of each kind answers (they share an address)
   if (sim.lcds.length) {
@@ -3341,7 +3508,12 @@ function startSim(hex: string) {
         break;
       }
       case 'pir':
-        updaters.push(() => r.setInput(P.OUT, !!part.sensor));
+        {
+          const apply = () => r.setInput(P.OUT, !!part.sensor);
+          apply();
+          updaters.push(apply);
+          appliers.push(apply);
+        }
         break;
       case 'seg7': {
         // each segment lights when its pin is HIGH (common cathode on GND)
@@ -3527,12 +3699,20 @@ function startSim(hex: string) {
           at(e);
           touch.pressed = true;
           r.setInput(P.T_IRQ, false);
+          note();
         };
-        const move = (e: PointerEvent) => touch.pressed && at(e);
+        const move = (e: PointerEvent) => touch.pressed && (at(e), note());
         const up = () => {
+          if (!touch.pressed) return;
           touch.pressed = false;
           r.setInput(P.T_IRQ, true);
+          note();
         };
+        scRaw.set(part.id, ([x, y, on]: [number, number, boolean]) => {
+          [touch.x, touch.y, touch.pressed] = [x, y, on];
+          r.setInput(P.T_IRQ, !on);
+        });
+        const note = () => scNote({ p: part.id, k: 'raw', d: [touch.x, touch.y, touch.pressed] });
         target.addEventListener('pointerdown', down);
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);
@@ -3583,20 +3763,20 @@ function startSim(hex: string) {
         r.setInput(P.DT, true);
         r.setInput(P.SW, true);
         let busy = false;
-        for (const ev of Object.keys(seqs))
-          el.addEventListener(ev, () => {
-            if (busy) return;
-            busy = true;
-            seqs[ev].forEach(([a, b], i) =>
-              window.setTimeout(() => {
-                r.setInput(P.CLK, a);
-                r.setInput(P.DT, b);
-                if (i === 3) busy = false;
-              }, 25 * (i + 1)),
-            );
-          });
-        el.addEventListener('button-press', () => r.setInput(P.SW, false));
-        el.addEventListener('button-release', () => r.setInput(P.SW, true));
+        const listen: [string, () => void][] = Object.keys(seqs).map((ev) => [ev, () => {
+          if (busy) return;
+          busy = true;
+          seqs[ev].forEach(([a, b], i) =>
+            r.cpu.addClockEvent(() => {
+              r.setInput(P.CLK, a);
+              r.setInput(P.DT, b);
+              if (i === 3) busy = false;
+            }, 16000 * 25 * (i + 1)),
+          );
+        }]);
+        listen.push(['button-press', () => r.setInput(P.SW, false)], ['button-release', () => r.setInput(P.SW, true)]);
+        for (const [ev, fn] of listen) el.addEventListener(ev, fn);
+        cleanups.push(() => listen.forEach(([ev, fn]) => el.removeEventListener(ev, fn)));
         break;
       }
       case 'dht':
@@ -3606,10 +3786,13 @@ function startSim(hex: string) {
         // with a clock (0x68), the MPU6050 takes 0x69 (its AD0 pin on 5V)
         const mpu = new Mpu6050();
         r.i2c.set(ed.circuit.parts.some((x) => x.type === 'rtc') ? 0x69 : 0x68, mpu);
-        updaters.push(() => {
+        const tilt = () => {
           mpu.pitch = part.sensor ?? 0;
           mpu.roll = part.sensor2 ?? 0;
-        });
+        };
+        tilt();
+        updaters.push(tilt);
+        appliers.push(tilt);
         const sh = () => (mpu.shakeUntil = performance.now() + 500);
         el.addEventListener('mpu-shake', sh);
         cleanups.push(() => el.removeEventListener('mpu-shake', sh));
@@ -3821,6 +4004,8 @@ function startSim(hex: string) {
     $('#hover').textContent = `${probeText} → 🔌 ${v}`;
   });
 
+  followCurves(r, appliers);
+  if (sc) startScenario(r, sc, seed, appliers, updaters);
   r.start(() => {
     for (const u of updaters) u();
   });
@@ -3911,7 +4096,7 @@ window.addEventListener('keydown', (e) => {
   }
   if (!runner) return;
   const i = Number(e.key) - 1;
-  if (i >= 0 && i < keyButtons.length && !keyDown.has(e.key)) {
+  if (i >= 0 && i < keyButtons.length && !keyDown.has(e.key) && scRun?.mode !== 'play') {
     keyDown.add(e.key);
     keyButtons[i](true);
   }
@@ -4154,6 +4339,11 @@ function pumpSerial() {
   if (!runner || !rxQueue.length) return;
   if (runner.usart.writeByte(rxQueue[0])) rxQueue.shift();
 }
+function sendSerial(text: string) {
+  rxQueue.push(...new TextEncoder().encode(text + '\n'));
+  serialEl.textContent += '› ' + text + '\n';
+  pumpSerial();
+}
 $('#serial-send').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>('#serial-in');
@@ -4161,10 +4351,9 @@ $('#serial-send').addEventListener('submit', (e) => {
     setStatus('Lance la simulation pour envoyer un message', 'busy');
     return;
   }
-  rxQueue.push(...new TextEncoder().encode(input.value + '\n'));
-  serialEl.textContent += '› ' + input.value + '\n';
+  scNote({ p: 'serial', k: 'raw', d: input.value });
+  sendSerial(input.value);
   input.value = '';
-  pumpSerial();
 });
 $<HTMLInputElement>('#mute').onchange = (e) => {
   beeper.muted = (e.target as HTMLInputElement).checked;
@@ -4478,7 +4667,7 @@ $('#widen').onclick = () => {
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(scenarios.length ? { scenarios } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -4585,6 +4774,7 @@ window.addEventListener('message', (event) => {
     case 'compileError':
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
+      scNext = null;
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
@@ -4770,6 +4960,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
       { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Scénarios (enregistrer, rejouer)…', run: () => setTimeout(scenarios_, 0) },
       { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',
       { label: 'Mémoire de la carte…', run: () => setTimeout(memoryDialog, 0) },
     ]],

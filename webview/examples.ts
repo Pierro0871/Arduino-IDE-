@@ -1,5 +1,6 @@
 import type { Part } from './simulator';
 import type { Circuit } from './circuit';
+import type { Scenario } from './simtools';
 import type { Drawing, LcdAnim, MenuApp, ScreenPage, Sprite, UserFont } from './state';
 
 export interface Project {
@@ -16,6 +17,7 @@ export interface Project {
   machine?: any; // the state machine of the editor
   dashboard?: any; // the dashboard of the colour screen
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
+  scenarios?: Scenario[]; // actions recorded in the simulation
   breakpoints?: string[]; // ids of the blocks where the simulation stops
 }
 

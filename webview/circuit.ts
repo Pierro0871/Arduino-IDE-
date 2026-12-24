@@ -1,6 +1,7 @@
 /* Circuit editor: parts placed around the Arduino, wires drawn pin to pin,
  * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
 
+import type { Curve, Range } from './simtools';
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
@@ -34,6 +35,7 @@ export interface CPart {
   cols?: number; // LED matrix: columns (the strip is then a grid of count / cols rows)
   zigzag?: boolean; // matrix wired in a snake: odd rows run backwards
   noise?: number; // measurement noise in % (sensors)
+  curves?: Partial<Record<'sensor' | 'sensor2' | 'pot', Curve>>; // the simulated reading follows a curve
   toggle?: boolean; // the button stays pressed until the next click (a switch)
   bounce?: boolean; // the button's contact bounces when pressed
   custom?: { label: string; color: string; pins: string[] }; // a part made by the user
@@ -151,6 +153,28 @@ const NEED_TEXT: Record<Need, string> = {
   GND: 'GND', '5V': '5V', '3.3V': '3,3V (pas 5V !)', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
 };
 export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { rain: 0, slide: 50, hx711: 0, mpu: 0, soil: 40, sound: 10, gas: 5, flame: 0, ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
+
+/** What a sensor can measure in the simulation: one or two values. */
+export function sensorRanges(p: CPart): Range[] {
+  const one = (min: number, max: number, label: string): Range[] => [{ key: 'sensor', min, max, label }];
+  switch (p.type) {
+    case 'pot': return [{ key: 'pot', min: 0, max: 1023, label: 'position' }];
+    case 'pir': return one(0, 1, 'quelqu’un bouge');
+    case 'mpu': return [...one(-90, 90, '° avant/arrière'), { key: 'sensor2', min: -90, max: 90, label: '° gauche/droite' }];
+    case 'dht': return [...one(-20, 60, '°C'), { key: 'sensor2', min: 0, max: 100, label: '% d’humidité' }];
+    case 'ultrasonic': return one(2, 400, 'cm');
+    case 'temp': return one(-20, 60, '°C');
+    case 'sound': return one(0, 100, '% de bruit');
+    case 'gas': return one(0, 100, '% de gaz');
+    case 'soil': return one(0, 100, '% d’humidité');
+    case 'rain': return one(0, 100, '% de pluie');
+    case 'slide': return one(0, 100, '% de la course');
+    case 'hx711': return one(0, 5000, 'g');
+    case 'flame': return one(0, 100, '% de flamme');
+    case 'light': return one(0, 100, '% de lumière');
+  }
+  return [];
+}
 
 export { pinName, pinNumber };
 
@@ -1744,66 +1768,45 @@ export class CircuitEditor {
   /** Slider under a sensor to choose what it measures in the simulation. */
   private addSensorControl(p: CPart) {
     const wrap = this.els.get(p.id)!.wrap;
+    const syncs: (() => void)[] = [];
+    this.sensorSync.set(p.id, syncs);
     if (p.type === 'pir') {
       const box = document.createElement('label');
       box.className = 'sensor-ctl';
-      box.innerHTML = `<input type="checkbox"${p.sensor ? ' checked' : ''}> quelqu’un bouge`;
+      box.innerHTML = `<input type="checkbox"> quelqu’un bouge`;
       const cb = box.querySelector('input')!;
+      syncs.push(() => (cb.checked = !!p.sensor));
       cb.addEventListener('change', () => ((p.sensor = cb.checked ? 1 : 0), this.onChange()));
       wrap.appendChild(box);
-      return;
+      return syncs[0]();
+    }
+    for (const { key, min, max, label } of sensorRanges(p) as (Range & { key: 'sensor' | 'sensor2' })[]) {
+      p[key] ??= p.type === 'dht' ? 50 : 0;
+      const box = document.createElement('label');
+      box.className = 'sensor-ctl';
+      box.innerHTML = `<input type="range" min="${min}" max="${max}"><span></span>`;
+      const input = box.querySelector('input')!;
+      const out = box.querySelector('span')!;
+      const show = () => (out.textContent = `${p.curves?.[key] ? '📈 ' : ''}${String(p[key]).replace('.', ',')}${label.startsWith('°') && p.type === 'mpu' ? '' : ' '}${label}`);
+      syncs.push(() => ((input.value = String(p[key])), show()));
+      show();
+      input.value = String(p[key]);
+      input.addEventListener('input', () => ((p[key] = Number(input.value)), show()));
+      input.addEventListener('change', () => this.onChange());
+      wrap.appendChild(box);
     }
     if (p.type === 'mpu') {
-      p.sensor2 ??= 0;
-      for (const [key, label] of [['sensor', 'avant/arrière'], ['sensor2', 'gauche/droite']] as const) {
-        const box = document.createElement('label');
-        box.className = 'sensor-ctl';
-        box.innerHTML = `<input type="range" min="-90" max="90" value="${p[key]}"><span></span>`;
-        const input = box.querySelector('input')!;
-        const out = box.querySelector('span')!;
-        const show = () => (out.textContent = `${p[key]}° ${label}`);
-        show();
-        input.addEventListener('input', () => ((p[key] = Number(input.value)), show()));
-        input.addEventListener('change', () => this.onChange());
-        wrap.appendChild(box);
-      }
       const shake = document.createElement('button');
       shake.className = 'sensor-ctl mpu-shake';
       shake.textContent = '〰 secouer';
       shake.onclick = () => this.els.get(p.id)?.el.dispatchEvent(new Event('mpu-shake'));
       wrap.appendChild(shake);
-      return;
     }
-    if (p.type === 'dht') {
-      p.sensor2 ??= 50;
-      for (const [key, min, max, unit] of [['sensor', -20, 60, '°C'], ['sensor2', 0, 100, '% d’humidité']] as const) {
-        const box = document.createElement('label');
-        box.className = 'sensor-ctl';
-        box.innerHTML = `<input type="range" min="${min}" max="${max}" value="${p[key]}"><span></span>`;
-        const input = box.querySelector('input')!;
-        const out = box.querySelector('span')!;
-        const show = () => (out.textContent = `${p[key]} ${unit}`);
-        show();
-        input.addEventListener('input', () => ((p[key] = Number(input.value)), show()));
-        input.addEventListener('change', () => this.onChange());
-        wrap.appendChild(box);
-      }
-      return;
-    }
-    const [min, max, unit] = p.type === 'ultrasonic' ? [2, 400, 'cm'] : p.type === 'temp' ? [-20, 60, '°C'] : p.type === 'sound' ? [0, 100, '% de bruit'] : p.type === 'gas' ? [0, 100, '% de gaz'] : p.type === 'soil' ? [0, 100, '% d’humidité'] : p.type === 'rain' ? [0, 100, '% de pluie'] : p.type === 'slide' ? [0, 100, '% de la course'] : p.type === 'hx711' ? [0, 5000, 'g'] : p.type === 'flame' ? [0, 100, '% de flamme'] : [0, 100, '% de lumière'];
-    const box = document.createElement('label');
-    box.className = 'sensor-ctl';
-    box.innerHTML = `<input type="range" min="${min}" max="${max}" value="${p.sensor}"><span></span>`;
-    const input = box.querySelector('input')!;
-    const out = box.querySelector('span')!;
-    const show = () => (out.textContent = `${p.sensor} ${unit}`);
-    show();
-    input.addEventListener('input', () => {
-      p.sensor = Number(input.value);
-      show();
-    });
-    input.addEventListener('change', () => this.onChange());
-    wrap.appendChild(box);
+  }
+  private sensorSync = new Map<string, (() => void)[]>();
+  /** A reading was changed by a curve or a scenario: its slider follows. */
+  syncSensor(id: string) {
+    for (const f of this.sensorSync.get(id) ?? []) f();
   }
 
   private pinPos(ref: string): { x: number; y: number; dir: [number, number] } | null {

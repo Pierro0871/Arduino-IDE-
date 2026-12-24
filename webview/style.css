@@ -448,7 +448,7 @@ body.force-dark #toolbar, body.dark #toolbar { box-shadow: 0 1px 0 rgba(0,0,0,.4
 .mode-btns button.on { background: var(--primary); color: var(--primary-fg); }
 
 /* ---------------- Windows: one look for all ---------------- */
-#drawings, #gallery, #custom-dlg, #shortcuts, #lcd-dlg, #glyph-dlg, #lib-dlg, #share-dlg, #hist-dlg, #prefs-dlg, #scr-wiz, #menu-dlg, #sd-dlg, #page-dlg, #nav-dlg, #sprite-dlg {
+#drawings, #gallery, #custom-dlg, #shortcuts, #lcd-dlg, #glyph-dlg, #lib-dlg, #share-dlg, .modal-dlg, #hist-dlg, #prefs-dlg, #scr-wiz, #menu-dlg, #sd-dlg, #page-dlg, #nav-dlg, #sprite-dlg {
   background: rgba(8, 10, 14, .55); backdrop-filter: blur(3px); animation: dlg-in .14s ease-out;
 }
 @keyframes dlg-in { from { opacity: 0; } to { opacity: 1; } }
@@ -605,7 +605,7 @@ body.adobe #tool-col { background: #2c2c2c; border-color: #1a1a1a; }
 #tool-col .tc-sep { height: 1px; background: var(--border); margin: 3px 2px; }
 #stage-wrap.running #tool-col { opacity: .5; pointer-events: none; }
 /* options bar */
-#circuit-bar { align-items: center; min-height: 34px; }
+#circuit-bar { flex: none; align-items: center; min-height: 34px; }
 #ctx-opts { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; flex-wrap: wrap; font-size: 12px; }
 #ctx-opts .ctx-tool { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; color: var(--fg); }
 #ctx-opts .ctx-sep { width: 1px; height: 18px; background: var(--border); }
@@ -622,7 +622,7 @@ body.adobe #tool-col { background: #2c2c2c; border-color: #1a1a1a; }
 #stage-wrap:has(#tool-col) #stage { left: 46px; }
 #stage-wrap:has(#tool-col) #hover { left: 54px; }
 #tool-col { left: 0; top: 0; bottom: 0; border-radius: 0; border-width: 0 1px 0 0; box-shadow: none; padding: 6px 4px; }
-#ctx-opts { flex-basis: 100%; order: 10; flex-wrap: nowrap; overflow-x: auto; padding: 5px 2px 0; border-top: 1px solid var(--border); margin-top: 2px; scrollbar-width: none; }
+#ctx-opts { flex-basis: 100%; order: 10; flex-wrap: wrap; padding: 5px 2px 0; border-top: 1px solid var(--border); margin-top: 2px; scrollbar-width: none; }
 #ctx-opts > * { flex-shrink: 0; }
 /* stacked panels */
 .pnl { border: 1px solid var(--border); border-radius: 6px; background: var(--panel); flex-shrink: 0; overflow: hidden; }
@@ -916,3 +916,16 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .lv-val:hover, .lv-val:focus-visible { background: rgba(74, 158, 255, .22); }
 .lv-edit { width: 100%; min-width: 90px; font: inherit; }
 #stepbar:not([hidden]) ~ #lv-table { display: none; }
+/* Curves of the sensors, scenarios */
+.modal-dlg { position: fixed; inset: 0; z-index: 200; background: rgba(0,0,0,.45); display: flex; align-items: center; justify-content: center; }
+.curve-panel { width: min(700px, 94vw); display: flex; flex-direction: column; gap: 8px; }
+.curve-panel canvas { touch-action: none; cursor: crosshair; border: 1px solid var(--border, #555); border-radius: 6px; }
+.curve-panel input[type=number] { width: 80px; }
+.sc-item { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 0; border-top: 1px solid rgba(128,128,128,.3); }
+.sc-item input { flex: 1; min-width: 140px; }
+.sc-res { flex-basis: 100%; font-size: 12px; }
+#sc-bar { display: flex; flex: none; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 6px; background: #1b1b1b; color: #fff; border: 2px solid #e5383b; white-space: nowrap; font-variant-numeric: tabular-nums; }
+#sc-bar.play { border-color: #4a9eff; }
+.replaying #stage { pointer-events: none; }
+#lock-note { pointer-events: none; animation: note-away .6s 5s forwards; }
+@keyframes note-away { to { opacity: 0; } }

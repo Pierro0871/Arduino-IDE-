@@ -86,5 +86,14 @@ for (const id of ['uno', 'mega']) {
   for (const pin of [6, 7]) assert(run['w' + pin].length > 40 && run['w' + pin].every((w) => w > 0.5 && w < 2.5) && Math.max(...run['w' + pin]) - Math.min(...run['w' + pin]) > 1, `servo ${id} D${pin}`);
 }
 
+// Curves of the sensors, comparison of two runs
+const st = await load('webview/simtools.ts');
+assert.strictEqual(st.curveAt({ dur: 10, loop: true, v: [0, 10, 0] }, 12.5), 5);
+assert.strictEqual(st.curveAt({ dur: 10, loop: false, v: [0, 10, 4] }, 99), 4);
+assert.strictEqual(st.firstDiff('a\r\nb\r\nc', 'a\r\nb\r\n'), null); // cut a little earlier: same
+assert.strictEqual(st.firstDiff('a\nb\nc\n', 'a\nx\nc\n').line, 2);
+const [r1, r2] = [st.seeded(7), st.seeded(7)];
+assert(r1() === r2() && r1() !== r1());
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('selfcheck OK');

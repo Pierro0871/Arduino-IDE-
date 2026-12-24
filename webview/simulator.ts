@@ -121,7 +121,7 @@ export class AVRRunner {
   paused = false;
   speed = 1; // ×0.1 to ×10: the program's time goes slower or faster than real time
 
-  constructor(hex: string) {
+  constructor(hex: string, rand: () => number = Math.random) {
     loadHex(hex, new Uint8Array(this.program.buffer));
     this.cpu = new CPU(this.program, board.id === 'mega' ? 0x2200 : 8192); // Mega: 8 Ko de RAM à partir de 0x200
     this.cpu.writeHooks[0x3e] = (value) => {
@@ -137,7 +137,7 @@ export class AVRRunner {
     this.usart = new AVRUSART(this.cpu, mega ? { ...usart0Config, rxCompleteInterrupt: 0x32, dataRegisterEmptyInterrupt: 0x34, txCompleteInterrupt: 0x36 } : usart0Config, CPU_HZ);
     this.adc = new AVRADC(this.cpu, mega ? { ...adcConfig, adcInterrupt: 0x3a } : adcConfig);
     // Unconnected analog inputs float: give them random noise so randomSeed() varies.
-    for (let i = 0; i < 8; i++) this.adc.channelValues[i] = Math.random() * 5;
+    for (let i = 0; i < 8; i++) this.adc.channelValues[i] = rand() * 5;
 
     // Pin listeners: which Arduino pins sit on each port bit
     const byPort = new Map<string, [number, number][]>();
@@ -194,9 +194,6 @@ export class AVRRunner {
         twi.completeRead(v);
       },
     };
-    // Unconnected analog inputs float: give them random noise so randomSeed() varies.
-    for (let i = 0; i < 8; i++) this.adc.channelValues[i] = Math.random() * 5;
-
   }
 
   /** null for a pin without digital port (Nano A6/A7). */
@@ -228,6 +225,10 @@ export class AVRRunner {
     this.portFor(pin)?.[0].setPin(this.portFor(pin)![1], high);
   }
 
+  /** Things to do at exact instants (cycles, in order): the actions of a scenario. */
+  schedule: { c: number; run: () => void }[] = [];
+  /** Called at the start of each slice, before the program runs. */
+  onBefore: (() => void) | null = null;
   /** Achieved speed (1 = real time), measured over the last frames: lower than speed when the computer cannot keep up. */
   realSpeed = 1;
   /** Runs the CPU in real time, calling onFrame after each slice. At most ~12 ms of computing per frame, so the screen stays smooth even when the computer cannot keep up. */
@@ -242,8 +243,10 @@ export class AVRRunner {
       const target = start + Math.floor(ms * this.speed * (CPU_HZ / 1000));
       const cpu = this.cpu;
       const deadline = now + 12;
+      this.onBefore?.();
       while (cpu.cycles < target && !this.paused) {
-        const stop = Math.min(target, cpu.cycles + 4000);
+        while (this.schedule.length && this.schedule[0].c <= cpu.cycles) this.schedule.shift()!.run();
+        const stop = Math.min(target, cpu.cycles + 4000, this.schedule[0]?.c ?? Infinity);
         while (cpu.cycles < stop && !this.paused) {
           avrInstruction(cpu);
           cpu.tick();
