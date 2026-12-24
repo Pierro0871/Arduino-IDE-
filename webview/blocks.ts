@@ -1,7 +1,7 @@
 import { libFlyout } from './blocklib';
 import { recipeItems } from './recipes';
 import * as Blockly from 'blockly/core';
-import { t, translateBlockJson } from './i18n';
+import { lang, t, translateBlockJson } from './i18n';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
 
 export const LIST_TYPE = 'Liste';
@@ -266,6 +266,24 @@ defineBlocks([
 
 /* Toolbox ------------------------------------------------------------ */
 
+// « 21,5 » typed in a number field: Blockly removes the comma (→ 215); here it is the decimal mark, and it is shown so
+{
+  const proto = Blockly.FieldNumber.prototype as any;
+  const check = proto.doClassValidation_;
+  proto.doClassValidation_ = function (v: unknown) {
+    return check.call(this, typeof v === 'string' ? v.replace(/^([^,]*),([^,]*)$/, '$1.$2') : v);
+  };
+  if (lang === 'fr') {
+    const text = proto.getText_;
+    const comma = (f: any) => String(f.getValue()).replace('.', ',');
+    proto.getText_ = function () {
+      return text.call(this) ?? comma(this);
+    };
+    proto.getEditorText_ = function () {
+      return comma(this);
+    };
+  }
+}
 const num = (n: number) => ({ shadow: { type: 'math_number', fields: { NUM: n } } });
 
 export const toolbox = translateBlockJson({
@@ -388,6 +406,22 @@ export function registerListCategory(ws: Blockly.WorkspaceSvg) {
   ws.registerButtonCallback('CREER_LISTE', (button) => {
     Blockly.Variables.createVariableButtonHandler(button.getTargetWorkspace(), undefined, LIST_TYPE);
   });
+  // Variables: a number (also with decimals) or a text, the same blocks
+  ws.registerToolboxCategoryCallback('VARIABLE', (workspace) => {
+    const items: any[] = [{ kind: 'button', text: Blockly.Msg['NEW_VARIABLE'], callbackKey: 'CREATE_VARIABLE' }];
+    const vars = workspace.getVariablesOfType('').sort(Blockly.VariableModel.compareByName);
+    if (!vars.length) return items;
+    const v = { VAR: { id: workspace.getVariablesOfType('').slice(-1)[0].getId() } };
+    items.push(
+      { kind: 'label', text: t('Un nombre, avec ou sans virgule') },
+      { kind: 'block', type: 'variables_set', fields: v, inputs: { VALUE: num(0) }, gap: 8 },
+      { kind: 'block', type: 'math_change', fields: v, inputs: { DELTA: num(1) }, gap: 24 },
+      { kind: 'label', text: t('Ou un texte') },
+      { kind: 'block', type: 'variables_set', fields: v, inputs: { VALUE: { shadow: { type: 'text', fields: { TEXT: 'Bonjour' } } } }, gap: 24 },
+      ...vars.map((x) => ({ kind: 'block', type: 'variables_get', fields: { VAR: { id: x.getId() } }, gap: 8 })),
+    );
+    return items;
+  });
   ws.registerToolboxCategoryCallback('LISTES', (workspace) => {
     const items: any[] = [{ kind: 'button', text: t('Créer une liste…'), callbackKey: 'CREER_LISTE' }];
     const lists = workspace.getVariablesOfType(LIST_TYPE);
@@ -413,6 +447,7 @@ export function registerListCategory(ws: Blockly.WorkspaceSvg) {
       { kind: 'block', type: 'texte_contains', inputs: { TEXT: txt('Bonjour'), PART: txt('jour') } },
       { kind: 'block', type: 'texte_upper', inputs: { TEXT: txt('Bonjour') } },
       { kind: 'block', type: 'texte_number', inputs: { TEXT: txt('42') } },
+      { kind: 'block', type: 'texte_decimales', inputs: { NUM: num(21.5) } },
       { kind: 'button', text: t('Créer une variable texte…'), callbackKey: 'CREER_TEXTE' },
     ];
     const vars = workspace.getVariablesOfType(TEXT_TYPE);
@@ -447,6 +482,7 @@ defineBlocks([
   { type: 'texte_length', message0: 'longueur de %1', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'Number', colour: C_TEXT, tooltip: 'Le nombre de lettres.' },
   { type: 'texte_contains', message0: '%1 contient %2 ?', args0: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'PART' }], inputsInline: true, output: 'Boolean', colour: C_TEXT },
   { type: 'texte_upper', message0: '%1 en majuscules', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'String', colour: C_TEXT },
+  { type: 'texte_decimales', message0: '%1 avec %2 décimale(s)', args0: [{ type: 'input_value', name: 'NUM', check: 'Number' }, { type: 'field_dropdown', name: 'N', options: [['0', '0'], ['1', '1'], ['2', '2'], ['3', '3']] }], inputsInline: true, output: 'String', colour: C_TEXT, tooltip: 'Pour afficher un nombre à virgule : 21,5 avec 2 décimales donne « 21,50 ».' },
   { type: 'texte_number', message0: 'nombre dans le texte %1', args0: [{ type: 'input_value', name: 'TEXT' }], output: 'Number', colour: C_TEXT, tooltip: '« 42 » → 42, « 2,5 » → 2,5. 0 si ce n’est pas un nombre.' },
   { type: 'liste_texte_remplir', message0: 'remplir la liste %1 avec %2', args0: [{ type: 'field_variable', name: 'LIST', variable: 'mesTextes', variableTypes: [TEXT_LIST_TYPE], defaultType: TEXT_LIST_TYPE }, { type: 'field_input', name: 'VALUES', text: 'rouge, vert, bleu' }], previousStatement: null, nextStatement: null, colour: C_TEXT, tooltip: `Textes séparés par des virgules (${TEXT_LIST_SIZE} au plus).` },
   { type: 'liste_texte_set', message0: 'mettre l’élément n° %1 de %2 à %3', args0: [{ type: 'input_value', name: 'INDEX', check: 'Number' }, { type: 'field_variable', name: 'LIST', variable: 'mesTextes', variableTypes: [TEXT_LIST_TYPE], defaultType: TEXT_LIST_TYPE }, { type: 'input_value', name: 'VALUE' }], inputsInline: true, previousStatement: null, nextStatement: null, colour: C_TEXT },

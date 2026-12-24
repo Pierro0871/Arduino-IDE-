@@ -41,6 +41,8 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
   stepping = false;
   stepIds: string[] = [];
   stepVars: { name: string; type: string; label?: string }[] = [];
+  /** Ordinary variables that hold a text (« mettre mot à Bonjour »): found from what the blocks put in them. */
+  textVars = new Set<string>();
   /** For each statement block: first and last line (0-based) of its code in the result. */
   lineMap = new Map<string, [number, number]>();
 
@@ -73,12 +75,14 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.nameDB_.populateVariables(workspace);
     this.nameDB_.populateProcedures(workspace);
 
+    this.textVars = findTextVars(workspace);
     const decl: string[] = [];
     for (const v of workspace.getAllVariables()) {
       const name = this.nameDB_.getName(v.getId(), Blockly.Names.NameType.VARIABLE);
-      this.stepVars.push({ name, type: v.type, label: v.name });
+      const isText = v.type === TEXT_TYPE || this.textVars.has(v.getId());
+      this.stepVars.push({ name, type: isText ? TEXT_TYPE : v.type, label: v.name });
       if (v.type === LIST_TYPE) decl.push(`float ${name}[${LIST_SIZE}];`);
-      else if (v.type === TEXT_TYPE) decl.push(`String ${name} = "";`);
+      else if (isText) decl.push(`String ${name} = "";`);
       else if (v.type === TEXT_LIST_TYPE) decl.push(`String ${name}[${TEXT_LIST_SIZE}];`);
       else decl.push(`float ${name} = 0;`);
     }
@@ -196,6 +200,47 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     return this.valueToCode(block, name, order) || fallback;
   }
 }
+
+const TEXT_BLOCKS = new Set(['text', 'text_join', 'texte_get', 'texte_upper', 'texte_decimales', 'liste_texte_get', 'serial_text', 'comp_key_text', 'comp_rtc_text']);
+/** Does this value block give a text? */
+function givesText(b: Blockly.Block | null, vars: Set<string>): boolean {
+  if (!b) return false;
+  if (TEXT_BLOCKS.has(b.type)) return true;
+  if (b.type === 'variables_get') return vars.has(b.getFieldValue('VAR'));
+  if (b.type === 'logic_ternary') return givesText(b.getInputTargetBlock('THEN'), vars) || givesText(b.getInputTargetBlock('ELSE'), vars);
+  if (b.type === 'procedures_callreturn') return returnsText(b.workspace, b.getFieldValue('NAME'), vars);
+  const check = b.outputConnection?.getCheck();
+  return !!check && check.length === 1 && check[0] === 'String';
+}
+const returnsText = (ws: Blockly.Workspace, name: string, vars: Set<string>): boolean => {
+  const def = ws.getBlocksByType('procedures_defreturn', false).find((d) => d.getFieldValue('NAME') === name);
+  const ret = def?.getInputTargetBlock('RETURN');
+  return !!ret && ret.type !== 'procedures_callreturn' && givesText(ret, vars);
+};
+/** A text goes from variable to variable and into the parameters of functions: looked at again until nothing changes. */
+function findTextVars(ws: Blockly.Workspace): Set<string> {
+  const vars = new Set<string>();
+  const blocks = ws.getAllBlocks(false).filter((b) => b.isEnabled());
+  const sets = blocks.filter((b) => b.type === 'variables_set');
+  const calls = blocks.filter((b) => b.type === 'procedures_callnoreturn' || b.type === 'procedures_callreturn');
+  const defs = blocks.filter((b) => b.type === 'procedures_defnoreturn' || b.type === 'procedures_defreturn');
+  for (let before = -1; before !== vars.size; ) {
+    before = vars.size;
+    for (const b of sets) if (givesText(b.getInputTargetBlock('VALUE'), vars)) vars.add(b.getFieldValue('VAR'));
+    for (const c of calls) {
+      const params = (defs.find((d) => d.getFieldValue('NAME') === c.getFieldValue('NAME')) as any)?.getVarModels() as Blockly.VariableModel[] | undefined;
+      params?.forEach((v, i) => givesText(c.getInputTargetBlock('ARG' + i), vars) && vars.add(v.getId()));
+    }
+  }
+  return vars;
+}
+/** The value of an input, turned into a text. */
+const asText = (b: Blockly.Block, g: Gen, input: string) => {
+  useTexte(g);
+  return `texte(${g.value(b, input, Order.NONE, '""')})`;
+};
+const useNumberIn = (g: Gen) => g.definitions.set('versNombre', `// "2,5" → 2.5 (virgule ou point)
+float versNombre(String s) { s.replace(',', '.'); s.trim(); return s.toFloat(); }`);
 
 export const arduino = new ArduinoGenerator();
 
@@ -379,11 +424,10 @@ const CMP: Record<string, [string, number]> = {
   EQ: ['==', Order.EQUALITY], NEQ: ['!=', Order.EQUALITY], LT: ['<', Order.RELATIONAL],
   LTE: ['<=', Order.RELATIONAL], GT: ['>', Order.RELATIONAL], GTE: ['>=', Order.RELATIONAL],
 };
-const TEXT_BLOCKS = new Set(['text', 'text_join', 'texte_get', 'texte_upper', 'liste_texte_get', 'serial_text', 'comp_key_text', 'comp_rtc_text']);
 f['logic_compare'] = (b, g) => {
   const [op, order] = CMP[b.getFieldValue('OP')];
   // Texts: compare the letters, not where they are in memory ("a" == "a" is false in C++)
-  const isText = ['A', 'B'].some((k) => TEXT_BLOCKS.has(b.getInputTargetBlock(k)?.type ?? ''));
+  const isText = ['A', 'B'].some((k) => givesText(b.getInputTargetBlock(k), g.textVars));
   if (isText) {
     useTexte(g);
     return [`texte(${g.value(b, 'A', Order.NONE, '""')}) ${op} texte(${g.value(b, 'B', Order.NONE, '""')})`, order];
@@ -477,18 +521,31 @@ f['text_join'] = (b, g) => {
 };
 
 /* ---- Variables ---- */
-f['variables_get'] = (b, g) => [g.varName(b), Order.ATOMIC];
-f['variables_set'] = (b, g) => `${g.varName(b)} = ${g.value(b, 'VALUE', Order.ASSIGNMENT)};\n`;
-f['math_change'] = (b, g) => `${g.varName(b)} += ${g.value(b, 'DELTA', Order.ASSIGNMENT, '1')};\n`;
+f['variables_get'] = (b, g) => {
+  // a text where a number is expected: the number written in it
+  const check = b.outputConnection?.targetConnection?.getCheck();
+  if (g.textVars.has(b.getFieldValue('VAR')) && check && !check.includes('String')) {
+    useNumberIn(g);
+    return [`versNombre(${g.varName(b)})`, Order.POSTFIX];
+  }
+  return [g.varName(b), Order.ATOMIC];
+};
+f['variables_set'] = (b, g) => g.textVars.has(b.getFieldValue('VAR')) ? `${g.varName(b)} = ${asText(b, g, 'VALUE')};\n` : `${g.varName(b)} = ${g.value(b, 'VALUE', Order.ASSIGNMENT)};\n`;
+f['math_change'] = (b, g) => {
+  if (!g.textVars.has(b.getFieldValue('VAR'))) return `${g.varName(b)} += ${g.value(b, 'DELTA', Order.ASSIGNMENT, '1')};\n`;
+  useNumberIn(g);
+  useTexte(g);
+  return `${g.varName(b)} = texte(versNombre(${g.varName(b)}) + ${g.value(b, 'DELTA', Order.ADDITIVE, '1')});\n`;
+};
 
 /* ---- Fonctions ---- */
 function procedureDef(b: Blockly.Block, g: Gen) {
   const name = g.getProcedureName(b.getFieldValue('NAME'));
-  const args = (b as any).getVarModels().map((v: Blockly.VariableModel) => 'float ' + g.getVariableName(v.getId()));
-  const ret = b.getInput('RETURN') ? g.valueToCode(b, 'RETURN', Order.NONE) || '0' : '';
-  const type = b.type === 'procedures_defreturn' ? 'float' : 'void';
+  const args = (b as any).getVarModels().map((v: Blockly.VariableModel) => (g.textVars.has(v.getId()) ? 'String ' : 'float ') + g.getVariableName(v.getId()));
+  const type = b.type !== 'procedures_defreturn' ? 'void' : returnsText(b.workspace, b.getFieldValue('NAME'), g.textVars) ? 'String' : 'float';
+  const ret = type === 'void' ? '' : type === 'String' ? asText(b, g, 'RETURN') : g.value(b, 'RETURN', Order.NONE);
   let body = g.statementToCode(b, 'STACK');
-  if (type === 'float') body += `${g.INDENT}return ${ret};\n`;
+  if (type !== 'void') body += `${g.INDENT}return ${ret};\n`;
   const sig = `${type} ${name}(${args.join(', ')})`;
   g.prototypes.set(name, sig + ';');
   g.functions.set(name, `${sig} {\n${body}}`);
@@ -500,7 +557,9 @@ function call(b: Blockly.Block, g: Gen) {
   const name = g.getProcedureName(b.getFieldValue('NAME'));
   const n = (b as any).getVars().length;
   const args: string[] = [];
-  for (let i = 0; i < n; i++) args.push(g.value(b, 'ARG' + i, Order.NONE));
+  const def = Blockly.Procedures.getDefinition(b.getFieldValue('NAME'), b.workspace) as any;
+  const params: Blockly.VariableModel[] = def?.getVarModels() ?? [];
+  for (let i = 0; i < n; i++) args.push(params[i] && g.textVars.has(params[i].getId()) ? asText(b, g, 'ARG' + i) : g.value(b, 'ARG' + i, Order.NONE));
   return `${name}(${args.join(', ')})`;
 }
 f['procedures_callnoreturn'] = (b, g) => call(b, g) + ';\n';
@@ -508,7 +567,8 @@ f['procedures_callreturn'] = (b, g) => [call(b, g), Order.POSTFIX];
 f['procedures_ifreturn'] = (b, g) => {
   const cond = g.value(b, 'CONDITION', Order.NONE, 'false');
   const hasValue = (b as any).hasReturnValue_;
-  const v = hasValue ? ' ' + g.value(b, 'VALUE', Order.NONE) : '';
+  const root = b.getRootBlock();
+  const v = !hasValue ? '' : ' ' + (returnsText(b.workspace, root.getFieldValue('NAME') ?? '', g.textVars) ? asText(b, g, 'VALUE') : g.value(b, 'VALUE', Order.NONE));
   return `if (${cond}) {\n${g.INDENT}return${v};\n}\n`;
 };
 
@@ -2695,9 +2755,13 @@ f['texte_upper'] = (b, g) => {
   g.definitions.set('majuscules', 'String enMajuscules(String s) { s.toUpperCase(); return s; }');
   return [`enMajuscules(${textOf(b, g, 'TEXT')})`, Order.POSTFIX];
 };
+f['texte_decimales'] = (b, g) => {
+  g.definitions.set('decimales', `// 3.14159 avec 2 décimales → "3,14"
+String avecDecimales(float x, byte n) { String s = String(x, n); s.replace('.', ','); return s; }`);
+  return [`avecDecimales(${g.value(b, 'NUM', Order.NONE)}, ${b.getFieldValue('N')})`, Order.POSTFIX];
+};
 f['texte_number'] = (b, g) => {
-  g.definitions.set('versNombre', `// "2,5" → 2.5 (virgule ou point)
-float versNombre(String s) { s.replace(',', '.'); s.trim(); return s.toFloat(); }`);
+  useNumberIn(g);
   return [`versNombre(${textOf(b, g, 'TEXT')})`, Order.POSTFIX];
 };
 const textIndex = (b: Blockly.Block, g: Gen) => `(int)constrain(${g.value(b, 'INDEX', Order.ADDITIVE, '1')} - 1, 0, ${TEXT_LIST_SIZE - 1})`;
