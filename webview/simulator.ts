@@ -33,7 +33,8 @@ function lazyTimer(timer: AVRTimer, config: typeof timer0Config, cpu: CPU) {
       n = TOP > v ? TOP - v : 1; // up to TOP
       for (const o of ocrs) if (o > v && o <= TOP) n = Math.min(n, o - v);
     } else {
-      n = TOP + 1 - v; // the overflow
+      // the overflow, in two jumps at least: after a whole lap the counter is back at the same value and avr8js would see no match
+      n = Math.min(TOP + 1 - v, Math.max(1, (TOP + 1) >> 1));
       for (const o of ocrs) if (o > v && o <= TOP) n = Math.min(n, o - v);
     }
     return Math.max(1, Math.min(n, 0x10000));

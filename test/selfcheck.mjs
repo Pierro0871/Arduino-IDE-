@@ -69,5 +69,22 @@ assert.strictEqual(im.codeToBlocks('int x=0;\nvoid setup(){}\nvoid loop(){ switc
 const withConst = JSON.stringify(im.codeToBlocks('const int LED = 9;\nvoid setup(){ pinMode(LED, OUTPUT);}\nvoid loop(){ analogWrite(LED, 128); }').workspace);
 assert(withConst.includes('arduino_analog_write') && !withConst.includes('arduino_raw'));
 
+// Simulator: the real Servo library moves two servos on Uno and Mega (pulses of 0.54 to 2.4 ms on D6 and D7)
+const simEntry = path.join(process.cwd(), 'test', '.sim-entry.ts');
+fs.writeFileSync(simEntry, "export { AVRRunner } from '../webview/simulator'; export { setBoard } from '../webview/boards'; export { avrInstruction } from 'avr8js';");
+let sim;
+try { sim = await load(simEntry); } finally { fs.rmSync(simEntry); }
+for (const id of ['uno', 'mega']) {
+  sim.setBoard(id);
+  const run = new sim.AVRRunner(fs.readFileSync(`test/fixtures/servo-${id}.hex`, 'utf8'));
+  for (const pin of [6, 7]) {
+    let up = 0;
+    run['w' + pin] = [];
+    run.onPin(pin, (high, c) => (high ? (up = c) : up && run['w' + pin].push((c - up) / 16000)));
+  }
+  while (run.cpu.cycles < 16e6) sim.avrInstruction(run.cpu), run.cpu.tick();
+  for (const pin of [6, 7]) assert(run['w' + pin].length > 40 && run['w' + pin].every((w) => w > 0.5 && w < 2.5) && Math.max(...run['w' + pin]) - Math.min(...run['w' + pin]) > 1, `servo ${id} D${pin}`);
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log('selfcheck OK');
