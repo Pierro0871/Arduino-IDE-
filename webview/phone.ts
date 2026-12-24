@@ -5,9 +5,10 @@ import { WebPage, WEB_CSS, pageClient, pageSpec } from './webpage';
 import { WEATHER } from './netgen';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
-type Tab = 'page' | 'net' | 'bt' | 'notif';
+type Tab = 'wifi' | 'page' | 'net' | 'bt' | 'notif';
 /** What the user set stays for the next simulation. */
-const world = { box: true, weather: ['18.5', '62', '12', '0', '1', '22', '11'], net: {} as Record<string, string> };
+const world = { box: true, weather: ['18.5', '62', '12', '0', '1', '22', '11'], net: {} as Record<string, string>, home: '' };
+const AROUND = ['MaBox', 'Freebox-7A2C', 'Livebox-Voisin'];
 const SKY: [string, string][] = [['☀ soleil', '0'], ['🌤 éclaircies', '1'], ['☁ nuages', '3'], ['🌫 brouillard', '45'], ['🌧 pluie', '61'], ['🌦 averses', '80'], ['❄ neige', '71'], ['⛈ orage', '95']];
 
 /** Makes a window follow the mouse by its head. */
@@ -32,7 +33,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
   let show: ((v: string[] | null) => void) | null = null, refresh = 0;
   const values: string[] = page.items.map(() => ''), notes: { a: string; b: string; h: string }[] = [], chat: { me: boolean; s: string }[] = [];
   const asked: { n: number; what: string }[] = [];
-  let city = '';
+  let city = '', portal = '', wrong = '';
   const queue: number[] = [];
   const pump = () => { if (queue.length && uart.writeByte(queue[0])) queue.shift(); };
   uart.onRxComplete = pump;
@@ -40,6 +41,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
   const reach = () => !!ap || world.box;
   const hour = () => new Date().toTimeString().slice(0, 5);
   const tabs = (): [Tab, string][] => [
+    ...(portal ? [['wifi', '📶 Wi-Fi'] as [Tab, string]] : []),
     ...(page.items.length || opened ? [['page', '🌐 ' + t('Page')] as [Tab, string]] : []),
     ...(city || asked.length ? [['net', '🌤 ' + t('Internet')] as [Tab, string]] : []),
     ...(notes.length ? [['notif', '🔔 ' + notes.length] as [Tab, string]] : []),
@@ -80,7 +82,19 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     bar();
     const scr = q('.ph-scr');
     show = null;
-    if (tab === 'page') {
+    if (tab === 'wifi') {
+      const known = world.home;
+      scr.innerHTML = `<div class="ph-pad">${known ? `<p class="ph-hint">${esc(t('La carte a gardé ce Wi-Fi'))} : <b>${esc(known)}</b></p><button data-w="forget">${esc(t('L’oublier (comme le bouton BOOT de la carte)'))}</button><p class="ph-hint">${esc(t('Au prochain lancement, la carte demandera encore.'))}</p>`
+        : `<p class="ph-hint">${esc(t('Connecté au réseau de la carte'))} « ${esc(portal)} »</p><b>${esc(t('Wi-Fi de la maison'))}</b>${wrong ? `<p class="ph-no">${esc(wrong)}</p>` : ''}<label>${esc(t('Réseau'))} <select data-w="ssid">${AROUND.map((x) => `<option>${esc(x)}</option>`).join('')}</select></label><label>${esc(t('Mot de passe'))} <input data-w="pass" type="password" placeholder="${esc(t('8 lettres au moins'))}"></label><button data-w="go">${esc(t('Se connecter'))}</button>`}</div>`;
+      scr.querySelector<HTMLElement>('[data-w=forget]')?.addEventListener('click', () => ((world.home = ''), (portal = ''), draw()));
+      scr.querySelector<HTMLElement>('[data-w=go]')?.addEventListener('click', () => {
+        const name = q<HTMLSelectElement>('[data-w=ssid]').value;
+        if (q<HTMLInputElement>('[data-w=pass]').value.length < 8 || !world.box) return void ((wrong = t('Pas de connexion : vérifie le mot de passe et la box.')), draw());
+        world.home = name;
+        say('c0=' + name);
+        draw();
+      });
+    } else if (tab === 'page') {
       scr.innerHTML = `<div class="ph-url">http://${ap ? '192.168.4.1' : '192.168.1.42'}</div><div class="ph-web"></div>`;
       const host = q('.ph-web');
       if (!opened) return void (host.innerHTML = `<p class="ph-no">${esc(t('La page n’est pas encore ouverte par le programme.'))}</p>`);
@@ -122,6 +136,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
       say(`t0=${d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()}`);
     } else if (k === 'V') { values[n] = v; later(); }
     else if (k === 'C') { wifi = v; draw(); }
+    else if (k === 'P') { portal = v; tab = 'wifi'; if (world.home) say('c0=' + world.home); draw(); }
     else if (k === 'A') { ap = v; draw(); }
     else if (k === 'O') { opened = true; tab = 'page'; draw(); }
     else if (k === 'M') { city = v; world.weather.forEach((x, i) => say(`m${i}=${x}`)); if (tab !== 'page' || !opened) tab = 'net'; draw(); }

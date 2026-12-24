@@ -374,7 +374,7 @@ export const toolbox = translateBlockJson({
     {
       kind: 'category', name: 'Wi-Fi (ESP32)', colour: 200, contents: [
         { kind: 'label', text: 'Pour la carte ESP32 (Carte › Modèle de carte)' },
-        { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_create' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' },
+        { kind: 'block', type: 'wifi_portal' }, { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_create' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' },
         { kind: 'label', text: 'Page web' },
         { kind: 'button', text: '🎨 Éditeur de page web', callbackKey: 'webEditor' },
         { kind: 'block', type: 'web_start' }, { kind: 'block', type: 'web_value', inputs: { VALUE: num(0) } }, { kind: 'block', type: 'web_on_button' },
@@ -955,6 +955,7 @@ defineBlocks([
   { type: 'serial_text', message0: 'message reçu (texte)', output: null, colour: C_SERIAL },
   { type: 'serial_number', message0: 'message reçu (nombre)', output: 'Number', colour: C_SERIAL },
   { type: 'wifi_connect', message0: '📶 se connecter au Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MaBox' }, { type: 'field_input', name: 'PASS', text: 'motdepasse' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. Attend la connexion 15 secondes au plus, puis écrit l’adresse de la carte dans le moniteur série (à taper dans le navigateur du téléphone, sur le même Wi-Fi).' },
+  { type: 'wifi_portal', message0: '📱 choisir le Wi-Fi sur le téléphone, réseau de réglage %1', args0: [{ type: 'field_input', name: 'SSID', text: 'Regler-ma-carte' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'ESP32 seulement. La première fois, la carte crée ce réseau Wi-Fi : le téléphone s’y connecte, une page montre les box autour, on choisit et on tape le mot de passe. La carte le garde. Pour changer de box : appuie sur BOOT juste après le démarrage. Le réglage se fait près de la carte, sur un réseau sans mot de passe.' },
   { type: 'wifi_ok', message0: 'Wi-Fi connecté ?', output: 'Boolean', colour: 200 },
   { type: 'wifi_ip', message0: 'adresse de la carte (IP)', output: null, colour: 200, tooltip: 'Par exemple 192.168.1.42 : tape-la dans le navigateur du téléphone.' },
   { type: 'web_start', message0: '🌐 ouvrir la page web %1', args0: [{ type: 'field_input', name: 'TITLE', text: 'Ma maison' }], previousStatement: null, nextStatement: null, colour: 200, tooltip: 'Après la connexion Wi-Fi : la carte devient un petit site, avec tes boutons et tes valeurs.' },

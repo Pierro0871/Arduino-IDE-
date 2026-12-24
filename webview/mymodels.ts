@@ -78,7 +78,7 @@ export function onlyScreen(project: Json, id: string): Json {
   const net = steps.some((b) => kept.has(b) && [...tree(alone(b))].some((x) => /^(net_|web_|wifi_)/.test(x.type)));
   if (prog) for (const n of ['SETUP', 'LOOP']) {
     const list = chainOf(prog.inputs?.[n]?.block), some = list.some((b) => kept.has(b));
-    const first = link(list.filter((b) => kept.has(b) || (some && b.type === 'arduino_delay') || (net && b.type === 'wifi_connect')));
+    const first = link(list.filter((b) => kept.has(b) || (some && b.type === 'arduino_delay') || (net && /^wifi_(connect|portal|create)$/.test(b.type))));
     prog.inputs = { ...prog.inputs, [n]: first ? { block: first } : undefined };
   }
   p.workspace.blocks.blocks = tops.filter((b) => b === prog || kept.has(b));

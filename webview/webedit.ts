@@ -255,7 +255,7 @@ export function openWebEditor(host: WebHost) {
       };
       const start = ws.getBlocksByType('web_start', false)[0];
       if (start) start.setFieldValue(state.web.title, 'TITLE');
-      const net = ['wifi_connect', 'wifi_create'].some((x) => ws.getBlocksByType(x, false).length);
+      const net = ['wifi_connect', 'wifi_create', 'wifi_portal'].some((x) => ws.getBlocksByType(x, false).length);
       if (!net) put('SETUP', { type: 'wifi_connect' }, true);
       if (!start) put('SETUP', { type: 'web_start', fields: { TITLE: state.web.title } }, true);
       for (const i of [...items].reverse()) {

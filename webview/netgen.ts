@@ -15,6 +15,7 @@ unsigned long simHeureA = 0;
 void (*simPage)(int, const String &) = nullptr;
 void (*simNet)(char, int, const String &) = nullptr;
 void (*simBt)(const String &) = nullptr;
+void (*simChoix)(int, const String &) = nullptr;
 void simLire() {
   while (Serial3.available()) {
     char c = Serial3.read();
@@ -29,6 +30,7 @@ void simLire() {
     else if (genre == 'p' && simPage) simPage(n, v);
     else if ((genre == 'g' || genre == 'm') && simNet) simNet(genre, n, v);
     else if (genre == 'b' && simBt) simBt(v);
+    else if (genre == 'c' && simChoix) simChoix(n, v);
   }
 }
 void simAttendre(unsigned int ms) { unsigned long debut = millis(); while (millis() - debut < ms) simLire(); }
@@ -82,6 +84,105 @@ void wifiCreer(const char *nom, const char *mdp) {
   wifiPropre = true;
   simDire('A', strlen(mdp) >= 8, nom);
   Serial.println("Wi-Fi de la carte prêt (simulation). Dans le navigateur : http://192.168.4.1");
+}`;
+
+/** The Wi-Fi of the house is chosen on the phone, and kept in the board. */
+export const portalCode = () => espCode() ? `// Le Wi-Fi se choisit sur le téléphone : la carte fait son propre réseau, une page montre les box autour, puis le choix est gardé
+#include <Preferences.h>
+#include <DNSServer.h>
+#include <WebServer.h>
+String portailTexte(const String &s) {  // un nom de réseau, sans danger dans la page
+  String t = "";
+  for (unsigned int i = 0; i < s.length(); i++) {
+    char c = s[i];
+    if (c == '<' || c == '>' || c == '&' || c == '"' || c == '\\'') t += "&#" + String((int)c) + ";"; else t += c;
+  }
+  return t;
+}
+bool portailEssayer(const String &nom, const String &mdp, unsigned long ms) {  // vrai si la carte est connectée
+  WiFi.begin(nom.c_str(), mdp.length() ? mdp.c_str() : NULL);
+  unsigned long debut = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - debut < ms) {
+    if (digitalRead(0) == LOW) return false;  // bouton BOOT : on veut changer de box
+    delay(50);
+  }
+  return WiFi.status() == WL_CONNECTED;
+}
+void wifiPortail(const char *reseau) {
+  pinMode(0, INPUT_PULLUP);
+  Preferences memoire;
+  memoire.begin("blocs-wifi", false);
+  String nom = memoire.getString("nom", ""), mdp = memoire.getString("mdp", "");
+  WiFi.mode(WIFI_STA);
+  if (nom.length()) {
+    Serial.println("Connexion au Wi-Fi « " + nom + " » (appuie sur BOOT pour en changer)");
+    unsigned long debut = millis();
+    while (millis() - debut < 1500 && digitalRead(0) == HIGH) delay(20);
+    if (digitalRead(0) == LOW) { nom = ""; mdp = ""; memoire.clear(); Serial.println("Wi-Fi oublié."); }
+    else if (portailEssayer(nom, mdp, 15000)) { memoire.end(); Serial.println("Wi-Fi OK. Dans le navigateur : http://" + WiFi.localIP().toString()); return; }
+  }
+  WiFi.disconnect();
+  WiFi.mode(WIFI_AP_STA);
+  WiFi.softAP(reseau);
+  Serial.println("Sur le téléphone, choisis le Wi-Fi « " + String(reseau) + " » : une page s'ouvre (sinon http://192.168.4.1)");
+  String liste = "", message = "", nouveauNom = "", nouveauMdp = "";
+  auto chercher = [&]() {
+    int n = WiFi.scanNetworks();
+    liste = "";
+    for (int i = 0; i < n && i < 20; i++) if (WiFi.SSID(i).length()) liste += "<option>" + portailTexte(WiFi.SSID(i)) + "</option>";
+    WiFi.scanDelete();
+  };
+  chercher();
+  DNSServer dns;
+  WebServer serveur(80);
+  dns.start(53, "*", WiFi.softAPIP());
+  serveur.on("/", [&]() {
+    serveur.send(200, "text/html; charset=utf-8", "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>Wi-Fi</title><style>body{font:18px system-ui,sans-serif;background:#17191d;color:#eceef1;padding:20px;max-width:420px;margin:auto}select,input,button{font:inherit;width:100%;box-sizing:border-box;padding:13px;margin:6px 0 16px;border-radius:12px;border:1px solid #555;background:#24272d;color:inherit}button{background:#378ef0;border:0;font-weight:600}p{color:#e8912d}a{color:#9ab}</style><h1>Wi-Fi de la maison</h1><p>" + message + "</p><form method=post action=/choix><label>R&eacute;seau<select name=n>" + liste + "</select></label><label>Mot de passe<input name=m type=password></label><button>Se connecter</button></form><a href=/chercher>Chercher encore</a>");
+  });
+  serveur.on("/chercher", [&]() { chercher(); serveur.sendHeader("Location", "/"); serveur.send(302, "text/plain", ""); });
+  serveur.on("/choix", HTTP_POST, [&]() {
+    nouveauNom = serveur.arg("n"); nouveauMdp = serveur.arg("m");
+    serveur.send(200, "text/html; charset=utf-8", "<meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><meta http-equiv=refresh content='18;url=/'><body style='font:20px system-ui;background:#17191d;color:#eceef1;padding:20px'>La carte essaie... Si ce Wi-Fi de r&eacute;glage dispara&icirc;t, c&rsquo;est gagn&eacute; !");
+  });
+  serveur.onNotFound([&]() { serveur.sendHeader("Location", "http://192.168.4.1/"); serveur.send(302, "text/plain", ""); });
+  serveur.begin();
+  unsigned long essai = millis();
+  while (true) {
+    dns.processNextRequest();
+    serveur.handleClient();
+    delay(2);
+    if (nouveauNom.length()) {
+      delay(500);  // la réponse part avant l'essai
+      if (portailEssayer(nouveauNom, nouveauMdp, 15000)) { memoire.putString("nom", nouveauNom); memoire.putString("mdp", nouveauMdp); break; }
+      message = "Pas de connexion : v&eacute;rifie le mot de passe.";
+      nouveauNom = "";
+      WiFi.disconnect();
+    }
+    // la box était peut-être seulement éteinte : on essaie encore, si personne ne règle la carte
+    if (nom.length() && WiFi.softAPgetStationNum() == 0 && millis() - essai > 60000) {
+      if (portailEssayer(nom, mdp, 12000)) break;
+      WiFi.disconnect();
+      essai = millis();
+    }
+  }
+  serveur.stop();
+  dns.stop();
+  memoire.end();
+  WiFi.softAPdisconnect(true);
+  WiFi.mode(WIFI_STA);
+  Serial.println("Wi-Fi OK. Dans le navigateur : http://" + WiFi.localIP().toString());
+}`
+: `// Le Wi-Fi se choisit sur le téléphone (simulation)
+String portailNom = "";
+void portailRecu(int n, const String &v) { portailNom = v; }
+void wifiPortail(const char *reseau) {
+  simChoix = portailRecu;
+  Serial.print("Sur le téléphone, choisis le Wi-Fi de la maison (réseau de réglage : ");
+  Serial.print(reseau);
+  Serial.println(")");
+  simDire('P', 0, reseau);
+  while (!portailNom.length()) simLire();
+  wifiConnecter(portailNom.c_str(), "");
 }`;
 
 /** The page: its values are texts, one per item; `webNouveau` is set when the phone changes one. */

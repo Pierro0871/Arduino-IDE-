@@ -452,7 +452,7 @@ function screenWizard(first?: string) {
         }
         const variable = (name: string) => (ws.getAllVariables().find((v) => v.name === name) ?? ws.createVariable(name)).getId();
         const made: { setup?: any[]; loop?: any[]; hats?: any[] } = 'uses' in what ? what.make({ part: scr, ws, esp: onEsp(), need, variable }) : what.make(scr.id, need('button', what.buttons, []));
-        const hasWifi = ws.getBlocksByType('wifi_connect', false).length > 0;
+        const hasWifi = ['wifi_connect', 'wifi_portal', 'wifi_create'].some((x) => ws.getBlocksByType(x, false).length > 0);
         for (const j of made.setup ?? []) if (!(hasWifi && j.type === 'wifi_connect')) addToProgram(j, 'SETUP');
         for (const j of made.loop ?? []) addToProgram(j, 'LOOP');
         // the « quand… » blocks go to the right of the program
