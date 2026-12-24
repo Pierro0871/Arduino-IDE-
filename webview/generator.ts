@@ -9,7 +9,7 @@ import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SI
 import { state, LcdAnim } from './state';
 import { partLabel, pinName } from './circuit';
 import { WebPage, pageOf } from './webpage';
-import { portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
+import { hostName, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
 import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
@@ -2912,6 +2912,13 @@ f['wifi_portal'] = (b, g) => {
   useWifi(g);
   g.definitions.set('portail', portalCode());
   return `wifiPortail(${g.quote_(String(b.getFieldValue('SSID')))});\n`;
+};
+f['ota_start'] = (b, g) => {
+  if (!onEsp()) return NOT_ESP;
+  useWifi(g);
+  g.definitions.set('ota', otaCode());
+  if (espCode()) event(g, 'ArduinoOTA.handle();  // un nouveau programme par Wi-Fi ?');
+  return `otaDemarrer(${g.quote_(hostName(String(b.getFieldValue('NAME'))))}, ${g.quote_(String(b.getFieldValue('PASS')))});\n`;
 };
 f['wifi_ok'] = (b, g) => (!onEsp() ? ['false', Order.ATOMIC] : (useWifi(g), ['wifiOk()', Order.POSTFIX]));
 f['wifi_ip'] = (b, g) => (!onEsp() ? ['""', Order.ATOMIC] : (useWifi(g), ['wifiAdresse()', Order.POSTFIX]));

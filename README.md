@@ -337,3 +337,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - « Mes modèles » : garde l'écran que tu as fait (textes, variables, boutons, dessins) et reprends-le dans un autre projet ou sur un autre écran, LCD, OLED ou couleur.
 - Créateur de jeux sur tous les écrans : course, pommes, serpent et casse-briques sur LCD 16×2 et 20×4, OLED et écran couleur, avec record et sons (aussi dans le studio d'écran).
 - ESP32 : le Wi-Fi de la maison se choisit sur le téléphone au premier démarrage (bloc « choisir le Wi-Fi sur le téléphone »), la carte le garde ; bouton BOOT pour en changer.
+- ESP32 : « Téléverser par Wi-Fi » (menu Carte). Une première fois avec le câble, puis le programme part sans fil, avec un mot de passe ; la carte se cherche toute seule sur le réseau.

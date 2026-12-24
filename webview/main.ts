@@ -4598,6 +4598,57 @@ $('#stop').onclick = () => {
 };
 $('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
 /* Before sending to the board: wiring checked, blocks without error, memory, power, real board up to date */
+/** « Téléverser par Wi-Fi »: the address of the board, then the programme goes without a cable. */
+let wifiUp: { state: string; text?: string; found?: { address: string; name: string }[] } | null = null, wifiUpDraw: (() => void) | null = null;
+function wifiUploadDialog() {
+  document.getElementById('wup-dlg')?.remove();
+  if (!onEsp()) return confirmEsp(() => wifiUploadDialog());
+  const box = document.createElement('div');
+  box.id = 'wup-dlg';
+  box.className = 'modal-dlg';
+  wifiUp = null;
+  let address = localStorage.getItem('blocs-wifi-adresse') ?? '';
+  const draw = () => {
+    const has = !!ws.getBlocksByType('ota_start', false).find((b) => b.isEnabled()), busy = wifiUp?.state === 'busy' || wifiUp?.state === 'search', found = wifiUp?.found;
+    box.innerHTML = `<div class="dr-panel" style="width:min(540px,94vw)"><div class="dr-head"><b>🛜 ${esc(t('Téléverser par Wi-Fi'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+      ${has ? `<ol class="wup"><li>${esc(t('La première fois : téléverse ce programme avec le câble USB.'))}</li><li>${esc(t('Ensuite, la carte et l’ordinateur sur le même Wi-Fi, le câble ne sert plus.'))}</li></ol>
+      <div class="insp-row"><label>${esc(t('Adresse de la carte'))} <input data-k="addr" value="${esc(address)}" placeholder="192.168.1.42" spellcheck="false"${busy ? ' disabled' : ''}></label><button data-a="find"${busy ? ' disabled' : ''}>🔍 ${esc(t('Chercher'))}</button></div>
+      ${found ? (found.length ? `<div class="insp-row">${found.map((x) => `<button data-ip="${esc(x.address)}">📟 ${esc(x.name)}</button>`).join('')}</div>` : `<p class="hint">${esc(t('Aucune carte trouvée. Son adresse est écrite dans le moniteur série au démarrage.'))}</p>`) : ''}
+      <p class="wup-say ${wifiUp?.state ?? ''}">${esc(wifiUp?.state === 'search' ? t('Je cherche les cartes du réseau…') : t(wifiUp?.text ?? ''))}</p>
+      <div class="insp-row"><button class="primary" data-a="go"${busy || !address ? ' disabled' : ''}>⬆ ${esc(t('Téléverser par Wi-Fi'))}</button><button data-a="usb">🔌 ${esc(t('Par câble USB'))}</button></div>`
+        : `<p>${esc(t('Le programme doit avoir le bloc « accepter le téléversement par Wi-Fi », après la connexion au Wi-Fi.'))}</p><div class="insp-row"><button class="primary" data-a="add">➕ ${esc(t('L’ajouter au programme'))}</button></div>`}</div>`;
+  };
+  wifiUpDraw = () => { if (box.isConnected) draw(); };
+  box.oninput = (e) => {
+    address = (e.target as HTMLInputElement).value.trim();
+    (box.querySelector('[data-a=go]') as HTMLButtonElement).disabled = !address;
+  };
+  box.onclick = (e) => {
+    const el = e.target as HTMLElement, a = el.closest<HTMLElement>('[data-a]')?.dataset.a, ip = el.closest<HTMLElement>('[data-ip]')?.dataset.ip;
+    if (e.target === box || a === 'close') return box.remove();
+    if (ip) (address = ip), draw();
+    else if (a === 'add') {
+      Blockly.Events.setGroup(true);
+      if (!['wifi_connect', 'wifi_portal'].some((x) => ws.getBlocksByType(x, false).length)) addToProgram({ type: 'wifi_portal' }, 'SETUP');
+      // just after the connection, before what comes next
+      const made = Blockly.serialization.blocks.append({ type: 'ota_start', fields: { NAME: 'ma-carte', PASS: 'maison-' + (1000 + Math.floor(Math.random() * 9000)) } }, ws, { recordUndo: true });
+      (ws.getBlocksByType('wifi_portal', false)[0] ?? ws.getBlocksByType('wifi_connect', false)[0]).nextConnection!.connect(made.previousConnection!);
+      Blockly.Events.setGroup(false);
+      refreshCode();
+      draw();
+    } else if (a === 'find') (wifiUp = { state: 'search' }), draw(), vscode.postMessage({ type: 'wifiUpload', op: 'find' });
+    else if (a === 'usb') box.remove(), $('#upload').click();
+    else if (a === 'go') {
+      const b = ws.getBlocksByType('ota_start', false).find((x) => x.isEnabled())!;
+      localStorage.setItem('blocs-wifi-adresse', address);
+      wifiUp = { state: 'busy', text: 'Compilation…' };
+      draw();
+      vscode.postMessage({ type: 'wifiUpload', op: 'send', code: generate(), address, password: String(b.getFieldValue('PASS')) });
+    }
+  };
+  draw();
+  document.body.appendChild(box);
+}
 function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
   runChecks();
   runBlockLint();
@@ -4611,7 +4662,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
     { ok: !bad.length, text: bad.length ? `${t('Montage')} : ${bad.length} ${t('erreur(s)')} — ${bad[0].text}` : warn.length ? `${t('Montage')} : ${warn.length} ${t('remarque(s), mais pas d’erreur')}` : t('Montage : tout est bien branché'), fix: 'checks' },
     { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
     { ok: !flash || Number(flash) < 95, text: flash ? `${t('Mémoire')} : ${flash} % ${t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
-    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › Huge APP (3MB No OTA).') }] : []),
+    ...(onEsp() && ws.getBlocksByType('bt_start', false).some((b) => b.isEnabled()) && ws.getAllBlocks(false).some((b) => /^(wifi_|web_|net_)/.test(b.type)) ? [{ ok: false, text: t('Wi-Fi et Bluetooth ensemble : le programme est trop gros pour le réglage normal. Dans l’Arduino IDE : Outils › Partition Scheme › ') + (ws.getBlocksByType('ota_start', false).some((b) => b.isEnabled()) ? 'Minimal SPIFFS (1.9MB APP with OTA)' : 'Huge APP (3MB No OTA)') }] : []),
     { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
     { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
   ];
@@ -5176,6 +5227,10 @@ window.addEventListener('message', (event) => {
     case 'historyItem':
       showChanges(msg.id, msg.project);
       break;
+    case 'wifiUpload':
+      wifiUp = msg;
+      wifiUpDraw?.();
+      break;
     case 'probe':
       probeMsg?.(msg);
       break;
@@ -5378,7 +5433,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
-      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: () => setTimeout(wifiUploadDialog, 0) }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [

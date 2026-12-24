@@ -204,7 +204,7 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
 let output: vscode.OutputChannel | undefined;
 async function upload(code: string, fqbn: string) {
   // Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory
-  if (fqbn === 'esp32:esp32:esp32' && code.includes('BluetoothSerial.h')) fqbn += ':PartitionScheme=huge_app';
+  if (fqbn === 'esp32:esp32:esp32' && code.includes('BluetoothSerial.h')) fqbn += code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app';
   if (!(await writeSketch(code, true))) return;
   const commands = await vscode.commands.getCommands(true);
   const retry = () => void upload(code, fqbn);
@@ -252,6 +252,56 @@ async function upload(code: string, fqbn: string) {
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
+}
+
+/* « Téléverser par Wi-Fi » (ESP32): the board answers on the network, its programme has the block that accepts it. */
+async function wifiUpload(webview: vscode.Webview, msg: any) {
+  const tell = (state: 'busy' | 'ok' | 'error', text: string) => void webview.postMessage({ type: 'wifiUpload', state, text });
+  const cli = findCli();
+  if (!cli) return tell('error', 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).');
+  if (msg.op === 'find') {
+    const r = await cliRun(cli, ['board', 'list', '--json', '--discovery-timeout', '6s']);
+    let found: { address: string; name: string }[] = [];
+    try {
+      const list = JSON.parse(r.out).detected_ports ?? [];
+      found = list.filter((x: any) => x.port?.protocol === 'network').map((x: any) => ({ address: String(x.port.address), name: String(x.port.label || x.port.address) }));
+    } catch {
+      /* no answer: nothing found */
+    }
+    return void webview.postMessage({ type: 'wifiUpload', state: 'found', found });
+  }
+  const { code, address, password } = msg;
+  if (typeof code !== 'string' || typeof address !== 'string' || typeof password !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(address)) return tell('error', 'Adresse incorrecte : par exemple 192.168.1.42.');
+  if (!(await writeSketch(code, true))) return tell('error', 'Le sketch n’a pas pu être écrit.');
+  const folder = sketchFolder();
+  if (!folder) return tell('error', 'Aucun sketch ouvert.');
+  // Wi-Fi and Bluetooth together: bigger halves, with room for two programmes (the Wi-Fi needs that)
+  const fqbn = 'esp32:esp32:esp32' + (code.includes('BluetoothSerial.h') ? ':PartitionScheme=min_spiffs' : '');
+  tell('busy', 'Compilation…');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-ota-'));
+  try {
+    const made = await cliRun(cli, ['compile', '--fqbn', fqbn, '--output-dir', dir, folder]);
+    if (!made.ok) return tell('error', explainFix(made.out + made.err)?.text ?? 'Le programme ne se compile pas : ' + made.err.trim().split('\n')[0]);
+    // arduino-cli only sends to a board that it found by itself, never to a typed address: we call the tool of the ESP32 package
+    const bin = fs.readdirSync(dir).find((f) => /\.ino\.bin$/.test(f));
+    const props = await cliRun(cli, ['compile', '--fqbn', fqbn, '--show-properties=expanded', folder]);
+    const home = /^runtime\.platform\.path=(.+)$/m.exec(props.out)?.[1].trim();
+    const tool = home && path.join(home, 'tools', process.platform === 'win32' ? 'espota.exe' : 'espota.py');
+    if (!bin || !tool || !fs.existsSync(tool)) return tell('error', 'L’outil d’envoi par Wi-Fi est introuvable : mets à jour le paquet « esp32 » (Outils › Carte › Gestionnaire de cartes).');
+    tell('busy', 'Envoi par Wi-Fi…');
+    const args = ['-r', '-i', address, '-p', '3232', '--auth=' + password, '-f', path.join(dir, bin)];
+    const silent = /Sending invitation[^\n]*\.{3}/; // one point for each 10 seconds without an answer: no need to wait for the 10 tries
+    const sent = process.platform === 'win32' ? await run(tool, args, undefined, silent) : await run('python3', [tool, ...args], undefined, silent);
+    if (sent.ok) return tell('ok', 'Programme envoyé : la carte redémarre.');
+    const all = sent.out + sent.err;
+    output ??= vscode.window.createOutputChannel('Blocs Arduino');
+    output.appendLine(all.split(password || '\0').join('•••'));
+    tell('error', /Authenticating[^\n]*FAIL|authentication failed/i.test(all) ? 'La carte a refusé le mot de passe : il doit être celui du programme qui tourne déjà dans la carte.'
+      : /Sending invitation[^\n]*\.{3}|no response|timed? ?out|unreachable|not (?:found|responding)/i.test(all) ? 'La carte ne répond pas : vérifie l’adresse, que l’ordinateur est sur le même Wi-Fi, et que le programme de la carte a le bloc « accepter le téléversement par Wi-Fi ».'
+        : 'L’envoi a échoué. Le détail est dans la fenêtre « Blocs Arduino » (Affichage › Sortie).');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /* The measuring program (« Étalonner », « Comparer »): sent from a temporary folder, the user's sketch does not change. */
@@ -385,13 +435,14 @@ async function searchLibs(webview: vscode.Webview, query: unknown) {
 }
 
 /** Runs arduino-cli; each line it prints (out or err) can be followed as it comes. */
-function cliRun(cli: string, args: string[], onLine?: (line: string) => void): Promise<{ ok: boolean; out: string; err: string }> {
+const cliRun = (cli: string, args: string[], onLine?: (line: string) => void) => run(cli, [...args, ...cliConfig()], onLine);
+function run(cmd: string, args: string[], onLine?: (line: string) => void, giveUp?: RegExp): Promise<{ ok: boolean; out: string; err: string }> {
   return new Promise((resolve) => {
-    const p = spawn(cli, [...args, ...cliConfig()]);
+    const p = spawn(cmd, args);
     let out = '', err = '';
     const lines = (t: string) => onLine && t.split(/\r?\n|\r/).forEach((l) => l.trim() && onLine(l.trim()));
     p.stdout.on('data', (d: Buffer) => ((out += d), lines(d.toString())));
-    p.stderr.on('data', (d: Buffer) => ((err += d), lines(d.toString())));
+    p.stderr.on('data', (d: Buffer) => ((err += d), lines(d.toString()), giveUp?.test(err) && p.kill()));
     p.on('error', (e) => resolve({ ok: false, out, err: err + e.message }));
     p.on('close', (code) => resolve({ ok: code === 0, out, err }));
   });
@@ -855,6 +906,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       }
       case 'probe':
         await runProbe(webview, msg);
+        break;
+      case 'wifiUpload':
+        await wifiUpload(webview, msg);
         break;
       case 'upload':
         await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno');

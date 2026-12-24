@@ -424,3 +424,22 @@ String btMessage = "";
 bool btArrive = false;
 void btLigneRecue(const String &s) { btMessage = s; btArrive = true; }
 bool btRecu() { simLire(); bool oui = btArrive; btArrive = false; return oui; }`;
+
+/** The programme is sent through the Wi-Fi after the first time. */
+export const otaCode = () => espCode() ? `// Téléverser par Wi-Fi : la carte écoute l'ordinateur pendant que le programme tourne
+#include <ArduinoOTA.h>
+void otaDemarrer(const char *nom, const char *mdp) {
+  ArduinoOTA.setHostname(nom);
+  if (strlen(mdp)) ArduinoOTA.setPassword(mdp);
+  ArduinoOTA.onStart([]() { Serial.println("Nouveau programme par Wi-Fi..."); });
+  ArduinoOTA.onEnd([]() { Serial.println("Reçu, la carte redémarre."); });
+  ArduinoOTA.onError([](ota_error_t e) { Serial.println(e == OTA_AUTH_ERROR ? "Refusé : mauvais mot de passe." : "Le téléversement par Wi-Fi a échoué."); });
+  ArduinoOTA.begin();
+  Serial.println("Téléversement par Wi-Fi prêt : " + String(nom) + " à l'adresse " + wifiAdresse());
+}` : `// Téléverser par Wi-Fi : rien à faire dans la simulation
+void otaDemarrer(const char *nom, const char *mdp) {
+  Serial.print("Téléversement par Wi-Fi prêt (simulation) : ");
+  Serial.println(nom);
+}`;
+/** A name that the network accepts: letters, digits and « - ». */
+export const hostName = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 31) || 'ma-carte';
