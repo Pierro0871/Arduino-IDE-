@@ -1,6 +1,7 @@
 /* Circuit editor: parts placed around the Arduino, wires drawn pin to pin,
  * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
 
+import { Note, noteBox } from './notes';
 import type { Curve, Range } from './simtools';
 import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId } from './boards';
 
@@ -54,6 +55,7 @@ export interface Circuit {
   links?: [string, string][]; // part pins pushed into breadboard holes (computed from positions)
   parts: CPart[];
   wires: Wire[];
+  notes?: Note[]; // labels and frames, for the reader only
 }
 
 export interface SimMap {
@@ -109,7 +111,7 @@ const SIZES: Record<PartType, [number, number]> = {
   touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rfid: [190, 140], rain: [90, 110], slide: [160, 50], hx711: [150, 90], seg7: [50, 75], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
   dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
 };
-const sizeOf = (p: CPart): [number, number] =>
+export const sizeOf = (p: CPart): [number, number] =>
   p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
 
 /** Pins of the modules and what each must reach on the Arduino. */
@@ -1945,6 +1947,7 @@ export class CircuitEditor {
         this.pinLayer.appendChild(h);
       });
     }
+    this.afterRefresh();
   }
 
   /** Right-angle wire: leaves each pin straight, then goes through the bend points. */
@@ -2077,6 +2080,11 @@ export class CircuitEditor {
       xs.push(p.x, p.x + w);
       ys.push(p.y, p.y + h);
     }
+    for (const n of this.circuit.notes ?? []) {
+      const b = noteBox(n);
+      xs.push(b.x, b.x + b.w);
+      ys.push(b.y, b.y + b.h);
+    }
     const minX = Math.min(...xs) - 30, maxX = Math.max(...xs) + 30;
     const minY = Math.min(...ys) - 30, maxY = Math.max(...ys) + 30;
     const W = this.stage.clientWidth || 360;
@@ -2093,6 +2101,10 @@ export class CircuitEditor {
     return x >= 0 && y >= 0 && x + w * this.view.s <= this.stage.clientWidth && y + h * this.view.s <= this.stage.clientHeight;
   }
 
+  isPicked(id: string) {
+    return this.multi.size ? this.multi.has('p:' + id) : this.selected?.part === id;
+  }
+  afterRefresh = () => {};
   get selection() {
     return this.selected;
   }
@@ -2112,7 +2124,7 @@ export class CircuitEditor {
     this.applyView();
   }
 
-  private toWorld(e: { clientX: number; clientY: number }) {
+  toWorld(e: { clientX: number; clientY: number }) {
     const r = this.stage.getBoundingClientRect();
     return { x: (e.clientX - r.left - this.view.x) / this.view.s, y: (e.clientY - r.top - this.view.y) / this.view.s };
   }

@@ -934,3 +934,14 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 .fn-list button.in { opacity: 1; border-left: 4px solid #4a9eff; }
 .fn-consts { display: flex; flex-direction: column; gap: 4px; max-height: 22vh; overflow: auto; }
 .mem-row { display: flex; align-items: center; gap: 8px; font-size: 12px; } .mem-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .mem-row i { height: 8px; background: #378ef0; border-radius: 2px; } .mem-row b { width: 80px; text-align: right; font-weight: 500; }
+.note-layer { position: absolute; left: 0; top: 0; }
+.note-frame, .note-label { position: absolute; font: 600 13px/17px system-ui, sans-serif; }
+.note-frame { pointer-events: none; border: 2px solid var(--c); border-radius: 8px; box-sizing: border-box; background: color-mix(in srgb, var(--c) 12%, transparent); }
+.note-frame > * { pointer-events: auto; cursor: move; }
+.note-frame > b, .note-label { background: var(--c); color: #1a1a1a; border-radius: 5px; padding: 4px 9px; white-space: pre; }
+.note-frame > b { position: absolute; left: -2px; top: -24px; padding: 2px 9px; }
+.note-frame .s { position: absolute; } .note-frame .t { left: 0; right: 0; top: -6px; height: 12px; } .note-frame .b { left: 0; right: 0; bottom: -6px; height: 12px; } .note-frame .l { top: 0; bottom: 0; left: -6px; width: 12px; } .note-frame .r { top: 0; bottom: 0; right: -6px; width: 12px; }
+.note-frame .grip { position: absolute; right: -7px; bottom: -7px; width: 12px; height: 12px; background: var(--c); border-radius: 3px; cursor: nwse-resize; }
+.note-label { cursor: move; box-shadow: 0 1px 4px rgba(0,0,0,.4); user-select: none; }
+.nt-l { display: flex; flex-direction: column; gap: 4px; } .nt-l input, .nt-l textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.nt-colors { display: flex; gap: 8px; margin: 10px 0; } .nt-colors button { width: 28px; height: 28px; border-radius: 50%; border: 2px solid transparent; } .nt-colors button.on { border-color: var(--fg, #fff); outline: 2px solid var(--primary); }

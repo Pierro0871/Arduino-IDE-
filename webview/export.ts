@@ -1,3 +1,4 @@
+import { Note, drawNotes, noteBox } from './notes';
 import * as Blockly from 'blockly/core';
 
 /* PNG pictures of the blocks and of the circuit (for a report or a presentation). */
@@ -74,7 +75,7 @@ async function partImage(el: HTMLElement): Promise<CanvasImageSource | null> {
 }
 
 /** Draws the circuit: board, parts (with their current state) and wires. */
-export async function circuitPng(stage: HTMLElement): Promise<string> {
+export async function circuitPng(stage: HTMLElement, notes: Note[] = []): Promise<string> {
   const world = stage.querySelector('.world') as HTMLElement;
   const parts = Array.from(world.querySelectorAll<HTMLElement>('.cpart'));
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
@@ -90,6 +91,10 @@ export async function circuitPng(stage: HTMLElement): Promise<string> {
     const b = path.getBBox();
     minX = Math.min(minX, b.x); minY = Math.min(minY, b.y); maxX = Math.max(maxX, b.x + b.width); maxY = Math.max(maxY, b.y + b.height);
   }
+  for (const n of notes) {
+    const b = noteBox(n);
+    minX = Math.min(minX, b.x); minY = Math.min(minY, b.y); maxX = Math.max(maxX, b.x + b.w); maxY = Math.max(maxY, b.y + b.h);
+  }
   const m = 20, s = 2;
   const W = maxX - minX + 2 * m, H = maxY - minY + 2 * m;
   const c = document.createElement('canvas');
@@ -100,6 +105,7 @@ export async function circuitPng(stage: HTMLElement): Promise<string> {
   g.fillRect(0, 0, c.width, c.height);
   g.scale(s, s);
   g.translate(m - minX, m - minY);
+  drawNotes(g, notes, 'under');
   for (const p of parts) {
     const el = p.firstElementChild as HTMLElement;
     const x = parseFloat(p.style.left), y = parseFloat(p.style.top);
@@ -137,5 +143,6 @@ export async function circuitPng(stage: HTMLElement): Promise<string> {
     g.lineWidth = 3;
     g.stroke(p2);
   }
+  drawNotes(g, notes, 'over');
   return c.toDataURL('image/png');
 }

@@ -22,6 +22,7 @@ import '@wokwi/elements';
 import { toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { Weight, weigh } from './lighten';
+import { setupNotes } from './notes';
 import { extractDialog } from './extractfn';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
@@ -148,6 +149,8 @@ app.innerHTML = `
         <button id="open-fonts" title="Dessiner tes propres lettres pour l’écran OLED ou couleur">🔤 Mes polices</button>
         <button id="open-glyphs" title="Dessiner des caractères personnalisés (pictogrammes) pour l’écran LCD">🔣 Caractères LCD</button>
         <button id="open-library" title="Liste des composants prêts à l’emploi, avec leur brochage">📦 Bibliothèque</button>
+        <button id="note-label" title="Écrire une étiquette sur le montage (sous le composant choisi)">🏷 Étiquette</button>
+        <button id="note-frame" title="Entourer les composants choisis d’un cadre de couleur">▭ Cadre</button>
         <button id="measure" title="Cliquer deux points sur le montage pour mesurer la distance en cm (touche M)">📏 Mesurer</button>
         <label title="Si décoché, tu tires les fils toi-même et la vérification te dit ce qu’il manque"><input type="checkbox" id="autowire" checked> câbler tout seul</label>
         <select id="wire-style" title="Forme des nouveaux fils"><option value="courbe">fils courbes</option><option value="droit">fils à angles droits</option></select>
@@ -2031,7 +2034,7 @@ $('#prefs').onclick = prefsDialog;
 applyPrefs();
 
 /* ---------------- Sharing: project files, links, printable sheet ---------------- */
-function sheetHtml(name: string): string {
+function sheetHtml(name: string, picture = ''): string {
   const { svg } = schematicSvg(ed.circuit);
   const bom = billOfMaterials(ed.circuit).map(([d, n]) => `<tr><td>${n} ×</td><td>${esc(d)}</td></tr>`).join('');
   const checks = analysis.issues.map((i) => `<li>${esc(i.text)}</li>`).join('') || '<li>Rien à signaler.</li>';
@@ -2042,6 +2045,7 @@ table{border-collapse:collapse}td{padding:3px 10px 3px 0;border-bottom:1px solid
 pre{background:#f5f5f5;padding:10px;font-size:12px;white-space:pre-wrap;border-radius:4px}.meta{color:#666}
 @media print{body{margin:10mm}h2{break-after:avoid}}</style></head><body>
 <h1>${esc(name)}</h1><p class="meta">${esc(board.label)} · ${esc(date)}</p>
+${picture ? `<h2>Montage</h2><img src="${picture}" alt="Montage" style="max-width:100%;max-height:120mm">` : ''}
 <h2>Schéma</h2>${svg}
 <h2>Liste du matériel</h2><table>${bom}</table>
 <h2>Code</h2><pre>${esc(lastCode)}</pre>
@@ -2058,7 +2062,7 @@ function shareDialog() {
       <div class="insp-row"><button data-a="export" class="primary">${esc(t('Enregistrer le fichier'))}</button><button data-a="open">${esc(t('Ouvrir un fichier'))}</button></div></div>
     <div class="share-row"><div><b>${esc(t('Depuis un lien'))}</b><div class="hint">${esc(t('Colle un lien https vers un fichier de projet (2 Mo maximum).'))}</div></div>
       <div class="insp-row"><input id="share-url" placeholder="https://…" style="flex:1"><button data-a="url" class="primary">${esc(t('Ouvrir le lien'))}</button></div></div>
-    <div class="share-row"><div><b>${esc(t('Fiche imprimable'))}</b><div class="hint">${esc(t('Schéma, liste du matériel et code, en une page HTML à imprimer (Ctrl+P, puis « Enregistrer en PDF »).'))}</div></div>
+    <div class="share-row"><div><b>${esc(t('Fiche imprimable'))}</b><div class="hint">${esc(t('Montage avec tes notes, schéma, liste du matériel et code, en une page HTML à imprimer (Ctrl+P, puis « Enregistrer en PDF »).'))}</div></div>
       <div class="insp-row"><button data-a="sheet">${esc(t('Enregistrer la fiche'))}</button></div></div></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
@@ -2070,7 +2074,7 @@ function shareDialog() {
     if (act === 'export') vscode.postMessage({ type: 'saveFile', name: name + '.blocs.json', content: JSON.stringify(currentProject(), null, 1) });
     else if (act === 'open') vscode.postMessage({ type: 'openProject' });
     else if (act === 'url') vscode.postMessage({ type: 'importUrl', url: ($('#share-url') as HTMLInputElement).value.trim() });
-    else if (act === 'sheet') vscode.postMessage({ type: 'saveFile', name: name + '-fiche.html', content: sheetHtml(name) });
+    else if (act === 'sheet') void circuitPng($('#stage'), ed.circuit.notes).catch(() => '').then((pic) => vscode.postMessage({ type: 'saveFile', name: name + '-fiche.html', content: sheetHtml(name, pic) }));
     else return;
     box.remove();
   };
@@ -2280,6 +2284,9 @@ $('#open-library').onclick = () => {
 };
 
 /* ---------------- Measuring distances ---------------- */
+const notes = setupNotes(ed, $('#stage'));
+$('#note-label').onclick = () => (runner ? setStatus(t('Arrête la simulation pour ajouter une note'), 'err') : notes.label());
+$('#note-frame').onclick = () => (runner ? setStatus(t('Arrête la simulation pour ajouter une note'), 'err') : notes.frame());
 $('#measure').onclick = () => {
   ed.toggleMeasure();
   $('#measure').classList.toggle('primary', ed.measuring);
@@ -4301,7 +4308,7 @@ exportSel.onchange = async () => {
   setStatus('Création de l’image…', 'busy');
   try {
     if (what === 'circuit') $('#tabs button[data-tab=sim]').click();
-    const dataUrl = what === 'blocks' ? await blocksPng(ws) : await circuitPng($('#stage'));
+    const dataUrl = what === 'blocks' ? await blocksPng(ws) : await circuitPng($('#stage'), ed.circuit.notes);
     vscode.postMessage({ type: 'saveImage', dataUrl, name: what === 'blocks' ? 'blocs.png' : 'montage.png' });
     setStatus('Image prête : choisis où l’enregistrer', 'ok');
   } catch (e) {
@@ -4689,7 +4696,7 @@ function currentProject(): Project {
 async function thumbnail(): Promise<string> {
   try {
     const big = new Image();
-    big.src = await circuitPng($('#stage'));
+    big.src = await circuitPng($('#stage'), ed.circuit.notes);
     await big.decode();
     const c = document.createElement('canvas');
     const k = Math.min(240 / big.width, 180 / big.height); // the whole circuit fits in 240 × 180
@@ -4964,6 +4971,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Écrans', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Éditeur de page', 'open-pages'], ['Éditeur de menus', 'open-menus'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) }, '-',
       { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') },
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
+      { label: 'Ajouter une étiquette…', run: click('note-label') }, { label: 'Ajouter un cadre…', run: click('note-frame') },
       { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
       { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
     ]],
@@ -5170,7 +5178,7 @@ window.addEventListener('keydown', (e) => {
   const more = document.createElement('div');
   more.className = 'tb-end';
   const auto = byId('autowire')!.closest('label')!;
-  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'photo-view', 'bb-mount', 'c-tidy', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
+  makeMenu(more, '⋯', 'Câblage, forme des fils, fond, ranger, mesurer, tout effacer', [head('Câblage'), auto, 'wire-style', head('Outils'), 'photo-view', 'bb-mount', 'c-tidy', 'note-label', 'note-frame', 'measure', 'open-library', head('Fond'), 'c-fond', 'c-clear'], 'tb-end');
   cbar.replaceChildren(palWrap, screens.firstElementChild!, modes, cundo, more.firstElementChild!, keep);
 
   // ---- line icons instead of emoji (label kept, or icon only with the label as tooltip)
