@@ -66,6 +66,7 @@ import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPictur
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
 import { startPhone } from './phone';
+import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { pageOf } from './webpage';
 import { openWebEditor } from './webedit';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind } from './livescreen';
@@ -183,6 +184,7 @@ app.innerHTML = `
         <div id="hover"></div>
         <div id="pin-menu" hidden></div>
         <div id="lock-note" hidden>Simulation en cours : clique sur les boutons du montage. Arrête-la pour modifier les fils.</div>
+        <button id="lock-big" hidden title="Voir l’écran en grand (ou double-clic sur l’écran)">🔍 Grand écran</button>
       </div>
       <p class="hint" id="help">Tire un fil d’une broche à une autre (ou clique sur les deux). Double-clique sur une broche de l’Arduino pour choisir quoi y brancher. Clique sur un fil ou un composant pour le modifier ; touche Suppr pour l’enlever.</p>
       <div id="inspector" hidden></div>
@@ -1317,9 +1319,18 @@ function currentPin(part: CPart): number | undefined {
   return hit ?? undefined;
 }
 
+const isDisplay = (p: CPart) => !!screenKind(p) || isSeg(p) || p.type === 'display';
+/** « Grand écran »: a screen in big during the simulation. */
+function bigScreen(id?: string) {
+  const all = ed.circuit.parts.map((part) => ({ part, label: partLabel(ed.circuit, part) }));
+  const screens = all.filter((x) => isDisplay(x.part));
+  if (!screens.length) return setStatus(t('Ajoute d’abord un écran au montage'), 'err');
+  if (!runner) return setStatus(t('Lance d’abord la simulation'), 'err');
+  openBigScreen({ screens, controls: all.filter((x) => BIG_CONTROLS.includes(x.part.type)), first: id ?? screens[0].part.id, el: (x) => ed.elementFor(x), t, tactile: ed.circuit.parts.some((p) => p.type === 'touch') });
+}
 // double-clic sur un écran : ses outils de dessin / d’animation
 ed.onPartDouble = (p) => {
-  if (ed.locked) return;
+  if (ed.locked) return void (isDisplay(p) && bigScreen(p.id));
   if (screenKind(p)) writeOnScreen(p);
   else if (isSeg(p)) drawSegments(p);
 };
@@ -1360,6 +1371,7 @@ function confirmEsp(then: () => void) {
     then();
   });
 }
+$('#lock-big').onclick = () => bigScreen();
 ws.registerButtonCallback('webEditor', () => webEditor());
 onSegField((b) => {
   const p = ed.circuit.parts.find((x) => x.id === b.getFieldValue('PART')) ?? ed.circuit.parts.find(isSeg);
@@ -3219,11 +3231,13 @@ function stopSim() {
   cleanups = [];
   ed.locked = false;
   $('#lock-note').hidden = true;
+  $('#lock-big').hidden = true;
   $('#stage-wrap').classList.remove('running');
   $<HTMLButtonElement>('#stop').disabled = true;
   $<HTMLButtonElement>('#sim-pause').disabled = true;
   setIcon($('#sim-pause'), 'pause', '');
   const uno = ed.elementFor(UNO);
+  closeBigScreen();
   uno.led13 = uno.led1 = false;
   phone?.close();
   phone = null;
@@ -3421,6 +3435,7 @@ function startSim(hex: string) {
   ed.locked = true;
   closeLiveScreen();
   $('#lock-note').hidden = false;
+  $('#lock-big').hidden = !ed.circuit.parts.some(isDisplay);
   $('#stage-wrap').classList.add('running');
   serialEl.textContent = '';
   const uno = ed.elementFor(UNO);
@@ -5210,7 +5225,8 @@ window.addEventListener('keydown', (e) => {
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
-      { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Vitesse', sub: fromSelect('sim-speed') },
+      { label: 'Grand écran (double-clic sur un écran)', run: () => setTimeout(() => bigScreen(), 0), off: () => !runner }, '-',
       { label: 'Scénarios (enregistrer, rejouer)…', run: () => setTimeout(scenarios_, 0) },
       { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',
       { label: 'Mémoire de la carte…', run: () => setTimeout(memoryDialog, 0) },
