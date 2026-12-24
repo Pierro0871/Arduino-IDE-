@@ -869,12 +869,18 @@ Blockly.ContextMenuRegistry.registry.register({
   weight: -12,
 });
 
+// Blockly announces every block separately (hundreds when a project opens): one update after the whole batch
+let updatePending = false;
 ws.addChangeListener((e) => {
-  if (e.isUiEvent) return;
-  if (breakpoints.size) paintBreakpoints();
-  refreshCode();
-  runChecks();
-  scheduleSave();
+  if (e.isUiEvent || updatePending) return;
+  updatePending = true;
+  queueMicrotask(() => {
+    updatePending = false;
+    if (breakpoints.size) paintBreakpoints();
+    refreshCode();
+    runChecks();
+    scheduleSave();
+  });
 });
 
 /* Undo / redo of the circuit: a snapshot after each change */

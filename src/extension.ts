@@ -721,7 +721,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${css}">
 <title>Blocs Arduino</title></head>
-<body><div id="app"></div><script nonce="${nonce}" src="${js}"></script></body></html>`;
+<body><div id="app"><p style="margin:auto;opacity:.75">Chargement des blocs…</p></div><script nonce="${nonce}" src="${js}" defer></script></body></html>`;
 
   webview.onDidReceiveMessage(async (msg) => {
     switch (msg.type) {
