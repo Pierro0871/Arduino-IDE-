@@ -344,3 +344,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - ESP32 : le code tapé à la main (mode code) se simule aussi : broches, PWM, Wi-Fi, Serial.printf, servomoteurs, interruptions, mise en veille. Ce que la simulation ne sait pas jouer est annoncé.
 - ESP32 : la mémoire affichée est celle de la vraie carte (estimée à quelques % près, ou mesurée par le compilateur), avec ce qui prend de la place et un avertissement avant le téléversement.
 - Simulation : « Vérifier l'écran tout seul ». On écrit ce que l'écran doit montrer (LCD, OLED, couleur, 7 segments), un clic rejoue tout et dit ce qui ne va plus ; les tests peuvent s'écrire tout seuls.
+- Un seul Ctrl+Z : il annule et refait blocs, montage et dessins dans l'ordre où tu les as faits, où que soit la souris.

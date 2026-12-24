@@ -679,7 +679,7 @@ export function openLiveScreen(host: LiveHost) {
     if (!b) return;
     const d = b.dataset;
     if (d.l === 'close') return close();
-    if (d.l === 'undo' || d.l === 'redo') return void (ws.undo(d.l === 'redo'), setTimeout(refresh, 0));
+    if (d.l === 'undo' || d.l === 'redo') return void (state.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
     if (d.l === 'go') return go(sel!);
     if (/^(cut|small|roll|line|page)$/.test(d.l ?? '')) return void tooLong(d.l!);
@@ -743,7 +743,7 @@ export function openLiveScreen(host: LiveHost) {
     else if (i && (e.key === 'Delete' || e.key === 'Backspace')) remove();
     else if (i && e.key === 'Enter') edit();
     else if (i && arrow) move(arrow[0] * (one ? 1 : g.cw * sizeOf(i.b)), arrow[1] * (one ? 1 : g.ch * sizeOf(i.b)));
-    else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) ws.undo(e.key.toLowerCase() === 'y' || e.shiftKey), setTimeout(refresh, 0);
+    else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) state.undo(e.key.toLowerCase() === 'y' || e.shiftKey), setTimeout(refresh, 0);
     else return;
     e.preventDefault();
     e.stopPropagation();

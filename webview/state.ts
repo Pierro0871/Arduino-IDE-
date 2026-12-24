@@ -119,6 +119,7 @@ export const state = {
   fonts: [] as UserFont[],
   light: false, // « Alléger le programme »
   pageVars: (): string[] => [],
+  undo: (_redo?: boolean): void => {}, // one undo for the blocks, the circuit and the drawings
   /** 8 custom characters of the text screen, 8 rows each; bit 4 = leftmost column. */
   lcdGlyphs: Array.from({ length: 8 }, () => Array(8).fill(0)) as number[][],
   label: (p: CPart) => p.id,

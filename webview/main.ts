@@ -111,7 +111,7 @@ app.innerHTML = `
   <button id="stop" title="Arrêter la simulation" disabled>■ Arrêter</button>
   <button id="mode-code" title="Écrire le programme en C++ au lieu d’utiliser les blocs">⌨ Mode code</button>
   <button id="split-code" title="Voir le code C++ à côté des blocs, mis à jour à chaque changement">⫽ C++ à côté</button>
-  <button id="b-undo" title="Annuler la dernière modification des blocs (Ctrl+Z)">↶</button>
+  <button id="b-undo" title="Annuler la dernière action : blocs, montage ou dessins (Ctrl+Z)">↶</button>
   <button id="b-redo" title="Refaire (Ctrl+Y)">↷</button>
   <button id="upload" title="Écrire le sketch et l’envoyer sur la carte branchée en USB">⬆ Téléverser</button>
   <button id="write" title="Remplacer le code du sketch Arduino par le code des blocs">⬇ Écrire dans le sketch</button>
@@ -898,6 +898,7 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
+    noteArt();
     const project = currentProject();
     vscode.postMessage({ type: 'save', project });
   }, 400);
@@ -984,10 +985,81 @@ function resetHistory() {
 function restore(json: string) {
   history.now = json;
   ed.load(JSON.parse(json));
+  boardSel.value = board.id;
   afterCircuitChange();
 }
-$('#c-undo').onclick = () => history.past.length && (history.future.push(history.now), restore(history.past.pop()!));
-$('#c-redo').onclick = () => history.future.length && (history.past.push(history.now), restore(history.future.pop()!));
+/* One Ctrl+Z for everything: the changes of the blocks (kept by Blockly), of the circuit (above) and of the drawings, menus, pages…
+ * written down in the order they were made. */
+type Act = { k: 'blocs' | 'montage' | 'dessins'; at: number; group?: string; was?: string; now?: string };
+const acts: Act[] = [], undone: Act[] = [];
+let artNow = '';
+const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'fonts', 'lcdGlyphs'] as const;
+const artJson = () => JSON.stringify(ART.map((k) => state[k]));
+const artOpen = () => !!document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #web-dlg, #seg-dlg');
+function note(a: Act) {
+  acts.push(a);
+  undone.length = 0;
+  undoButtons();
+}
+/** The editors have their own undo while they are open; what they changed counts as one step once closed. */
+function noteArt() {
+  if (loading || artOpen()) return;
+  const now = artJson();
+  if (now === artNow) return;
+  note({ k: 'dessins', at: performance.now(), was: artNow, now });
+  artNow = now;
+}
+function undoButtons() {
+  for (const [id, l] of [['#b-undo', acts], ['#b-redo', undone], ['#c-undo', acts], ['#c-redo', undone]] as const) document.querySelector(id)?.toggleAttribute('disabled', !l.length);
+}
+function resetUndo() {
+  ws.clearUndo();
+  acts.length = undone.length = 0;
+  artNow = artJson();
+  undoButtons();
+}
+ws.addChangeListener((e) => {
+  if (loading || !e.recordUndo || e.isUiEvent) return;
+  noteArt();
+  const last = acts.filter((a) => a.k === 'blocs').pop(); // Blockly takes back a whole group at once
+  if (!undone.length && last && e.group && last.group === e.group) return void (last.at = performance.now());
+  note({ k: 'blocs', at: performance.now(), group: e.group });
+});
+function undoAll(redo = false): void {
+  if (!redo) noteArt();
+  const [from, to] = redo ? [undone, acts] : [acts, undone];
+  const said = new Set<string>();
+  for (let a = from.pop(); a; a = from.pop()) {
+    to.push(a);
+    said.add(t(a.k === 'blocs' ? 'blocs' : a.k === 'montage' ? 'montage' : 'dessins et écrans'));
+    if (a.k === 'blocs') ws.undo(redo);
+    else {
+      Blockly.Events.setRecordUndo(false);
+      try {
+        if (a.k === 'montage') {
+          const [p, q] = redo ? [history.future, history.past] : [history.past, history.future];
+          if (p.length) q.push(history.now), restore(p.pop()!);
+        } else {
+          artNow = (redo ? a.now : a.was)!;
+          (JSON.parse(artNow) as any[]).forEach((v, i) => ((state as any)[ART[i]] = v));
+          refreshCode();
+          runChecks();
+          scheduleSave();
+          ws.refreshToolboxSelection();
+        }
+      } finally {
+        Blockly.Events.setRecordUndo(true);
+      }
+    }
+    const next = from[from.length - 1];
+    if (!next || Math.abs(next.at - a.at) > 60) break; // one action can change the circuit and the blocks: both come back
+  }
+  undoButtons();
+  setStatus(said.size ? `${redo ? t('Refait') : t('Annulé')} : ${[...said].join(' + ')}` : redo ? t('Rien à refaire') : t('Rien à annuler'), 'ok');
+}
+state.undo = undoAll;
+for (const id of ['#b-undo', '#c-undo']) $(id).onclick = () => undoAll();
+for (const id of ['#b-redo', '#c-redo']) $(id).onclick = () => undoAll(true);
 const modeBtns = { normal: $('#m-normal'), select: $('#m-select'), pencil: $('#m-pencil') };
 for (const m of ['normal', 'select', 'pencil'] as const) modeBtns[m].onclick = () => ed.setMode(m);
 ed.onMode = (m) => {
@@ -1070,8 +1142,6 @@ function showBoards(msg: { noCli?: boolean; ports?: { address: string; name: str
 $('#c-clear').onclick = () => {
   if (ed.circuit.parts.length || ed.circuit.wires.length) ed.clearAll();
 };
-$('#b-undo').onclick = () => ws.undo(false);
-$('#b-redo').onclick = () => ws.undo(true);
 const codeEdit = $<HTMLTextAreaElement>('#code-edit');
 const modeCodeBtn = $('#mode-code');
 let codeAtStart = '';
@@ -1292,8 +1362,10 @@ ed.onChange = () => {
   const json = JSON.stringify(ed.circuit);
   if (json !== history.now) {
     wiringNote(history.now, ed.circuit);
+    noteArt();
+    note({ k: 'montage', at: performance.now() });
     history.past.push(history.now);
-    if (history.past.length > 100) history.past.shift();
+    if (history.past.length > 100) history.past.shift(), acts.splice(acts.findIndex((a) => a.k === 'montage'), 1);
     history.future = [];
     history.now = json;
   }
@@ -2722,6 +2794,7 @@ function loadProject(p: Project | undefined | null) {
   resetHistory();
   boardSel.value = board.id;
   state.circuit = ed.circuit;
+  Blockly.Events.setRecordUndo(false); // opening a project is not a step to undo
   ws.clear();
   try {
     Blockly.serialization.workspaces.load(project.workspace, ws);
@@ -2735,6 +2808,8 @@ function loadProject(p: Project | undefined | null) {
     b.render();
     b.moveBy(20, 20);
   }
+  Blockly.Events.setRecordUndo(true);
+  resetUndo();
   scenarios = Array.isArray(project.scenarios) ? project.scenarios : [];
   scResults.clear();
   breakpoints.clear();
@@ -5634,7 +5709,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Ajouter une étiquette…', run: click('note-label') }, { label: 'Ajouter un cadre…', run: click('note-frame') },
       { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
-      { label: 'Annuler (montage)', run: click('c-undo') }, { label: 'Rétablir (montage)', run: click('c-redo') }, { label: 'Tout effacer…', run: click('c-clear') },
+      { label: 'Tout effacer…', run: click('c-clear') },
     ]],
     ['Blocs', [
       { label: 'Machine à états…', run: () => setTimeout(machineEditor, 0) },
@@ -6348,7 +6423,7 @@ window.addEventListener(
     const inBlocks = target.closest('#blockly') || (target === document.body && Blockly.common.getSelected());
     if (!inBlocks || document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg')) return;
     const sel = Blockly.common.getSelected() as any;
-    if (mod && (key === 'z' || key === 'y')) return stop(), ws.undo(key === 'y' || e.shiftKey);
+    if (mod && (key === 'z' || key === 'y')) return stop(), undoAll(key === 'y' || e.shiftKey);
     if (mod && (key === 'c' || key === 'x') && sel?.toCopyData) {
       stop();
       blockClip = sel.toCopyData();
