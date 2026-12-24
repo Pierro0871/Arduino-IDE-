@@ -867,7 +867,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         const name = String(msg.name || 'projet.blocs.json').replace(/[^\w.\-]/g, '_');
         const target = await vscode.window.showSaveDialog({
           defaultUri: vscode.Uri.file(path.join(sketchFolder() ?? os.homedir(), name)),
-          filters: name.endsWith('.html') ? { 'Page web': ['html'] } : { 'Projet Blocs': ['json'] },
+          filters: name.endsWith('.html') ? { 'Page web': ['html'] } : name.endsWith('.csv') ? { Tableau: ['csv'] } : { 'Projet Blocs': ['json'] },
         });
         if (!target) break;
         fs.writeFileSync(target.fsPath, String(msg.content), 'utf8');

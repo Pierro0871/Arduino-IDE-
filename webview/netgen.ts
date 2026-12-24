@@ -1,7 +1,7 @@
 /* C++ of the ESP32's radio: Wi-Fi, web page, Internet, Bluetooth. Each piece exists twice: for the real board, and for
  * the simulation, where the « Téléphone » window answers on Serial3 (one line per message, its first letter says what). */
 import { espCode } from './boards';
-import { WebPage, isInput, pageHtml } from './webpage';
+import { DAY_POINTS, WebPage, isInput, pageHtml } from './webpage';
 
 export const cstr = (s: string) => '"' + s.replace(/[\\"]/g, '\\$&').replace(/[\r\n]/g, ' ') + '"';
 const comment = (s: string) => s.replace(/[\r\n]/g, ' ').replace(/\\$/, '');
@@ -208,11 +208,62 @@ void webDemarrer() {
   simDire('O', 0, "");
   for (uint8_t i = 0; i < WEB_N; i++) simDire('V', i, webValeurs[i]);
 }`;
+  const days = p.items.map((i, k) => (i.kind === 'chart' && i.day ? k : -1)).filter((k) => k >= 0);
+  const dayCode = !days.length ? '' : `// Les courbes sur 24 heures : une moyenne toutes les 10 minutes, gardée en mémoire (perdue si la carte s'éteint)
+const uint8_t JOUR_POINTS = ${DAY_POINTS}, JOUR_N = ${days.length};
+const uint8_t JOUR_ELEMENT[JOUR_N] = {${days.join(', ')}};
+struct Jour { float v[JOUR_POINTS], mini[24], maxi[24]; float somme; uint32_t nb; };  // mini et maxi : heure par heure
+Jour jours[JOUR_N];
+long jourTour = -1;  // le tour de 10 minutes en cours
+void jourAvancer() {
+  long t = millis() / 600000UL;
+  if (jourTour < 0 || t < jourTour) {
+    for (Jour &j : jours) { for (float &x : j.v) x = NAN; for (float &x : j.mini) x = NAN; for (float &x : j.maxi) x = NAN; j.somme = 0; j.nb = 0; }
+    jourTour = t;
+  }
+  while (jourTour < t) {
+    for (Jour &j : jours) { j.v[jourTour % JOUR_POINTS] = j.nb ? j.somme / j.nb : NAN; j.somme = 0; j.nb = 0; }
+    jourTour++;
+    if (jourTour % 6 == 0) for (Jour &j : jours) j.mini[jourTour / 6 % 24] = j.maxi[jourTour / 6 % 24] = NAN;
+  }
+}
+void jourNoter(uint8_t n, const String &valeur) {
+  for (uint8_t k = 0; k < JOUR_N; k++) if (JOUR_ELEMENT[k] == n && valeur.length() && (isDigit(valeur[0]) || valeur[0] == '-')) {
+    String s = valeur;
+    s.replace(',', '.');
+    float x = s.toFloat();
+    jourAvancer();
+    Jour &j = jours[k];
+    uint8_t h = jourTour / 6 % 24;
+    j.somme += x; j.nb++;
+    if (isnan(j.mini[h]) || x < j.mini[h]) j.mini[h] = x;
+    if (isnan(j.maxi[h]) || x > j.maxi[h]) j.maxi[h] = x;
+  }
+}
+String jourNombre(float x) { return isnan(x) ? String("null") : String(x, 2); }
+String jourTexte(uint8_t n) {
+  jourAvancer();
+  for (uint8_t k = 0; k < JOUR_N; k++) if (JOUR_ELEMENT[k] == n) {
+    Jour &j = jours[k];
+    String t = "{\\"p\\":600,\\"a\\":0,\\"v\\":[";
+    t.reserve(1400);
+    for (uint8_t i = 1; i < JOUR_POINTS; i++) t += jourNombre(j.v[(jourTour + i) % JOUR_POINTS]) + ",";
+    t += jourNombre(j.nb ? j.somme / j.nb : NAN);  // les dernières minutes
+    float mini = NAN, maxi = NAN;
+    for (uint8_t i = 0; i < 24; i++) {
+      if (!isnan(j.mini[i]) && !(mini <= j.mini[i])) mini = j.mini[i];
+      if (!isnan(j.maxi[i]) && !(maxi >= j.maxi[i])) maxi = j.maxi[i];
+    }
+    return t + "],\\"lo\\":" + jourNombre(mini) + ",\\"hi\\":" + jourNombre(maxi) + "}";
+  }
+  return "{}";
+}
+`;
   const html = pageHtml(p);
   const lines: string[] = [];
   for (const l of html.split('\n')) for (let i = 0; i < l.length || i === 0; i += 180) lines.push(cstr(l.slice(i, i + 180) + (i + 180 >= l.length ? '\u0004' : '')).replace('\u0004', '\\n'));
   return `${common}
-void webMontrer(uint8_t n, const String &valeur) { webValeurs[n] = valeur; }
+${dayCode}void webMontrer(uint8_t n, const String &valeur) { webValeurs[n] = valeur;${days.length ? ' jourNoter(n, valeur);' : ''} }
 
 #include <WebServer.h>
 WebServer serveurWeb(80);
@@ -242,7 +293,7 @@ void webDemarrer() {
   serveurWeb.on("/", webAccueil);
   serveurWeb.on("/v", webLesValeurs);
   serveurWeb.on("/b", webRegler);
-  serveurWeb.onNotFound([]() { serveurWeb.sendHeader("Location", "http://" + wifiAdresse() + "/"); serveurWeb.send(302, "text/plain", ""); });
+${days.length ? '  serveurWeb.on("/h", []() { serveurWeb.send(200, "application/json", jourTexte(serveurWeb.arg("n").toInt())); });\n' : ''}  serveurWeb.onNotFound([]() { serveurWeb.sendHeader("Location", "http://" + wifiAdresse() + "/"); serveurWeb.send(302, "text/plain", ""); });
   serveurWeb.begin();
 }`;
 }

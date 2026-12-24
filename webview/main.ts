@@ -3588,7 +3588,7 @@ function startSim(hex: string) {
   const sim = analysis.sim;
 
   phone?.close();
-  phone = r.phone ? startPhone(r, pageOf(ws), t) : null;
+  phone = r.phone ? startPhone(r, pageOf(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content })) : null;
   const led13 = new DutyMeter(r, onEsp() ? 2 : 13);
   updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13.sample() > 0.05));
 

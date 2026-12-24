@@ -4,7 +4,7 @@ import * as Blockly from 'blockly/core';
 import { state } from './state';
 
 export type WebKind = 'text' | 'value' | 'gauge' | 'chart' | 'button' | 'toggle' | 'slider' | 'color';
-export interface WebItem { kind: WebKind; name: string; min?: number; max?: number; unit?: string; color?: string; half?: boolean }
+export interface WebItem { kind: WebKind; name: string; min?: number; max?: number; unit?: string; color?: string; half?: boolean; day?: boolean } // day: a chart that keeps 24 hours
 export interface WebPage { title: string; theme: number; items: WebItem[] }
 export const WEB_THEMES = ['Sombre', 'Clair', 'Bleu nuit', 'Forêt', 'Bonbon'];
 export const WEB_COLORS = ['#378ef0', '#2ea55a', '#e0483e', '#e8912d', '#9a5bd8', '#14a3a8', '#d84f94', '#6b7280'];
@@ -34,14 +34,17 @@ export const WEB_CSS = `.pg{--b:#17191d;--c:#24272d;--f:#eceef1;--s:#9aa1ab;font
 .pg button{width:100%;font:600 19px system-ui,sans-serif;color:#fff;border:0;border-radius:14px;padding:17px 10px;cursor:pointer;touch-action:manipulation}.pg button:active{filter:brightness(.8)}.pg .bt{padding:0;background:none}
 .pg .tg{display:flex;justify-content:space-between;align-items:center;gap:10px;font-size:18px;cursor:pointer}.pg .tg input{appearance:none;width:54px;height:30px;border-radius:15px;background:#8885;position:relative;margin:0;cursor:pointer;flex:none}
 .pg .tg input:before{content:"";position:absolute;width:24px;height:24px;border-radius:50%;background:#fff;top:3px;left:3px;transition:left .15s}.pg .tg input:checked{background:var(--k)}.pg .tg input:checked:before{left:27px}
-.pg input[type=range]{width:100%;height:34px;margin:4px 0 0;accent-color:var(--k)}.pg input[type=color]{width:100%;height:46px;border:0;border-radius:10px;background:none;padding:0}.pg svg{display:block;width:100%}.pg .off{text-align:center;color:#e8912d;font-size:14px;min-height:20px;margin-top:10px}`;
+.pg input[type=range]{width:100%;height:34px;margin:4px 0 0;accent-color:var(--k)}.pg input[type=color]{width:100%;height:46px;border:0;border-radius:10px;background:none;padding:0}.pg svg{display:block;width:100%}.pg .hr{display:flex;justify-content:space-between;font-size:12px;color:var(--s);margin:2px 0 4px}.pg button.dl{background:#8883;color:var(--f);font-size:14px;padding:9px;margin-top:8px}.pg .off{text-align:center;color:#e8912d;font-size:14px;min-height:20px;margin-top:10px}`;
 
-export type PageSpec = [title: string, theme: number, items: [kind: string, name: string, min: number, max: number, unit: string, color: string, half: number][]];
-export const pageSpec = (p: WebPage): PageSpec => [p.title, p.theme, p.items.map((i) => [i.kind, i.name, i.min ?? 0, i.max ?? 100, i.unit ?? '', i.color ?? WEB_COLORS[0], i.half ? 1 : 0])];
+export type PageSpec = [title: string, theme: number, items: [kind: string, name: string, min: number, max: number, unit: string, color: string, half: number, day: number][]];
+/** The last 24 hours of a chart, as the board tells them: one value every `p` seconds, the last one `a` seconds ago. */
+export interface DayData { p: number; a: number; v: (number | null)[]; lo: number | null; hi: number | null }
+export const DAY_POINTS = 144;
+export const pageSpec = (p: WebPage): PageSpec => [p.title, p.theme, p.items.map((i) => [i.kind, i.name, i.min ?? 0, i.max ?? 100, i.unit ?? '', i.color ?? WEB_COLORS[0], i.half ? 1 : 0, i.kind === 'chart' && i.day ? 1 : 0])];
 
 /** Draws the page in `root`; `send` tells the board that an item changed. Returns the function that shows new values.
  * Runs on the phone too: nothing from outside may be used here. */
-export function pageClient(root: any, spec: PageSpec, send: (n: number, v: string) => void): (values: string[] | null) => void {
+export function pageClient(root: any, spec: PageSpec, send: (n: number, v: string) => void, ask?: (n: number, got: (d: DayData) => void) => void, save?: (name: string, text: string) => void): (values: string[] | null) => void {
   const doc = root.ownerDocument, NS = 'http://www.w3.org/2000/svg';
   const el = (tag: string, cls: string, parent: any, text?: string) => {
     const e = doc.createElement(tag);
@@ -124,6 +127,58 @@ export function pageClient(root: any, spec: PageSpec, send: (n: number, v: strin
       return;
     }
     const val = el('div', 'v', box, '–');
+    if (kind === 'chart' && it[7]) {
+      // 24 hours: the curve comes from the board, the hours from the clock of the phone
+      const s = svg(box, 'svg', { viewBox: '0 0 300 100', preserveAspectRatio: 'none', height: 110 });
+      const ticks = svg(s, 'path', { stroke: '#8886', 'stroke-width': 1, 'vector-effect': 'non-scaling-stroke', fill: 'none' });
+      const line = svg(s, 'path', { fill: 'none', stroke: color, 'stroke-width': 2.5, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', 'vector-effect': 'non-scaling-stroke' });
+      const hours = el('div', 'hr', box), info = el('div', 'n', box), b = el('button', 'dl', box, '⬇ Télécharger en tableau');
+      let day: any = null, at = 0, next = 0;
+      const num = (x: number) => String(Math.round(x * 100) / 100).replace('.', ',');
+      const when = (i: number) => new Date(at - (day.a + (day.v.length - 1 - i) * day.p) * 1000);
+      const hm = (d: Date) => ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2);
+      const sum = () => { info.textContent = day.lo === null ? 'La courbe se remplit petit à petit' : 'min ' + num(day.lo) + unit + ' · max ' + num(day.hi) + unit + (day.p < 60 ? ' (simulation : 10 min passent en ' + day.p + ' s)' : ' sur 24 h'); };
+      const draw = (d: any) => {
+        day = d; at = Date.now();
+        const k = d.v.filter((x: any) => x !== null), lo = Math.min.apply(null, k), hi = Math.max.apply(null, k), h = hi - lo || 1;
+        const X = (i: number) => Math.round((i * 3000) / Math.max(1, d.v.length - 1)) / 10;
+        let path = '', on = false, grid = '', text = '';
+        d.v.forEach((y: any, i: number) => {
+          if (y === null) { on = false; return; }
+          const p = X(i) + ' ' + Math.round((94 - ((y - lo) / h) * 86) * 10) / 10;
+          path += on ? 'L' + p : 'M' + p + 'L' + p;
+          on = true;
+        });
+        line.setAttribute('d', path);
+        hours.textContent = '';
+        [0, 0.25, 0.5, 0.75, 1].forEach((f) => { grid += 'M' + f * 300 + ' 0V100'; text = hm(when(Math.round(f * (d.v.length - 1)))); el('span', '', hours, text); });
+        ticks.setAttribute('d', grid);
+        sum();
+      };
+      // the finger on the curve: the value at that time
+      s.addEventListener('pointermove', (e: any) => {
+        if (!day) return;
+        const r = s.getBoundingClientRect(), i = Math.max(0, Math.min(day.v.length - 1, Math.round(((e.clientX - r.left) / r.width) * (day.v.length - 1))));
+        info.textContent = hm(when(i)) + ' : ' + (day.v[i] === null ? 'pas de mesure' : num(day.v[i]) + unit);
+      });
+      s.addEventListener('pointerleave', () => { if (day) sum(); });
+      b.onclick = () => {
+        if (!day) return;
+        const two = (x: number) => ('0' + x).slice(-2);
+        const rows = day.v.map((y: any, i: number) => { const d = when(i); return y === null ? '' : two(d.getDate()) + '/' + two(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' + hm(d) + ';' + num(y); }).filter(Boolean);
+        const csv = '\ufeffDate;' + name + (it[4] ? ' (' + it[4] + ')' : '') + '\r\n' + rows.join('\r\n') + '\r\n', file = (name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-') || 'mesures') + '.csv';
+        if (save) return save(file, csv);
+        const a = doc.createElement('a');
+        a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+        a.download = file;
+        a.click();
+      };
+      show.push((v) => {
+        val.textContent = v === '' ? '–' : v + unit;
+        if (ask && Date.now() > next) { next = Date.now() + 30000; ask(n, (d) => { next = Date.now() + (d.p < 60 ? 1500 : 60000); draw(d); }); }
+      });
+      return;
+    }
     if (kind === 'chart') {
       const s = svg(box, 'svg', { viewBox: '0 0 300 90', preserveAspectRatio: 'none', height: 90 });
       const line = svg(s, 'polyline', { fill: 'none', stroke: color, 'stroke-width': 2.5, 'vector-effect': 'non-scaling-stroke' });
@@ -155,7 +210,7 @@ export const pageHtml = (p: WebPage) =>
 <style>html,body{height:100%;margin:0}
 ${WEB_CSS}</style><div id="p"></div><script>
 var client=${pageClient.toString()};
-var show=client(document.getElementById("p"),${jsonSafe(pageSpec(p))},function(n,v){fetch("/b?n="+n+"&v="+encodeURIComponent(v))});
+var show=client(document.getElementById("p"),${jsonSafe(pageSpec(p))},function(n,v){fetch("/b?n="+n+"&v="+encodeURIComponent(v))},function(n,f){fetch("/h?n="+n).then(function(r){return r.json()}).then(f,function(){})});
 function lire(){fetch("/v").then(function(r){return r.json()}).then(show,function(){show(null)}).then(function(){setTimeout(lire,700)})}
 lire()
 </script></html>`;

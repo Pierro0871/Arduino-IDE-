@@ -1,11 +1,12 @@
 /* The simulated phone: it shows the web page of the ESP32, its notifications and its Bluetooth, and it plays the Wi-Fi
  * box and the Internet. It talks with the program through Serial3 (see netgen.ts). */
 import type { AVRRunner } from './simulator';
-import { WebPage, WEB_CSS, pageClient, pageSpec } from './webpage';
+import { DAY_POINTS, WebPage, WEB_CSS, pageClient, pageSpec } from './webpage';
 import { WEATHER } from './netgen';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 type Tab = 'wifi' | 'page' | 'net' | 'bt' | 'notif';
+const SIM_DAY = 2;
 /** What the user set stays for the next simulation. */
 const world = { box: true, weather: ['18.5', '62', '12', '0', '1', '22', '11'], net: {} as Record<string, string>, home: '' };
 const AROUND = ['MaBox', 'Freebox-7A2C', 'Livebox-Voisin'];
@@ -26,12 +27,23 @@ export function dragWindow(el: HTMLElement, head: HTMLElement) {
   };
 }
 
-export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string): { close: () => void } {
+export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string, save: (name: string, text: string) => void): { close: () => void } {
   const uart = r.phone;
   if (!uart) return { close: () => {} };
   let el: HTMLElement | null = null, tab: Tab = 'page', line: number[] = [], ap = '', wifi = '', opened = false, bt = '';
   let show: ((v: string[] | null) => void) | null = null, refresh = 0;
   const values: string[] = page.items.map(() => ''), notes: { a: string; b: string; h: string }[] = [], chat: { me: boolean; s: string }[] = [];
+  // the 24-hour charts: in the simulation, one point every 2 seconds instead of 10 minutes
+  const days = new Map<number, { v: (number | null)[]; lo: number | null; hi: number | null }>();
+  page.items.forEach((i, n) => { if (i.kind === 'chart' && i.day) days.set(n, { v: [], lo: null, hi: null }); });
+  const daily = window.setInterval(() => days.forEach((d, n) => {
+    const x = parseFloat((values[n] ?? '').replace(',', '.'));
+    d.v.push(isNaN(x) ? null : x);
+    if (d.v.length > DAY_POINTS) d.v.shift();
+    const k = d.v.filter((y): y is number => y !== null);
+    d.lo = k.length ? Math.min(...k) : null;
+    d.hi = k.length ? Math.max(...k) : null;
+  }), SIM_DAY * 1000);
   const asked: { n: number; what: string }[] = [];
   let city = '', portal = '', wrong = '';
   const queue: number[] = [];
@@ -100,7 +112,7 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
       if (!opened) return void (host.innerHTML = `<p class="ph-no">${esc(t('La page n’est pas encore ouverte par le programme.'))}</p>`);
       const sh = host.attachShadow({ mode: 'open' });
       sh.innerHTML = `<style>:host{display:block;height:100%}${WEB_CSS}</style><div></div>`;
-      show = pageClient(sh.lastElementChild, pageSpec(page), (n, v) => { if (reach()) { values[n] = v; say(`p${n}=${v}`); } });
+      show = pageClient(sh.lastElementChild, pageSpec(page), (n, v) => { if (reach()) { values[n] = v; say(`p${n}=${v}`); } }, (n, got) => { const d = days.get(n); if (d && reach()) got({ p: SIM_DAY, a: 0, v: [...Array(DAY_POINTS - d.v.length).fill(null), ...d.v], lo: d.lo, hi: d.hi }); }, save);
       show(reach() ? values : null);
     } else if (tab === 'net') {
       scr.innerHTML = `<div class="ph-pad"><p class="ph-hint">${esc(t('Ici, tu décides de ce qu’Internet répond.'))}</p>
@@ -167,5 +179,5 @@ export function startPhone(r: AVRRunner, page: WebPage, t: (s: string) => string
     line = [];
     if (/^[A-Z]\d*=/.test(s)) got(s);
   };
-  return { close: () => { clearInterval(again); clearTimeout(refresh); el?.remove(); el = null; uart.onByteTransmit = null; uart.onRxComplete = null; } };
+  return { close: () => { clearInterval(again); clearInterval(daily); clearTimeout(refresh); el?.remove(); el = null; uart.onByteTransmit = null; uart.onRxComplete = null; } };
 }

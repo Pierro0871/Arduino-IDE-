@@ -124,6 +124,7 @@ export function openWebEditor(host: WebHost) {
       ${i.kind === 'gauge' || i.kind === 'slider' ? `<div class="we-two"><label>${esc(t('De'))}<input data-f="min" type="number" value="${i.min ?? 0}"></label><label>${esc(t('à'))}<input data-f="max" type="number" value="${i.max ?? 100}"></label></div>` : ''}
       ${['value', 'gauge', 'chart', 'slider'].includes(i.kind) ? `<label>${esc(t('Unité'))}<input data-f="unit" value="${esc(i.unit ?? '')}" maxlength="8" placeholder="°C, %…"></label>` : ''}
       ${['value', 'text', 'color'].includes(i.kind) ? '' : `<div class="we-sws">${swatch}</div>`}
+      ${i.kind === 'chart' ? `<label class="we-check"><input data-f="day" type="checkbox"${i.day ? ' checked' : ''}> ${esc(t('garder 24 heures (une mesure toutes les 10 min, à télécharger)'))}</label>` : ''}
       <label class="we-check"><input data-f="half" type="checkbox"${i.half ? ' checked' : ''}> ${esc(t('demi-largeur (deux côte à côte)'))}</label>
       <div class="we-two"><button data-a="up" title="${esc(t('Monter'))}">↑</button><button data-a="down" title="${esc(t('Descendre'))}">↓</button><button data-a="copy">${esc(t('Copier'))}</button><button data-a="del">${esc(t('Supprimer'))}</button></div>`}`;
     if (active) {
@@ -176,6 +177,7 @@ export function openWebEditor(host: WebHost) {
       else if (k === 'theme') theme = Number(f.value);
       else if (!i) return;
       else if (k === 'half') i.half = f.checked;
+      else if (k === 'day') i.day = f.checked;
       else if (k === 'min' || k === 'max') i[k] = Number(f.value) || 0;
       else if (k === 'link') {
         i.link = f.value;
