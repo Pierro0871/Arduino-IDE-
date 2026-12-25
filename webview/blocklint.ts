@@ -6,7 +6,7 @@ import { state } from './state';
 export interface BlockIssue { block: Blockly.BlockSvg; text: string; fixLabel?: string; fix?: () => void }
 
 /** Inputs that may stay empty (the block works without them). */
-const OPTIONAL: Record<string, string[]> = { serial_plot: ['V2', 'V3'], game_play: ['B2', 'POS'], comp_scr_menu: ['BACK'], procedures_defreturn: ['RETURN'] };
+const OPTIONAL: Record<string, string[]> = { serial_plot: ['V2', 'V3'], game_play: ['B2', 'POS'], comp_scr_menu: ['BACK'], comp_scr_ask: ['DOWN'], comp_scr_read: ['UP'], comp_scr_qr: ['TITLE'], procedures_defreturn: ['RETURN'] };
 const HATS = new Set(['arduino_programme', 'procedures_defnoreturn', 'procedures_defreturn']);
 
 /** A block to put in an empty slot: a number, a text or « vrai », from what the slot accepts. */

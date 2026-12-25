@@ -2,6 +2,7 @@ import { libFlyout } from './blocklib';
 import { recipeItems } from './recipes';
 import * as Blockly from 'blockly/core';
 import { HUES } from './blocklook';
+import { ASK_KINDS } from './screenplus';
 import { lang, t, translateBlockJson } from './i18n';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
 
@@ -590,6 +591,10 @@ defineBlocks([
   { type: 'comp_scr_page', message0: 'page %1 %2', args0: [{ type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Une page : les blocs qui l’écrivent.' },
   { type: 'comp_scr_item', message0: 'choix %1 %2 %3', args0: [{ type: 'field_input', name: 'TITLE', text: 'Jouer' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], previousStatement: null, nextStatement: null, colour: HUES.comp, tooltip: 'Un choix du menu : les blocs à faire quand on le valide.' },
 ]);
+defineBlocks([
+  { type: 'qr_wifi', message0: 'connexion au Wi-Fi %1 mot de passe %2', args0: [{ type: 'field_input', name: 'SSID', text: 'MaBox' }, { type: 'field_input', name: 'PASS', text: 'motdepasse' }], output: 'String', colour: HUES.comp, tooltip: 'À mettre dans « QR code » : le téléphone qui le scanne se connecte à ce Wi-Fi.' },
+  { type: 'qr_page', message0: 'adresse de la page web de la carte', output: 'String', colour: HUES.comp, tooltip: 'ESP32. À mettre dans « QR code » : le téléphone qui le scanne ouvre la page web de la carte (sur le même Wi-Fi).' },
+]);
 const SEG: PartType[] = ['tm1637', 'seg4', 'display', 'seg7'];
 const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_led', msg: '%2 %1', part: ['led'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
@@ -701,6 +706,14 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_scr_transition', msg: '✨ afficher sur %1 avec l’effet %2 en %3 ms %4 %5', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'FX', options: [['glisse vers la gauche', '0'], ['glisse vers la droite', '1'], ['balayage', '2'], ['rideau', '3'], ['volet', '4'], ['dissolution', '5'], ['fondu', '6']] }, { type: 'input_value', name: 'MS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], tooltip: 'Mets dedans les blocs qui dessinent la nouvelle page : elle apparaît avec l’effet choisi (sur l’OLED elle se dévoile, sur le LCD et l’écran couleur l’ancienne s’efface avec l’effet).' },
   { type: 'comp_scr_chart', msg: '📈 graphique %2 sur %1 : %3 entre %4 et %5 titre %6 unité %7', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'STYLE', options: [['courbe', '0'], ['barres qui défilent', '1'], ['cadran à aiguille', '2'], ['barre', '3'], ['gros chiffres', '4']] }, { type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'MIN', check: 'Number' }, { type: 'input_value', name: 'MAX', check: 'Number' }, { type: 'input_value', name: 'TITLE' }, { type: 'input_value', name: 'UNIT' }], tooltip: 'Tout l’écran devient un graphique qui suit la valeur : le titre et la valeur en haut, le dessin en dessous. Mets ce bloc dans la boucle avec une petite attente.' },
   { type: 'comp_scr_value', msg: 'valeur %2 = %3 %4 sur %1 ligne %5', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'LABEL' }, { type: 'input_value', name: 'VALUE', check: 'Number' }, { type: 'input_value', name: 'UNIT' }, { type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Affiche une mesure avec son nom et son unité, par exemple « Temp : 23,5 °C ».' },
+  { type: 'comp_scr_message', msg: 'message %2 devant %1 pendant %3 s, %4', part: ['lcd', 'oled'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'field_dropdown', name: 'BLINK', options: [['fixe', '0'], ['qui clignote', '1']] }], tooltip: 'Le message passe devant ce qui est affiché, puis l’écran d’avant revient tout seul. Le programme continue pendant ce temps. 0 seconde : il reste jusqu’à « enlever le message ».' },
+  { type: 'comp_scr_message_off', msg: 'enlever le message de %1', part: ['lcd', 'oled'], tooltip: 'L’écran d’avant revient tout de suite.' },
+  { type: 'comp_scr_message_on', msg: 'un message est devant %1 ?', part: ['lcd', 'oled'], output: 'Boolean' },
+  { type: 'comp_scr_ask', msg: 'faire écrire sur %1 %2 titre %3 dans %4 signes au plus %5 signe suivant %6 signe d’avant %7 OK %8', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'KIND', options: ASK_KINDS }, { type: 'input_value', name: 'LABEL' }, { type: 'field_variable', name: 'VAR', variable: 'réponse' }, { type: 'input_value', name: 'MAX', check: 'Number' }, { type: 'input_value', name: 'UP', check: 'Boolean' }, { type: 'input_value', name: 'DOWN', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }], tooltip: 'On choisit chaque lettre avec les boutons (ou une molette), OK la garde. « fin » ou un appui long sur OK termine. « ← » efface. « signe d’avant » n’est pas obligatoire : 2 boutons suffisent.' },
+  { type: 'comp_scr_ask_keys', msg: 'faire écrire sur %1 avec %2 %3 titre %4 dans %5 signes au plus %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'PAD', options: partOptions('keypad') }, { type: 'field_dropdown', name: 'KIND', options: ASK_KINDS }, { type: 'input_value', name: 'LABEL' }, { type: 'field_variable', name: 'VAR', variable: 'réponse' }, { type: 'input_value', name: 'MAX', check: 'Number' }], tooltip: 'Avec le clavier 4×4 : * efface, # finit. Pour des lettres : appuie plusieurs fois sur la même touche (2 : A, B, C). « un texte (Aa) » : la touche A passe en minuscules.' },
+  { type: 'comp_scr_read', msg: 'faire lire %2 %3 sur %1 lignes %4 à %5 descendre %6 monter %7', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['le texte', 'text'], ['la liste (un « ; » entre chaque)', 'list']] }, { type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'FROM', check: 'Number' }, { type: 'input_value', name: 'TO', check: 'Number' }, { type: 'input_value', name: 'DOWN', check: 'Boolean' }, { type: 'input_value', name: 'UP', check: 'Boolean' }], tooltip: 'Un texte ou une liste plus long que l’écran : les boutons le font défiler, la barre à droite dit où on en est. Les mots ne sont pas coupés. À mettre dans la boucle.' },
+  { type: 'comp_scr_log', msg: 'journal sur %1 : ajouter %2 à partir de la ligne %3', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }], tooltip: 'Chaque nouvelle ligne arrive en bas et pousse les autres vers le haut. Les lignes au-dessus de celle choisie restent libres pour un titre.' },
+  { type: 'comp_scr_qr', msg: 'QR code de %2 sur %1 légende %3', part: ['oled', 'tft'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'TITLE' }], tooltip: 'Prend tout l’écran, à scanner avec l’appareil photo du téléphone. Jusqu’à 106 lettres ; sur un petit écran, 53 au plus se lisent bien mieux (points plus gros).' },
   { type: 'comp_scr_blink', msg: 'écrire %2 sur %1 ligne %3 %4 clignote si %5', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'field_dropdown', name: 'ALIGN', options: ALIGNS }, { type: 'input_value', name: 'COND', check: 'Boolean' }], tooltip: 'Le texte clignote tant que la condition est vraie (alerte). Mets-le dans la boucle.' },
   { type: 'comp_scr_marquee', msg: 'écrire %2 sur %1 ligne %3, trop long : défile (%4 ms par lettre)', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Un texte plus long que l’écran défile tout seul, même pendant un « attendre ». Mets ce bloc dans « répéter indéfiniment ».' },
   { type: 'comp_scr_show', msg: 'sur %1 %2 %3 arrivée %4 %5 %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['montrer seulement si', 'if'], ['faire clignoter si', 'blink']] }, { type: 'input_value', name: 'COND', check: 'Boolean' }, { type: 'field_dropdown', name: 'FX', options: [['normale', '0'], ['en clignotant', '1'], ['lettre à lettre', '2']] }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], tooltip: 'Les éléments posés dedans apparaissent quand la condition est vraie, et sont effacés quand elle ne l’est plus. Mets ce bloc dans « répéter indéfiniment ».' },
@@ -778,6 +791,7 @@ const NUM_DEFAULTS: Record<string, Record<string, number>> = {
   comp_oled_gauge: { VALUE: 50, MIN: 0, MAX: 100, X: 64, Y: 60, R: 28 }, comp_oled_graph: { VALUE: 50, MIN: 0, MAX: 100, X: 0, Y: 0, W: 128, H: 64 },
   comp_seg_text: { MS: 300 }, comp_seg_anim: { MS: 150 }, comp_seg_number: { NUM: 21.5 }, comp_seg_clock: { H: 12, M: 45 }, comp_seg_timer: { MIN: 1, SEC: 0 }, comp_seg_score: { A: 3, B: 5 },
   comp_rtc_set: { H: 12, M: 0, S: 0 }, comp_scr_splash: { MS: 2000 }, comp_lcd_dim: { VALUE: 30 }, comp_lcd_contrast: { VALUE: 70 }, sprite_grey: { N: 1, X: 0, Y: 0, MS: 2000 }, comp_oled_pattern: { X: 0, Y: 0, W: 64, H: 32, DENS: 50 }, comp_scr_bgfx: { MS: 3000 }, sprite_draw: { N: 1, X: 0, Y: 0 }, sprite_value: { VALUE: 50, X: 0, Y: 0 }, sprite_button: { X: 0, Y: 0 }, sprite_number: { X: 0, Y: 0 }, sprite_erase: { X: 0, Y: 0 }, comp_scr_text: { COL: 1, ROW: 1 }, comp_df_play: { NUM: 1 }, comp_df_loop: { NUM: 1 }, comp_df_folder: { DIR: 1, NUM: 1 }, comp_df_volume: { VOL: 20 }, comp_scr_anim: { MS: 3000 }, comp_tm_anim: { MS: 3000 }, comp_mx_anim: { MS: 3000 }, comp_mx_pixel: { X: 1, Y: 1 }, comp_mx_scroll: { MS: 100 }, comp_enc_reset: { VALUE: 0 }, comp_scr_align: { ROW: 1 }, comp_scr_value: { VALUE: 23.5, ROW: 1 }, comp_scr_chart: { VALUE: 50, MIN: 0, MAX: 100 }, comp_scr_font: { X: 0, Y: 0, SIZE: 1 }, game_play: { SPEED: 5 }, comp_scr_transition: { MS: 600 }, comp_servo_speed: { SPEED: 50 }, comp_seg7_digit: { NUM: 7 }, comp_touch_zone: { X: 20, Y: 20, W: 200, H: 50 }, comp_scr_blink: { ROW: 1 }, comp_scr_icon: { ROW: 1, COL: 1 }, comp_scr_big: { NUM: 42, COL: 1 }, comp_scr_sleep: { SECS: 30 }, comp_scr_pages: { SECS: 3 }, comp_scr_setting: { MIN: 0, MAX: 10, STEP: 1 }, comp_lcd_scroll: { ROW: 1, MS: 300 },
+  comp_scr_message: { SECS: 2 }, comp_scr_ask: { MAX: 8 }, comp_scr_ask_keys: { MAX: 4 }, comp_scr_read: { FROM: 1 }, comp_scr_log: { ROW: 1 },
   comp_scr_marquee: { ROW: 1, MS: 300 }, comp_lcd_center: { ROW: 1 }, comp_lcd_clear_line: { ROW: 2 }, comp_lcd_bar: { VALUE: 50, ROW: 2 }, comp_lcd_icon: { ROW: 1, COL: 16 },
 };
 
@@ -852,8 +866,18 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (d.type === 'comp_tft_button') { Object.assign(inputs, { X: num(20), Y: num(20), W: num(200), H: num(40), TEXT: { shadow: { type: 'text', fields: { TEXT: 'Jouer' } } } }); inputs.COLOR = col('0x07FF'); }
       }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
-      const TX: Record<string, Record<string, string>> = { comp_seg_text: { TEXT: 'HELP' }, comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_rfid_is: { TEXT: 'A1 B2 C3 D4' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_chart: { TITLE: 'Température', UNIT: '°C' }, comp_scr_font: { TEXT: 'Bonjour' }, comp_bt_send: { TEXT: 'Bonjour !' }, comp_bt_is: { TEXT: 'on' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_marquee: { TEXT: 'Un texte trop long pour tenir sur une ligne' }, comp_scr_setting: { LABEL: 'Réglage' } };
+      const TX: Record<string, Record<string, string>> = { comp_seg_text: { TEXT: 'HELP' }, comp_scr_message: { TEXT: 'Enregistré !' }, comp_scr_ask: { LABEL: 'Ton prénom ?' }, comp_scr_ask_keys: { LABEL: 'Code secret :' }, comp_scr_log: { TEXT: 'Démarré' }, comp_scr_qr: { TEXT: 'https://arduino.cc', TITLE: 'Scanne-moi' }, comp_scr_read: { TEXT: 'Ceci est un texte trop long pour l’écran : on le lit ligne par ligne avec les boutons.' }, comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_rfid_is: { TEXT: 'A1 B2 C3 D4' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_chart: { TITLE: 'Température', UNIT: '°C' }, comp_scr_font: { TEXT: 'Bonjour' }, comp_bt_send: { TEXT: 'Bonjour !' }, comp_bt_is: { TEXT: 'on' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_marquee: { TEXT: 'Un texte trop long pour tenir sur une ligne' }, comp_scr_setting: { LABEL: 'Réglage' } };
       for (const [k, v] of Object.entries(TX[d.type] ?? {})) inputs[k] = txt(v);
+      if (d.type === 'comp_scr_ask' || d.type === 'comp_scr_read') {
+        const press = state.circuit.parts.filter((p) => p.type === 'button').map((p) => ({ block: { type: 'comp_button', fields: { PART: p.id } } }));
+        const enc = state.circuit.parts.find((p) => p.type === 'encoder'), turn = (type: string) => ({ block: { type, fields: { PART: enc!.id } } });
+        const [up, down, ok] = enc ? [turn('comp_enc_right'), turn('comp_enc_left'), turn('comp_enc_btn')] : press.length > 2 ? press : [press[0], undefined, press[1]];
+        if (d.type === 'comp_scr_ask') Object.assign(inputs, up && { UP: up }, down && { DOWN: down }, ok && { OK: ok });
+        else {
+          inputs.TO = num(part.type === 'tft' ? 20 : part.type === 'oled' ? (part.oledRows === 32 ? 4 : 8) : part.rows === 4 ? 4 : 2);
+          Object.assign(inputs, up && { DOWN: up }, (enc ? down : press[1]) && { UP: enc ? down : press[1] });
+        }
+      }
       if (d.type === 'comp_scr_show') {
         const b1 = state.circuit.parts.find((p) => p.type === 'button');
         inputs.COND = b1 ? { block: { type: 'comp_button', fields: { PART: b1.id } } } : { shadow: { type: 'logic_boolean', fields: { BOOL: 'TRUE' } } };
@@ -876,6 +900,11 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
       if (d.type === 'comp_lcd_scroll') inputs.TEXT = { shadow: { type: 'text', fields: { TEXT: 'Bonjour à tous, ça défile !' } } };
 
       const fields: any = { PART: part.id };
+      if (d.type === 'comp_scr_ask_keys') {
+        const pad = state.circuit.parts.find((p) => p.type === 'keypad');
+        if (!pad) continue;
+        Object.assign(fields, { PAD: pad.id, KIND: 'h' });
+      }
       if (d.type.startsWith('sprite_')) {
         const sp = (d.args?.[0] as any)?.options?.() as [string, string][] | undefined;
         if (!sp?.[0]?.[1]) continue;
@@ -914,6 +943,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     }
     if (state.sprites.length >= 1) items.push({ kind: 'block', type: 'sprite_touch', fields: { A: state.sprites[0].id, B: state.sprites[0].id }, inputs: { X1: num(0), Y1: num(0), X2: num(10), Y2: num(0) } });
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
+    if (types.has('oled') || types.has('tft')) items.push({ kind: 'block', type: 'qr_wifi' }, ...(state.circuit.board === 'esp32' ? [{ kind: 'block', type: 'qr_page' }] : []));
     if (left) items.push({ kind: 'button', text: '⋯ ' + t('Tous les blocs (interface complète)'), callbackKey: 'FULLUI' });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     // one group for each part, under its name

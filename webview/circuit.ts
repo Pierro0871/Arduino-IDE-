@@ -1868,6 +1868,7 @@ export class CircuitEditor {
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');
+    if (p.type === 'keypad') el.connector = true; // its flat cable, where the pins are
     if (p.type === 'seg4') el.setAttribute('digits', '4'), (el.values = new Array(32).fill(0));
     if (p.type === 'strip') {
       el.setAttribute('count', String(p.count ?? 8));

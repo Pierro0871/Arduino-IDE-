@@ -2,6 +2,7 @@ import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed } from './segments';
 import { GAME_FN, gameCode, gameCommon, gameHooks, gameCommonFor, gameFor, gameHooksTft } from './games';
 import { lighten, pack } from './lighten';
+import { ASK_BUTTONS, ASK_COMMON, ASK_KEYS, CUT, journalCode, messageCode, qrCode, qrOled, qrTft, readCode, wifiText } from './screenplus';
 import { FONT_CHARS } from './fonts';
 import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
@@ -121,7 +122,7 @@ void attendre(unsigned long ms) {
       const swap = (code: string) => code.replace(/\bdelay\(/g, 'attendre(');
       this.mainSetup = swap(this.mainSetup);
       this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
-      for (const k of ['ecrmontre', 'ecrlettres']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
+      for (const k of ['ecrmontre', 'ecrlettres', 'saisie', 'saisieclavier', 'segregler']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
       for (const [k, v] of this.functions) this.functions.set(k, swap(v));
     }
     if (this.stepping) {
@@ -139,8 +140,11 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     // before the definitions are read: the screens' animations may need their own set-up
     const oled = this.definitions.get('oled');
     if (oled && this.definitions.has('oledtampon') && !oled.startsWith('#define OLED_TAMPON')) this.definitions.set('oled', '#define OLED_TAMPON\n' + oled);
+    // the texts read line by line and the messages: written once all the screens of the program are known
+    if (this.definitions.has('ecrlire')) this.definitions.set('ecrlire', readCode(this.count('comp_scr_read'), new Set(this.ecrKinds.keys())));
+    if (this.definitions.has('ecrmessage')) messageCode(this.definitions, new Set(this.list('comp_scr_message').map((b) => partOf(String(b.getFieldValue('PART')))?.type as 'lcd')), screenIndex(this).length > 1);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -233,6 +237,10 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   /** Kinds of screens that use the common helpers (pages, aligned texts…), with their number of lines. */
   ecrKinds = new Map<'lcd' | 'oled' | 'tft', number>();
 
+  /** The blocks of a kind that are in the program, and the rank of one of them. */
+  list = (type: string) => (this.ws?.getBlocksByType(type, false) ?? []).filter((b) => b.isEnabled());
+  count = (type: string) => Math.max(1, this.list(type).length);
+
   scrubNakedValue(_line: string) {
     return '';
   }
@@ -267,7 +275,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   }
 }
 
-const TEXT_BLOCKS = new Set(['text', 'text_join', 'texte_get', 'texte_upper', 'texte_decimales', 'liste_texte_get', 'serial_text', 'comp_key_text', 'comp_rtc_text']);
+const TEXT_BLOCKS = new Set(['text', 'text_join', 'texte_get', 'texte_upper', 'texte_decimales', 'liste_texte_get', 'serial_text', 'comp_key_text', 'comp_rtc_text', 'qr_wifi', 'qr_page']);
 /** Does this value block give a text? */
 function givesText(b: Blockly.Block | null, vars: Set<string>): boolean {
   if (!b) return false;
@@ -289,6 +297,7 @@ function findTextVars(ws: Blockly.Workspace): Set<string> {
   const blocks = ws.getAllBlocks(false).filter((b) => b.isEnabled());
   const sets = blocks.filter((b) => b.type === 'variables_set');
   const calls = blocks.filter((b) => b.type === 'procedures_callnoreturn' || b.type === 'procedures_callreturn');
+  for (const b of blocks) if (/^comp_scr_ask/.test(b.type) && b.getFieldValue('KIND') !== 'n') vars.add(b.getFieldValue('VAR'));
   const defs = blocks.filter((b) => b.type === 'procedures_defnoreturn' || b.type === 'procedures_defreturn');
   for (let before = -1; before !== vars.size; ) {
     before = vars.size;
@@ -5398,6 +5407,62 @@ ${lines(erase, 2)}    montre = false;
 }
 `;
 };
+
+/* ---- Messages on top, typing, long texts, journal, QR code (screenplus.ts) ---- */
+f['comp_scr_message'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e) return notWired(b);
+  if (e.kind === 'oled') useOledTampon(g);
+  if (screenIndex(g).length > 1) g.prototypes.set('ecran', 'extern uint8_t ecranActuel;\nvoid choisirEcran(uint8_t n);');
+  g.definitions.set('ecrmessage', '');
+  event(g, 'msgTour();');
+  return `ecrMessage(${textOf(b, g, 'TEXT')}, ${g.value(b, 'SECS', Order.NONE, '2')}, ${b.getFieldValue('BLINK') === '1'});\n`;
+};
+/** Without a message block, these two have nothing to say. */
+const hasMessage = (g: Gen) => g.list('comp_scr_message').length > 0;
+f['comp_scr_message_off'] = (_b, g) => (hasMessage(g) ? 'msgFinir();\n' : '');
+f['comp_scr_message_on'] = (_b, g) => [hasMessage(g) ? 'msgActif' : 'false', Order.ATOMIC];
+const askResult = (b: Blockly.Block, g: Gen, call: string) => `${g.varName(b)} = ${call}${b.getFieldValue('KIND') === 'n' ? '.toFloat()' : ''};\n`;
+f['comp_scr_ask'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  g.definitions.set('saisiecommun', ASK_COMMON);
+  g.definitions.set('saisie', ASK_BUTTONS);
+  const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
+  return askResult(b, g, `ecrSaisir(${textOf(b, g, 'LABEL')}, '${b.getFieldValue('KIND') || 't'}', ${g.value(b, 'MAX', Order.NONE, '8')}, ${fn('UP')}, ${fn('DOWN')}, ${fn('OK')})`);
+};
+f['comp_scr_ask_keys'] = (b, g) => {
+  const pad = partOf(String(b.getFieldValue('PAD'))), m = state.sim?.mods.find((x) => x.id === pad?.id)?.pins;
+  if (!ecrOf(b, g) || !m) return notWired(b);
+  g.definitions.set('saisiecommun', ASK_COMMON);
+  g.definitions.set('saisieclavier', ASK_KEYS);
+  const keys = useKeypad(g, Object.fromEntries(Object.entries(m).map(([k, v]) => [k, pinName(v)])));
+  return askResult(b, g, `ecrSaisirClavier(${textOf(b, g, 'LABEL')}, '${b.getFieldValue('KIND') || 'h'}', ${g.value(b, 'MAX', Order.NONE, '4')}, []() -> char { return ${keys}; })`);
+};
+f['comp_scr_read'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  g.definitions.set('ecrcoupe', CUT);
+  g.definitions.set('ecrlire', '');
+  const k = Math.max(0, g.list('comp_scr_read').findIndex((x) => x.id === b.id));
+  return `ecrLire(${k}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'FROM', Order.NONE, '1')}, ${g.value(b, 'TO', Order.NONE, '8')}, ${b.getFieldValue('MODE') === 'list' ? "';'" : '0'}, ${g.value(b, 'DOWN', Order.NONE, 'false')}, ${g.value(b, 'UP', Order.NONE, 'false')});\n`;
+};
+f['comp_scr_log'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const ids = [...new Set(g.list('comp_scr_log').map((x) => String(x.getFieldValue('PART'))))];
+  g.definitions.set('ecrcoupe', CUT);
+  g.definitions.set('journal', journalCode(Math.max(1, ids.length), Math.min(10, Math.max(...g.ecrKinds.values()))));
+  return `ecrJournal(${Math.max(0, ids.indexOf(String(b.getFieldValue('PART'))))}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
+};
+f['comp_scr_qr'] = (b, g) => {
+  const e = ecrOf(b, g);
+  if (!e || e.kind === 'lcd') return notWired(b);
+  if (e.kind === 'oled') useOledTampon(g);
+  g.definitions.set('ecrcoupe', CUT);
+  g.definitions.set('qr', qrCode(!g.ecrKinds.has('tft')));
+  g.definitions.set('qr' + e.kind, e.kind === 'oled' ? qrOled : qrTft);
+  return `${stopMarquees(g)}${e.kind === 'oled' ? 'qrOled' : 'qrTft'}(${textOf(b, g, 'TEXT')}, ${textOf(b, g, 'TITLE')});\n`;
+};
+f['qr_wifi'] = (b, g) => [`String(${g.quote_(wifiText(b.getFieldValue('SSID') ?? '', b.getFieldValue('PASS') ?? ''))})`, Order.POSTFIX];
+f['qr_page'] = (_b, g) => (!onEsp() ? ['String("http://192.168.4.1")', Order.POSTFIX] : (useWifi(g), ['(String("http://") + wifiAdresse())', Order.ATOMIC]));
 
 /* ---- Several screens: each block says on which one it writes ---- */
 const screenIndex = (g: Gen) => {

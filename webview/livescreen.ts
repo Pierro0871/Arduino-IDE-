@@ -156,6 +156,33 @@ const SHAPES: Record<string, Shape> = {
   comp_scr_align: (b, g) => aligned(b, g, txt(b), Number(b.getFieldValue('ALIGN')) || 0, at(b, 'ROW', 1)),
   comp_scr_blink: (b, g) => aligned(b, g, txt(b), Number(b.getFieldValue('ALIGN')) || 0, at(b, 'ROW', 1)),
   comp_scr_marquee: (b, g) => ({ ...aligned(b, g, txt(b), 0, at(b, 'ROW', 1)), over: 0 }),
+  comp_scr_log: (b, g) => ({ ...aligned(b, g, txt(b), 0, at(b, 'ROW', 1)), over: 0 }),
+  comp_scr_read: (b, g) => {
+    const from = at(b, 'FROM', 1), n = Math.max(1, Math.min(g.rows, at(b, 'TO', g.rows)) - from + 1), y = (from - 1) * g.ch, k = g.cw === 12 ? 2 : 1;
+    const rows: string[] = [];
+    for (const piece of txt(b).split(b.getFieldValue('MODE') === 'list' ? /[;\n] */ : '\n')) {
+      let l = '';
+      for (const w of piece.split(' ')) { if (l && len(l) + 1 + len(w) > g.cols - 1) { rows.push(l); l = w; } else l += (l ? ' ' : '') + w; }
+      rows.push(l);
+    }
+    return { x: 0, y, w: g.w, h: n * g.ch, over: 0, draw: (p) => {
+      p.wipe(0, y, g.w, n * g.ch);
+      rows.slice(0, n).forEach((r, i) => p.text([...r].slice(0, g.cols).join(''), 0, y + i * g.ch, k));
+      if (rows.length > n) p.px(g.w - 4, y, 3, Math.max(g.ch, Math.round((n * n * g.ch) / rows.length)));
+    } };
+  },
+  comp_scr_qr: (b, g) => {
+    const c = g.cw === 12 ? 240 : Math.min(64, g.h), z = Math.max(1, Math.floor((c - 2) / 21)), o = Math.floor((c - 21 * z) / 2), white = g.cw === 12 ? '#fff' : '';
+    return { x: 0, y: 0, w: c, h: c, over: 0, draw: (p) => { // the shape of a QR code, not the true one: the board makes it
+      p.px(0, 0, c, c, white);
+      for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) {
+        const eye = [[0, 0], [14, 0], [0, 14]].find(([a, b]) => x >= a && x < a + 7 && y >= b && y < b + 7);
+        const d = eye ? Math.max(Math.abs(x - eye[0] - 3), Math.abs(y - eye[1] - 3)) : 0;
+        if (eye ? d !== 2 : (x * 7 + y * 13 + x * y) % 5 < 2) p.px(o + x * z, o + y * z, z, z, 'off');
+      }
+      if (g.cw !== 12) p.text(txt(b, 'TITLE').slice(0, Math.floor((124 - c) / 6)), c + 4, 8, 1);
+    } };
+  },
   comp_lcd_scroll: (b, g) => ({ ...line(b, g, txt(b), 1, at(b, 'ROW', 1)), over: 0 }),
   comp_scr_value: (b, g) => aligned(b, g, `${txt(b, 'LABEL')} : ${markup(input(b, 'VALUE'), true)}${txt(b, 'UNIT') ? ' ' + txt(b, 'UNIT') : ''}`, 0, at(b, 'ROW', 1)),
   comp_scr_icon: (b, g) => icon(b, g, ECR_ICONES[Number(b.getFieldValue('ICON')) || 0][1].split(',').map(Number)),
