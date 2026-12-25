@@ -16,7 +16,7 @@ function filler(input: Blockly.Input): any {
   if (/TEXT|LABEL|UNIT|TITLE|ITEMS|SUB|FILE/.test(input.name) || (check && check.includes('String') && !check.includes('Number'))) return { type: 'text', fields: { TEXT: '' } };
   return { type: 'math_number', fields: { NUM: 0 } };
 }
-const short = (b: Blockly.Block) => {
+export const short = (b: Blockly.Block) => {
   const s = b.toString().replace(/\s+/g, ' ').trim();
   return s.length > 40 ? s.slice(0, 40) + '…' : s;
 };

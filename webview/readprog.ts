@@ -109,18 +109,17 @@ export function readProgram(ws: Blockly.Workspace): Line[] {
   }
   return out;
 }
-export function readDialog(ws: Blockly.WorkspaceSvg, show: (id: string) => void, say_: (s: string) => void) {
-  document.getElementById('read-dlg')?.remove();
+/** The content of the « Lecture » panel. */
+export function readPanel(ws: Blockly.WorkspaceSvg, show: (id: string) => void, say_: (s: string) => void) {
   const box = document.createElement('div');
   box.id = 'read-dlg';
   const lines = readProgram(ws);
   const loose = ws.getTopBlocks(false).filter((b) => b.previousConnection || b.outputConnection).length;
-  box.innerHTML = `<div class="rd-head"><b>${esc(t('Mon programme en phrases'))}</b><button data-a="copy">${esc(t('Copier'))}</button><button data-a="close" aria-label="${esc(t('Fermer'))}">✕</button></div>
+  box.innerHTML = `<div class="rd-head"><button data-a="copy">${esc(t('Copier'))}</button></div>
     <div class="rd-list">${lines.map((l) => `<button data-id="${esc(l.id)}" class="${l.head ? 'h' : ''}" style="--d:${l.depth}">${esc(l.text)}</button>`).join('') || `<p class="hint">${esc(t('Le programme est vide.'))}</p>`}
     ${loose ? `<p class="hint">⚠ ${loose} ${esc(t('bloc(s) posés à côté du programme : la carte ne les lit pas.'))}</p>` : ''}</div>`;
   box.onclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('button');
-    if (el?.dataset.a === 'close') return box.remove();
     if (el?.dataset.a === 'copy') return void navigator.clipboard?.writeText(lines.map((l) => '  '.repeat(l.depth) + l.text).join('\n')).then(() => say_(t('Copié')), () => undefined);
     if (!el?.dataset.id) return;
     box.querySelectorAll('.on').forEach((x) => x.classList.remove('on'));

@@ -371,3 +371,23 @@ body:has(> #home) #board-dlg { z-index: 195; }
 .doc span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .doc .ic { flex: none; } .doc:hover { color: var(--fg); } .doc.on { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px 0 var(--accent-text); } .doc i { font-style: normal; font-size: 10px; color: var(--accent-text); }
 :root body #docs button { background: transparent; border: 0; color: var(--muted); padding: 0 5px; min-height: 0; height: 20px; display: inline-flex; align-items: center; border-radius: 4px; align-self: center; flex: none; } :root body #docs button:hover { background: var(--btn); color: var(--fg); } :root body #docs .doc-new { margin: 0 6px; }
 body.presenting #docs { display: none; }
+
+/* ---------------- Finding one's way: history, path, help on hover, windows at the right ---------------- */
+.hy-l li.later { opacity: .45; } .hy-l li { min-height: 27px; } .hy-l li.base { cursor: pointer; }
+#crumbs { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; max-width: 62%; overflow: hidden; margin-right: 14px; }
+#crumbs > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } #crumbs i { flex: none; opacity: .5; font-style: normal; padding: 0 3px; } #crumbs b { font-weight: 600; color: var(--fg); flex: 0 1 auto; min-width: 30px; }
+:root body #statusbar #crumbs button { background: transparent; border: 0; color: var(--muted); font-size: 12px; padding: 0 4px; min-height: 0; height: 20px; border-radius: 4px; flex: 0 2 auto; min-width: 24px; display: block; } :root body #statusbar #crumbs button:hover { background: var(--btn-hover); color: var(--fg); }
+body.presenting #crumbs { display: none; }
+#hover-tip { position: fixed; z-index: 900; width: 232px; box-sizing: border-box; padding: 10px 12px 11px; background: var(--panel-2); color: var(--fg); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 12.5px; line-height: 1.4; pointer-events: none; animation: tip-in .12s ease-out; }
+#hover-tip svg { display: block; width: calc(100% + 24px); margin: -10px -12px 9px; background: #17191d; border-radius: 7px 7px 0 0; } #hover-tip b { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; } #hover-tip p { margin: 3px 0 0; color: var(--muted); }
+#hover-tip kbd { font: 11px/1 inherit; font-family: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+@keyframes tip-in { from { opacity: 0; transform: translateY(3px); } } @media (prefers-reduced-motion: reduce) { #hover-tip { animation: none; } }
+:root body > .win-side.win-side { inset: var(--main-top, 146px) 0 27px 0 !important; width: auto !important; max-height: none !important; overflow: visible !important; display: flex !important; justify-content: flex-end !important; align-items: stretch !important; background: rgba(0, 0, 0, .28) !important; z-index: 200 !important; }
+:root body > .win-side.win-side > .dr-panel { box-sizing: border-box !important; width: min(560px, 96vw) !important; max-width: 96vw !important; height: 100% !important; max-height: none !important; overflow: auto !important; margin: 0 !important; border-radius: 0 !important; border-width: 0 0 0 1px !important; box-shadow: -12px 0 30px rgba(0, 0, 0, .3) !important; animation: side-in .14s ease-out; }
+:root body > :is(#mir-dlg, #cmp-dlg, #ba-dlg, #curve-dlg, #lib-dlg).win-side > .dr-panel { width: min(820px, 96vw) !important; }
+:root body:has(> #home) > .win-side.win-side { top: 0 !important; z-index: 300 !important; }
+@keyframes side-in { from { transform: translateX(24px); opacity: .4; } } @media (prefers-reduced-motion: reduce) { :root body > .win-side.win-side > .dr-panel { animation: none; } }
+/* the path stays in sight under the studio */
+:root body.studio #live-scr.full, :root body.studio > .win-full { bottom: 26px; }
+/* a panel of the column holds these two */
+:root body #reader > *, :root body #live-host > * { position: static; width: auto; max-width: none; border: 0; box-shadow: none; background: none; border-radius: 0; padding: 0; } #reader .rd-head { padding: 0 0 6px; display: flex; justify-content: flex-end; } #reader .rd-list { padding: 0; overflow: visible; } #live-host .live-body { padding: 0; overflow: visible; }

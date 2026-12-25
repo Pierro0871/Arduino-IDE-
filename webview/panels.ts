@@ -12,10 +12,10 @@ const l = (...dock: Group[]): Layout => ({ dock, free: [] });
 
 /** The arrangements that come with the extension. */
 export const SPACES: Record<string, Space> = {
-  essentiel: { name: 'Essentiel', layouts: { monter: l(g('props layers', 4), g('parts checks', 6)), programmer: l(g('props layers checks')), simuler: l(g('vars props', 5), g('serial power', 5)) } },
-  montage: { name: 'Montage', step: 'monter', layouts: { monter: l(g('parts', 5), g('props', 3), g('layers checks power', 3)), programmer: l(g('props layers checks')), simuler: l(g('vars props', 5), g('serial power', 5)) } },
-  blocs: { name: 'Blocs', step: 'programmer', layouts: { monter: l(g('parts props layers checks')), programmer: l(g('props checks', 5), g('layers', 5)), simuler: l(g('vars', 4), g('serial', 4), g('props power', 2, true)) } },
-  ecran: { name: 'Écran', layouts: { monter: l(g('props layers', 5), g('parts checks', 5)), programmer: l(g('props layers checks')), simuler: l(g('serial vars props power')) } },
+  essentiel: { name: 'Essentiel', layouts: { monter: l(g('props layers history', 4), g('parts checks', 6)), programmer: l(g('props layers', 6), g('history checks', 4)), simuler: l(g('vars props', 5), g('serial power', 5)) } },
+  montage: { name: 'Montage', step: 'monter', layouts: { monter: l(g('parts', 5), g('props', 3), g('layers checks power', 3)), programmer: l(g('props layers', 6), g('history checks', 4)), simuler: l(g('vars props', 5), g('serial power', 5)) } },
+  blocs: { name: 'Blocs', step: 'programmer', layouts: { monter: l(g('parts props layers checks')), programmer: l(g('props checks', 5), g('layers history', 5)), simuler: l(g('vars', 4), g('serial', 4), g('props power', 2, true)) } },
+  ecran: { name: 'Écran', layouts: { monter: l(g('props layers history', 5), g('parts checks', 5)), programmer: l(g('props layers checks')), simuler: l(g('serial vars props power')) } },
   essai: { name: 'Essai', step: 'simuler', layouts: { monter: l(g('checks power', 4), g('props parts layers', 6)), programmer: l(g('checks props layers')), simuler: l(g('vars', 4), g('serial', 4), g('power props', 2)) } },
 };
 interface Kept { cur: string; live: Record<string, Space['layouts']>; mine: Record<string, Space> }
@@ -32,7 +32,8 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
   mark.id = 'panel-mark';
   mark.hidden = true;
   document.body.append(mark);
-  const panels = new Map<string, { el: HTMLElement; title: string; icon: string; badge?: () => string }>();
+  const panels = new Map<string, { el: HTMLElement; title: string; icon: string; badge?: () => string; temp?: () => void }>();
+  const opened = new Set<string>(); // the panels that are there only while they are used, in every step
   let step: Step = 'monter', fly = '';
   let kept: Kept = { cur: 'essentiel', live: {}, mine: {} };
   try {
@@ -54,7 +55,8 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
   const groupOf = (id: string) => all().find((x) => x.p.includes(id));
   const tidy = () => {
     const c = cur();
-    for (const k of ['dock', 'free'] as const) c[k] = c[k].filter((x) => (x.p = x.p.filter((p) => panels.has(p))).length);
+    for (const k of ['dock', 'free'] as const) c[k] = c[k].filter((x) => (x.p = x.p.filter((p) => panels.has(p) && (!panels.get(p)!.temp || opened.has(p)))).length);
+    if (step !== 'envoyer') for (const id of opened) if (!groupOf(id)) c.dock.length ? c.dock[0].p.push(id) : c.dock.push(g(id));
     for (const x of all()) if (!x.p.includes(x.on)) x.on = x.p[0];
   };
   const groupEl = (x: Group, where: 'dock' | 'free' | 'fly') => {
@@ -123,12 +125,19 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
   const close = (id: string) => {
     if (fly === id) fly = '';
     take(id);
+    const gone = opened.delete(id) && panels.get(id)?.temp;
     render();
+    if (gone) gone();
   };
   /** Puts a panel in sight, wherever it is. */
   const show = (id: string) => {
     if (step === 'envoyer' || !panels.has(id)) return;
     let x = groupOf(id);
+    if (!x && panels.get(id)!.temp) { // always the same place: the first group
+      opened.add(id);
+      tidy();
+      x = groupOf(id);
+    }
     if (!x) {
       const c = cur();
       x = c.dock[c.dock.length - 1];
@@ -282,7 +291,7 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
     });
   }
   return {
-    add: (id: string, title: string, ic: string, el: HTMLElement, badge?: () => string) => (stash.append(el), panels.set(id, { el, title, icon: ic, badge })),
+    add: (id: string, title: string, ic: string, el: HTMLElement, badge?: () => string, temp?: () => void) => (stash.append(el), panels.set(id, { el, title, icon: ic, badge, temp })),
     list: () => [...panels].map(([id, p]) => ({ id, title: p.title, on: !!groupOf(id) })),
     show, close, badges, reset, setSpace, render,
     toggle: (id: string) => (groupOf(id) ? close(id) : show(id)),

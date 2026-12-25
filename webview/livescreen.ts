@@ -27,6 +27,7 @@ export interface LiveHost {
   colours?: [string, string][]; // the ready-made colours: [name, 0xRRRR]
   look?: (done: () => void) => void; // the same style on every page
   time?: boolean; // open on the timeline
+  where?: (l: { label: string; run: () => void }[]) => void; // the page and the element shown
   select?: string; // a block to show first
   conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
@@ -1216,6 +1217,11 @@ export function openLiveScreen(host: LiveHost) {
     panels();
     pages();
     if (withProps && !prop.contains(document.activeElement)) props();
+    where();
+  };
+  const where = () => {
+    const v = view(), one = item();
+    host.where?.(v ? [{ label: v.name, run: () => pick(null) }, ...(more.size ? [{ label: `${more.size + 1} ${t('éléments')}`, run: () => {} }] : one ? [{ label: layerInfo(one.b.id).n ?? autoName(one.b), run: () => {} }] : [])] : []);
   };
   const pick = (id: string | null, others: string[] = []) => {
     sel = id;

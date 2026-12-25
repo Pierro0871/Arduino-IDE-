@@ -4,7 +4,7 @@ import type { CPart } from './circuit';
 import { icon } from './icons';
 
 export interface StudioTab { id: string; dlg: string; label: string; for: string[]; open: (p: CPart | undefined) => void }
-export interface StudioHost { tabs: StudioTab[]; screens: () => { part: CPart; label: string }[]; t: (s: string) => string; swap: (p: CPart) => void }
+export interface StudioHost { tabs: StudioTab[]; screens: () => { part: CPart; label: string }[]; t: (s: string) => string; swap: (p: CPart) => void; changed?: () => void }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 /** A tab without its little picture. */
 const name = (s: string) => s.replace(/^[^\p{L}]+/u, '');
@@ -41,6 +41,7 @@ function render() {
   // writing on the screen leaves the program visible: it moves down, under the bar
   const live = open?.dlg === 'live-scr';
   if (document.body.classList.contains('studio-live') !== live) document.body.classList.toggle('studio-live', live), window.dispatchEvent(new Event('resize'));
+  host.changed?.();
   if (!open) return bar?.remove(), void (bar = null);
   const { t } = host, all = host.screens(), p = part(), kind = kindOf(p);
   lastTab = open.id;
@@ -72,6 +73,12 @@ function render() {
   if (bar.dataset.html !== html) (bar.innerHTML = html), (bar.dataset.html = html);
   bar.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }
+/** Where the studio is: the screen and the tab, for the path at the bottom. */
+export const studioWhere = () => {
+  const open = shown().at(-1), p = part();
+  return open ? { live: open.dlg === 'live-scr', id: p?.id, screen: host.screens().find((s) => s.part === p)?.label ?? '', tab: name(host.t(open.label)) } : null;
+};
+export const closeStudio = () => shown().forEach(closeOne);
 export function initStudio(h: StudioHost) {
   host = h;
   let soon = false;

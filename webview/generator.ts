@@ -3817,7 +3817,7 @@ uint16_t policeLigne(const uint8_t *lettre, uint8_t r, uint8_t larg) {
 }
 f['comp_scr_font'] = (b, g) => {
   const font = state.fonts.find((x) => x.id === b.getFieldValue('FONT'));
-  if (!font) return '// ⚠ choisis une police (Écrans › Mes polices)\n';
+  if (!font) return '// ⚠ choisis une police (Écrans › Dessiner › Mes polices)\n';
   const name = useUserFont(g, font);
   const x = g.value(b, 'X', Order.NONE, '0'), y = g.value(b, 'Y', Order.NONE, '0'), t = g.value(b, 'SIZE', Order.NONE, '1');
   const bpr = font.w > 8 ? 2 : 1;
