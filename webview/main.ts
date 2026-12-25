@@ -119,7 +119,7 @@ app.innerHTML = `
   <button id="split-code" title="Voir le code C++ à côté des blocs, mis à jour à chaque changement">⫽ C++ à côté</button>
   <button id="b-undo" title="Annuler la dernière action : blocs, montage ou dessins (Ctrl+Z)">↶</button>
   <button id="b-redo" title="Refaire (Ctrl+Y)">↷</button>
-  <button id="upload" title="Écrire le sketch et l’envoyer sur la carte branchée en USB">⬆ Téléverser</button>
+  <button id="upload" title="Envoyer le programme sur la carte branchée en USB. Il est compilé d’avance : l’envoi est rapide.">⬆ Téléverser</button>
   <button id="write" title="Remplacer le code du sketch Arduino par le code des blocs">⬇ Écrire dans le sketch</button>
   <span class="sep"></span>
   <button id="wokwi" title="Copier le code et ouvrir un nouveau projet Wokwi">Wokwi ↗</button>
@@ -5077,7 +5077,51 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
     { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
   ];
 }
+/* « Téléversement rapide »: the extension compiles as soon as this page opens, the click only sends. */
+let quickState: { state: string; text?: string; port?: string; at?: string; buildMs?: number; sendMs?: number; again?: boolean } = { state: 'idle' };
+let quickId = 0, quickKey = '';
+const quickMsg = (op: 'prepare' | 'send') => ({ type: 'quick', op, id: quickId, code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
+/** Compiles ahead when the program has changed; nothing to do while it is being sent. */
+function quickPrepare() {
+  if (curStep !== 'envoyer' || quickState.state === 'nocli' || ['build', 'send'].includes(quickState.state)) return;
+  const m = quickMsg('prepare'), key = m.fqbn + m.big + m.code;
+  if (key === quickKey) return;
+  quickKey = key;
+  m.id = ++quickId;
+  quickState = { state: 'preparing' };
+  drawQuick();
+  vscode.postMessage(m);
+}
+function drawQuick() {
+  const box = document.querySelector<HTMLElement>('.sp-quick');
+  if (!box) return;
+  const q = quickState, s = (ms = 0) => (ms / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
+  const why = q.text ? esc(q.text) : '';
+  box.className = 'sp-quick ' + (q.state === 'done' ? 'ok' : q.state === 'failed' || q.state === 'notready' ? 'bad' : ['build', 'send', 'preparing'].includes(q.state) ? 'busy' : '');
+  box.innerHTML = {
+    preparing: esc(t('Le programme se prépare pendant que tu branches la carte…')),
+    ready: `✔ ${esc(t('Programme prêt : il partira tout de suite.'))}`,
+    notready: `⚠ ${why}`,
+    nocli: esc(t('Le téléversement rapide a besoin d’arduino-cli, livré avec l’Arduino IDE 2. L’envoi normal reste possible.')),
+    build: esc(t('Compilation…')),
+    send: `${esc(t('Envoi sur'))} ${why}…`,
+    done: `✔ ${esc(t('Programme envoyé'))} (${esc(q.port ?? '')}) — ${q.again ? esc(t('déjà compilé')) : `${esc(t('compilation'))} ${s(q.buildMs)} s`}, ${esc(t('envoi'))} ${s(q.sendMs)} s`,
+    failed: `⚠ ${why || esc(t('L’envoi a échoué.'))} ${esc(t('Tu peux réessayer, ou utiliser « Téléverser avec l’IDE ».'))}`,
+  }[q.state] ?? '';
+  ($('#upload') as HTMLButtonElement).disabled = q.state === 'build' || q.state === 'send';
+}
 function doUpload() {
+  went.sent = true;
+  if (quickState.state === 'nocli') return ideUpload();
+  if (curStep !== 'envoyer') goStep('envoyer');
+  quickState = { state: 'build' };
+  drawQuick();
+  const m = quickMsg('send');
+  quickKey = m.fqbn + m.big + m.code;
+  vscode.postMessage(m);
+}
+/** The sketch of the IDE is written, then the IDE sends it itself. */
+function ideUpload() {
   went.sent = true;
   vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
 }
@@ -5662,6 +5706,14 @@ window.addEventListener('message', (event) => {
       else (espAsk = null), (espReal = { code: msg.code, flash: msg.sizes.flash[0], ram: msg.sizes.ram?.[0] ?? 0 });
       if (document.getElementById('mem-dlg')) espMemoryDialog();
       else if (!msg.error) setStatus(`${t('Taille mesurée')} : ${espMemory().pc} % ${t('de la mémoire de l’ESP32')}`, 'ok');
+      break;
+    case 'quick':
+      if ((msg.state === 'ready' || msg.state === 'notready') && (msg.id !== quickId || quickState.state !== 'preparing')) break; // an older program
+      if (msg.state === 'nocli' && quickState.state === 'build') ideUpload(); // asked for: by the other way
+      quickState = msg;
+      if (msg.state === 'done') setStatus(t('Programme envoyé'), 'ok');
+      if (msg.state === 'failed') setStatus(t('L’envoi a échoué.'), 'err');
+      drawQuick();
       break;
     case 'wifiUpload':
       wifiUp = msg;
@@ -6625,6 +6677,7 @@ function renderSendPage() {
       <h1>${esc(t('Envoyer sur la carte'))}</h1>
       <ol class="sp-how"><li>${esc(t('Branche la carte à l’ordinateur avec le câble USB.'))}</li><li>${esc(t('Vérifie que c’est bien une carte'))} <b>${esc(board_)}</b>. ${esc(t('Sinon, change-la en haut à gauche.'))}</li><li>${esc(t('Clique sur le bouton : le programme part sur la carte.'))}</li></ol>
       <div class="sp-go"></div>
+      <div class="sp-quick"></div>
     </section>
     <section class="sp-card"><h2>${esc(t('Avant d’envoyer'))} <span class="${bad ? 'bad' : 'good'}">${bad ? `${bad} ${t('à regarder')}` : t('tout est prêt')}</span></h2>
       <ul class="sp-checks">${checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${icon(c.ok ? 'check' : 'warn', 15)}<span>${esc(c.text)}</span>${!c.ok && c.fix ? `<button data-fix="${c.fix}">${esc(t('Voir'))}</button>` : ''}</li>`).join('')}</ul></section>
@@ -6646,7 +6699,14 @@ function renderSendPage() {
     w.onclick = () => wifiUploadDialog();
     go.append(w);
   }
-  go.append(write);
+  const ide = document.createElement('button');
+  ide.id = 'upload-ide';
+  ide.title = t('Écrit le programme dans le sketch, puis l’Arduino IDE compile et envoie');
+  ide.textContent = t('Téléverser avec l’IDE');
+  ide.onclick = () => ((went.sent = true), ideUpload());
+  go.append(ide, write);
+  drawQuick();
+  setTimeout(quickPrepare, 0);
   page.onclick = (e) => {
     const el = e.target as HTMLElement;
     const id = el.closest<HTMLElement>('[data-do]')?.dataset.do, fix = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;

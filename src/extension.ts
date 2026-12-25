@@ -4,6 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
+import { QuickUpload } from './quick';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
@@ -300,11 +301,51 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
   return true;
 }
 
+/** Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory. */
+const withRoom = (fqbn: string, code: string, big: boolean) =>
+  fqbn === 'esp32:esp32:esp32' && (big || code.includes('BluetoothSerial.h')) ? fqbn + (code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app') : fqbn;
+
+/* « Téléversement rapide »: compiled ahead in a folder that is kept, sent without touching the sketch. */
+let quick: QuickUpload | undefined;
+let quickCli = '';
+async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Webview, msg: any) {
+  const tell = (m: object) => void webview.postMessage({ type: 'quick', ...m });
+  const cli = findCli();
+  if (!cli) return tell({ state: 'nocli' });
+  if (typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
+  if (!quick || quickCli !== cli) {
+    quickCli = cli;
+    quick = new QuickUpload({
+      dir: path.join(context.globalStorageUri.fsPath, 'rapide'),
+      run: (args) => cliRun(cli, args),
+      ports: () => listPorts(cli),
+      choose: async (list) => {
+        const p = await vscode.window.showQuickPick(list.map((x) => ({ label: x.address, description: x.name })), { placeHolder: 'Sur quel port est branchée la carte ?' });
+        return p && list.find((x) => x.address === p.label);
+      },
+    });
+  }
+  const fqbn = withRoom(msg.fqbn, msg.code, msg.big === true);
+  const why = (text: string) => explainFix(text)?.text ?? (text.trim().split('\n').filter((l) => /error/i.test(l))[0] || text.trim().split('\n').pop() || '');
+  if (msg.op === 'prepare') {
+    const r = await quick.prepare(msg.code, fqbn);
+    return r ? tell({ state: r.ok ? 'ready' : 'notready', id: msg.id, text: r.ok ? '' : why(r.out + r.err) }) : undefined;
+  }
+  stopProbe(); // it would keep the port busy
+  const r = await quick.send(msg.code, fqbn, (state, text) => tell({ state, text }));
+  if (!r.ok && r.text) {
+    output ??= vscode.window.createOutputChannel('Blocs Arduino');
+    output.appendLine(r.text);
+  }
+  const fix = r.ok ? null : explainFix(r.text);
+  tell({ state: r.ok ? 'done' : 'failed', at: r.at, text: r.ok ? '' : r.at === 'port' ? r.text : why(r.text), port: r.port, buildMs: r.buildMs, sendMs: r.sendMs, again: r.again });
+  if (fix && (fix.action === 'installLib' || fix.action === 'boards')) void showFix(fix, () => void quickUpload(context, webview, msg));
+}
+
 /** Writes the sketch, then uploads it: with the IDE's own command when it exists, else with arduino-cli. */
 let output: vscode.OutputChannel | undefined;
 async function upload(code: string, fqbn: string, big = false) {
-  // Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory
-  if (fqbn === 'esp32:esp32:esp32' && (big || code.includes('BluetoothSerial.h'))) fqbn += code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app';
+  fqbn = withRoom(fqbn, code, big);
   if (!(await writeSketch(code, true))) return;
   const commands = await vscode.commands.getCommands(true);
   const retry = () => void upload(code, fqbn);
@@ -1014,6 +1055,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
       case 'wifiUpload':
         await wifiUpload(webview, msg);
+        break;
+      case 'quick':
+        await quickUpload(context, webview, msg);
         break;
       case 'upload':
         await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno', msg.big === true);

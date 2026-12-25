@@ -96,4 +96,22 @@ const [r1, r2] = [st.seeded(7), st.seeded(7)];
 assert(r1() === r2() && r1() !== r1());
 
 fs.rmSync(tmp, { recursive: true, force: true });
+// Quick upload: compiled once, superseded programs skipped, a moved port found again
+const { QuickUpload } = await load('src/quick.ts');
+{
+  const calls = [];
+  let plugged = [{ address: 'COM3', name: 'Uno', fqbn: 'arduino:avr:uno' }];
+  const q = new QuickUpload({
+    dir: path.join(tmp, 'rapide'), ports: async () => plugged, choose: async (l) => l[0],
+    run: async (a) => (calls.push(a[0]), a[0] === 'compile' && fs.mkdirSync(a[a.indexOf('--build-path') + 1], { recursive: true }), { ok: a[0] === 'compile' || a[2] === plugged[0]?.address, out: '', err: '' }),
+  });
+  const [a, , c] = await Promise.all([q.prepare('A', 'arduino:avr:uno'), q.prepare('B', 'arduino:avr:uno'), q.prepare('C', 'arduino:avr:uno')]);
+  assert(a === null && c.ok && calls.length === 1);
+  let r = await q.send('C', 'arduino:avr:uno', () => {});
+  assert(r.ok && r.again && calls.join() === 'compile,upload');
+  plugged = [{ address: 'COM9', name: 'Uno', fqbn: 'arduino:avr:uno' }];
+  r = await q.send('C', 'arduino:avr:uno', () => {});
+  assert(r.ok && r.port === 'COM9');
+}
+
 console.log('selfcheck OK');

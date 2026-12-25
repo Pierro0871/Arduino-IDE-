@@ -1046,3 +1046,6 @@ body.studio-live { padding-top: 48px !important; box-sizing: border-box; } body.
 /* « Interface simple » */
 body[data-ui=simple] :is(#step, #write, #space-sel, #sb-mem, #tabs [data-tab=cablage], #tabs [data-tab=schema], #m-pencil, #m-select, #measure, #scope-toggle, #bus-toggle, #ctx-opts) { display: none !important; }
 #spd-dlg .cmp-table { margin-bottom: 14px; }
+.sp-quick { min-height: 20px; margin-top: 10px; font-size: 13px; opacity: .85; } .sp-quick.ok { color: #4cc38a; opacity: 1; } .sp-quick.bad { color: #ff9592; opacity: 1; } body.light .sp-quick.ok { color: #18794e; } body.light .sp-quick.bad { color: #ce2c31; }
+.sp-quick.busy::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: sp-turn .8s linear infinite; } @keyframes sp-turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) { .sp-quick.busy::before { animation: none; } }
