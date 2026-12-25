@@ -1,7 +1,9 @@
 import * as esbuild from 'esbuild';
 import fs from 'fs';
+import { generated } from './webview/fxlist.mjs';
 
 fs.mkdirSync('dist', { recursive: true });
+fs.writeFileSync('webview/fxgen.ts', generated()); // the screen effects: C++ and preview from the same text
 await esbuild.build({
   entryPoints: ['src/extension.ts'], bundle: true, platform: 'node', format: 'cjs',
   target: 'node16', external: ['vscode'], outfile: 'dist/extension.js', minify: true,

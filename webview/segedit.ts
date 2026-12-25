@@ -3,7 +3,7 @@ import * as Blockly from 'blockly/core';
 import { cellsOf, segSize } from './segments';
 import { state } from './state';
 
-type Frame = number[]; // 4 cells, or 8
+export type Frame = number[]; // 4 cells, or 8
 export const parseFrames = (data: string): Frame[] => String(data || '').split('|').map((f) => Array.from({ length: Math.max(4, f.length >> 1) }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
 export const writeFrames = (list: Frame[]) => list.map((f) => f.map((v) => v.toString(16).padStart(2, '0')).join('')).join('|');
 
@@ -64,22 +64,55 @@ class FieldSegments extends Blockly.Field<string> {
 }
 Blockly.fieldRegistry.register('field_segments', FieldSegments as any);
 
-const T = (...rows: string[]) => rows.map((r) => cellsOf(r.padEnd(8)).slice(0, 8));
-/** Ready animations, for a display of n digits. */
-function presets(n: number): [string, () => Frame[]][] {
-  const blank = (): Frame => Array(Math.max(4, n)).fill(0);
-  const put = (list: [number, number][]) => { const f = blank(); for (const [d, v] of list) if (d < n) f[d] |= v; return f; };
-  const ring: [number, number][] = [...Array.from({ length: n }, (_, d): [number, number] => [d, 1]), [n - 1, 2], [n - 1, 4], ...Array.from({ length: n }, (_, d): [number, number] => [n - 1 - d, 8]), [0, 16], [0, 32]];
-  return [
-    ['tour', () => ring.map((r) => put([r]))],
-    ['serpent', () => ring.map((_, i) => put([0, 1, 2].map((k) => ring[(i + k) % ring.length])))],
-    ['chargement', () => [blank(), ...Array.from({ length: n * 2 }, (_, i) => put(Array.from({ length: i + 1 }, (_, k): [number, number] => [k >> 1, k % 2 ? 0x0f : 0x39])))]],
-    ['vague', () => [0, 1, 2, 3].map((k) => put(Array.from({ length: n }, (_, d): [number, number] => [d, [8, 0x40, 1, 0x40][(d + k) % 4]])))],
-    ['va-et-vient', () => { const go = Array.from({ length: n }, (_, d) => put([[d, 0x7f]])); return n < 2 ? [go[0], blank()] : [...go, ...go.slice(1, -1).reverse()]; }],
-    ['clignote', () => [put(Array.from({ length: n }, (_, d): [number, number] => [d, 0x7f])), blank()]],
-    ['pluie', () => [1, 0x40, 8, 0].map((v, k) => put(Array.from({ length: n }, (_, d): [number, number] => [d, d % 2 ? v : [8, 0, 1, 0x40][k]])))],
-    ['cœur qui bat', () => [blank(), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), blank()]],
+/** Ready animations, for a display of n digits. Segments: a 1, b 2, c 4, d 8, e 16, f 32, g 64. */
+export function segPresets(n: number): { group: string; name: string; frames: Frame[] }[] {
+  const wide = Math.max(4, n), each = <X>(f: (d: number) => X) => Array.from({ length: n }, (_, d) => f(d)), range = (k: number) => Array.from({ length: k }, (_, i) => i);
+  const put = (list: [number, number][]) => { const f: Frame = Array(wide).fill(0); for (const [d, v] of list) if (d >= 0 && d < n) f[d] |= v; return f; };
+  const all = (v: number | ((d: number) => number)) => put(each((d): [number, number] => [d, typeof v === 'number' ? v : v(d)]));
+  const blank = () => all(0);
+  const ring: [number, number][] = [...each((d): [number, number] => [d, 1]), [n - 1, 2], [n - 1, 4], ...each((d): [number, number] => [n - 1 - d, 8]), [0, 16], [0, 32]];
+  // half digits, from left to right
+  const half = (i: number): [number, number] => [i >> 1, i & 1 ? 0x0f : 0x39], bar = (i: number): [number, number] => [i >> 1, i & 1 ? 0x06 : 0x30];
+  const there = (l: Frame[]) => (l.length < 3 ? [...l, blank()] : [...l, ...l.slice(1, -1).reverse()]);
+  const text = (s: string) => put(cellsOf(s).map((v, d): [number, number] => [d + Math.max(0, (n - cellsOf(s).length) >> 1), v]));
+  const rnd = (a: number, b: number) => ((a * 73 + b * 151 + 89) * 181 >> 5) & 127;
+  const L = 'Chargement', A = 'Flèches', C = 'Clignotements', B = 'Barres', E = 'Effets';
+  const list: [string, string, () => Frame[]][] = [
+    [L, 'tour', () => ring.map((r) => put([r]))],
+    [L, 'chargement', () => [blank(), ...range(n * 2).map((i) => put(range(i + 1).map(half)))]],
+    [L, 'remplit puis vide', () => [...range(n * 2).map((i) => put(range(i + 1).map(half))), ...range(n * 2).map((i) => put(range(n * 2).filter((k) => k > i).map(half)))]],
+    [L, 'depuis le centre', () => [blank(), ...range(n).map((i) => put(range(n * 2).filter((k) => Math.abs(2 * k - 2 * n + 1) <= 2 * i + 1).map(half)))]],
+    [L, 'niveau qui monte', () => [0, 0x08, 0x5c, 0x7f, 0x7f].map((v) => all(v))],
+    [L, 'roues', () => range(6).map((i) => all(1 << i))],
+    [L, 'points de suspension', () => range(n + 1).map((i) => put(range(i).map((d): [number, number] => [d, 0x08])))],
+    [L, 'compte à rebours', () => ['3', '2', '1', n > 1 ? 'GO' : '0'].map(text)],
+    [A, 'flèches →', () => range(n + 1).map((i) => put([[i, 0x0f], [i - 1, 0x40]]))],
+    [A, 'flèches ←', () => range(n + 1).map((i) => put([[n - 1 - i, 0x39], [n - i, 0x40]]))],
+    [A, 'flèches ↑', () => [0x1c, 0x54, 0x23, 0].map((v) => all(v))],
+    [A, 'flèches ↓', () => [0x23, 0x62, 0x1c, 0].map((v) => all(v))],
+    [A, 'vers le milieu', () => range(Math.ceil(n / 2) + 1).map((i) => put([[i, 0x0f], [n - 1 - i, 0x39]].filter(([d], k) => (k ? d >= n >> 1 : d < Math.ceil(n / 2))) as [number, number][]))],
+    [C, 'clignote', () => [all(0x7f), blank()]],
+    [C, 'double flash', () => [all(0x7f), blank(), all(0x7f), blank(), blank(), blank(), blank()]],
+    [C, 'gyrophare', () => [0, 1, 0, 1, 2, 3, 2, 3].map((k) => (k & 1 ? blank() : n < 2 ? all(k ? 0x0f : 0x39) : all((d) => (d < n / 2 === !k ? 0x7f : 0))))],
+    [C, 'un sur deux', () => [all((d) => (d % 2 ? 0x1c : 0x63)), all((d) => (d % 2 ? 0x63 : 0x1c))]],
+    [C, 'tirets qui clignotent', () => [all(0x40), blank()]],
+    [C, 'cadre qui clignote', () => [put(ring), blank()]],
+    [C, 'cœur qui bat', () => [blank(), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), blank()]],
+    [B, 'va-et-vient', () => there(range(n).map((d) => put([[d, 0x7f]])))],
+    [B, 'scanner', () => there(range(n * 2).map((i) => put([bar(i)])))],
+    [B, 'barres qui montent', () => [0x08, 0x48, 0x49, 0x41, 0x01, 0].map((v) => all(v))],
+    [B, 'barres qui se croisent', () => range(n * 2).map((i) => put([bar(i), bar(n * 2 - 1 - i)]))],
+    [B, 'égaliseur', () => range(12).map((i) => all((d) => [0x08, 0x48, 0x49, 0x48][rnd(d, i) & 3]))],
+    [B, 'rideau', () => there(range(n + 1).map((i) => put(range(n * 2).filter((k) => Math.min(k, n * 2 - 1 - k) < i).map(half))))],
+    [E, 'serpent', () => ring.map((_, i) => put([0, 1, 2].map((k) => ring[(i + k) % ring.length])))],
+    [E, 'huit', () => [1, 2, 64, 16, 8, 4, 64, 32].map((v) => all(v))],
+    [E, 'vague', () => [0, 1, 2, 3].map((k) => all((d) => [8, 0x40, 1, 0x40][(d + k) % 4]))],
+    [E, 'pluie', () => [1, 0x40, 8, 0].map((v, k) => all((d) => (d % 2 ? v : [8, 0, 1, 0x40][k])))],
+    [E, 'balle qui rebondit', () => there(range(n * 2).map((i) => put([[i >> 1, i & 1 ? 0x5c : 0x63]])))],
+    [E, 'étincelles', () => range(12).map((i) => all((d) => rnd(d + 3, i) & rnd(i, d + 5)))],
+    [E, 'fondu', () => there(range(7).map((i) => all((d) => range(7).filter((s) => (s * 3 + d * 2) % 7 < i).reduce((v, s) => v | (1 << s), 0))))],
   ];
+  return list.map(([group, name, make]) => ({ group, name, frames: make() }));
 }
 const SYMBOLS: [string, number][] = [['°', 0x63], ['–', 0x40], ['≡', 0x49], ['=', 0x48], ['_', 0x08], ['‾', 0x01], ['□ haut', 0x63], ['□ bas', 0x5c], ['[', 0x39], [']', 0x0f], ['escalier', 0x64], ['tout', 0x7f]];
 
@@ -119,7 +152,7 @@ export function openSegEditor(host: SegHost) {
     </div></div>
     <div class="seg-strip"></div>
     <div class="seg-row"><button data-a="add">+ ${esc(t('Image'))}</button><button data-a="copy">${esc(t('Copier l’image'))}</button><button data-a="del">${esc(t('Supprimer'))}</button><button data-a="back" title="${esc(t('Mettre l’image avant'))}">⇤</button><button data-a="fwd" title="${esc(t('Mettre l’image après'))}">⇥</button>
-      <select data-a="preset"><option value="">${esc(t('Animation toute prête…'))}</option>${presets(n).map(([name], i) => `<option value="${i}">${esc(t(name))}</option>`).join('')}</select>
+      <select data-a="preset"><option value="">${esc(t('Animation toute prête…'))}</option>${[...new Set(segPresets(n).map((x) => x.group))].map((g) => `<optgroup label="${esc(t(g))}">${segPresets(n).map((x, i) => (x.group === g ? `<option value="${i}">${esc(t(x.name))}</option>` : '')).join('')}</optgroup>`).join('')}</select>
       <button data-a="play">▶ ${esc(t('Voir'))}</button><label><input data-a="ms" type="number" min="20" max="5000" step="10" style="width:70px"> ${esc(t('ms par image'))}</label><label><input data-a="loop" type="checkbox"> ${esc(t('en boucle'))}</label></div>
     <div class="seg-row seg-end"><button data-a="ok" class="primary">${esc(t(block ? 'Mettre dans le bloc' : 'Ajouter au programme'))}</button></div></div>`;
   document.body.appendChild(box);
@@ -267,7 +300,7 @@ export function openSegEditor(host: SegHost) {
   }));
   q<HTMLSelectElement>('[data-a=preset]').addEventListener('change', (e) => {
     const s = e.target as HTMLSelectElement;
-    const list = presets(n)[Number(s.value)]?.[1]();
+    const list = segPresets(n)[Number(s.value)]?.frames;
     s.value = '';
     if (!list) return;
     step(() => {

@@ -1030,7 +1030,7 @@ body.adobe .err-code { background: rgba(0,0,0,.3); }
 /* « Studio d'écran »: the bar over every screen editor */
 #studio-bar { position: fixed; left: 0; right: 0; top: 0; height: 46px; z-index: 210; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel, #26282d); color: var(--fg, #ddd); border-bottom: 1px solid var(--border); box-shadow: 0 4px 16px rgba(0, 0, 0, .3); } #studio-bar b { white-space: nowrap; } #studio-bar > button { flex: none; white-space: nowrap; }
 .st-tabs { flex: 1; min-width: 0; display: flex; gap: 2px; overflow-x: auto; } .st-tabs button { flex: none; border-color: transparent; background: transparent; padding: 7px 11px; } .st-tabs button:hover { background: var(--btn); } .st-tabs button[aria-selected=true] { background: var(--accent, #3b8eea) !important; color: #fff !important; }
-body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #game-dlg, #scr-wiz, #seg-dlg) { top: 48px; } body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #game-dlg, #scr-wiz, #seg-dlg) > .dr-panel { max-height: calc(100vh - 62px); box-sizing: border-box; }
+body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #game-dlg, #scr-wiz, #seg-dlg, #fx-dlg) { top: 48px; } body.studio :is(#drawings, #sprite-dlg, #page-dlg, #menu-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #dash-dlg, #game-dlg, #scr-wiz, #seg-dlg, #fx-dlg) > .dr-panel { max-height: calc(100vh - 62px); box-sizing: border-box; }
 body.studio-live { padding-top: 48px !important; box-sizing: border-box; } body.studio-live #app { height: calc(100vh - 48px); } body.studio-live #live-scr { top: 142px; max-height: calc(100vh - 176px); }
 @media (max-width: 760px) { #studio-bar b { display: none; } #studio-bar { gap: 6px; padding: 0 6px; } }
 .lv-warn { display:flex; flex-wrap:wrap; gap:6px; align-items:center; } .lv-show input { width: 70px; }
@@ -1128,3 +1128,25 @@ body[data-ui=simple] :is(#step, #write, #space-sel, #sb-mem, #tabs [data-tab=cab
 .tm-line { position: absolute; left: 150px; right: 14px; top: 0; height: 100%; min-height: 100%; pointer-events: none; z-index: 4; } .tm-head { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #3b8eff; } .tm-head::before { content: ''; position: absolute; top: 0; left: -5px; border: 6px solid transparent; border-top-color: #3b8eff; }
 .sy { display: flex; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); } .sy canvas { width: 96px; max-height: 96px; object-fit: contain; border-radius: 3px; align-self: center; } .sy > div { flex: 1; min-width: 0; } .sy input { width: 100%; box-sizing: border-box; } .sy small { display: block; margin: 3px 0; opacity: .7; } .sy span { display: flex; gap: 5px; flex-wrap: wrap; } .sy button { padding: 4px 8px; }
 .full .lv-side .lv-tabs { flex-wrap: wrap; } .full .lv-side .lv-tabs button { flex: 1 0 auto; padding: 8px 6px; }
+/* The gallery of effects */
+.fx-panel { width: min(1080px, 96vw); height: min(700px, 90vh); display: flex; flex-direction: column; }
+.fx-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 288px; gap: 16px; }
+.fx-left { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.fx-groups { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
+.fx-groups [aria-selected=true], .fx-sizes .on { background: var(--accent, #3b73d9) !important; color: #fff !important; }
+.fx-cards { flex: 1; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(148px, 1fr)); gap: 8px; align-content: start; grid-auto-rows: max-content; padding: 2px; }
+.fx-card { display: flex !important; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; padding: 8px 6px !important; height: auto !important; min-height: 104px; white-space: normal; line-height: 1.25; font-size: 12px; }
+.fx-card[hidden] { display: none !important; }
+.fx-card.on { outline: 2px solid var(--accent, #3b73d9); outline-offset: -1px; }
+.fx-card canvas, .fx-big canvas { image-rendering: pixelated; display: block; }
+.fx-card > :first-child { margin: auto; }
+.fx-seg { background: #000; padding: 6px; border-radius: 3px; }
+.fx-side { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; }
+.fx-big { height: 228px; flex: none; display: flex; align-items: center; justify-content: center; background: #111; border-radius: 4px; }
+.fx-name { font-size: 14px; }
+.fx-l { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.fx-l select { width: 150px; } .fx-l input { width: 120px; } .fx-ms { margin-left: auto; opacity: .75; font-variant-numeric: tabular-nums; }
+.fx-sizes { display: flex; flex-wrap: wrap; gap: 4px; } .fx-sizes button { flex: 1; white-space: nowrap; }
+.fx-note { margin: 0; } .fx-end { margin-top: auto; position: sticky; bottom: 0; padding-top: 6px; background: var(--panel, inherit); display: flex; flex-direction: column; gap: 6px; }
+@media (max-height: 760px) { .fx-big { height: 150px; } .fx-big canvas { max-height: 144px; width: auto !important; height: auto !important; max-width: 100%; } }
+@media (max-width: 760px) { .fx-body { grid-template-columns: 1fr; overflow: auto; } .fx-cards { max-height: 45vh; } }

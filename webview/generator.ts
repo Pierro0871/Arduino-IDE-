@@ -1,4 +1,5 @@
 import { fastTft } from './fasttft';
+import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
 import { filmOf, parseKeys, parseSpans, symbolOf, symbolOrigin } from './film';
 import { OLED_NEGATIVE, TFT_ICON, TITLE_CODE, titleCall, reactCode } from './screenlook';
 import { fillLetters, letterOf, lettersIn } from './letters';
@@ -129,8 +130,8 @@ void attendre(unsigned long ms) {
 }`);
       const swap = (code: string) => code.replace(/\bdelay\(/g, 'attendre(');
       this.mainSetup = swap(this.mainSetup);
-      this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + (this.definitions.has('ecrreagit') ? this.INDENT + 'ecrReaTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
-      for (const k of ['ecrmontre', 'ecrlettres', 'saisie', 'saisieclavier', 'segregler']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
+      this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + (this.definitions.has('ecrreagit') ? this.INDENT + 'ecrReaTour();\n' : '') + (this.definitions.get('ecrfx')?.includes('fxTour()') ? this.INDENT + 'fxTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
+      for (const k of ['ecrfx', 'ecrmontre', 'ecrlettres', 'saisie', 'saisieclavier', 'segregler']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
       for (const [k, v] of this.functions) this.functions.set(k, swap(v));
     }
     if (this.stepping) {
@@ -155,6 +156,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     // the texts read line by line and the messages: written once all the screens of the program are known
     if (this.definitions.has('ecrlire')) this.definitions.set('ecrlire', readCode(this.count('comp_scr_read'), new Set(this.ecrKinds.keys())));
     if (this.definitions.has('ecrmessage')) messageCode(this.definitions, new Set(this.list('comp_scr_message').map((b) => partOf(String(b.getFieldValue('PART')))?.type as 'lcd')), screenIndex(this).length > 1);
+    if (this.prototypes.has('ecrfx') && !this.definitions.get('ecrfx')?.includes('void fxStop()')) this.definitions.set('ecrfx0', 'void fxStop() {}'); // the screen of the effect is not wired
     fastScreens(this);
     fastColour(this);
     if (this.definitions.get('ecrauto') === '') autoLight(this);
@@ -164,7 +166,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       this.definitions.set('tm1637', `bool tmAllumes[${nb}] = {${Array(nb).fill('true').join(', ')}};  // faux : l'afficheur est éteint, il garde ses chiffres\n` + tm.replace('tmOctet(0x88 | ', `tmOctet((tmAllumes[${many ? 'tmNum' : 0}] ? 0x88 : 0x80) | `));
     }
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrauto', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'oledneg', 'tfticone', 'ecrtitreLcd', 'ecrtitreOled', 'ecrtitreTft', 'ecrreagit', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrauto', 'ecrfx', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'oledneg', 'tfticone', 'ecrtitreLcd', 'ecrtitreOled', 'ecrtitreTft', 'ecrreagit', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -1931,7 +1933,7 @@ f['comp_oled_print'] = (b, g) => {
   return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
 };
 /* « effacer » followed by the writing of the new page: the old one must not disappear in between (it would flicker). */
-const PAGE_WRITES = new Set(['comp_scr_title', 'comp_scr_react', 'comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show', 'comp_scr_symbol',
+const PAGE_WRITES = new Set(['comp_fx_run', 'comp_scr_title', 'comp_scr_react', 'comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show', 'comp_scr_symbol',
   'comp_oled_text_xy', 'comp_oled_pixel', 'comp_oled_line', 'comp_oled_rect', 'comp_oled_circle', 'comp_oled_bar', 'comp_oled_gauge', 'comp_oled_graph', 'comp_scr_font', 'comp_scr_chart', 'comp_oled_pattern']);
 const PAGE_SILENT = new Set(['variables_set', 'math_change', 'texte_set', 'texte_append', 'arduino_serial_print', 'comp_led']);
 const PAGE_TFT = /^comp_(tft_(text|rect|circle|line|pixel|bar)|scr_(title|react|align|text|value|blink|icon|marquee|symbol|show))$/;
@@ -5469,6 +5471,60 @@ void fondAnime${oled ? 'Oled' : 'Tft'}(int type, unsigned long duree) {
   return `fondAnime${oled ? 'Oled' : 'Tft'}(${Number(b.getFieldValue('FX')) || 0}, ${g.value(b, 'MS', Order.NONE, '3000')});\n`;
 };
 
+/* ---- Ready-made effects, on every screen (fx.ts) ---- */
+const fxUsed = new WeakMap<Gen, { all: FxUse[]; runs: Map<string, FxUse> }>();
+/** The effect of a block, its screen set up; the code of all the effects met so far is written again. */
+function useFx(b: Blockly.Block, g: Gen, run: boolean): FxUse | null {
+  const part = partOf(String(b.getFieldValue('PART')));
+  if (!part) return null;
+  let strip: FxUse['strip'];
+  if (part.type === 'strip') {
+    const m = mod(b);
+    if (!m) return null;
+    strip = useStrip(b, g, m);
+  } else {
+    const e = ecrOf(b, g);
+    if (!e) return null;
+    if (e.kind === 'oled') useOledTampon(g);
+  }
+  const fx = fxOf(b.getFieldValue('FX'));
+  const u: FxUse = { part, fx, dir: fxDir(fx, b.getFieldValue('DIR')), grid: fxGrid(part, String(b.getFieldValue('ZONE')), Number(b.getFieldValue('PX')) || 8), color: String(b.getFieldValue('COLOR') || '255,255,255'), strip };
+  let used = fxUsed.get(g);
+  if (!used || !g.definitions.has('ecrfx')) fxUsed.set(g, (used = { all: [], runs: new Map() })); // a new program
+  used.all.push(u);
+  if (run) used.runs.set(b.id, u);
+  if (run && screenIndex(g).length > 1) g.prototypes.set('ecran', 'extern uint8_t ecranActuel;\nvoid choisirEcran(uint8_t n);');
+  g.definitions.set('ecrfx', fxCode(used.all, [...used.runs.values()], (id) => chooseScreen(g, id)));
+  return u;
+}
+f['comp_fx_run'] = (b, g) => {
+  if (g.list('comp_fx_run').length) g.prototypes.set('ecrfx', 'void fxStop();');
+  const u = useFx(b, g, true);
+  if (!u) return notWired(b);
+  event(g, 'fxTous();');
+  const top = b.getRootBlock();
+  const inLoop = top.type.startsWith('procedures_') || !!top.getInputTargetBlock('LOOP')?.getDescendants(false).includes(b);
+  return `fxMontrer(${[...fxUsed.get(g)!.runs.keys()].indexOf(b.id)}, ${g.value(b, 'MS', Order.NONE, String(u.fx.ms))}, ${!inLoop});  // effet « ${u.fx.name} »\n`;
+};
+f['comp_fx_play'] = (b, g) => {
+  const u = useFx(b, g, false);
+  if (!u) return notWired(b);
+  const name = (n: string) => g.nameDB_!.getDistinctName(n, Blockly.Names.NameType.VARIABLE);
+  const start = name('debut'), k = name('etape'), old = name('avant'), step = name('pas'), time = name('duree');
+  return `{  // effet « ${u.fx.name} »
+  const unsigned long ${step} = max(1, (int)(${g.value(b, 'MS', Order.NONE, String(u.fx.ms))})), ${time} = ${g.value(b, 'TIME', Order.NONE, '3000')};
+  int ${old} = -1;
+  for (unsigned long ${start} = millis(); millis() - ${start} < ${time}; delay(1)) {
+    int ${k} = (millis() - ${start}) / ${step} % ${FX_TURN};
+    if (${k} == ${old}) continue;
+    ${fxDraw(u, k, old, `fx_${u.fx.id}`, 'true', 6)}
+    ${old} = ${k};
+  }
+  ${fxDraw(u, '0', '-1', '0', 'true', 6)}  // on efface sa place
+}
+`;
+};
+
 /* ---- Unit tests ---- */
 f['test_egal'] = (b, g) => {
   g.setups.set('serial', 'Serial.begin(9600);');
@@ -5486,7 +5542,7 @@ void testerEgal(const char *nom, float obtenu, float attendu) {
 /* ---- A long text that scrolls while the program goes on; an element shown only when… ---- */
 const marquees = (g: Gen) => (g.ws?.getBlocksByType('comp_scr_marquee', false) ?? []).filter((b) => b.isEnabled());
 /** After a new page, the texts of the old one must not scroll any more. */
-const stopMarquees = (g: Gen) => (marquees(g).length ? 'ecrDefStop();\n' : '') + (g.list('comp_scr_react').length ? 'ecrReaStop();\n' : '') + (framed(g) ? 'ecrMarge = 0;\n' : '');
+const stopMarquees = (g: Gen) => (marquees(g).length ? 'ecrDefStop();\n' : '') + (g.list('comp_scr_react').length ? 'ecrReaStop();\n' : '') + (framed(g) ? 'ecrMarge = 0;\n' : '') + (g.list('comp_fx_run').some((b) => partOf(String(b.getFieldValue('PART')))?.type !== 'strip') ? 'fxStop();\n' : '');
 /** A page with a frame: the whole lines leave a margin for it. */
 const framed = (g: Gen) => g.list('comp_scr_title').some((b) => b.getFieldValue('STYLE') === '3' && ['oled', 'tft'].includes(partOf(String(b.getFieldValue('PART')))?.type ?? ''));
 f['comp_scr_marquee'] = (b, g) => {

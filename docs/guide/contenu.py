@@ -1,4 +1,4 @@
-VERSION = '3.1.0'
+VERSION = '3.2.0'
 R = 'https://github.com/Pierro0871/Arduino-IDE-'
 P = (1050, 170, 1440, 860)   # the panels
 C = (0, 78, 1440, 860)
@@ -137,11 +137,19 @@ CHAPTERS = [
     ['studio', ('studio_try', (700, 330, 1440, 760))], ['ecran'], where='Écrans › Studio d’écran, ou double-clic sur l’écran du montage'),
   pg('Animer', 'Un trait dans le temps, des images clés, et l’élément va tout seul d’une place à l’autre.', [
     ('Ligne de temps', 'Place le trait, déplace l’élément : une image clé se pose.'),
-    ('Effets tout prêts', 'Dans la ligne de temps, sans poser les images clés soi-même.'),
+    ('Effets de la ligne de temps', 'Dans la ligne de temps, sans poser les images clés soi-même.'),
     ('Symboles', 'Un groupe d’éléments réutilisable : modifié une fois, il change partout.'),
     ('Passer d’un écran à l’autre', 'Glisser, rideau, volet, dissolution, fondu.'),
     ('Animations toutes prêtes', '30 pour le LCD, et d’autres pour l’OLED, les 7 segments et la matrice.')],
     ['time', ('symbols', (700, 330, 1440, 860))], ['anim'], where='Studio d’écran, onglet « Ligne de temps »'),
+  pg('55 effets tout prêts', 'Barres de chargement, flèches, clignotements : un clic, et l’effet est dans ton programme.', [
+    ('Galerie d’effets', 'Chaque effet bouge devant toi : 12 chargements, 7 flèches, 9 clignotements, 8 barres et 19 effets (feu, pluie, radar…).'),
+    ('Taille des pixels', 'De 1 à 16 points sur l’OLED, de 2 à 16 sur l’écran couleur. Sur le LCD : un point, une demi-case ou une case.'),
+    ('Place, sens et vitesse', 'Tout l’écran, une bande, une moitié ou un carré au centre. L’effet va dans les quatre sens.'),
+    ('Effet en continu', 'Il bouge tout seul, même pendant un bloc « attendre ». Dans un « si », il s’efface quand la condition est fausse.'),
+    ('Effet pendant 3 secondes', 'Le programme attend la fin, puis la place est effacée.'),
+    ('Effets sur ruban et matrice de LED', 'Les mêmes, en couleur. Sur les 7 segments : 33 animations faites pour les chiffres.')],
+    ['fxu_o', ('fxu_t', (180, 100, 1260, 810))], ['ecran'], where='Studio d’écran, onglet « Effets », ou clic droit sur le bloc'),
   pg('Modèles, pages et menus', 'Partir d’un écran déjà fait, et passer de l’un à l’autre avec des boutons.', [
     ('Modèles d’écran', 'Station météo, minuteur, thermostat, score, réglages. Boutons et capteurs s’ajoutent.'),
     ('Mes modèles', 'Garde ton écran, reprends-le dans un autre projet ou sur un autre écran.'),
@@ -294,7 +302,7 @@ TUTOS = [
    (('t4b', (0, 590, 700, 845)), 'En bas, ouvre <b>Ligne de temps</b> et clique sur <b>Animer cette page</b>. Clique au milieu de la ligne du texte : le trait bleu s’y place.'),
    (('t4b', (0, 100, 1140, 700)), 'Glisse le texte vers le bas de l’écran. Un losange se pose : c’est l’image clé. Appuie sur Espace pour voir le mouvement.'),
    (('t4d', (235, 115, 905, 640)), 'Ferme le Studio et clique sur <b>Lancer</b>, puis sur <b>Grand écran</b>. Le texte descend, puis recommence.')],
-   end='Essaie : le menu « Effet tout prêt » fait une animation sans poser d’images clés.', see=['Ligne de temps', 'Effets tout prêts', 'Symboles']),
+   end='Essaie : le menu « Effet tout prêt » fait une animation sans poser d’images clés.', see=['Ligne de temps', 'Effets de la ligne de temps', 'Symboles']),
  dict(id='menu', title='Un menu sur l’écran LCD', level='Moyen', cover=('t5c', (240, 140, 900, 580)), goal='Un vrai menu, avec sous-menu et réglages, commandé par deux boutons.', steps=[
    (('t5a', (330, 90, 1440, 740)), 'Ajoute un <b>écran LCD 16×2</b>. Ouvre Écrans › Pages et menus › <b>Éditeur de menus</b>. Renomme les choix et essaie-les avec les boutons sous l’aperçu.'),
    (('t5n', (290, 235, 1150, 610)), 'Clique sur <b>Ajouter au programme</b>, puis choisis <b>2 boutons</b>. Ils s’ajoutent au montage, déjà câblés.'),

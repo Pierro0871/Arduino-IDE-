@@ -91,6 +91,8 @@ import { openWebEditor } from './webedit';
 import { BlackBox, followed, liveCode, LiveFeed, LiveVar, LIVE_BAUD } from './live';
 import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './mirror';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
+import { FX_PARTS } from './fx';
+import { openFxGallery } from './fxgallery';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
 import { initTips } from './hovertips';
@@ -899,6 +901,14 @@ Blockly.ContextMenuRegistry.registry.register({
   displayText: () => '🎹 ' + t('Éditer la mélodie'),
   preconditionFn: (scope) => (scope.block?.type === 'music_play' && !scope.block.isInFlyout ? 'enabled' : 'hidden'),
   callback: (scope) => editMelody(scope.block ?? null),
+  weight: -11,
+});
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_fx',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => '✨ ' + t('Choisir l’effet en images'),
+  preconditionFn: (scope) => (scope.block?.type.startsWith('comp_fx_') && !scope.block.isInFlyout ? 'enabled' : 'hidden'),
+  callback: (scope) => scope.block && effects(ed.circuit.parts.find((x) => x.id === scope.block!.getFieldValue('PART')), scope.block),
   weight: -11,
 });
 Blockly.ContextMenuRegistry.registry.register({
@@ -1725,6 +1735,28 @@ ed.onPartDouble = (p) => {
   if (screenKind(p)) writeOnScreen(p);
   else if (isSeg(p)) drawSegments(p);
 };
+/** « Effets »: the ready-made animations, for a new block or the one given. */
+function effects(p?: CPart, block?: Blockly.Block | null) {
+  p ??= [...ed.circuit.parts].sort((a, b) => Number(a.type === 'strip') - Number(b.type === 'strip')).find((x) => FX_PARTS.includes(x.type) || isSeg(x));
+  if (!p) return setStatus(t('Ajoute d’abord un écran au montage'), 'err');
+  studioOn(p.id);
+  const field = (n: string) => String(block?.getFieldValue(n) ?? '');
+  openFxGallery({
+    part: p, label: partLabel(ed.circuit, p), t, slow: !onEsp(),
+    now: block ? { type: block.type, fields: Object.fromEntries(['FX', 'PX', 'ZONE', 'DIR', 'COLOR'].map((n) => [n, field(n)])), ms: Number(block.getInputTargetBlock('MS')?.getFieldValue('NUM')) || undefined } : undefined,
+    insert: (json) => {
+      Blockly.Events.setGroup(true);
+      if (block && !block.isDisposed()) {
+        for (const n of ['FX', 'PX', 'ZONE', 'DIR', 'COLOR']) block.setFieldValue(json.fields[n], n);
+        const ms = block.getInputTargetBlock('MS');
+        if (ms?.type === 'math_number') ms.setFieldValue(json.inputs.MS.shadow.fields.NUM, 'NUM');
+      } else addToProgram(json, 'LOOP');
+      Blockly.Events.setGroup(false);
+      if (curStep !== 'programmer') goStep('programmer');
+      setStatus(t(block ? 'Effet mis dans le bloc' : 'Effet ajouté dans la boucle : lance la simulation pour le voir'), 'ok');
+    },
+  });
+}
 /** Draws on a 7-segment display: a new block, at the end of the loop. */
 function drawSegments(p: CPart, block?: Blockly.Block) {
   studioOn(p.id);
@@ -1767,11 +1799,13 @@ $('#lock-big').onclick = () => bigScreen();
 const press = (id: string) => () => $(id).click();
 initStudio({
   t, swap: swapDialog, changed: () => drawCrumbs(),
-  screens: () => ed.circuit.parts.filter((p) => screenKind(p) || isSeg(p)).map((part) => ({ part, label: partLabel(ed.circuit, part) })),
+  // the LED strips and matrices last: only for their effects
+  screens: () => [...ed.circuit.parts.filter((p) => screenKind(p) || isSeg(p)), ...ed.circuit.parts.filter((p) => p.type === 'strip')].map((part) => ({ part, label: partLabel(ed.circuit, part) })),
   tabs: [
     { id: 'ecrire', dlg: 'live-scr', label: '✏ Écrire', for: ['lcd', 'oled', 'tft'], open: (p) => p && writeOnScreen(p) },
     { id: 'segments', dlg: 'seg-dlg', label: '✏ Segments', for: ['seg'], open: (p) => p && drawSegments(p) },
     { id: 'modeles', dlg: 'scr-wiz', label: '🧩 Modèles', for: ['lcd', 'oled', 'tft', 'seg', 'rien'], open: (p) => screenWizard(p?.id) },
+    { id: 'effets', dlg: 'fx-dlg', label: '✨ Effets', for: ['lcd', 'oled', 'tft', 'seg', 'leds'], open: (p) => effects(p) },
     { id: 'pages', dlg: 'page-dlg', label: '🖼 Pages', for: ['lcd', 'oled', 'tft'], open: press('#open-pages') },
     { id: 'menus', dlg: 'menu-dlg', label: '🧭 Menus', for: ['lcd', 'oled', 'tft'], open: press('#open-menus') },
     { id: 'dessins', dlg: 'drawings', label: '🖌 Dessins', for: ['oled'], open: press('#open-drawings') },
@@ -1988,6 +2022,7 @@ ed.onSelect = (sel) => {
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
     html += `<label>${esc(t('Forme'))} ${select([['8', t('ruban 8 LEDs')], ['16', t('ruban 16 LEDs')], ['30', t('ruban 30 LEDs')], ['m8', t('matrice 8×8 (écran)')], ['m16', t('matrice 16×8 (écran)')]], p.cols ? 'm' + p.cols : String(p.count ?? 8), 'insp-count')}</label>`;
+    html += `<button id="insp-fx" class="primary">✨ ${esc(t('Effets tout prêts'))}</button>`;
     if (p.cols) html += `<label title="${esc(t('Beaucoup de matrices sont câblées en serpent : une ligne dans un sens, la suivante dans l’autre.'))}"><input type="checkbox" id="insp-zig"${p.zigzag ? ' checked' : ''}> ${esc(t('câblage en zigzag'))}</label>`;
   }
   if (p.type === 'resistor') {
@@ -2059,6 +2094,7 @@ ed.onSelect = (sel) => {
     refreshCode();
     ed.select({ part: p.id });
   });
+  document.getElementById('insp-fx')?.addEventListener('click', () => effects(p));
   document.getElementById('insp-segs')?.addEventListener('click', () => drawSegments(p));
   document.getElementById('insp-anode')?.addEventListener('change', (e) => {
     p.anode = (e.target as HTMLSelectElement).value === 'anode' ? true : undefined;
@@ -6387,7 +6423,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden }, { label: 'Écrire en C++ (mode code)', run: click('mode-code') },
     ]],
     ['Écrans', [
-      { label: 'Studio d’écran', run: later('open-studio') }, { label: 'Modèles d’écran', run: later('open-models') }, '-',
+      { label: 'Studio d’écran', run: later('open-studio') }, { label: 'Modèles d’écran', run: later('open-models') }, { label: 'Effets tout prêts', run: () => setTimeout(() => effects()) }, '-',
       { label: 'Pages et menus', sub: () => [{ label: 'Éditeur de page', run: later('open-pages') }, { label: 'Éditeur de menus', run: later('open-menus') }, { label: 'Tableau de bord (écran couleur)…', run: soon(dashboardEditor) }] },
       { label: 'Dessiner', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) },
       { label: 'Éditeur de page web (ESP32)…', run: soon(webEditor) }, '-',

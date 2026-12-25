@@ -11,7 +11,7 @@ const name = (s: string) => s.replace(/^[^\p{L}]+/u, '');
 const CLOSE = '[data-l="close"], [data-ed="close"], #dr-close, [data-a="close"], .dr-head button:last-child';
 
 let host: StudioHost, bar: HTMLElement | null = null, cur = '', lastTab = '';
-const kindOf = (p?: CPart) => (!p ? 'rien' : ['lcd', 'oled', 'tft'].includes(p.type) ? p.type : 'seg');
+const kindOf = (p?: CPart) => (!p ? 'rien' : ['lcd', 'oled', 'tft'].includes(p.type) ? p.type : p.type === 'strip' ? 'leds' : 'seg');
 const shown = () => host.tabs.filter((x) => document.getElementById(x.dlg));
 const part = () => {
   const all = host.screens();
@@ -69,7 +69,7 @@ function render() {
   const tabs = host.tabs.filter((x) => x.for.includes(kind) || x === open);
   const html = `<b>${esc(t('Studio d’écran'))}</b>${all.length ? `<select title="${esc(t('Quel écran'))}">${all.map((s) => `<option value="${esc(s.part.id)}"${s.part === p ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select>` : ''}
     <div class="st-tabs">${tabs.map((x) => `<button role="tab" data-tab="${x.id}" aria-selected="${x === open}">${esc(name(t(x.label)))}</button>`).join('')}</div>
-    ${p && kind !== 'seg' ? `<button data-s="swap">${esc(t('Changer d’écran'))}</button>` : ''}<button data-s="close" title="${esc(t('Fermer le studio'))}">${icon('close')}</button>`;
+    ${p && kind !== 'seg' && kind !== 'leds' ? `<button data-s="swap">${esc(t('Changer d’écran'))}</button>` : ''}<button data-s="close" title="${esc(t('Fermer le studio'))}">${icon('close')}</button>`;
   if (bar.dataset.html !== html) (bar.innerHTML = html), (bar.dataset.html = html);
   bar.querySelector('[aria-selected=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
 }

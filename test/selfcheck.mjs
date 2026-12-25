@@ -114,4 +114,27 @@ const { QuickUpload } = await load('src/quick.ts');
   assert(r.ok && r.port === 'COM9');
 }
 
+// Effects: fxgen.ts is up to date, and every effect gives 0 to 3 on every grid (never a crash on a tiny one)
+const { generated } = await import('../webview/fxlist.mjs');
+assert.strictEqual(fs.readFileSync('webview/fxgen.ts', 'utf8'), generated(), 'npm run build remakes webview/fxgen.ts');
+const fx = await load('webview/fx.ts');
+for (const f of fx.FX)
+  for (const [w, h] of [[1, 1], [16, 1], [1, 16], [16, 2], [8, 8], [40, 8], [32, 16]])
+    for (const k of [0, 1, 7, 58, 10079]) {
+      let lit = 0;
+      for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+        const v = fx.fxAt(f, f.dir, x, y, w, h, k);
+        assert([0, 1, 2, 3].includes(v), `${f.id} ${w}x${h} ${k}: ${v}`);
+        lit += v ? 1 : 0;
+      }
+      assert(lit <= w * h);
+    }
+// the place of an effect always stays on the screen
+for (const p of [{ type: 'oled' }, { type: 'oled', oledRows: 32 }, { type: 'tft' }, { type: 'lcd' }, { type: 'lcd', rows: 4 }, { type: 'strip', count: 64, cols: 8 }, { type: 'strip', count: 128, cols: 16 }, { type: 'strip', count: 1 }])
+  for (const [, zone] of fx.FX_ZONES) for (const s of [1, 2, 4, 8, 16]) {
+    const g = fx.fxGrid(p, zone, s), lcd = p.type === 'lcd', W = lcd ? (p.rows === 4 ? 20 : 16) : p.type === 'oled' ? 128 : p.type === 'tft' ? 240 : p.cols ?? p.count, H = lcd ? p.rows ?? 2 : p.type === 'oled' ? p.oledRows ?? 64 : p.type === 'tft' ? 320 : p.cols ? 8 : 1;
+    assert(g.w > 0 && g.h > 0 && g.x >= 0 && g.y >= 0 && g.x + (lcd ? g.cw : g.w * g.t) <= W && g.y + (lcd ? g.ch : g.h * g.t) <= H && g.w * g.h <= 8192, JSON.stringify([p, zone, s, g]));
+    if (p.type === 'oled') assert(g.y % Math.min(8, g.t) === 0, JSON.stringify([p, zone, s, g]));
+  }
+
 console.log('selfcheck OK');
