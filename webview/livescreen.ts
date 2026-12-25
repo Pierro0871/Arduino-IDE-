@@ -19,6 +19,7 @@ export interface LiveHost {
   t: (s: string) => string;
   tools: [string, () => void][]; // other windows: drawings, animations…
   closed?: () => void;
+  look?: (done: () => void) => void; // the same style on every page
   select?: string; // a block to show first
   conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
@@ -106,10 +107,12 @@ const line = (b: B, g: ReturnType<typeof screenGrid>, s: string, col: number, ro
   const base = g.cw === 12 ? 2 : 1;
   return { x, y, w: Math.max(1, n) * cw, h: ch, over: Math.max(0, col - 1 + n - cols), draw: (p) => (p.wipe(x, y, n * cw, ch), p.text([...s].slice(0, cols + 1).join(''), x, y, size * base)) };
 };
+/** Inside a frame, the whole lines leave one letter on each side. */
+let margin = 0;
 const aligned = (b: B, g: ReturnType<typeof screenGrid>, s: string, mode: number, row: number) => {
-  const n = Math.min(len(s), g.cols);
-  const it = line(b, g, s, 1 + (mode === 0 ? 0 : mode === 1 ? Math.floor((g.cols - n) / 2) : g.cols - n), row);
-  return { ...it, over: Math.max(0, len(s) - g.cols), draw: (p: Pen) => (p.wipe(0, it.y, g.w, g.ch), it.draw(p)) }; // these blocks write the whole line
+  const m = margin, cols = g.cols - 2 * m, n = Math.min(len(s), cols);
+  const it = line(b, g, s, 1 + m + (mode === 0 ? 0 : mode === 1 ? Math.floor((cols - n) / 2) : cols - n), row);
+  return { ...it, over: Math.max(0, len(s) - cols), draw: (p: Pen) => (p.wipe(m * g.cw, it.y, cols * g.cw, g.ch), it.draw(p)) }; // these blocks write the whole line
 };
 const hexColor = (b: B, n: string, def: string) => {
   const v = Number(input(b, n)?.getFieldValue('COLOR') ?? NaN);
@@ -148,7 +151,53 @@ const icon = (b: B, g: ReturnType<typeof screenGrid>, bits: number[]): Omit<Item
   const x = (at(b, 'COL', 1) - 1) * g.cw, y = (at(b, 'ROW', 1) - 1) * g.ch, k = g.cw === 12 ? 2 : 1;
   return { x, y, w: 5 * k, h: 8 * k, over: 0, draw: (p) => bits.forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(x + i * k, y + j * k, k, k); }) };
 };
+/** The title of a page, as the board draws it. */
+export function titleShape(g: ReturnType<typeof screenGrid>, kind: Kind, s: string, o: { style: string; icon: string; letters: string; color: string }): Omit<Item, 'b'> {
+  const st = Number(o.style), bits = Number(o.icon) >= 0 ? ECR_ICONES[Number(o.icon)][1].split(',').map(Number) : null;
+  const ico = (p: Pen, x: number, y: number, k: number, c: string) => bits?.forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(x + i * k, y + j * k, k, k, c); });
+  if (kind === 'lcd') {
+    const n = Math.min(len(s) + (bits ? 2 : 0), g.cols - 2), c0 = st === 1 ? 1 : Math.floor((g.cols - n) / 2);
+    return { x: 0, y: 0, w: g.w, h: 8, over: Math.max(0, len(s) + (bits ? 2 : 0) - g.cols + 2), draw: (p) => {
+      p.wipe(0, 0, g.w, g.ch);
+      for (let c = 0; c < g.cols; c++) {
+        if (c >= c0 && c < c0 + n) continue;
+        const a = c === c0 - 1, z = c === c0 + n;
+        if (st === 0) { if (!a && !z) p.px(c * 6, 0, 5, 8); } else p.text(st === 1 ? (a ? '[' : z ? ']' : ' ') : st === 2 ? (a || z ? ' ' : '-') : a ? '→' : z ? '←' : ' ', c * 6, 0, 1);
+      }
+      if (bits) ico(p, c0 * 6, 0, 1, '');
+      p.text([...s].slice(0, n - (bits ? 2 : 0)).join(''), (c0 + (bits ? 2 : 0)) * 6, 0, 1);
+    } };
+  }
+  const v = Number(o.color), big = o.letters === '2', bold = o.letters === '1' && kind === 'oled';
+  const T_ = kind === 'tft', z = T_ ? (big ? 3 : 2) : big ? 2 : 1, h = T_ ? (big ? 32 : 16) : 8 * z, yt = T_ ? (h - 8 * z) / 2 : 0;
+  const c = T_ ? `rgb(${((v >> 11) & 31) * 8},${((v >> 5) & 63) * 4},${(v & 31) * 8})` : '', ink = st < 2 ? (T_ && ['0x001F', '0xF800', '0x780F', '0x03E0', '0x4208'].includes(o.color) ? '#fff' : 'off') : '';
+  const w = len(s) * (6 * z + (bold ? 1 : 0)) + (bits ? 7 * (T_ ? z : 1) : 0) - (T_ ? 0 : 1), x = st === 1 ? (T_ ? 8 : 4) : Math.max(0, Math.floor((g.w - w) / 2)), k = T_ ? 2 : 1;
+  return { x: 0, y: 0, w: g.w, h, over: Math.max(0, Math.ceil((x + w - g.w) / (6 * z))), draw: (p) => {
+    p.wipe(0, 0, g.w, h);
+    if (st === 0) p.px(0, 0, g.w, h, c);
+    if (st === 1) p.px(x - 3 * k, 0, w + 6 * k, h, c), p.px(0, h - k, g.w, k, c);
+    const m = T_ ? h / 2 - 1 : 4 * z - 1;
+    if (st >= 2) p.px(0, m, x - 3 * k, k, c), p.px(x + w + 3 * k, m, g.w - x - w - 3 * k, k, c);
+    if (st === 3) p.px(0, m, k, g.h - m, c), p.px(g.w - k, m, k, g.h - m, c), p.px(0, g.h - k, g.w, k, c);
+    const at0 = x + (bits ? 7 * (T_ ? z : 1) : 0);
+    if (bits) ico(p, x, T_ ? yt : (z - 1) * 4, T_ ? z : 1, ink);
+    if (bold) [...s].forEach((l, i) => (p.text(l, at0 + i * 7, 0, 1, ink), p.text(l, at0 + i * 7 + 1, 0, 1, ink)));
+    else p.text(s, at0, yt, z, ink);
+  } };
+}
 const SHAPES: Record<string, Shape> = {
+  comp_scr_title: (b, g) => titleShape(g, g.cw === 12 ? 'tft' : g.ch === 9 ? 'lcd' : 'oled', txt(b), { style: b.getFieldValue('STYLE'), icon: b.getFieldValue('ICON'), letters: g.ch === 9 ? '0' : b.getFieldValue('LETTERS'), color: b.getFieldValue('COLOR') }),
+  comp_scr_react: (b, g) => {
+    const v = at(b, 'VALUE', 12), hi = v > at(b, 'HIGH', 1e9), lo = !hi && v < at(b, 'LOW', -1e9), ic = Number(hi ? b.getFieldValue('HICON') : lo ? b.getFieldValue('LICON') : -1), fx = Number(hi ? b.getFieldValue('HFX') : lo ? b.getFieldValue('LFX') : 0);
+    const name = txt(b, 'LABEL'), s = `${name ? name + ' : ' : ''}${markup(input(b, 'VALUE'), true)}${txt(b, 'UNIT') ? ' ' + txt(b, 'UNIT') : ''}${g.ch === 9 && fx & 2 ? ' !' : ''}`;
+    const y = (at(b, 'ROW', 1) - 1) * g.ch, m = margin * g.cw, x = m + (ic >= 0 ? (g.cw === 12 ? 16 : g.ch === 9 ? 12 : 8) : 0), k = g.cw === 12 ? 2 : 1, neg = g.ch === 8 && !!(fx & 2);
+    return { x: m, y, w: Math.max(g.cw, x - m + len(s) * g.cw), h: g.ch === 9 ? 8 : g.ch, over: Math.max(0, Math.ceil((x + len(s) * g.cw - g.w + m) / g.cw)), draw: (p) => {
+      p.wipe(m, y, g.w - 2 * m, g.ch);
+      if (ic >= 0) ECR_ICONES[ic][1].split(',').map(Number).forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(m + i * k, y + j * k, k, k, g.cw === 12 ? (hi ? 'orange' : '#5cbcff') : ''); });
+      if (neg) p.px(x, y, len(s) * 6 + 3, 8);
+      p.text(s, x + (neg ? 2 : 0), y, k, neg ? 'off' : g.cw === 12 && fx & 2 ? (hi ? '#ff2020' : '#5cbcff') : '');
+    } };
+  },
   comp_lcd_print: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1)),
   comp_scr_text: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1)),
   comp_oled_print: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1), Number(b.getFieldValue('SIZE')) || 1),
@@ -207,13 +256,14 @@ const SHAPES: Record<string, Shape> = {
     return { x: 0, y: 0, w: 128, h: d.h ?? 64, over: 0, draw: (p) => { for (let y = 0; y < (d.h ?? 64); y++) for (let x = 0; x < 128; x++) if ((raw[(y >> 3) * 128 + x] >> (y & 7)) & 1) p.px(x, y); } };
   },
 };
-const TEXTS: Record<string, string> = { comp_scr_value: 'LABEL' };
+const TEXTS: Record<string, string> = { comp_scr_value: 'LABEL', comp_scr_react: 'LABEL' };
 const textInput = (b: B) => TEXTS[b.type] ?? (b.getInput('TEXT') ? 'TEXT' : null);
 
 /* ---------- The pages of a program ---------- */
 export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) => string): View[] {
   const g = screenGrid(part);
   const out: View[] = [];
+  margin = 0;
   const open = (name: string, into: Blockly.Connection | null): View => (out.push({ name, items: [], other: [], blocks: [], after: null, into }), out.at(-1)!);
   const walk = (first: B | null, v: View): View => {
     let n = 1;
@@ -224,8 +274,10 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
         if (v.items.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
         v.after = b;
         v.blocks.push(b);
+        margin = 0;
         continue;
       }
+      if (mine && b.type === 'comp_scr_title') margin = b.getFieldValue('STYLE') === '3' && g.ch !== 9 ? 1 : 0;
       const shape = mine && SHAPES[b.type]?.(b, g);
       if (shape) {
         v.items.push({ b, ...shape });
@@ -235,7 +287,7 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
       }
       if (b.type === 'comp_scr_pages' && mine) {
         let k = 1;
-        for (let p = input(b, 'PAGES'); p; p = p.getNextBlock()) walk(input(p, 'DO'), open(`${t('Page')} ${k++}`, p.getInput('DO')!.connection));
+        for (let p = input(b, 'PAGES'); p; p = p.getNextBlock()) (margin = 0), walk(input(p, 'DO'), open(`${t('Page')} ${k++}`, p.getInput('DO')!.connection));
         continue;
       }
       if (mine && !/^comp_scr_(sleep|show)$/.test(b.type) && b.type.startsWith('comp_') && b.previousConnection) v.other.push(b);
@@ -331,6 +383,18 @@ export function shorten(s: string, extra: number): string {
 }
 
 /* ---------- The window ---------- */
+/** What was copied: it can be put on another page, or on another screen. */
+let clip: any[] = [];
+const AL = (d: string) => `<svg viewBox="0 0 16 16" width="16" height="16" fill="currentColor" stroke="currentColor" stroke-width="1.4"><path d="${d}"/></svg>`;
+const bars = (v: boolean, line: number, a: [number, number], b: [number, number]) => {
+  const r = (x: number, y: number, w: number, h: number) => (v ? `M${x} ${y}h${w}v${h}h${-w}z` : `M${y} ${x}h${h}v${w}h${-h}z`);
+  return AL(`${v ? `M${line} 1v14` : `M1 ${line}h14`}${r(a[0], 3, a[1], 3)}${r(b[0], 10, b[1], 3)}`);
+};
+const ARRANGE: [string, string, string][] = [
+  ['l', 'À gauche', bars(true, 1.5, [4, 10], [4, 6])], ['c', 'Au centre', bars(true, 8, [3, 10], [5, 6])], ['r', 'À droite', bars(true, 14.5, [2, 10], [6, 6])],
+  ['t', 'En haut', bars(false, 1.5, [4, 10], [4, 6])], ['m', 'Au milieu', bars(false, 8, [3, 10], [5, 6])], ['b', 'En bas', bars(false, 14.5, [2, 10], [6, 6])],
+  ['gh', 'Même écart entre eux, de gauche à droite', AL('M1.5 1v14M14.5 1v14M6 4h4v8H6z')], ['gv', 'Même écart entre eux, de haut en bas', AL('M1 1.5h14M1 14.5h14M4 6h8v4H4z')],
+];
 let box: HTMLElement | null = null;
 export function closeLiveScreen() {
   box?.dispatchEvent(new Event('live-close'));
@@ -346,14 +410,21 @@ export function openLiveScreen(host: LiveHost) {
   const K = kind === 'tft' ? 1 : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
   el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select><button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
     <div class="lv-tools"><button data-add="text">T ${esc(t('Texte'))}</button><button data-add="value"># ${esc(t('Valeur'))}</button><button data-add="icon">☺ ${esc(t('Icône'))}</button><button data-add="bar">▬ ${esc(t('Barre'))}</button>${kind === 'lcd' ? '' : `<button data-add="rect">▭ ${esc(t('Rectangle'))}</button>`}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">⎚ ${esc(t('Nouvelle page'))}</button>
-      ${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
-    <div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas></canvas><div class="lv-sel" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div>
+      <button data-l="look">🎨 ${esc(t('Style des pages'))}</button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
+    <div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas></canvas><div class="lv-more"></div><div class="lv-sel" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div>
     <div class="lv-prop"></div>`;
   document.body.appendChild(el);
   const $ = <E extends HTMLElement>(s: string) => el.querySelector<E>(s)!;
   const cv = $<HTMLCanvasElement>('canvas'), selBox = $('.lv-sel'), field = $<HTMLInputElement>('.lv-in'), prop = $('.lv-prop');
   let views: View[] = [], cur = 0, sel: string | null = null, moving: { dx: number; dy: number } | null = null, group = '';
+  const more = new Set<string>(); // the other chosen elements, besides `sel`
+  let guides: { v?: number; h?: number }[] = [], frameNow: { x: number; y: number; w: number; h: number } | null = null;
   const view = () => views[cur];
+  const picked = () => view()?.items.filter((i) => i.b.id === sel || more.has(i.b.id)) ?? [];
+  const around = (l: Item[]) => {
+    const x = Math.min(...l.map((i) => i.x)), y = Math.min(...l.map((i) => i.y));
+    return { x, y, w: Math.max(...l.map((i) => i.x + i.w)) - x, h: Math.max(...l.map((i) => i.y + i.h)) - y };
+  };
   const item = () => view()?.items.find((i) => i.b.id === sel) ?? null;
   const scale = () => cv.getBoundingClientRect().width / g.w || K;
   const step = (f: () => void, id?: string) => {
@@ -363,11 +434,14 @@ export function openLiveScreen(host: LiveHost) {
     refresh();
   };
   const place = () => {
-    const i = item();
+    const i = item(), k = scale();
+    const css = (b: { x: number; y: number; w: number; h: number }) => `left:${b.x * k - 2}px;top:${b.y * k - 2}px;width:${Math.min(b.w, g.w - b.x + 1) * k + 3}px;height:${b.h * k + 3}px;${moving ? `transform:translate(${moving.dx * k}px,${moving.dy * k}px)` : ''}`;
     selBox.hidden = !i;
+    $('.lv-more').innerHTML = picked().filter((x) => x !== i).map((x) => `<div class="lv-sel" style="${css(x)}"></div>`).join('')
+      + guides.map((l) => (l.v !== undefined ? `<i style="left:${l.v * k}px;top:0;bottom:0;width:1px"></i>` : `<i style="top:${l.h! * k}px;left:0;right:0;height:1px"></i>`)).join('')
+      + (frameNow ? `<b style="left:${frameNow.x * k}px;top:${frameNow.y * k}px;width:${frameNow.w * k}px;height:${frameNow.h * k}px"></b>` : '');
     if (!i) return;
-    const k = scale();
-    selBox.style.cssText = `left:${i.x * k - 2}px;top:${i.y * k - 2}px;width:${Math.min(i.w, g.w - i.x + 1) * k + 3}px;height:${i.h * k + 3}px;${moving ? `transform:translate(${moving.dx * k}px,${moving.dy * k}px)` : ''}`;
+    selBox.style.cssText = css(i);
     selBox.classList.toggle('over', i.over > 0);
   };
   const num = (n: string, label: string, min: number, max: number) => {
@@ -518,11 +592,13 @@ export function openLiveScreen(host: LiveHost) {
     }, grp);
     pick(id);
   };
+  const arrangeRow = (n: number) => `<div class="lv-row lv-al">${ARRANGE.filter(([k]) => k.length === 1 || n > 2).map(([k, l, svg]) => `<button data-al="${k}" title="${esc(t(l))}${n > 1 || k.length > 1 ? '' : ' ' + esc(t('de l’écran'))}">${svg}</button>`).join('')}${n > 1 ? `<button data-al="s">${esc(t('Centrer sur l’écran'))}</button>` : ''}<button data-l="dup">${esc(t('Dupliquer'))}</button></div>`;
   const props = () => {
-    const i = item();
+    const i = item(), n = picked().length;
+    if (n > 1) return void (prop.innerHTML = `<div class="lv-row"><b>${n} ${esc(t('éléments choisis'))}</b><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${arrangeRow(n)}<p class="hint">${esc(t('Glisse-les ensemble, ou avec les flèches. Ctrl+C puis Ctrl+V : les mettre aussi sur une autre page.'))}</p>`);
     if (!i) {
       const o = view()?.other ?? [];
-      prop.innerHTML = `<p class="hint">${esc(t('Double-clic sur l’écran : écrire à cet endroit. Glisse un élément pour le déplacer, Suppr pour l’enlever.'))}</p>${o.length ? `<p class="hint">${esc(t('Cette page a aussi'))} : ${o.map((b) => `<button data-go="${b.id}">${esc(b.toString().slice(0, 40))}</button>`).join(' ')}</p>` : ''}`;
+      prop.innerHTML = `<p class="hint">${esc(t('Double-clic sur l’écran : écrire à cet endroit. Glisse un élément pour le déplacer, Suppr pour l’enlever. Maj + clic, ou un cadre à la souris : plusieurs à la fois.'))}</p>${o.length ? `<p class="hint">${esc(t('Cette page a aussi'))} : ${o.map((b) => `<button data-go="${b.id}">${esc(b.toString().slice(0, 40))}</button>`).join(' ')}</p>` : ''}`;
       return;
     }
     const b = i.b, tx = textInput(b);
@@ -537,7 +613,7 @@ export function openLiveScreen(host: LiveHost) {
       ${tx ? `<label class="lv-text">${esc(t(tx === 'LABEL' ? 'Nom' : 'Texte'))} <input data-t="${tx}" value="${esc(markup(input(b, tx)))}"></label>${tx === 'TEXT' ? choices('+ ' + t('valeur'), 'data-ins="TEXT"') : ''}` : ''}
       ${b.getInput('VALUE') ? `<label>${esc(t('Valeur'))} <b>${esc(markup(input(b, 'VALUE')))}</b></label>${choices(t('changer…'), 'data-src="VALUE"')}` : ''}${b.getInput('UNIT') ? `<label>${esc(t('Unité'))} <input data-t="UNIT" size="4" value="${esc(markup(input(b, 'UNIT')))}"></label>` : ''}</div>
       <div class="lv-row">${num('ROW', t('Ligne'), 1, g.rows)}${num('COL', t('Colonne'), 1, g.cols)}${num('X', 'x', 0, g.w - 1)}${num('Y', 'y', 0, g.h - 1)}${num('W', t('Largeur'), 1, g.w)}${num('H', t('Hauteur'), 1, g.h)}${num('R', t('Rayon'), 1, 200)}
-      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${b.type === 'comp_scr_marquee' ? `<div class="lv-row"><label>${esc(t('Vitesse'))} <select data-ms>${[[500, 'lente'], [300, 'normale'], [150, 'rapide']].map(([v, l]) => `<option value="${v}"${constant(b, 'MS') === v ? ' selected' : ''}>${esc(t(String(l)))}</option>`).join('')}</select></label></div>` : ''}${showProps(b)}`;
+      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}${kind === 'lcd' ? '' : drop('LETTERS', t('Lettres'))}${kind === 'tft' ? drop('COLOR', t('Couleur')) : ''}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${b.type === 'comp_scr_react' ? `<div class="lv-row lv-show">🔥 ${num('HIGH', t('Au-dessus de'), -1e6, 1e6)}${drop('HICON', '')}${drop('HFX', '')}</div><div class="lv-row lv-show">❄ ${num('LOW', t('Au-dessous de'), -1e6, 1e6)}${drop('LICON', '')}${drop('LFX', '')}<button data-l="calm">${esc(t('Ne plus réagir'))}</button></div>` : b.type === 'comp_scr_value' ? `<div class="lv-row lv-show"><button data-l="react">🔥 ${esc(t('Faire réagir à un seuil'))}</button></div>` : ''}${arrangeRow(1)}${b.type === 'comp_scr_marquee' ? `<div class="lv-row"><label>${esc(t('Vitesse'))} <select data-ms>${[[500, 'lente'], [300, 'normale'], [150, 'rapide']].map(([v, l]) => `<option value="${v}"${constant(b, 'MS') === v ? ' selected' : ''}>${esc(t(String(l)))}</option>`).join('')}</select></label></div>` : ''}${showProps(b)}`;
   };
   const refresh = (withProps = true) => {
     choicesNow = host.values();
@@ -550,8 +626,10 @@ export function openLiveScreen(host: LiveHost) {
     place();
     if (withProps && !prop.contains(document.activeElement)) props();
   };
-  const pick = (id: string | null) => {
+  const pick = (id: string | null, others: string[] = []) => {
     sel = id;
+    more.clear();
+    others.forEach((x) => x !== id && more.add(x));
     refresh(false);
     props();
   };
@@ -624,48 +702,147 @@ export function openLiveScreen(host: LiveHost) {
   };
   const hit = (p: { x: number; y: number }) => [...view().items].reverse().find((i) => p.x >= i.x - 1 && p.x <= i.x + i.w + 1 && p.y >= i.y - 1 && p.y <= i.y + i.h + 1);
   const wrap = $('.lv-wrap');
+  /** The edges and the middle of the others, and of the screen, pull what is moved. */
+  const magnet = (box0: { x: number; y: number; w: number; h: number }, dx: number, dy: number, pull: boolean) => {
+    const rest = view().items.filter((i) => !picked().includes(i)), tol = pull ? Math.max(1, 5 / scale()) : 0.6;
+    const axis = (p: 'x' | 'y', s_: 'w' | 'h', d: number, size: number) => {
+      const lines = [0, size / 2, size, ...rest.flatMap((i) => [i[p], i[p] + i[s_] / 2, i[p] + i[s_]])];
+      let best: { gap: number; line: number } | null = null;
+      for (const a of [0, box0[s_] / 2, box0[s_]]) for (const line of lines) {
+        const gap = line - (box0[p] + d + a);
+        if (Math.abs(gap) <= tol && (!best || Math.abs(gap) < Math.abs(best.gap))) best = { gap, line };
+      }
+      return best;
+    };
+    const v = axis('x', 'w', dx, g.w), h = axis('y', 'h', dy, g.h);
+    guides = [...(v ? [{ v: v.line }] : []), ...(h ? [{ h: h.line }] : [])];
+    return pull ? { dx: Math.round(dx + (v?.gap ?? 0)), dy: Math.round(dy + (h?.gap ?? 0)) } : { dx, dy };
+  };
   wrap.onpointerdown = (e) => {
     if (e.target === field || e.button) return;
     endEdit();
-    const p = point(e), h = hit(p);
-    pick(h?.b.id ?? null);
-    if (!h) return;
+    const p = point(e), h = hit(p), add = e.shiftKey || e.ctrlKey || e.metaKey;
+    const now = picked().map((i) => i.b.id);
     wrap.setPointerCapture(e.pointerId);
-    const free = !!h.b.getInput('X') || !!h.b.getInput('X1');
+    const stop = (f: () => void) => {
+      wrap.onpointerup = wrap.onpointercancel = () => {
+        wrap.onpointermove = wrap.onpointerup = wrap.onpointercancel = null;
+        guides = [];
+        f();
+      };
+    };
+    if (h && add) {
+      const rest = now.filter((x) => x !== h.b.id);
+      return pick(rest.length < now.length ? rest.at(-1) ?? null : h.b.id, rest);
+    }
+    if (!h) { // a frame around several elements
+      if (!add) pick(null);
+      wrap.onpointermove = (m) => {
+        const q = point(m);
+        frameNow = { x: Math.min(p.x, q.x), y: Math.min(p.y, q.y), w: Math.abs(q.x - p.x), h: Math.abs(q.y - p.y) };
+        place();
+      };
+      return stop(() => {
+        const f = frameNow;
+        frameNow = null;
+        const inside = f && f.w + f.h > 3 ? view().items.filter((i) => i.x < f.x + f.w && i.x + i.w > f.x && i.y < f.y + f.h && i.y + i.h > f.y).map((i) => i.b.id) : [];
+        const all = [...new Set([...(add ? now : []), ...inside])];
+        if (inside.length) pick(all.at(-1)!, all);
+        else place();
+      });
+    }
+    const several = now.length > 1 && now.includes(h.b.id);
+    pick(h.b.id, several ? now : []);
+    const all = picked(), free = all.every((i) => isFree(i.b)), box0 = around(all);
+    const cw = g.cw * Math.max(...all.map((i) => sizeOf(i.b))), ch = g.ch * Math.max(...all.map((i) => sizeOf(i.b)));
     wrap.onpointermove = (m) => {
       const q = point(m);
       let dx = q.x - p.x, dy = q.y - p.y;
-      const cw = g.cw * sizeOf(h.b), ch = g.ch * sizeOf(h.b);
       if (!free) (dx = Math.round(dx / cw) * cw), (dy = Math.round(dy / ch) * ch);
-      else (dx = Math.round(dx)), (dy = Math.round(dy));
+      if (dx || dy) ({ dx, dy } = m.altKey ? ((guides = []), { dx: Math.round(dx), dy: Math.round(dy) }) : magnet(box0, dx, dy, free));
       moving = dx || dy ? { dx, dy } : null;
       place();
     };
-    wrap.onpointerup = wrap.onpointercancel = () => {
-      wrap.onpointermove = wrap.onpointerup = wrap.onpointercancel = null;
+    stop(() => {
       const m = moving;
       moving = null;
       if (m) move(m.dx, m.dy);
-    };
+      else if (several) pick(h.b.id); // a simple click on one of them
+      else place();
+    });
   };
   const nudge = (b: B, n: string, d: number, min: number, max: number) => {
     const v = constant(b, n);
     if (v !== null && d) input(b, n)!.setFieldValue(Math.max(min, Math.min(max, v + d)), 'NUM');
   };
+  const isFree = (b: B) => !!b.getInput('X') || !!b.getInput('X1');
+  const shift = (b: B, dx: number, dy: number) => {
+    if (b.getInput('X')) nudge(b, 'X', dx, 0, g.w - 1), nudge(b, 'Y', dy, 0, g.h - 1);
+    else if (b.getInput('X1')) for (const n of ['1', '2']) nudge(b, 'X' + n, dx, 0, g.w - 1), nudge(b, 'Y' + n, dy, 0, g.h - 1);
+    else {
+      const z = sizeOf(b);
+      nudge(b, 'ROW', Math.round(dy / (g.ch * z)), 1, Math.floor(g.rows / z));
+      if (b.getInput('COL')) nudge(b, 'COL', Math.round(dx / (g.cw * z)), 1, Math.floor(g.cols / z));
+      else if (b.getField('ALIGN') && Math.abs(dx) > g.w / 8) b.setFieldValue(String(Math.max(0, Math.min(2, Number(b.getFieldValue('ALIGN')) + Math.sign(dx)))), 'ALIGN');
+    }
+  };
   const move = (dx: number, dy: number) => {
-    const i = item();
-    if (!i) return;
-    const b = i.b;
-    step(() => {
-      if (b.getInput('X')) nudge(b, 'X', dx, 0, g.w - 1), nudge(b, 'Y', dy, 0, g.h - 1);
-      else if (b.getInput('X1')) for (const n of ['1', '2']) nudge(b, 'X' + n, dx, 0, g.w - 1), nudge(b, 'Y' + n, dy, 0, g.h - 1);
-      else {
-        const z = sizeOf(b);
-        nudge(b, 'ROW', Math.round(dy / (g.ch * z)), 1, Math.floor(g.rows / z));
-        if (b.getInput('COL')) nudge(b, 'COL', Math.round(dx / (g.cw * z)), 1, Math.floor(g.cols / z));
-        else if (b.getField('ALIGN') && Math.abs(dx) > g.w / 8) b.setFieldValue(String(Math.max(0, Math.min(2, Number(b.getFieldValue('ALIGN')) + Math.sign(dx)))), 'ALIGN');
+    const all = picked();
+    if (!all.length) return;
+    if (all.length > 1) { // together they stop at the edge: their places do not change between them
+      const a = around(all);
+      dx = Math.max(-a.x, Math.min(Math.max(0, g.w - a.x - a.w), dx));
+      dy = Math.max(-a.y, Math.min(Math.max(0, g.h - a.y - a.h), dy));
+    }
+    step(() => all.forEach((i) => shift(i.b, dx, dy)));
+    props();
+  };
+  /** Lines up, spreads out or centres what is chosen; one element alone is placed on the screen. */
+  const arrange = (how: string) => {
+    const all = picked(), a = around(all), one = all.length < 2;
+    const to = one ? { x: 0, y: 0, w: g.w, h: g.h } : a;
+    const plan: [Item, number, number][] = [];
+    if (how === 's') all.forEach((i) => plan.push([i, (g.w - a.w) / 2 - a.x, (g.h - a.h) / 2 - a.y]));
+    else if (how[0] === 'g') {
+      const [p, z] = how === 'gh' ? (['x', 'w'] as const) : (['y', 'h'] as const);
+      const l = [...all].sort((x, y) => x[p] - y[p]), gap = (a[z] - l.reduce((n, i) => n + i[z], 0)) / (l.length - 1);
+      let at = a[p];
+      for (const i of l) plan.push([i, p === 'x' ? at - i.x : 0, p === 'y' ? at - i.y : 0]), (at += i[z] + gap);
+    } else for (const i of all) {
+      const dx = how === 'l' ? to.x - i.x : how === 'c' ? to.x + (to.w - i.w) / 2 - i.x : how === 'r' ? to.x + to.w - i.w - i.x : 0;
+      const dy = how === 't' ? to.y - i.y : how === 'm' ? to.y + (to.h - i.h) / 2 - i.y : how === 'b' ? to.y + to.h - i.h - i.y : 0;
+      plan.push([i, dx, dy]);
+    }
+    step(() => plan.forEach(([i, dx, dy]) => {
+      if ('lcr'.includes(how) && i.b.getField('ALIGN')) i.b.setFieldValue(String('lcr'.indexOf(how)), 'ALIGN');
+      else shift(i.b, Math.round(dx), Math.round(dy));
+    }));
+    props();
+  };
+  const copy = () => {
+    const l = picked();
+    if (l.length) clip = l.map((i) => { const j: any = Blockly.serialization.blocks.save(i.b, { addCoordinates: false, saveIds: false }); delete j.next; return j; });
+  };
+  const paste = () => {
+    const ok = clip.filter((j) => j.type.startsWith('comp_scr_') || j.type.startsWith(`comp_${kind}_`)).map((j) => ({ ...structuredClone(j), fields: { ...j.fields, PART: part.id } }));
+    if (!ok.length) return;
+    const n0 = (j: any, n: string) => { const c = j.inputs?.[n]; return (c?.block ?? c?.shadow)?.fields?.NUM as number | undefined; };
+    const add = (j: any, n: string, d: number, max: number) => { const c = j.inputs?.[n], b = c?.block ?? c?.shadow; if (b?.fields?.NUM !== undefined) b.fields.NUM = Math.max(0, Math.min(max, Number(b.fields.NUM) + d)); };
+    // already something at the same place: a little further
+    const same = (j: any) => view().items.some((i) => i.b.type === j.type && ['X', 'Y', 'X1', 'Y1', 'ROW', 'COL'].every((n) => !i.b.getInput(n) || constant(i.b, n) === Number(n0(j, n))));
+    if (ok.some(same)) {
+      const rows = ok.map((j) => Number(n0(j, 'ROW'))).filter((r) => r), d = rows.length ? freeRow() - Math.min(...rows) : 0;
+      const down = Math.max(1 - Math.min(...rows, 1), Math.min(d, g.rows - Math.max(...rows, 1)));
+      for (const j of ok) {
+        for (const n of ['X', 'X1', 'X2']) add(j, n, 6, g.w - 1);
+        for (const n of ['Y', 'Y1', 'Y2']) add(j, n, 6, g.h - 1);
+        add(j, 'ROW', down, g.rows);
       }
-    });
+    }
+    const ids: string[] = [];
+    put(ok.reduceRight((next, j) => (next ? { ...j, next: { block: next } } : j), null as any));
+    for (let b: B | null = ws.getBlockById(sel!), k = ok.length; b && k--; b = b.getNextBlock()) ids.push(b.id);
+    pick(ids[0], ids);
   };
   wrap.ondblclick = (e) => {
     if (e.target === field) return;
@@ -695,8 +872,8 @@ export function openLiveScreen(host: LiveHost) {
     if (k >= 0) cur = k;
   }
   const remove = () => {
-    const i = item();
-    if (i) step(() => i.b.dispose(true)), pick(null);
+    const all = picked();
+    if (all.length) step(() => all.forEach((i) => i.b.dispose(true))), pick(null);
   };
   const go = (id: string) => {
     const b = ws.getBlockById(id);
@@ -710,6 +887,23 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'undo' || d.l === 'redo') return void (state.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
     if (d.l === 'go') return go(sel!);
+    if (d.al) return arrange(d.al);
+    if (d.l === 'look') return host.look?.(refresh);
+    if (d.l === 'react' || d.l === 'calm') {
+      const b0 = item()!.b, j: any = Blockly.serialization.blocks.save(b0, { addCoordinates: false, saveIds: false });
+      let id = '';
+      step(() => {
+        const v = constant(b0, 'VALUE'), inputs: any = { LABEL: j.inputs.LABEL, VALUE: j.inputs.VALUE, UNIT: j.inputs.UNIT, ROW: j.inputs.ROW };
+        const made = Blockly.serialization.blocks.append({ type: d.l === 'react' ? 'comp_scr_react' : 'comp_scr_value', fields: { PART: part.id }, inputs: d.l === 'react' ? { ...inputs, HIGH: sh(N(v === null ? 30 : Math.round(v * 0.9))), LOW: sh(N(v === null ? 5 : Math.round(v * 0.1))) } : inputs }, ws, { recordUndo: true });
+        const prev = b0.previousConnection!.targetConnection;
+        b0.unplug(true);
+        prev?.connect(made.previousConnection!);
+        b0.dispose(false);
+        id = made.id;
+      });
+      return pick(id);
+    }
+    if (d.l === 'dup') return copy(), paste();
     if (/^(cut|small|roll|line|page)$/.test(d.l ?? '')) return void tooLong(d.l!);
     if (d.go) return go(d.go);
     if (d.tool) return void (close(), host.tools[Number(d.tool)][1]());
@@ -765,12 +959,17 @@ export function openLiveScreen(host: LiveHost) {
   });
   $('.lv-stage').onkeydown = (e) => {
     if (e.target === field) return;
-    const i = item(), one = i?.b.getInput('X') || i?.b.getInput('X1');
-    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const i = item(), all = picked(), free = all.every((x) => isFree(x.b)), far = e.shiftKey ? 8 : 1;
+    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], key = e.ctrlKey || e.metaKey ? e.key.toLowerCase() : '';
     if (e.key === 'Escape') i ? pick(null) : close();
     else if (i && (e.key === 'Delete' || e.key === 'Backspace')) remove();
     else if (i && e.key === 'Enter') edit();
-    else if (i && arrow) move(arrow[0] * (one ? 1 : g.cw * sizeOf(i.b)), arrow[1] * (one ? 1 : g.ch * sizeOf(i.b)));
+    else if (i && arrow) move(arrow[0] * (free ? far : g.cw * Math.max(...all.map((x) => sizeOf(x.b)))), arrow[1] * (free ? far : g.ch * Math.max(...all.map((x) => sizeOf(x.b)))));
+    else if (key === 'a') pick(view().items.at(-1)?.b.id ?? null, view().items.map((x) => x.b.id));
+    else if (key === 'c' && i) copy();
+    else if (key === 'x' && i) copy(), remove();
+    else if (key === 'v') paste();
+    else if (key === 'd' && i) copy(), paste();
     else if ((e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key)) state.undo(e.key.toLowerCase() === 'y' || e.shiftKey), setTimeout(refresh, 0);
     else return;
     e.preventDefault();

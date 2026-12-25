@@ -182,7 +182,7 @@ export function setupMultiSelect(ws: Blockly.WorkspaceSvg, host: HTMLElement, to
 
   window.addEventListener('keydown', (e) => {
     const el = e.target as HTMLElement;
-    if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable || document.querySelector('.modal-dlg')) return;
+    if (/INPUT|TEXTAREA|SELECT/.test(el.tagName) || el.isContentEditable || document.querySelector('.modal-dlg') || el.closest('#live-scr')) return;
     const mod = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
     const one = Blockly.common.getSelected() as Blockly.Block | null;
     let a = '';

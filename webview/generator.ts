@@ -1,3 +1,5 @@
+import { fastTft } from './fasttft';
+import { OLED_NEGATIVE, TFT_ICON, TITLE_CODE, titleCall, reactCode } from './screenlook';
 import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed, chipCode, setCode, segSize } from './segments';
 import { i2cOf } from './measure';
@@ -13,7 +15,7 @@ import { state, LcdAnim } from './state';
 import { partLabel, pinName } from './circuit';
 import { nowName, nowNames, WebPage, pageOf } from './webpage';
 import { hostName, nowCode, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
-import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN } from './boards';
+import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN, megaChip } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
 import type { Sprite } from './state';
@@ -124,7 +126,7 @@ void attendre(unsigned long ms) {
 }`);
       const swap = (code: string) => code.replace(/\bdelay\(/g, 'attendre(');
       this.mainSetup = swap(this.mainSetup);
-      this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
+      this.mainLoop = (this.definitions.has('ecrdefile') ? this.INDENT + 'ecrDefTour();\n' : '') + (this.definitions.has('ecrreagit') ? this.INDENT + 'ecrReaTour();\n' : '') + this.INDENT + 'evenements();\n' + swap(this.mainLoop);
       for (const k of ['ecrmontre', 'ecrlettres', 'saisie', 'saisieclavier', 'segregler']) if (this.definitions.has(k)) this.definitions.set(k, swap(this.definitions.get(k)!));
       for (const [k, v] of this.functions) this.functions.set(k, swap(v));
     }
@@ -147,6 +149,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     if (this.definitions.has('ecrlire')) this.definitions.set('ecrlire', readCode(this.count('comp_scr_read'), new Set(this.ecrKinds.keys())));
     if (this.definitions.has('ecrmessage')) messageCode(this.definitions, new Set(this.list('comp_scr_message').map((b) => partOf(String(b.getFieldValue('PART')))?.type as 'lcd')), screenIndex(this).length > 1);
     fastScreens(this);
+    fastColour(this);
     if (this.definitions.get('ecrauto') === '') autoLight(this);
     const tm = this.definitions.get('tm1637');
     if (tm && [...this.definitions.values()].some((v) => v.includes('tmAllumes['))) {
@@ -154,7 +157,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       this.definitions.set('tm1637', `bool tmAllumes[${nb}] = {${Array(nb).fill('true').join(', ')}};  // faux : l'afficheur est éteint, il garde ses chiffres\n` + tm.replace('tmOctet(0x88 | ', `tmOctet((tmAllumes[${many ? 'tmNum' : 0}] ? 0x88 : 0x80) | `));
     }
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrauto', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrauto', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'oledneg', 'tfticone', 'ecrtitreLcd', 'ecrtitreOled', 'ecrtitreTft', 'ecrreagit', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -197,6 +200,9 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       if (espCode() && /analogRead\(/.test(text)) this.setups = new Map([['adc', 'analogReadResolution(10);  // des mesures de 0 à 1023, comme sur les autres cartes'], ...this.setups]);
     }
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
+    // the IDE writes the list of the functions before the first one: the names of the structures must be known there
+    const structs = [...new Set([...this.definitions.values(), ...this.functions.values()].flatMap((v) => [...v.matchAll(/^struct (\w+) *\{/gm)].map((m) => m[1])))];
+    if (structs.length) parts.push(structs.map((x) => `struct ${x};`).join('\n'), '');
     const defs = [...this.definitions.values()];
     if (this.prototypes.size) defs.splice(1, 0, [...this.prototypes.values()].join('\n'));
     if (defs.length) parts.push(defs.join('\n\n'), '');
@@ -1885,19 +1891,24 @@ f['comp_oled_print'] = (b, g) => {
   return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
 };
 /* « effacer » followed by the writing of the new page: the old one must not disappear in between (it would flicker). */
-const PAGE_WRITES = new Set(['comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show',
+const PAGE_WRITES = new Set(['comp_scr_title', 'comp_scr_react', 'comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show',
   'comp_oled_text_xy', 'comp_oled_pixel', 'comp_oled_line', 'comp_oled_rect', 'comp_oled_circle', 'comp_oled_bar', 'comp_oled_gauge', 'comp_oled_graph', 'comp_scr_font', 'comp_scr_chart', 'comp_oled_pattern']);
 const PAGE_SILENT = new Set(['variables_set', 'math_change', 'texte_set', 'texte_append', 'arduino_serial_print', 'comp_led']);
-function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled'): boolean {
+const PAGE_TFT = /^comp_(tft_(text|rect|circle|line|pixel|bar)|scr_(title|react|align|text|value|blink|icon|marquee))$/;
+/** A « si » that only draws, or not, on the page. */
+const quietIf = (b: Blockly.Block, id: string) => b.type === 'controls_if' && b.getDescendants(false).every((x) => !!x.outputConnection || x.type === 'controls_if' || PAGE_SILENT.has(x.type) || (PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id) || x.id === b.nextConnection?.targetBlock()?.id || !inside(b, x));
+const inside = (b: Blockly.Block, x: Blockly.Block) => { for (let p = x.getSurroundParent(); p; p = p.getSurroundParent()) if (p === b) return true; return false; };
+function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled' | 'tft'): boolean {
   if (kind === 'lcd' && g.lcdReserve === 8) return false; // big digits and charts change the drawings: a real clear is safer
   let last: Blockly.Block | null = null;
   for (let x = b.getNextBlock(); x; x = x.getNextBlock()) {
     if (!x.isEnabled()) continue;
-    if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id && (x.type !== 'comp_scr_show' || x.getFieldValue('FX') === '0')) last = x;
+    if (kind === 'tft') { if ((PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id) || quietIf(x, id)) last = x; else if (!PAGE_SILENT.has(x.type)) break; }
+    else if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id && (x.type !== 'comp_scr_show' || x.getFieldValue('FX') === '0')) last = x;
     else if (!PAGE_SILENT.has(x.type)) break;
   }
   if (!last) return false;
-  g.pageEnds.set(last.id, kind === 'lcd' ? 'lcdFinPage();\n' : 'oledFinPage();\n');
+  g.pageEnds.set(last.id, kind === 'lcd' ? 'lcdFinPage();\n' : kind === 'tft' ? 'tftFinPage();\n' : 'oledFinPage();\n');
   return true;
 }
 f['comp_screen_clear'] = (b, g) => {
@@ -2288,7 +2299,7 @@ f['tft_rgb'] = (b, g) => {
   g.definitions.set('tftcouleur', `uint16_t tftCouleur(int r, int v, int b) { return ((constrain(r, 0, 255) & 0xF8) << 8) | ((constrain(v, 0, 255) & 0xFC) << 3) | (constrain(b, 0, 255) >> 3); }`);
   return [`tftCouleur(${g.value(b, 'R', Order.NONE, '0')}, ${g.value(b, 'G', Order.NONE, '0')}, ${g.value(b, 'B', Order.NONE, '0')})`, Order.ATOMIC];
 };
-f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? stopMarquees(g) + `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n` : notWired(b));
+f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? stopMarquees(g) + (tftFast(b.getFieldValue('PART')) && newPage(b, g, String(b.getFieldValue('PART')), 'tft') ? `tftDebutPage(${tftCol(b, g, 'COLOR', '0')});  // la page est comparée à celle qui est affichée\n` : `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n`) : notWired(b));
 f['comp_tft_text'] = (b, g) => (useTft(b, g) ? `tftTexte(${textOf(b, g, 'TEXT')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'SIZE', Order.NONE, '2')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${tftCol(b, g, 'BG', '0')});\n` : notWired(b));
 f['comp_tft_rect'] = (b, g) => (useTft(b, g) ? `tftRect(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '10')}, ${g.value(b, 'H', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
 f['comp_tft_circle'] = (b, g) => (useTft(b, g) ? `tftCercle(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'R', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
@@ -2640,6 +2651,17 @@ f['comp_rtc_set'] = (b, g) => {
   return `horlogeRegler(${g.value(b, 'H', Order.NONE, '12')}, ${g.value(b, 'M', Order.NONE, '0')}, ${g.value(b, 'S', Order.NONE, '0')});\n`;
 };
 
+/** « Écran rapide » for the colour screen (fasttft.ts). */
+const tftFast = (id: unknown) => { const p = partOf(String(id)); return p?.type === 'tft' && !!p.fast; };
+function fastColour(g: Gen) {
+  const c = g.definitions.get('tft');
+  if (!c || !state.circuit.parts.some((p) => p.type === 'tft' && p.fast)) return;
+  g.definitions.set('tft', fastTft(c, espCode(), onEsp() || megaChip()));
+  for (const [k, v] of g.definitions) if (/ECR_ICONES\[i\]/.test(v))
+    g.definitions.set(k, v.replace(/for \(uint8_t y = 0; y < 8; y\+\+\)\n    for \(uint8_t x = 0; x < 5; x\+\+\) tftRempli\(\(c - 1\) \* 12[^\n]*?0x0000\);/, 'tftPetite(ECR_ICONES[i], (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);')
+      .replace(/for \(uint8_t j = 0; j < 8; j\+\+\)\n    for \(uint8_t k = 0; k < 5; k\+\+\) tftRempli\([^\n]*/, 'tftPetite(ECR_ICONES[i], x, y, t, c, fond);'));
+  g.mainLoop = g.INDENT + 'tftTour();\n' + g.mainLoop;
+}
 /** « Écran rapide »: a faster I2C bus, and only the pieces of 32 columns that changed are sent. */
 function fastScreens(g: Gen) {
   const i2c = state.circuit.parts.filter((p) => i2cOf(p) !== null);
@@ -3558,6 +3580,8 @@ export const ECR_ICONES: [string, string][] = [
   ['thermomètre', '0x04,0x0A,0x0A,0x0A,0x0E,0x1F,0x1F,0x0E'], ['pile', '0x0E,0x1F,0x11,0x11,0x11,0x1F,0x1F,0x1F'], ['wifi', '0x00,0x0E,0x11,0x04,0x0A,0x00,0x04,0x00'],
   ['cloche', '0x04,0x0E,0x0E,0x0E,0x1F,0x00,0x04,0x00'], ['cadenas', '0x0E,0x11,0x11,0x1F,0x1B,0x1B,0x1F,0x00'], ['cœur', '0x00,0x0A,0x1F,0x1F,0x0E,0x04,0x00,0x00'],
   ['note', '0x01,0x03,0x05,0x09,0x0B,0x1B,0x18,0x00'], ['sablier', '0x1F,0x11,0x0A,0x04,0x0A,0x11,0x1F,0x00'], ['coche', '0x00,0x01,0x03,0x16,0x1C,0x08,0x00,0x00'], ['sourire', '0x00,0x0A,0x0A,0x00,0x11,0x0E,0x00,0x00'],
+  ['flamme', '0x04,0x06,0x0E,0x1E,0x1B,0x11,0x0E,0x00'], ['flocon', '0x04,0x15,0x0E,0x1B,0x0E,0x15,0x04,0x00'], ['goutte', '0x04,0x04,0x0E,0x0E,0x1F,0x1F,0x0E,0x00'],
+  ['alerte', '0x04,0x0E,0x0E,0x0E,0x04,0x00,0x04,0x00'], ['soleil', '0x15,0x0E,0x1F,0x1B,0x1F,0x0E,0x15,0x00'],
 ];
 const iconsUsed = new WeakMap<Gen, number[]>();
 const ECR_GENRE = { lcd: 0, oled: 1, tft: 2 };
@@ -3595,13 +3619,15 @@ function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: 
     for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
   oledMontrer();`,
   };
+  const mg = framed(g) ? ' + ecrMarge' : '', mg2 = mg && ' - 2 * ecrMarge', W = mg ? 'large' : '(int)ECR_COL';
+  if (mg) g.prototypes.set('ecrmarge', 'uint8_t ecrMarge = 0;  // 1 : la page a un cadre');
   g.definitions.set('ecr', `// Aides communes aux écrans : texte aligné, valeur, clignotement, pages
 ${mixed ? `uint8_t ecrGenre = ${ECR_GENRE[kinds[0]]};  // l'écran choisi : 0 LCD, 1 OLED, 2 couleur
 #define ECR_COL (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_COLONNES' : 16} : ecrGenre == 1 ? 21 : 20)
 #define ECR_LIG (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_LIGNES' : 2} : ecrGenre == 1 ? ${g.ecrKinds.has('oled') ? 'OLED_PAGES' : 8} : 20)` : `#define ECR_COL ${size(kind, 'c')}
 #define ECR_LIG ${size(kind, 'l')}`}
 void ecrEcrire(String s, int c, int l) { ${per({ lcd: 'lcdEcrire(s, c, l);', oled: 'oledEcrire(s, c, l, 1);', tft: 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' })} }
-void ecrEffacer() { ${marquees(g).length ? 'ecrDefStop(); ' : ''}${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
+void ecrEffacer() { ${stopMarquees(g).replace(/\n/g, ' ')}${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
 int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
   int n = 0;
   for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
@@ -3609,18 +3635,18 @@ int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
 }
 void ecrLigneVide(int l) {
   String v = "";
-  for (uint8_t i = 0; i < ECR_COL; i++) v += ' ';
-  ecrEcrire(v, 1, l);
+  for (uint8_t i = 0; i < ECR_COL${mg2}; i++) v += ' ';
+  ecrEcrire(v, 1${mg}, l);
 }
 // mode : 0 à gauche, 1 au centre, 2 à droite
 void ecrAligne(String s, int l, int mode) {  // la ligne entière est écrite d'un coup : pas de scintillement
-  int n = min(ecrLong(s), (int)ECR_COL);
-  int c = mode == 0 ? 0 : mode == 1 ? (ECR_COL - n) / 2 : ECR_COL - n;
+${mg ? '  const int large = ECR_COL - 2 * ecrMarge;  // dans un cadre, on laisse une lettre de chaque côté\n' : ''}  int n = min(ecrLong(s), ${W});
+  int c = mode == 0 ? 0 : mode == 1 ? (${mg ? 'large' : 'ECR_COL'} - n) / 2 : ${mg ? 'large' : 'ECR_COL'} - n;
   String ligne = "";
   for (int i = 0; i < c; i++) ligne += ' ';
   ligne += s;
-  for (int i = c + n; i < ECR_COL; i++) ligne += ' ';
-  ecrEcrire(ligne, 1, l);
+  for (int i = c + n; i < ${mg ? 'large' : 'ECR_COL'}; i++) ligne += ' ';
+  ecrEcrire(ligne, 1${mg}, l);
 }
 void ecrValeur(String nom, double v, String unite, int l) {
   ecrAligne(nom + " : " + texte(v) + (unite.length() ? " " + unite : String("")), l, 0);
@@ -5420,7 +5446,9 @@ void testerEgal(const char *nom, float obtenu, float attendu) {
 /* ---- A long text that scrolls while the program goes on; an element shown only when… ---- */
 const marquees = (g: Gen) => (g.ws?.getBlocksByType('comp_scr_marquee', false) ?? []).filter((b) => b.isEnabled());
 /** After a new page, the texts of the old one must not scroll any more. */
-const stopMarquees = (g: Gen) => (marquees(g).length ? 'ecrDefStop();\n' : '');
+const stopMarquees = (g: Gen) => (marquees(g).length ? 'ecrDefStop();\n' : '') + (g.list('comp_scr_react').length ? 'ecrReaStop();\n' : '') + (framed(g) ? 'ecrMarge = 0;\n' : '');
+/** A page with a frame: the whole lines leave a margin for it. */
+const framed = (g: Gen) => g.list('comp_scr_title').some((b) => b.getFieldValue('STYLE') === '3' && ['oled', 'tft'].includes(partOf(String(b.getFieldValue('PART')))?.type ?? ''));
 f['comp_scr_marquee'] = (b, g) => {
   if (!ecrOf(b, g)) return notWired(b);
   const all = marquees(g), k = Math.max(0, all.findIndex((x) => x.id === b.id));
@@ -5464,13 +5492,42 @@ ${all.map((x, i) => `  if (ecrDef[${i}].vu) { ${two ? chooseScreen(g, String(x.g
   const inLoop = top.type.startsWith('procedures_') || !!top.getInputTargetBlock('LOOP')?.getDescendants(false).includes(b);
   return `ecrDefile(${k}, ${textOf(b, g, 'TEXT')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${g.value(b, 'MS', Order.NONE, '300')});\n${inLoop ? '' : `ecrDef[${k}].vu = 255;  // écrit une seule fois : il défile jusqu'à la prochaine page\n`}`;
 };
+/* ---- Title of a page, value that reacts (screenlook.ts) ---- */
+/** The icons the block needs, before the helpers are written. */
+function lookHelpers(b: Blockly.Block, g: Gen, icons: number[]) {
+  const e = ecrOf(b, g);
+  if (!e) return null;
+  if (e.kind === 'lcd') icons.filter((i) => i >= 0).forEach((i) => ecrUseIcon(b, g, i));
+  if (e.kind === 'oled') useOledTampon(g), g.definitions.set('oledneg', OLED_NEGATIVE);
+  if (e.kind === 'tft') g.definitions.set('tfticone', TFT_ICON);
+  ecrOf(b, g);
+  return e.kind;
+}
+f['comp_scr_title'] = (b, g) => {
+  const ic = String(b.getFieldValue('ICON') ?? '-1'), k = lookHelpers(b, g, [Number(ic)]);
+  if (!k) return notWired(b);
+  g.definitions.set('ecrtitre' + { lcd: 'Lcd', oled: 'Oled', tft: 'Tft' }[k], TITLE_CODE[k]);
+  return (framed(g) ? `ecrMarge = ${k !== 'lcd' && b.getFieldValue('STYLE') === '3' ? 1 : 0};\n` : '') + titleCall(k, textOf(b, g, 'TEXT'), ic, b.getFieldValue('STYLE') || '0', b.getFieldValue('LETTERS') || '0', b.getFieldValue('COLOR') || '0x001F');
+};
+f['comp_scr_react'] = (b, g) => {
+  const ic = (n: string) => Number(b.getFieldValue(n) ?? -1);
+  if (!lookHelpers(b, g, [ic('HICON'), ic('LICON')])) return notWired(b);
+  const all = g.list('comp_scr_react').filter((x) => ['lcd', 'oled', 'tft'].includes(partOf(String(x.getFieldValue('PART')))?.type ?? '')), k = Math.max(0, all.findIndex((x) => x.id === b.id));
+  g.prototypes.set('ecrreagit', 'void ecrReaStop();');
+  const two = screenIndex(g).length > 1;
+  g.definitions.set('ecrreagit', reactCode(all.map((x) => partOf(String(x.getFieldValue('PART')))!.type as 'lcd'), all.map((x) => (two ? chooseScreen(g, String(x.getFieldValue('PART'))).replace(/ *\/\/.*\n|\n/, ' ') : '')), framed(g)));
+  event(g, 'ecrReaTout();');
+  const top = b.getRootBlock(), n = (x: string, d: string) => g.value(b, x, Order.NONE, d);
+  const inLoop = top.type.startsWith('procedures_') || !!top.getInputTargetBlock('LOOP')?.getDescendants(false).includes(b);
+  return `ecrReagir(${k}, ${textOf(b, g, 'LABEL')}, ${n('VALUE', '0')}, ${textOf(b, g, 'UNIT')}, ${n('ROW', '1')}, ${n('HIGH', '30')}, ${ic('HICON')}, ${b.getFieldValue('HFX') || 0}, ${n('LOW', '0')}, ${ic('LICON')}, ${b.getFieldValue('LFX') || 0});\n${inLoop ? '' : `ecrRea[${k}].vu = 255;  // écrit une seule fois : il clignote jusqu'à la prochaine page\n`}`;
+};
 /** What takes a block away from the screen. */
 function eraser(b: Blockly.Block, g: Gen): string {
   const v = (n: string, d = '0') => g.value(b, n, Order.NONE, d), kind = partOf(String(b.getFieldValue('PART') ?? ''))?.type;
   const zone = (x: string, y: string, w: string, h: string) => (kind === 'tft' ? `tftRempli(${x}, ${y}, ${w}, ${h}, 0x0000);\n` : `oledRectangle(${x}, ${y}, ${w}, ${h}, 2);\n`);
   const blank = (size: string) => `ecrBlancs(${textOf(b, g, 'TEXT')}, ${v('COL', '1')}, ${v('ROW', '1')}, ${size});\n`;
   if (b.type === 'comp_scr_marquee') return `ecrDef[${Math.max(0, marquees(g).findIndex((x) => x.id === b.id))}].vu = 0;\necrLigneVide(${v('ROW', '1')});\n`;
-  if (/^comp_(scr_(align|value|blink)|lcd_(center|bar|scroll))$/.test(b.type)) return `ecrLigneVide(${v('ROW', '1')});\n`;
+  if (/^comp_(scr_(align|value|blink|react|title)|lcd_(center|bar|scroll))$/.test(b.type)) return `ecrLigneVide(${v('ROW', '1')});\n`;
   if (/^comp_(lcd_print|scr_text)$/.test(b.type)) return blank('1');
   if (b.type === 'comp_oled_print') return blank(b.getFieldValue('SIZE') || '1');
   if (/^comp_(scr|lcd)_icon$/.test(b.type)) return `ecrEcrire(" ", ${v('COL', '1')}, ${v('ROW', '1')});\n`;

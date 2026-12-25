@@ -28,6 +28,8 @@ import { CAL_TYPES, Measures, UNIT, canMeasure, i2cOf, measureCode, verdict } fr
 import { Change, changes } from './versions';
 import { extractDialog } from './extractfn';
 import { setupMultiSelect } from './multiselect';
+import { lookDialog } from './screenlook';
+import { ICONS_OR_NOT, TITLE_COLORS } from './blocks';
 import { replaceDialog } from './replace';
 import { readDialog } from './readprog';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
@@ -1664,6 +1666,7 @@ function writeOnScreen(p: CPart, select?: string) {
     values: valueChoices, select,
     conds: () => ed.circuit.parts.filter((x) => x.type === 'button').map((x) => ({ label: `${partLabel(ed.circuit, x)} ${t('appuyé')}`, json: { type: 'comp_button', fields: { PART: x.id } } })),
     tools: [], // the other editors are in the bar of the studio
+    look: (done) => lookDialog(ws, p, t, { icons: ICONS_OR_NOT, colors: TITLE_COLORS }, (text, ok) => (setStatus(text, ok ? 'ok' : 'err'), done())),
   });
 }
 ed.onSelect = (sel) => {
@@ -1747,6 +1750,7 @@ ed.onSelect = (sel) => {
   }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && p.oledChip !== 'sh1106'))
     html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
+  if (p.type === 'tft') html += `<label title="${esc(t('La carte retient ce qui est affiché et ne redessine que ce qui change : plus de clignotement. Prend un peu de mémoire (environ 550 octets sur une Uno).'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib)
     html += `<label title="${esc(t('Bus I2C rapide, et seuls les morceaux d’image qui changent sont envoyés. À décocher si le vrai écran affiche n’importe quoi.'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (p.type === 'oled' || ['tm1637', 'ht16k33', 'max7219'].includes(p.type)) {
@@ -4217,7 +4221,10 @@ function startSim(hex: string) {
     const d = spiDevs.find((x) => !r.isHigh(x.cs));
     const back = d ? d.xfer(v) : 0xff;
     busLog?.spiByte(r.cpu.cycles, d ? d.cs : null, v, back);
-    r.spi.completeTransfer(back);
+    // a real bus takes its time: 8 bits, at the speed that the program chose
+    const took = r.spi.transferCycles;
+    r.busCycles += took;
+    r.cpu.addClockEvent(() => r.spi.completeTransfer(back), took);
   };
   for (const m of sim.mods) {
     const el = ed.elementFor(m.id);
@@ -7970,7 +7977,8 @@ function speedDialog() {
   const box = document.createElement('div');
   box.id = 'spd-dlg';
   box.className = 'modal-dlg';
-  const screens = () => ed.circuit.parts.filter((p) => ['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib);
+  const screens = () => ed.circuit.parts.filter((p) => p.type === 'tft' || (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib));
+  const tft = () => screens().some((p) => p.type === 'tft');
   box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>⚡ ${esc(t('Écran plus fluide'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <p class="hint">${esc(t('La simulation joue ton programme 4 secondes et mesure le temps de chaque bloc. Le bus I2C y va à sa vraie vitesse.'))}</p>
     <div class="insp-row"><button data-a="go" class="primary">${esc(t('Mesurer'))}</button></div><div class="spd-out"></div></div>`;
@@ -8001,7 +8009,7 @@ function speedDialog() {
     const verdict = still ? t('L’image ne change pas : rien n’est renvoyé, c’est parfait.') : rate >= 20 ? t('C’est fluide.') : rate >= 8 ? t('C’est correct, un peu saccadé pour une animation.') : t('C’est lent : regarde le premier bloc de la liste.');
     out.innerHTML = `<div class="spd-big"><b>${still ? '—' : fr(rate)}</b> ${esc(still ? '' : t(hasBus ? 'images par seconde' : 'tours de boucle par seconde'))}${before !== null && !still ? ` <span class="spd-was">(${esc(t('avant'))} : ${fr(before)})</span>` : ''}<div>${esc(verdict)}</div></div>
       <div class="spd-bar"><i class="w" style="flex:${pc(wait)}"></i><i class="b" style="flex:${pc(bus)}"></i><i class="c" style="flex:${pc(calc)}"></i></div>
-      <div class="spd-key"><span class="w">${esc(t('attente'))} ${pc(wait)} %</span><span class="b">${esc(t('envoi à l’écran (I2C)'))} ${pc(bus)} %</span><span class="c">${esc(t('calculs et dessin'))} ${pc(calc)} %</span></div>
+      <div class="spd-key"><span class="w">${esc(t('attente'))} ${pc(wait)} %</span><span class="b">${esc(t(tft() ? 'envoi à l’écran' : 'envoi à l’écran (I2C)'))} ${pc(bus)} %</span><span class="c">${esc(t('calculs et dessin'))} ${pc(calc)} %</span></div>
       <table class="cmp-table"><tbody>${rows.map(([id, c]) => {
         const b = ws.getBlockById(id), ms = c / 16000 / turns, w = WAIT.includes(type(id)), n = w ? Number(b?.getInputTargetBlock('MS')?.getFieldValue('NUM')) : 0;
         const tip = w ? (n > 20 ? 'Pendant cette attente, l’écran ne bouge pas.' : '') : ADVICE[type(id)] ?? '';
@@ -8009,7 +8017,7 @@ function speedDialog() {
         return `<tr><td><a data-b="${esc(id)}">${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</a>${tip ? `<div class="hint">${esc(t(tip))}</div>` : ''}</td><td><b>${fr(ms)} ms</b></td><td>${pc(c)} %</td><td>${w && n > 20 ? `<button data-w="${esc(id)}">${esc(t('Mettre 20 ms'))}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>
       ${onEsp() ? `<p class="hint">${esc(t('La simulation joue l’ESP32 sur une puce plus lente : sur la vraie carte, les calculs et le dessin iront bien plus vite.'))}</p>` : ''}
-      ${slow.length ? `<div class="insp-row"><button data-a="fast" class="primary">⚡ ${esc(t('Accélérer l’envoi'))}</button></div><p class="hint">${esc(t('I2C rapide, et sur un OLED seuls les morceaux d’image qui changent sont envoyés. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.'))}</p>` : hasBus ? `<p class="hint">✔ ${esc(t('L’envoi rapide est déjà activé.'))}</p>` : ''}`;
+      ${slow.length ? `<div class="insp-row"><button data-a="fast" class="primary">⚡ ${esc(t('Accélérer l’envoi'))}</button></div><p class="hint">${esc(t(tft() ? 'La carte retient ce qui est affiché et ne redessine que ce qui change. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.' : 'I2C rapide, et sur un OLED seuls les morceaux d’image qui changent sont envoyés. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.'))}</p>` : hasBus ? `<p class="hint">✔ ${esc(t('L’envoi rapide est déjà activé.'))}</p>` : ''}`;
     if (!still) before = rate;
   };
   const go = () => {
