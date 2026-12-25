@@ -43,7 +43,7 @@ import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -166,7 +166,7 @@ app.innerHTML = `
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
           <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="rfid">Lecteur de badges RFID RC522</option><option value="rain">Capteur de pluie</option><option value="slide">Potentiomètre à glissière</option><option value="hx711">Balance HX711 (poids)</option><option value="seg7">Afficheur 7 segments (1 chiffre)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
-          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="seg4">Afficheur 4 chiffres sans module (12 broches)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="seg4">Afficheur 4 chiffres sans module (12 broches)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="ht16k33">Afficheur 4 chiffres I2C HT16K33 (2 fils)</option><option value="max7219">Afficheur 8 chiffres MAX7219 (3 fils)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
@@ -356,6 +356,8 @@ function showIdeas(part: CPart) {
     oled: [['temp', '🌡 thermomètre'], ['light', '☀ capteur de lumière'], ['button', 'bouton'], ['encoder', 'encodeur rotatif'], ['dht', 'DHT22']],
     tft: [['temp', '🌡 thermomètre'], ['light', '☀ capteur de lumière'], ['button', 'bouton'], ['encoder', 'encodeur rotatif']],
     tm1637: [['button', 'bouton'], ['rtc', 'horloge DS1307'], ['temp', '🌡 thermomètre']],
+    ht16k33: [['button', 'bouton'], ['rtc', 'horloge DS1307'], ['temp', '🌡 thermomètre']],
+    max7219: [['button', 'bouton'], ['rtc', 'horloge DS1307']],
     strip: [['button', 'bouton'], ['sound', 'capteur de son'], ['pot', 'potentiomètre']],
   };
   const extra = WITH[part.type];
@@ -423,8 +425,8 @@ function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
 
 /** « Modèles d'écran »: makes sure the screen and the parts exist, then puts the blocks in the program. */
 function screenWizard(first?: string) {
-  const mine: ScreenChoice[] = ed.circuit.parts.filter((p) => screenKind(p) || p.type === 'tm1637' || p.type === 'seg4').map((p) => ({ id: p.id, label: partLabel(ed.circuit, p), part: p }));
-  const fresh: ScreenChoice[] = [...TARGETS.map((x) => ({ id: '+' + x.id, label: `➕ ${t(x.label)}`, part: { type: x.type as PartType, ...x.set } })), { id: '+tm1637', label: `➕ ${t('Afficheur 4 chiffres (TM1637)')}`, part: { type: 'tm1637' as PartType } }];
+  const mine: ScreenChoice[] = ed.circuit.parts.filter((p) => screenKind(p) || ['tm1637', 'seg4', 'ht16k33', 'max7219'].includes(p.type)).map((p) => ({ id: p.id, label: partLabel(ed.circuit, p), part: p }));
+  const fresh: ScreenChoice[] = [...TARGETS.map((x) => ({ id: '+' + x.id, label: `➕ ${t(x.label)}`, part: { type: x.type as PartType, ...x.set } })), { id: '+tm1637', label: `➕ ${t('Afficheur 4 chiffres (TM1637)')}`, part: { type: 'tm1637' as PartType } }, { id: '+ht16k33', label: `➕ ${t('Afficheur 4 chiffres I2C (HT16K33)')}`, part: { type: 'ht16k33' as PartType } }, { id: '+max7219', label: `➕ ${t('Afficheur 8 chiffres (MAX7219)')}`, part: { type: 'max7219' as PartType } }];
   openScreenWizard({
     screens: [...mine, ...fresh], first: first ?? mine[0]?.id ?? '+lcd16', t,
     mine: myModels,
@@ -1725,7 +1727,7 @@ ed.onSelect = (sel) => {
   }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && p.oledChip !== 'sh1106'))
     html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
-  if (p.type === 'oled' || p.type === 'tm1637') {
+  if (p.type === 'oled' || ['tm1637', 'ht16k33', 'max7219'].includes(p.type)) {
     const max = p.type === 'oled' ? 100 : 7;
     const v = p.bright ?? max;
     html += `<label title="${esc(t('Luminosité au démarrage du programme. Le bloc « luminosité » peut encore la changer pendant le programme.'))}">☀ ${esc(t('Luminosité'))} <input type="range" id="insp-bright" min="${p.type === 'oled' ? 5 : 0}" max="${max}" step="${p.type === 'oled' ? 5 : 1}" value="${v}"> <span id="insp-bright-v">${v}${p.type === 'oled' ? ' %' : ' / 7'}</span></label>`;
@@ -1734,6 +1736,10 @@ ed.onSelect = (sel) => {
     // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
     const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
     html += `<button id="insp-fix">🩺 ${esc(t('Rien ne s’affiche sur la vraie carte ?'))}</button><label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
+  }
+  if (p.type === 'ht16k33') {
+    const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
+    html += `<label title="${esc(t('0x70 sur un module neuf. Les ponts à souder A0, A1, A2 au dos changent l’adresse : utile pour en mettre plusieurs.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? 0x70), 'insp-i2c')}</label>`;
   }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
@@ -2673,6 +2679,8 @@ const CATALOG: [PartType, string, string][] = [
   ['rtc', 'Horloge DS1307', 'Donne l’heure, branchée en I2C.'],
   ['display', 'Afficheur 2 chiffres', '2 chiffres 7 segments avec 2 registres 74HC595.'],
   ['seg4', 'Afficheur 4 chiffres direct', '4 chiffres 7 segments sans module : 12 broches, le programme allume les chiffres l’un après l’autre.'],
+  ['ht16k33', 'Afficheur 4 chiffres I2C', 'Module HT16K33 : 4 chiffres et deux-points, sur les mêmes 2 fils que le LCD et l’OLED.'],
+  ['max7219', 'Afficheur 8 chiffres', 'Barrette MAX7219 : 8 chiffres sur 3 fils. Grands nombres, heure avec secondes, deux scores.'],
   ['breadboard', 'Plaque d’essai', 'Pour brancher sans soudure : les colonnes sont reliées.'],
 ];
 $('#open-library').onclick = () => {
@@ -3138,7 +3146,7 @@ function busNames(sim: typeof analysis.sim): (bus: Bus, id: number) => string {
     if (bus === 'i2c') {
       const p = ed.circuit.parts.find((x) => (x.type === 'lcd' && (x.i2cAddr ?? 0x27) === id && x.lcdBus !== 'parallele') || (x.type === 'oled' && (x.i2cAddr ?? 0x3c) === id));
       if (p) return `${p.type === 'lcd' ? 'LCD' : 'OLED'} ${hex} (${partLabel(ed.circuit, p)})`;
-      const known: Record<number, string> = { 0x68: ed.circuit.parts.some((x) => x.type === 'rtc') ? 'Horloge RTC' : 'MPU6050', 0x69: 'MPU6050', 0x57: 'EEPROM' };
+      const known: Record<number, string> = { 0x68: ed.circuit.parts.some((x) => x.type === 'rtc') ? 'Horloge RTC' : 'MPU6050', 0x69: 'MPU6050', 0x57: 'EEPROM', ...Object.fromEntries(ed.circuit.parts.filter((x) => x.type === 'ht16k33').map((x) => [x.i2cAddr ?? 0x70, partLabel(ed.circuit, x)])) };
       return `${known[id] ?? 'Adresse'} ${hex}`;
     }
     const m = sim.mods.find((x) => [x.pins.CS, x.pins.SDA, x.pins.T_CS].includes(id));
@@ -3411,6 +3419,8 @@ function maxCurrent(p: CPart): number {
     case 'hx711': return 2;
     case 'seg7': return 8 * 14;
     case 'seg4': return 8 * 3;
+    case 'ht16k33': return 60;
+    case 'max7219': return 120;
     case 'sd': return 50;
     default: return 0;
   }
@@ -4193,6 +4203,22 @@ function startSim(hex: string) {
         });
         break;
       }
+      case 'ht16k33': {
+        const ht = new Ht16k33(), at = part.i2cAddr ?? 0x70;
+        if (busy.has(at)) break;
+        busy.add(at);
+        r.i2c.set(at, ht);
+        updaters.push(() => ht.dirty && (el.show(ht.cells, ht.on, ht.level, ht.colon), (ht.dirty = false)));
+        break;
+      }
+      case 'max7219': {
+        const mx = new Max7219();
+        r.onPin(P.DIN, (high) => (mx.din = high));
+        r.onPin(P.CLK, (high) => mx.setClk(high));
+        r.onPin(P.CS, (high) => high && mx.latch());
+        updaters.push(() => mx.dirty && (el.show(mx.cells, mx.on, mx.level), (mx.dirty = false)));
+        break;
+      }
       case 'pir':
         {
           const apply = () => r.setInput(P.OUT, !!part.sensor);
@@ -4598,7 +4624,7 @@ function startSim(hex: string) {
   // what each part draws, from what it is doing right now (mA)
   const STEADY: Partial<Record<PartType, number>> = {
     ultrasonic: 15, tft: 80, bt: 40, rfid: 26, sd: 25, dfplayer: 20, mpu: 4, hx711: 2, touch: 1, ir: 2, rtc: 2, gas: 150, soil: 5, rain: 5, flame: 3,
-    sound: 4, light: 1, temp: 1, pir: 1, dht: 2, joystick: 1, encoder: 1, slide: 1, pot: 1, keypad: 0, tm1637: 30,
+    sound: 4, light: 1, temp: 1, pir: 1, dht: 2, joystick: 1, encoder: 1, slide: 1, pot: 1, keypad: 0, tm1637: 30, ht16k33: 40, max7219: 80,
   };
   const moved = (id: string, a: number, lim: number) => {
     const m = Math.abs(a - (lastAngles.get(id) ?? a)) > lim;
@@ -5943,7 +5969,7 @@ window.addEventListener('keydown', (e) => {
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
     ['🎛 Entrées', ['button', 'pot', 'slide', 'joystick', 'encoder', 'keypad', 'ir']],
     ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'rain', 'hx711', 'mpu', 'rtc']],
-    ['🖥 Écrans', ['display', 'seg7', 'seg4', 'tm1637', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
+    ['🖥 Écrans', ['display', 'seg7', 'seg4', 'tm1637', 'ht16k33', 'max7219', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
     ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
     ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'bt', 'rfid', 'custom']],
   ];

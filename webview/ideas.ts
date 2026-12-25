@@ -96,6 +96,13 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
     { titre: 'Choisir dans un menu', quoi: 'Tourner change de choix, appuyer valide.', blocs: 'menu sur l’écran : suivant = encodeur tourné vers la droite · valider = bouton de l’encodeur', code: 'if (encCran(encDroite)) choix++;' },
     { titre: 'Régler un nombre', quoi: 'La position monte et descend quand on tourne.', blocs: 'position de l’encodeur · afficher', code: 'Serial.println(encPosition);' },
   ],
+  ht16k33: [
+    { titre: 'Horloge et écran ensemble', quoi: 'L’heure en gros chiffres et les détails sur un OLED : les deux partagent SDA et SCL.', blocs: 'horloge … h … min sur l’afficheur · écrire … sur l’écran', code: 'segHeure(0, 12, 34, true);' },
+  ],
+  max7219: [
+    { titre: 'Chronomètre à la seconde', quoi: 'Heures, minutes et secondes ensemble.', blocs: 'lancer le chronomètre sur l’afficheur', code: 'segLancer(0, false, 0);' },
+    { titre: 'Deux scores', quoi: 'Un joueur à gauche, l’autre à droite.', blocs: 'score … à … sur l’afficheur', code: 'segScore(0, 12, 8);' },
+  ],
   tm1637: [
     { titre: 'Horloge', quoi: 'Affiche les heures et les minutes avec les deux-points.', blocs: 'afficher l’heure … : … sur l’afficheur', code: 'tmHeure(12, 34);' },
     { titre: 'Compte à rebours', quoi: 'Le nombre descend de 10 à 0, une fois par seconde.', blocs: 'compter de 10 à 0 · afficher le nombre · attendre 1000 ms', code: 'for (int i = 10; i >= 0; i--) {\n  tmNombre(i);\n  delay(1000);\n}' },

@@ -3,8 +3,8 @@ import * as Blockly from 'blockly/core';
 import { cellsOf, segSize } from './segments';
 import { state } from './state';
 
-type Frame = number[]; // 4 cells
-export const parseFrames = (data: string): Frame[] => String(data || '').split('|').map((f) => Array.from({ length: 4 }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
+type Frame = number[]; // 4 cells, or 8
+export const parseFrames = (data: string): Frame[] => String(data || '').split('|').map((f) => Array.from({ length: Math.max(4, f.length >> 1) }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
 export const writeFrames = (list: Frame[]) => list.map((f) => f.map((v) => v.toString(16).padStart(2, '0')).join('')).join('|');
 
 /** Segments A to G as lines on a 10 × 18 grid, then the point. */
@@ -14,7 +14,7 @@ export function segSvg(cells: Frame, digits: number, scale: number, cls = ''): s
   const one = (v: number, d: number) =>
     LINES.map(([x1, y1, x2, y2], i) => `<line data-d="${d}" data-s="${i}" class="${(v >> i) & 1 ? 'on' : ''}" x1="${x1 + d * W}" y1="${y1}" x2="${x2 + d * W}" y2="${y2}"/>`).join('') +
     `<circle data-d="${d}" data-s="7" class="${v & 0x80 ? 'on' : ''}" cx="${11.3 + d * W}" cy="17" r="1"/>`;
-  return `<svg class="seg-svg ${cls}" viewBox="-1 -1 ${digits * W + 1} 20" width="${(digits * W + 1) * scale}" height="${20 * scale}">${Array.from({ length: digits }, (_, d) => one(cells[d], d)).join('')}</svg>`;
+  return `<svg class="seg-svg ${cls}" viewBox="-1 -1 ${digits * W + 1} 20" width="${(digits * W + 1) * scale}" height="${20 * scale}">${Array.from({ length: digits }, (_, d) => one(cells[d] ?? 0, d)).join('')}</svg>`;
 }
 const sizeFor = (b: Blockly.Block | null) => {
   const p = state.circuit.parts.find((x) => x.id === b?.getFieldValue('PART'));
@@ -37,7 +37,7 @@ class FieldSegments extends Blockly.Field<string> {
     this.setValue(v);
   }
   protected doClassValidation_(v?: any) {
-    return typeof v === 'string' && /^[0-9a-f]{8}(\|[0-9a-f]{8})*$/i.test(v) ? v : null;
+    return typeof v === 'string' && /^([0-9a-f]{8}){1,2}(\|([0-9a-f]{8}){1,2})*$/i.test(v) ? v : null;
   }
   initView() {
     this.createBorderRect_();
@@ -64,10 +64,10 @@ class FieldSegments extends Blockly.Field<string> {
 }
 Blockly.fieldRegistry.register('field_segments', FieldSegments as any);
 
-const T = (...rows: string[]) => rows.map((r) => cellsOf(r.padEnd(4)).slice(0, 4));
+const T = (...rows: string[]) => rows.map((r) => cellsOf(r.padEnd(8)).slice(0, 8));
 /** Ready animations, for a display of n digits. */
 function presets(n: number): [string, () => Frame[]][] {
-  const blank = (): Frame => [0, 0, 0, 0];
+  const blank = (): Frame => Array(Math.max(4, n)).fill(0);
   const put = (list: [number, number][]) => { const f = blank(); for (const [d, v] of list) if (d < n) f[d] |= v; return f; };
   const ring: [number, number][] = [...Array.from({ length: n }, (_, d): [number, number] => [d, 1]), [n - 1, 2], [n - 1, 4], ...Array.from({ length: n }, (_, d): [number, number] => [n - 1 - d, 8]), [0, 16], [0, 32]];
   return [
@@ -78,7 +78,7 @@ function presets(n: number): [string, () => Frame[]][] {
     ['va-et-vient', () => { const go = Array.from({ length: n }, (_, d) => put([[d, 0x7f]])); return n < 2 ? [go[0], blank()] : [...go, ...go.slice(1, -1).reverse()]; }],
     ['clignote', () => [put(Array.from({ length: n }, (_, d): [number, number] => [d, 0x7f])), blank()]],
     ['pluie', () => [1, 0x40, 8, 0].map((v, k) => put(Array.from({ length: n }, (_, d): [number, number] => [d, d % 2 ? v : [8, 0, 1, 0x40][k]])))],
-    ['cœur qui bat', () => [T('    ')[0], put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), T('    ')[0]]],
+    ['cœur qui bat', () => [blank(), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), put([[0, 0x39], [Math.min(1, n - 1), 0x0f]]), blank()]],
   ];
 }
 const SYMBOLS: [string, number][] = [['°', 0x63], ['–', 0x40], ['≡', 0x49], ['=', 0x48], ['_', 0x08], ['‾', 0x01], ['□ haut', 0x63], ['□ bas', 0x5c], ['[', 0x39], [']', 0x0f], ['escalier', 0x64], ['tout', 0x7f]];
@@ -99,7 +99,8 @@ export function openSegEditor(host: SegHost) {
   const part = state.circuit.parts.find((p) => p.id === (block?.getFieldValue('PART') || host.part));
   const n = part ? segSize(part) : 4;
   const colon = part?.type === 'tm1637' && !part.points;
-  let frames = block ? parseFrames(block.getFieldValue('DATA')) : [[0, 0, 0, 0]];
+  const wide = Math.max(4, n), empty = (): Frame => Array(wide).fill(0), fit = (list: Frame[]) => list.map((f) => empty().map((_, i) => f[i] ?? 0));
+  let frames = block ? fit(parseFrames(block.getFieldValue('DATA'))) : [empty()];
   let cur = 0, digit = 0, ms = 150, loop = true, playing = 0;
   if (block?.type === 'comp_seg_anim') {
     ms = Number(block.getInputTargetBlock('MS')?.getFieldValue('NUM')) || 150;
@@ -195,7 +196,7 @@ export function openSegEditor(host: SegHost) {
     document.removeEventListener('keydown', key, true);
     box.remove();
   };
-  const shift = (k: number) => step(() => (frames[cur] = [0, 1, 2, 3].map((i) => (i < n ? frames[cur][(i + k + n) % n] : 0))));
+  const shift = (k: number) => step(() => (frames[cur] = empty().map((_, i) => (i < n ? frames[cur][(i + k + n) % n] : 0))));
   const acts: Record<string, () => void> = {
     close,
     undo: () => jump(past, next),
@@ -203,8 +204,8 @@ export function openSegEditor(host: SegHost) {
     left: () => shift(1),
     right: () => shift(-1),
     inv: () => step(() => (frames[cur] = frames[cur].map((v, i) => (i < n ? v ^ 0x7f : 0)))),
-    clear: () => step(() => (frames[cur] = [0, 0, 0, 0])),
-    add: () => frames.length < 60 && step(() => frames.splice(++cur, 0, [0, 0, 0, 0])),
+    clear: () => step(() => (frames[cur] = empty())),
+    add: () => frames.length < 60 && step(() => frames.splice(++cur, 0, empty())),
     copy: () => frames.length < 60 && step(() => (frames.splice(cur + 1, 0, [...frames[cur]]), cur++)),
     del: () => frames.length > 1 && step(() => (frames.splice(cur, 1), (cur = Math.max(0, cur - 1)))),
     back: () => cur > 0 && step(() => (frames.splice(cur - 1, 0, ...frames.splice(cur, 1)), cur--)),
@@ -262,7 +263,7 @@ export function openSegEditor(host: SegHost) {
   });
   textIn.addEventListener('input', () => step(() => {
     const c = cellsOf(textIn.value).slice(0, n);
-    frames[cur] = [0, 1, 2, 3].map((i) => c[i] ?? 0);
+    frames[cur] = empty().map((_, i) => c[i] ?? 0);
   }));
   q<HTMLSelectElement>('[data-a=preset]').addEventListener('change', (e) => {
     const s = e.target as HTMLSelectElement;

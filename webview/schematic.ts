@@ -158,6 +158,8 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'soil': return 'Capteur d’humidité du sol (capacitif, sortie analogique)';
       case 'flame': return 'Module capteur de flamme';
       case 'encoder': return 'Encodeur rotatif KY-040 (avec bouton)';
+      case 'ht16k33': return 'Afficheur 4 chiffres I2C HT16K33 (sac à dos, 0,56 pouce)';
+      case 'max7219': return 'Afficheur 8 chiffres MAX7219 (barrette, 5 fils)';
       case 'tm1637': return 'Afficheur 4 chiffres TM1637 (avec deux-points)';
       case 'custom': return p.custom?.label ?? 'Module';
     }

@@ -156,7 +156,7 @@ void loop() {
 
 export const isLcdAddress = (a: number) => a !== 0x3c && a !== 0x3d && ((a & 0xf8) === 0x20 || (a & 0xf8) === 0x38);
 export const isOledAddress = (a: number) => a === 0x3c || a === 0x3d;
-const OTHERS: Record<number, string> = { 0x48: 'convertisseur ADS1115', 0x50: 'mémoire (souvent sur le module horloge)', 0x57: 'mémoire du module horloge', 0x68: 'horloge DS1307/DS3231 ou gyroscope MPU-6050', 0x69: 'gyroscope MPU-6050', 0x76: 'capteur BMP280/BME280', 0x77: 'capteur BMP180/BMP280', 0x23: 'capteur de lumière BH1750' };
+const OTHERS: Record<number, string> = { 0x70: 'afficheur 4 chiffres HT16K33', 0x48: 'convertisseur ADS1115', 0x50: 'mémoire (souvent sur le module horloge)', 0x57: 'mémoire du module horloge', 0x68: 'horloge DS1307/DS3231 ou gyroscope MPU-6050', 0x69: 'gyroscope MPU-6050', 0x76: 'capteur BMP280/BME280', 0x77: 'capteur BMP180/BMP280', 0x23: 'capteur de lumière BH1750' };
 export const otherModule = (a: number) => OTHERS[a] ?? 'module inconnu';
 
 /** The two wires, when nothing answers. */

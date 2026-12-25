@@ -1,5 +1,5 @@
 import { fillLetters, letterOf, lettersIn } from './letters';
-import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed } from './segments';
+import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed, chipCode, setCode, segSize } from './segments';
 import { GAME_FN, gameCode, gameCommon, gameHooks, gameCommonFor, gameFor, gameHooksTft } from './games';
 import { lighten, pack } from './lighten';
 import { ASK_BUTTONS, ASK_COMMON, ASK_KEYS, CUT, journalCode, messageCode, qrCode, qrOled, qrTft, readCode, wifiText } from './screenplus';
@@ -144,7 +144,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     if (this.definitions.has('ecrlire')) this.definitions.set('ecrlire', readCode(this.count('comp_scr_read'), new Set(this.ecrKinds.keys())));
     if (this.definitions.has('ecrmessage')) messageCode(this.definitions, new Set(this.list('comp_scr_message').map((b) => partOf(String(b.getFieldValue('PART')))?.type as 'lcd')), screenIndex(this).length > 1);
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -1899,7 +1899,12 @@ f['comp_screen_clear'] = (b, g) => {
     useOled(g, oledRowsOf(b));
     return stopMarquees(g) + (newPage(b, g, String(b.getFieldValue('PART')), 'oled') ? 'oledDebutPage();  // la page est refaite sans clignoter\n' : 'oledEffacer();\n');
   }
-  const tm = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))?.type === 'tm1637' ? mod(b) : null;
+  const at = segIndex(b.getFieldValue('PART')), chip = partOf(String(b.getFieldValue('PART')))?.type;
+  if (at >= 0 && (chip === 'ht16k33' || chip === 'max7219')) {
+    useSeg(g);
+    return `segEteindre(${at});\n`;
+  }
+  const tm = chip === 'tm1637' ? mod(b) : null;
   if (tm) {
     useTm(g);
     return tmPick(b, g) + 'tmEffacer();\n';
@@ -2739,6 +2744,7 @@ function useSeg(g: Gen, ...needs: SegNeed[]) {
   for (const n of needs) g.segNeeds.add(n);
   for (const x of all) {
     if (x.p.type === 'tm1637') useTm(g);
+    else if (x.p.type === 'ht16k33' || x.p.type === 'max7219') { const c = chipCode(x.p.type); g.definitions.set(x.p.type, c.code); g.setups.set(x.p.type, c.setup); }
     else if (x.p.type === 'seg4') g.definitions.set('quatre', fourCode()), g.setups.set('quatre', 'quatreDemarrer();');
     else for (const [k, v] of Object.entries(x.pins)) if (k !== 'COM.1') outputPin(g, v);
   }
@@ -2748,8 +2754,10 @@ function useSeg(g: Gen, ...needs: SegNeed[]) {
   if (needs.some((n) => ['texte', 'anim', 'temps', 'heure'].includes(n)) && !g.events.includes(tick)) g.events.push(tick);
 }
 /** A drawing or an animation: 4 bytes per picture, whatever the display. */
-function segPictures(g: Gen, data: string): { name: string; count: number } {
-  const rows = String(data || '').split('|').map((f) => Array.from({ length: 4 }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
+function segPictures(g: Gen, data: string, part: string): { name: string; count: number } {
+  const w = Math.max(4, segSize({ type: partOf(part)?.type ?? '' }));
+  data = w + ':' + data;
+  const rows = data.slice(2).split('|').map((f) => Array.from({ length: w }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
   if (!g.segFrames.has(data)) g.segFrames.set(data, `const uint8_t SEG_IMAGE_${g.segFrames.size + 1}[] PROGMEM = {${rows.map((r) => r.map((v) => '0x' + v.toString(16).toUpperCase().padStart(2, '0')).join(', ')).join(',  ')}};`);
   return { name: `SEG_IMAGE_${[...g.segFrames.keys()].indexOf(data) + 1}`, count: rows.length };
 }
@@ -2770,10 +2778,20 @@ f['comp_seg_chrono'] = segGen('temps', (a) => `segLancer(${a}, false, 0);\n`);
 f['comp_seg_pause'] = segGen('temps', (a, b) => `segTemps(${a}, ${Number(b.getFieldValue('DO')) || 0});\n`);
 f['comp_seg_time'] = segGen('temps', (a) => [`segSecondes(${a})`, Order.POSTFIX]);
 f['comp_seg_end'] = segGen('temps', (a) => [`segSonne(${a})`, Order.POSTFIX]);
+f['comp_seg_date'] = segGen('date', (a, b, g) => `segDate(${a}, ${['D', 'MO', 'H', 'M'].map((k) => g.value(b, k, Order.NONE, '0')).join(', ')});\n`);
+const segSet = (make: (a: number, b: Blockly.Block, g: Gen, btns: string) => string) => segGen('regle', (a, b, g) => {
+  const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
+  useSeg(g, 'regle');
+  g.definitions.delete('segregler');
+  g.definitions.set('segregler', setCode());
+  return make(a, b, g, `${fn('UP')}, ${fn('NEXT')}`);
+});
+f['comp_seg_set_pair'] = segSet((a, b, g, btns) => `segReglerPaire(${a}, ${g.varName(b, 'VAR')}, ${g.varName(b, 'VAR2')}, ${b.getFieldValue('KIND') === '99' ? 99 : 23}, 59, ${btns});\n`);
+f['comp_seg_set_num'] = segSet((a, b, g, btns) => `segReglerNombre(${a}, ${g.varName(b)}, ${g.value(b, 'N', Order.NONE, '4')}, ${btns});\n`);
 f['comp_seg_off'] = segGen(null, (a) => `segEteindre(${a});\n`);
-f['comp_seg_draw'] = segGen('dessin', (a, b, g) => `segDessin(${a}, ${segPictures(g, b.getFieldValue('DATA')).name});\n`);
+f['comp_seg_draw'] = segGen('dessin', (a, b, g) => `segDessin(${a}, ${segPictures(g, b.getFieldValue('DATA'), b.getFieldValue('PART')).name});\n`);
 f['comp_seg_anim'] = segGen('anim', (a, b, g) => {
-  const p = segPictures(g, b.getFieldValue('DATA'));
+  const p = segPictures(g, b.getFieldValue('DATA'), b.getFieldValue('PART'));
   return `segAnimer(${a}, ${p.name}, ${p.count}, ${g.value(b, 'MS', Order.NONE, '150')}, ${b.getFieldValue('LOOP') === '1'});\n`;
 });
 f['comp_tm_number'] = (b, g) => {
@@ -2789,6 +2807,11 @@ f['comp_tm_clock'] = (b, g) => {
   return tmPick(b, g) + `tmHeure(${g.value(b, 'A', Order.NONE, '12')}, ${g.value(b, 'B', Order.NONE, '0')});\n`;
 };
 f['comp_tm_bright'] = (b, g) => {
+  const other = segIndex(b.getFieldValue('PART')), kind = partOf(String(b.getFieldValue('PART')))?.type;
+  if (other >= 0 && kind !== 'tm1637') {
+    useSeg(g, 'lum');
+    return `segLuminosite(${other}, ${g.value(b, 'LEVEL', Order.NONE, '7')});\n`;
+  }
   const m = mod(b);
   if (!m) return notWired(b);
   useTm(g);

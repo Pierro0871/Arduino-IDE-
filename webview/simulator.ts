@@ -713,6 +713,51 @@ export class Tm1637 {
   }
 }
 
+/** HT16K33: 4 digits on the I2C bus (memory of 16 bytes: digits at 0, 2, 6, 8, the colon at 4). */
+export class Ht16k33 implements I2CDevice {
+  private ram = new Uint8Array(16);
+  private ptr = 0;
+  private first = true;
+  private awake = false;
+  private shown = false;
+  level = 7;
+  dirty = true;
+  get on() { return this.awake && this.shown; }
+  get cells() { return [0, 2, 6, 8].map((a) => this.ram[a]); }
+  get colon() { return !!(this.ram[4] & 2); }
+  begin() { this.first = true; }
+  write(v: number) {
+    if (this.first) {
+      this.first = false;
+      if (v < 0x10) this.ptr = v;
+      else if ((v & 0xf0) === 0x20) this.awake = !!(v & 1);
+      else if ((v & 0xf0) === 0x80) this.shown = !!(v & 1);
+      else if ((v & 0xf0) === 0xe0) this.level = (v & 15) >> 1;
+    } else this.ram[this.ptr++ & 15] = v;
+    this.dirty = true;
+  }
+}
+/** MAX7219: 8 digits, 16 bits at a time, taken when CS goes back up. */
+export class Max7219 {
+  private reg = new Uint8Array(16);
+  private word = 0;
+  private clk = false;
+  din = false;
+  dirty = true;
+  /** Digit 8 is the one on the left; its segments are in the other order (bit 6 = A … bit 0 = G). */
+  get cells() { return Array.from({ length: 8 }, (_, i) => { const v = this.reg[8 - i]; let o = v & 0x80; for (let b = 0; b < 7; b++) if (v & (1 << b)) o |= 64 >> b; return o; }); }
+  get on() { return !!(this.reg[12] & 1) || !!(this.reg[15] & 1); }
+  get level() { return (this.reg[10] & 15) >> 1; }
+  setClk(high: boolean) {
+    if (high && !this.clk) this.word = ((this.word << 1) | (this.din ? 1 : 0)) & 0xffff;
+    this.clk = high;
+  }
+  latch() {
+    this.reg[(this.word >> 8) & 15] = this.word & 255;
+    this.dirty = true;
+  }
+}
+
 export class Oled implements I2CDevice {
   readonly vram = new Uint8Array(1024);
   private mode: 'ctrl' | 'cmd' | 'data' = 'ctrl';

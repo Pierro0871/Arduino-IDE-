@@ -10,7 +10,7 @@ export interface TestStep { do: 'press' | 'set' | 'wait' | 'see' | 'notsee' | 'o
 export interface ScreenTest { id: string; name: string; steps: TestStep[] }
 export interface TestResult { ok: boolean; at: number; saw?: string }
 
-const TEXT = ['lcd'], SEGS = ['seg7', 'seg4', 'tm1637', 'display'];
+const TEXT = ['lcd'], SEGS = ['seg7', 'seg4', 'tm1637', 'ht16k33', 'max7219', 'display'];
 export const isScreen = (p: CPart) => [...TEXT, ...SEGS, 'oled', 'tft'].includes(p.type);
 const plain = (s: string) => [...s].map((c) => letterOf(c)?.base ?? c).join('').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 /** The lines of a character screen; null for a screen made of pixels. */

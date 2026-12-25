@@ -30,6 +30,8 @@ const CHECKS: Partial<Record<PartType, { see: string; fix: string }>> = {
   display: { see: 'affiche des chiffres', fix: 'Vérifie les fils DATA, CLOCK et LATCH.' },
   seg4: { see: 'affiche 1234', fix: 'Vérifie les broches des segments et des chiffres, et le modèle (cathode ou anode commune).' },
   tm1637: { see: 'affiche 1234', fix: 'Vérifie CLK et DIO, et l’alimentation 5V.' },
+  ht16k33: { see: 'affiche 1234', fix: 'Vérifie SDA et SCL, l’alimentation, et l’adresse (0x70 si aucun pont n’est soudé au dos).' },
+  max7219: { see: 'affiche 12345678', fix: 'Vérifie DIN, CS et CLK, et l’alimentation 5V. Le côté des fils est l’entrée (DIN, pas DOUT).' },
   strip: { see: 's’allume en couleur', fix: 'Vérifie le sens du ruban (flèche DIN vers la sortie), une résistance de 330 Ω sur DIN, et une alimentation assez forte.' },
   button: { see: 'passe de 0 à 1 quand tu appuies', fix: 'Le bouton doit être relié entre la broche et GND, en diagonale sur un bouton à 4 pattes.' },
   pot: { see: 'donne une valeur qui change de 0 à 1023 quand tu tournes', fix: 'La patte du milieu va sur une broche A0-A5, les deux autres sur 5V et GND.' },
@@ -61,7 +63,8 @@ export function diagnosticProgramme(c: Circuit, label: (p: CPart) => string) {
         out = [{ type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt('Test OK'), ROW: num(1) } }, { type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt(name.slice(0, 16)), ROW: num(2) } }, wait(1000)];
         break;
       case 'tm1637': out = [{ type: 'comp_tm_number', fields: P, inputs: { NUM: num(1234) } }, wait(1000)]; break;
-      case 'seg4': out = [{ type: 'comp_seg_number', fields: { ...P, DEC: '0', PAD: '0', UNIT: '', BIG: '0' }, inputs: { NUM: num(1234) } }, wait(1000)]; break;
+      case 'max7219': out = [{ type: 'comp_seg_text', fields: { ...P, ALIGN: '0' }, inputs: { TEXT: txt('12345678'), MS: num(300) } }, wait(1000)]; break;
+      case 'seg4': case 'ht16k33': out = [{ type: 'comp_seg_number', fields: { ...P, DEC: '0', PAD: '0', UNIT: '', BIG: '0' }, inputs: { NUM: num(1234) } }, wait(1000)]; break;
       case 'display': out = [{ type: 'comp_display', fields: P, inputs: { NUM: num(42) } }, wait(1000)]; break;
       case 'button': val = { type: 'comp_button', fields: P }; break;
       case 'pot': val = { type: 'comp_pot', fields: P }; break;
