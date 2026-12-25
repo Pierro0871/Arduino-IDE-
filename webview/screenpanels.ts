@@ -8,6 +8,9 @@ type B = Blockly.Block;
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 export const isClear = (b: B | null) => b?.type === 'comp_screen_clear' || b?.type === 'comp_tft_clear';
 
+/** What begins a page: « effacer », or an animated scene. */
+export const startsPage = (b: B | null, part: string) => (isClear(b) || b?.type === 'comp_scr_film') && b!.getFieldValue('PART') === part;
+
 /* ---------- Moving blocks: all inside one step of undo ---------- */
 /** « Montrer si… » around one element only moves with it. */
 export const unitOf = (b: B): B => {
@@ -31,7 +34,7 @@ function insert(first: B, near: B, after: boolean) {
 export interface Stretch { first: B; last: B; page?: boolean }
 export function stretchOf(first: B, part: string): Stretch {
   let last = first;
-  for (let n = first.getNextBlock(); n && !(isClear(n) && n.getFieldValue('PART') === part); n = n.getNextBlock()) last = n;
+  for (let n = first.getNextBlock(); n && !startsPage(n, part); n = n.getNextBlock()) last = n;
   return { first, last };
 }
 const inside = (s: Stretch) => {
@@ -59,9 +62,10 @@ export function keepSeen(first: B, part: string) {
   let head = first;
   while (head.getPreviousBlock() && head.getPreviousBlock()!.getNextBlock() === head) head = head.getPreviousBlock()!;
   for (let b: B | null = head; b; b = b.getNextBlock()) {
-    if (!isClear(b) || b.getFieldValue('PART') !== part) continue;
+    if (!startsPage(b, part)) continue;
     const s = stretchOf(b, part);
-    if (!s.last.getNextBlock() || inside(s).some((x) => x.type === 'arduino_delay')) continue;
+    if (b.type === 'comp_scr_film' && s.last.getNextBlock()) b.setFieldValue('once', 'MODE');
+    if (!s.last.getNextBlock() || b.type === 'comp_scr_film' || inside(s).some((x) => x.type === 'arduino_delay')) continue;
     const wait = Blockly.serialization.blocks.append({ type: 'arduino_delay', inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: 2000 } } } } } as any, b.workspace, { recordUndo: true });
     s.last.nextConnection!.connect(wait.previousConnection!);
   }
@@ -108,7 +112,7 @@ export function setLayer(id: string, v: { n?: string; l?: 1 }) {
   if (x.n || x.l) state.layers[id] = x;
   else delete state.layers[id];
 }
-const KINDS: Record<string, string> = { text: 'T', value: '#', react: '#', icon: '☺', bar: '▬', rect: '▭', circle: '◯', line: '╱', draw: '✎', title: 'T̲', pixel: '·', qr: '▦' };
+const KINDS: Record<string, string> = { symbol: '◈', text: 'T', value: '#', react: '#', icon: '☺', bar: '▬', rect: '▭', circle: '◯', line: '╱', draw: '✎', title: 'T̲', pixel: '·', qr: '▦' };
 export const kindOf = (type: string) => Object.entries(KINDS).find(([k]) => type.includes(k))?.[1] ?? 'T';
 export function layersHtml(rows: LayerRow[], t: (s: string) => string): string {
   if (!rows.length) return `<p class="hint">${esc(t('Rien sur cette page. Ajoute un texte, une valeur ou une forme avec les outils de gauche.'))}</p>`;

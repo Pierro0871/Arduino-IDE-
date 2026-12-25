@@ -5,6 +5,7 @@ import { HUES } from './blocklook';
 import { ASK_KINDS } from './screenplus';
 import { segSize } from './segments';
 import { lang, t, translateBlockJson } from './i18n';
+import { symbolOptions } from './film';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
 
 export const LIST_TYPE = 'Liste';
@@ -575,6 +576,20 @@ class FieldColour565 extends Blockly.FieldDropdown {
     return /^0x[0-9A-F]{4}$/.test(String(v)) ? v : super.doClassValidation_(v as string);
   }
 }
+/** The symbols of the project, by id of their definition (which may be loaded after the block). */
+class FieldSymbol extends Blockly.FieldDropdown {
+  static fromJson() {
+    return new this([['?', '']]);
+  }
+  getOptions() {
+    const l = symbolOptions(this.getSourceBlock()?.workspace), v = this.getValue?.();
+    return v && !l.some((o) => o[1] === v) ? [...l, ['?', v] as [string, string]] : l;
+  }
+  protected doClassValidation_(v?: string): any {
+    return typeof v === 'string' ? v : null;
+  }
+}
+Blockly.fieldRegistry.register('field_symbol', FieldSymbol as any);
 Blockly.fieldRegistry.register('field_colour565', FieldColour565 as any);
 interface CompDef { type: string; msg: string; part: PartType[]; args?: any[]; output?: string | null; tooltip?: string }
 export const TFT_COLORS: [string, string][] = [['noir', '0x0000'], ['blanc', '0xFFFF'], ['rouge', '0xF800'], ['vert', '0x07E0'], ['bleu', '0x001F'], ['jaune', '0xFFE0'], ['orange', '0xFD20'], ['cyan', '0x07FF'], ['magenta', '0xF81F'], ['violet', '0x780F'], ['rose', '0xFE19'], ['gris', '0x8410']];
@@ -620,6 +635,11 @@ defineBlocks([
 ]);
 const DIM: PartType[] = ['lcd', 'oled', 'tm1637', 'ht16k33', 'max7219']; // screens whose light can change
 const SEG: PartType[] = ['tm1637', 'ht16k33', 'max7219', 'seg4', 'display', 'seg7'];
+defineBlocks([
+  { type: 'film_val', message0: '⏱ %1 %2', args0: [{ type: 'field_film', name: 'KEYS', value: '0:0;1000:60' }, { type: 'field_dropdown', name: 'EASE', options: [['en douceur', '1'], ['régulier', '0']] }], output: 'Number', colour: HUES.comp, tooltip: 'Un nombre qui change avec le temps de la scène animée. Clique dessus pour ouvrir la ligne de temps.' },
+  { type: 'film_on', message0: '⏱ %1 %2', args0: [{ type: 'field_dropdown', name: 'MODE', options: [['visible de', 'vu'], ['clignote de', 'blink']] }, { type: 'field_film', name: 'KEYS', value: '0-1000' }], output: 'Boolean', colour: HUES.comp, tooltip: 'Vrai pendant ce moment de la scène animée. Clique dessus pour ouvrir la ligne de temps.' },
+  { type: 'ecran_symbole', message0: 'définir le symbole %1 %2 %3', args0: [{ type: 'field_input', name: 'NAME', text: 'météo' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], colour: HUES.comp, tooltip: 'Ce que dessine le symbole, partout où il est posé.' },
+]);
 const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_led', msg: '%2 %1', part: ['led'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
   { type: 'comp_led_pwm', msg: 'intensité de %1 à %2 %', part: ['led'], args: [{ type: 'input_value', name: 'VALUE', check: 'Number' }], tooltip: 'De 0 (éteinte) à 100 % (à fond). Marche sur les broches ~ (3, 5, 6, 9, 10, 11).' },
@@ -748,6 +768,8 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_scr_icon', msg: 'icône %2 sur %1 ligne %3 colonne %4', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'ICON', options: ICONS }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Une petite image prête à placer (une case). Sur le LCD, jusqu’à 8 icônes différentes.' },
   { type: 'comp_scr_big', msg: 'gros nombre %2 sur %1 colonne %3', part: ['lcd'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Des chiffres de 3 colonnes sur 2 lignes, lisibles de loin (écran 2 lignes). Ils utilisent les caractères perso.' },
   { type: 'comp_scr_sleep', msg: 'veille de %1 après %2 s sans activité, activité : %3', part: ['lcd', 'oled', 'tft', 'tm1637', 'ht16k33', 'max7219'], args: [{ type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'input_value', name: 'ACTIVE', check: 'Boolean' }], tooltip: 'Éteint l’écran quand il ne se passe rien (mets par exemple « bouton appuyé » en activité), et le rallume ensuite. Mets-le dans la boucle.' },
+  { type: 'comp_scr_film', msg: 'scène animée sur %1 %2 pendant %3 ms %4 %5', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'MODE', options: [['en boucle', 'loop'], ['une fois', 'once']] }, { type: 'field_number', name: 'MS', value: 3000, min: 100, max: 300000, precision: 10 }, { type: 'input_dummy' }, { type: 'input_statement', name: 'DO' }], tooltip: 'Les blocs dedans sont redessinés sans arrêt pendant que le temps passe : leurs places et leurs tailles suivent la ligne de temps du Studio d’écran. En boucle : le programme continue pendant ce temps. Une fois : il attend la fin.' },
+  { type: 'comp_scr_symbol', msg: 'symbole %2 sur %1 ligne %3 colonne %4', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_symbol', name: 'SYMBOL' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'COL', check: 'Number' }], tooltip: 'Dessine un symbole fait dans le Studio d’écran. En changeant le symbole, il change sur toutes les pages.' },
   { type: 'comp_scr_pages', msg: 'pages sur %1 passage %2 suivante avec %3 ou toutes les %4 s %5 %6', part: ['lcd', 'oled', 'tft'], args: [{ type: 'field_dropdown', name: 'TRANS', options: [['sans effet', '0'], ['glisse vers la gauche', '1'], ['glisse vers la droite', '2'], ['rideau', '3'], ['flash', '4']] }, { type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'SECS', check: 'Number' }, { type: 'input_dummy' }, { type: 'input_statement', name: 'PAGES' }], tooltip: 'Plusieurs pages qui se suivent. Dans chaque « page », mets les blocs qui l’écrivent (les valeurs se mettent à jour). Mets le bloc dans la boucle. Le glissement marche sur les écrans LCD 2 lignes et OLED ; sur le TFT l’ancienne page monte et sort.' },
   { type: 'comp_scr_menu', msg: 'menu sur %1 suivant %2 valider %3 retour %4 après un choix %5 %6 %7', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'NEXT', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'input_value', name: 'BACK', check: 'Boolean' }, { type: 'field_dropdown', name: 'AFTER', options: [['sortir du menu', 'sortir'], ['revenir au menu', 'menu']] }, { type: 'input_dummy' }, { type: 'input_statement', name: 'ITEMS' }], tooltip: 'Un menu : « suivant » change le choix (>), « valider » lance les blocs du choix. Avec « revenir au menu », mets un bouton « retour » pour en sortir.' },
   { type: 'comp_scr_setting', msg: 'régler la variable %3 de %1 titre %2 entre %4 et %5 pas %6 bouton + %7 valider %8 garder en mémoire %9', part: ['lcd', 'oled', 'tft'], args: [{ type: 'input_value', name: 'LABEL' }, { type: 'field_variable', name: 'VAR', variable: 'réglage' }, { type: 'input_value', name: 'MIN', check: 'Number' }, { type: 'input_value', name: 'MAX', check: 'Number' }, { type: 'input_value', name: 'STEP', check: 'Number' }, { type: 'input_value', name: 'UP', check: 'Boolean' }, { type: 'input_value', name: 'OK', check: 'Boolean' }, { type: 'field_checkbox', name: 'SAVE', checked: true }], tooltip: 'Montre une valeur ; « + » l’augmente (elle revient au minimum après le maximum), « valider » la garde dans la variable.' },
@@ -933,6 +955,18 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         const b1 = state.circuit.parts.find((p) => p.type === 'button');
         inputs.COND = b1 ? { block: { type: 'comp_button', fields: { PART: b1.id } } } : { shadow: { type: 'logic_boolean', fields: { BOOL: 'TRUE' } } };
         inputs.DO = { block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt('Coucou !'), ROW: num(1) } } };
+      }
+      if (d.type === 'comp_scr_symbol') {
+        const s = symbolOptions(ws)[0];
+        if (!s[1]) continue;
+        Object.assign(inputs, { ROW: num(1), COL: num(1) });
+      }
+      if (d.type === 'comp_scr_film') {
+        const go = { block: { type: 'film_val', fields: { KEYS: `0:${part.type === 'lcd' ? 1 : 0};1500:${part.type === 'lcd' ? 9 : part.type === 'oled' ? 80 : 140}`, EASE: '1' } } };
+        const word = part.type === 'lcd' ? { type: 'comp_lcd_print', fields: { PART: part.id }, inputs: { TEXT: txt('Bonjour'), ROW: num(1), COL: go } }
+          : part.type === 'oled' ? { type: 'comp_oled_text_xy', fields: { PART: part.id, SIZE: '1' }, inputs: { TEXT: txt('Bonjour'), X: go, Y: num(24) } }
+            : { type: 'comp_tft_text', fields: { PART: part.id }, inputs: { TEXT: txt('Bonjour'), X: go, Y: num(100), SIZE: num(2), COLOR: { shadow: { type: 'tft_color', fields: { COLOR: '0xFFFF' } } }, BG: { shadow: { type: 'tft_color', fields: { COLOR: '0x0000' } } } } };
+        inputs.DO = { block: part.type === 'tft' ? { type: 'comp_tft_clear', fields: { PART: part.id }, inputs: { COLOR: { shadow: { type: 'tft_color', fields: { COLOR: '0x0000' } } } }, next: { block: word } } : { type: 'comp_screen_clear', fields: { PART: part.id }, next: { block: word } } };
       }
       if (d.type === 'comp_scr_pages' || d.type === 'comp_scr_menu') {
         const say = (s: string) => ({ block: { type: 'comp_scr_align', fields: { PART: part.id, ALIGN: '1' }, inputs: { TEXT: txt(s), ROW: num(1) } } });

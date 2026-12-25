@@ -32,6 +32,7 @@ import { newRun, paintRun, played, Run, tested, whyBlock, whyDialog, worth } fro
 import { extractDialog } from './extractfn';
 import { setupMultiSelect } from './multiselect';
 import { lookDialog } from './screenlook';
+import { filmOf, onFilmField } from './film';
 import { ICONS_OR_NOT, TFT_COLORS, TITLE_COLORS } from './blocks';
 import { replaceDialog } from './replace';
 import { readDialog, sentence } from './readprog';
@@ -1673,11 +1674,19 @@ function swapTo(id: string, target: Target) {
   };
   setStatus(`${name} → ${t(target.label)}`, 'ok');
 }
-function writeOnScreen(p: CPart, select?: string) {
+onFilmField((b) => {
+  const film = filmOf(b);
+  let own: Blockly.Block | null = b;
+  while (own?.outputConnection) own = own.getParent();
+  if (own?.type === 'comp_scr_show') own = own.getInputTargetBlock('DO');
+  const p = ed.circuit.parts.find((x) => x.id === (film ?? own)?.getFieldValue('PART'));
+  if (p) writeOnScreen(p, own?.id, true);
+});
+function writeOnScreen(p: CPart, select?: string, time = false) {
   studioOn(p.id);
   openLiveScreen({
     ws, part: p, label: partLabel(ed.circuit, p), t,
-    values: valueChoices, select,
+    values: valueChoices, select, time,
     conds: () => ed.circuit.parts.filter((x) => x.type === 'button').map((x) => ({ label: `${partLabel(ed.circuit, x)} ${t('appuyé')}`, json: { type: 'comp_button', fields: { PART: x.id } } })),
     colours: TFT_COLORS,
     blocks: () => curStep !== 'programmer' && goStep('programmer'),

@@ -4,9 +4,11 @@ import { icon as lineIcon } from './icons';
 import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { CPart } from './circuit';
+import { filmOf, keysText, now, parseKeys, parseSpans, seenNow, spansText, symbolOf, symbolOrigin, valueNow } from './film';
+import { timeline } from './timeline';
 import { glyphBits } from './lcdpix';
 import { ECR_ICONES } from './generator';
-import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
+import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, startsPage, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 type B = Blockly.Block;
@@ -24,11 +26,12 @@ export interface LiveHost {
   changed?: () => void; // something outside the blocks: the name of a layer, a colour
   colours?: [string, string][]; // the ready-made colours: [name, 0xRRRR]
   look?: (done: () => void) => void; // the same style on every page
+  time?: boolean; // open on the timeline
   select?: string; // a block to show first
   conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
-interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number; off?: boolean }
-interface View { name: string; items: Item[]; all: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View }
+interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number; off?: boolean; gone?: boolean }
+interface View { name: string; items: Item[]; all: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View; film?: B; symbol?: string }
 interface Pen { px: (x: number, y: number, w?: number, h?: number, c?: string) => void; text: (s: string, x: number, y: number, size: number, c?: string) => void; wipe: (x: number, y: number, w: number, h: number) => void }
 
 export const screenKind = (p: CPart): Kind | null => (p.type === 'lcd' || p.type === 'oled' || p.type === 'tft' ? p.type : null);
@@ -44,14 +47,36 @@ export function screenGrid(p: CPart) {
 const input = (b: B, n: string) => b.getInputTargetBlock(n);
 const constant = (b: B, n: string): number | null => {
   const x = input(b, n);
-  return x?.type === 'math_number' ? Number(x.getFieldValue('NUM')) : null;
+  return x?.type === 'math_number' ? Number(x.getFieldValue('NUM')) : x?.type === 'film_val' ? valueNow(x) : null;
 };
+/** While the timeline is open, a change makes a key frame. */
+let recording = false;
+const ANIMATED = /^(X|Y|X1|Y1|X2|Y2|W|H|R|COL|ROW|VALUE)$/;
+const keyTime = () => Math.round(now.t / 50) * 50;
+/** Writes a number: in the block, or at the moment shown when it changes with time. */
+function setValue(b: B, n: string, v: number) {
+  const x = input(b, n);
+  if (x?.type === 'film_val') {
+    const k = parseKeys(x.getFieldValue('KEYS')), t = now.t > 1e8 ? k.at(-1)?.[0] ?? 0 : keyTime();
+    x.setFieldValue(keysText([...k.filter((q) => q[0] !== t), [t, v]]), 'KEYS');
+  } else if (x?.type === 'math_number') {
+    const old = Number(x.getFieldValue('NUM'));
+    if (old === v) return;
+    if (recording && now.t > 0 && now.t < 1e8 && ANIMATED.test(n) && filmOf(b)) plug(b, n, { type: 'film_val', fields: { KEYS: keysText([[0, old], [keyTime(), v]]), EASE: '1' } });
+    else x.setFieldValue(v, 'NUM');
+  }
+}
+/** A symbol is drawn from its own place: what it moves by, in letters. */
+let shiftBy = { col: 0, row: 0 };
 /** « Essai »: the values tried in the editor, by name. */
 const tries = new Map<string, string>();
 const tried = (x: B | null) => (x && tries.size ? tries.get(nameOf(x)) : undefined);
 const at = (b: B, n: string, def: number) => {
   const c = constant(b, n), v = c === null ? Number(tried(input(b, n)) ?? NaN) : c;
-  return Number.isNaN(v) ? def : v;
+  const o = Number.isNaN(v) ? def : v;
+  if (!(shiftBy.col || shiftBy.row) || !/^(COL|ROW|FROM|TO|[XY][12]?)$/.test(n)) return o;
+  const g = screenGrid(state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))!), z = sizeOf(b);
+  return o + (/^(COL|X)/.test(n) ? shiftBy.col : shiftBy.row) * (n[0] === 'X' ? g.cw : n[0] === 'Y' ? g.ch : 1 / z);
 };
 /** The names shown for the values: those of the menu of values. */
 let choicesNow: ValueChoice[] = [];
@@ -210,6 +235,18 @@ const SHAPES: Record<string, Shape> = {
       p.text(s, x + (neg ? 2 : 0), y, k, neg ? 'off' : g.cw === 12 && fx & 2 ? (hi ? '#ff2020' : '#5cbcff') : '');
     } };
   },
+  comp_scr_symbol: (b, g) => {
+    const def = b.workspace.getBlockById(String(b.getFieldValue('SYMBOL')));
+    if (def?.type !== 'ecran_symbole' || symbolOf(b)) return null;
+    const o = symbolOrigin(def, g.cw, g.ch), l: Omit<Item, 'b'>[] = [];
+    shiftBy = { col: at(b, 'COL', 1) - o.col, row: at(b, 'ROW', 1) - o.row };
+    const go = (x: B | null) => { for (; x; x = x.getNextBlock()) { if (!x.isEnabled()) continue; const s = x.type !== 'comp_scr_symbol' && SHAPES[x.type]?.(x, g); if (s) l.push(s); else if (x.type === 'comp_scr_show') go(input(x, 'DO')); } };
+    go(input(def, 'DO'));
+    shiftBy = { col: 0, row: 0 };
+    if (!l.length) return { x: (at(b, 'COL', 1) - 1) * g.cw, y: (at(b, 'ROW', 1) - 1) * g.ch, w: g.cw, h: g.ch, over: 0, draw: () => {} };
+    const x = Math.min(...l.map((i) => i.x)), y = Math.min(...l.map((i) => i.y));
+    return { x, y, w: Math.max(...l.map((i) => i.x + i.w)) - x, h: Math.max(...l.map((i) => i.y + i.h)) - y, over: 0, draw: (p) => l.forEach((i) => i.draw(p)) };
+  },
   comp_lcd_print: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1)),
   comp_scr_text: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1)),
   comp_oled_print: (b, g) => line(b, g, txt(b), at(b, 'COL', 1), at(b, 'ROW', 1), Number(b.getFieldValue('SIZE')) || 1),
@@ -274,11 +311,13 @@ const textInput = (b: B) => TEXTS[b.type] ?? (b.getInput('TEXT') ? 'TEXT' : null
 /* ---------- The pages of a program ---------- */
 export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) => string): View[] {
   const g = screenGrid(part);
+  let unseen = 0; // inside « visible de … à … », at another moment
   const out: View[] = [];
   margin = 0;
   const open = (name: string, into: Blockly.Connection | null): View => (out.push({ name, items: [], all: [], other: [], blocks: [], after: null, into }), out.at(-1)!);
   const walk = (first: B | null, v: View): View => {
-    let n = 1;
+    let n = 1, closed = false;
+    const fresh = () => { if (closed) (closed = false), (v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null)); };
     for (let b = first; b; b = b.getNextBlock()) {
       if (!b.isEnabled()) { // hidden in the layers: still in the list
         const s = b.getFieldValue('PART') === part.id && SHAPES[b.type]?.(b, g);
@@ -286,6 +325,17 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
         continue;
       }
       const mine = b.getFieldValue('PART') === part.id;
+      if (b.type === 'comp_scr_film' && mine) { // an animated page: what follows is on another one
+        fresh();
+        if (v.all.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
+        v.film = b;
+        v.into = b.getInput('DO')!.connection;
+        v.after = null;
+        walk(input(b, 'DO'), v);
+        closed = true;
+        continue;
+      }
+      if (mine && b.type.startsWith('comp_')) fresh();
       if ((b.type === 'comp_screen_clear' || b.type === 'comp_tft_clear') && mine) {
         if (v.all.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
         v.after = b;
@@ -296,7 +346,7 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
       if (mine && b.type === 'comp_scr_title') margin = b.getFieldValue('STYLE') === '3' && g.ch !== 9 ? 1 : 0;
       const shape = mine && SHAPES[b.type]?.(b, g);
       if (shape) {
-        v.items.push({ b, ...shape });
+        v.items.push({ b, ...shape, ...(unseen ? { gone: true } : {}) });
         v.all.push(v.items.at(-1)!);
         v.blocks.push(b);
         if (b.getSurroundParent() === (v.after ?? first)!.getSurroundParent() || !v.after) v.after = b;
@@ -308,7 +358,12 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
         continue;
       }
       if (mine && !/^comp_scr_(sleep|show)$/.test(b.type) && b.type.startsWith('comp_') && b.previousConnection) v.other.push(b);
-      for (const i of b.inputList) if (i.type === Blockly.inputs.inputTypes.STATEMENT) v = walk(i.connection!.targetBlock(), v);
+      for (const i of b.inputList) if (i.type === Blockly.inputs.inputTypes.STATEMENT) {
+        const cond = b.type === 'comp_scr_show' ? input(b, 'COND') : null, no = cond?.type === 'film_on' && !seenNow(cond);
+        if (no) unseen++;
+        v = walk(i.connection!.targetBlock(), v);
+        if (no) unseen--;
+      }
       if (b.type === 'comp_scr_show' && mine && v.after?.getSurroundParent() === b) v.after = b; // what is added comes after, not under the same condition
     }
     return v;
@@ -326,7 +381,8 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
     if (b === prog || !b.isEnabled()) continue;
     const st = b.inputList.find((i) => i.type === Blockly.inputs.inputTypes.STATEMENT);
     if (!st) continue;
-    const v = open(b.toString().replace(/\?/g, '').slice(0, 34), st.connection);
+    const v = open(b.type === 'ecran_symbole' ? `◈ ${b.getFieldValue('NAME')}` : b.toString().replace(/\?/g, '').slice(0, 34), st.connection);
+    if (b.type === 'ecran_symbole') v.symbol = b.id;
     walk(st.connection!.targetBlock(), v);
     if (!v.blocks.length) out.splice(out.indexOf(v), 1);
   }
@@ -369,7 +425,7 @@ export function paintView(cv: HTMLCanvasElement, part: CPart, v: View, k: number
     v.back.items.forEach((i) => i.draw(pen));
     c.globalAlpha = 1;
   }
-  for (const i of v.items) i.draw(pen);
+  for (const i of v.items) if (!i.gone) i.draw(pen);
 }
 
 /* ---------- A text that is too long ---------- */
@@ -437,8 +493,8 @@ export function openLiveScreen(host: LiveHost) {
     <div class="lv-tools"><button data-l="arrow" class="lv-only" title="${esc(t('Choisir et déplacer'))}">${lineIcon('select')}<span>${esc(t('Choisir'))}</span></button><button data-add="text" title="${esc(t('Texte'))}">${lineIcon('text')}<span>${esc(t('Texte'))}</span></button><button data-add="value" title="${esc(t('Valeur'))}">${lineIcon('hash')}<span>${esc(t('Valeur'))}</span></button><button data-add="icon" title="${esc(t('Icône'))}">${lineIcon('smile')}<span>${esc(t('Icône'))}</span></button><button data-add="bar" title="${esc(t('Barre'))}">${lineIcon('bar')}<span>${esc(t('Barre'))}</span></button>${shape('rect', 'rect', 'Rectangle')}${shape('circle', 'circle', 'Cercle')}${shape('line', 'line', 'Ligne')}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">${lineIcon('page')}<span>${esc(t('Nouvelle page'))}</span></button>
       <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
     <div class="lv-main"><div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas class="lv-cv"></canvas><div class="lv-grid" hidden></div><div class="lv-more"></div><div class="lv-sel lv-one" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div><canvas class="lv-rx"></canvas><canvas class="lv-ry"></canvas></div>
-    <div class="lv-pages" aria-label="${esc(t('Pages'))}"></div>
-    <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('try', 'press', 'Essai')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
+    <div class="lv-foot lv-only"><div class="lv-tabs" role="tablist"><button role="tab" data-foot="pages">${lineIcon('page', 15)} ${esc(t('Pages'))}</button><button role="tab" data-foot="time">${lineIcon('anim', 15)} ${esc(t('Ligne de temps'))}</button></div><div class="lv-pages" aria-label="${esc(t('Pages'))}"></div><div class="lv-time" hidden></div></div>
+    <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('symbols', 'symbol', 'Symboles')}${tabBtn('try', 'press', 'Essai')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
   document.body.appendChild(el);
   const $ = <E extends HTMLElement>(s: string) => el.querySelector<E>(s)!;
   const cv = $<HTMLCanvasElement>('.lv-cv'), selBox = $('.lv-one'), field = $<HTMLInputElement>('.lv-in'), prop = $('.lv-prop');
@@ -474,7 +530,7 @@ export function openLiveScreen(host: LiveHost) {
     if (!i) return;
     selBox.style.cssText = css(i);
     selBox.classList.toggle('over', i.over > 0);
-    selBox.classList.toggle('ghost', !!i.off);
+    selBox.classList.toggle('ghost', !!i.off || !!i.gone);
     selBox.innerHTML = moving ? '' : handles(i).map((h) => `<i data-h="${h}" style="${spot(i, h, k)}"></i>`).join('');
   };
   /* ---- Space: zoom, rulers, grid ---- */
@@ -543,7 +599,7 @@ export function openLiveScreen(host: LiveHost) {
   const isLine = (b: B) => !!b.getInput('X1');
   const handles = (i: Item): string[] => {
     const b = i.b, has = (n: string) => !!b.getInput(n) && constant(b, n) !== null;
-    if (locked(b) || i.off || more.size) return [];
+    if (locked(b) || i.off || i.gone || more.size) return [];
     if (isLine(b)) return ['X1', 'Y1', 'X2', 'Y2'].every(has) ? ['p1', 'p2'] : [];
     if (has('R')) return ['nw', 'ne', 'se', 'sw'];
     const w = has('W') && has('X'), h = has('H') && has('Y');
@@ -555,7 +611,7 @@ export function openLiveScreen(host: LiveHost) {
     const [x, y] = h[0] === 'p' ? [at(i.b, 'X' + h[1], 0) - i.x + 0.5, at(i.b, 'Y' + h[1], 0) - i.y + 0.5] : [h.includes('w') ? 0 : h.includes('e') ? Math.min(i.w, g.w - i.x + 1) : i.w / 2, h.includes('n') ? 0 : h.includes('s') ? i.h : i.h / 2];
     return `left:${x * k}px;top:${y * k}px;cursor:${h[0] === 'p' ? 'crosshair' : (h.length === 2 ? h : h) + '-resize'}`;
   };
-  const setNum = (b: B, n: string, v: number) => { if (constant(b, n) !== null && constant(b, n) !== v) input(b, n)!.setFieldValue(v, 'NUM'); };
+  const setNum = (b: B, n: string, v: number) => { if (constant(b, n) !== null && constant(b, n) !== v) setValue(b, n, v); };
   /** Pulls a handle to a point of the screen. */
   const resize = (b: B, h: string, box0: { x: number; y: number; w: number; h: number }, p: { x: number; y: number }, keep: boolean, id: string) => {
     const x = Math.round(Math.max(0, Math.min(g.w, p.x))), y = Math.round(Math.max(0, Math.min(g.h, p.y)));
@@ -593,10 +649,10 @@ export function openLiveScreen(host: LiveHost) {
   let startSize = 1;
   /** The text stays where it is when its letters change size. */
   const keepPlace = (b: B, z: number) => {
-    const now = sizeOf(b);
-    if (z !== now && b.getInput('ROW')) for (const [n, max] of [['ROW', g.rows], ['COL', g.cols]] as const) {
+    const big = sizeOf(b);
+    if (z !== big && b.getInput('ROW')) for (const [n, max] of [['ROW', g.rows], ['COL', g.cols]] as const) {
       const v = constant(b, n);
-      if (v !== null) input(b, n)!.setFieldValue(Math.max(1, Math.min(Math.floor(max / now), Math.floor(((v - 1) * z) / now) + 1)), 'NUM');
+      if (v !== null) setValue(b, n, Math.max(1, Math.min(Math.floor(max / big), Math.floor(((v - 1) * z) / big) + 1)));
     }
   };
   /* ---- Tools that draw ---- */
@@ -677,25 +733,268 @@ export function openLiveScreen(host: LiveHost) {
     el.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     if (panel.contains(document.activeElement) && document.activeElement?.matches('input')) return void (tab === 'try' && tryFits());
     const on = new Set(picked().map((i) => i.b.id)), one = item();
-    const html = tab === 'try' ? tryHtml(tryRows(), t) : tab === 'colours' && kind === 'tft' ? coloursHtml(ws, names, one ? colourOf(one.b) : null, t)
+    const html = tab === 'symbols' ? symbolsHtml() : tab === 'try' ? tryHtml(tryRows(), t) : tab === 'colours' && kind === 'tft' ? coloursHtml(ws, names, one ? colourOf(one.b) : null, t)
       : layersHtml([...view().all].reverse().map((i) => ({ id: i.b.id, auto: autoName(i.b), kind: kindOf(i.b.type), off: !!i.off, on: on.has(i.b.id) })), t);
     if (html !== shown.rows) panel.innerHTML = shown.rows = html;
+    if (tab === 'symbols') drawSymbols();
   };
   const tryFits = () => tryRows().forEach((r) => {
     const s = Array.from(panel.querySelectorAll<HTMLElement>('.tr')).find((x) => x.dataset.n === r.name)?.querySelector('small');
     if (s) (s.textContent = r.fits), s.classList.toggle('bad', r.fits.startsWith('⚠'));
   });
+  /* ---- Symbols ---- */
+  const symbols = () => views.filter((v) => v.symbol);
+  const symbolsHtml = () => {
+    const l = symbols(), used = (id: string) => ws.getBlocksByType('comp_scr_symbol', false).filter((b) => b.getFieldValue('SYMBOL') === id).length;
+    return `${picked().length && !view().symbol ? `<div class="lv-row"><button data-sy="make" class="primary">${lineIcon('symbol', 15)} ${esc(t(picked().length > 1 ? 'Faire un symbole avec ces éléments' : 'Faire un symbole avec cet élément'))}</button></div>` : ''}
+    ${l.map((v) => `<div class="sy" data-id="${esc(v.symbol!)}"><canvas></canvas><div><input value="${esc(String(ws.getBlockById(v.symbol!)?.getFieldValue('NAME') ?? ''))}" maxlength="24" aria-label="${esc(t('Nom du symbole'))}"><small>${esc(t('posé'))} ×${used(v.symbol!)}</small><span>${view().symbol ? '' : `<button data-sy="put">${esc(t('Poser'))}</button>`}<button data-sy="edit">${esc(t('Modifier'))}</button>${used(v.symbol!) ? '' : `<button data-sy="del" title="${esc(t('Supprimer'))}">${lineIcon('trash', 14)}</button>`}</span></div></div>`).join('')}
+    <p class="hint">${esc(t(l.length ? 'Modifie un symbole une fois : il change partout où il est posé.' : 'Choisis plusieurs éléments (icône, valeur, unité), puis fais-en un symbole. Tu pourras le poser sur toutes les pages, et le modifier une seule fois pour toutes.'))}</p>`;
+  };
+  const drawSymbols = () => panel.querySelectorAll<HTMLElement>('.sy').forEach((d) => {
+    const v = views.find((x) => x.symbol === d.dataset.id);
+    if (v) paintView(d.querySelector('canvas')!, part, v, kind === 'tft' ? 1 : 2);
+  });
+  const saveOne = (b: B) => { const j: any = Blockly.serialization.blocks.save(b, { addCoordinates: false, saveIds: false }); delete j.next; return j; };
+  const chained = (l: any[]) => l.reduceRight((n, j) => (n ? { ...j, next: { block: n } } : j), null as any);
+  const symbolJson = (id: string, row: number, col: number) => ({ type: 'comp_scr_symbol', fields: { PART: part.id, SYMBOL: id }, inputs: { ROW: sh(N(row)), COL: sh(N(col)) } });
+  const makeSymbol = () => {
+    const l = picked().filter((i) => i.b.type !== 'comp_scr_symbol').map((i) => i.b);
+    if (!l.length) return;
+    let id = '';
+    step(() => {
+      const right = Math.max(200, ...(ws.getTopBlocks(false) as Blockly.BlockSvg[]).map((b) => b.getBoundingRectangle().right)), n = symbols().length;
+      const def = Blockly.serialization.blocks.append({ type: 'ecran_symbole', x: right + 60, y: 40 + n * 180, fields: { NAME: `${t('symbole')} ${n + 1}` }, inputs: { DO: { block: chained(l.map(saveOne)) } } } as any, ws, { recordUndo: true });
+      const o = symbolOrigin(def, g.cw, g.ch);
+      def.data = `o:${o.col},${o.row}`;
+      const one = Blockly.serialization.blocks.append(symbolJson(def.id, o.row, o.col), ws, { recordUndo: true });
+      const prev = unitOf(l[0]).previousConnection!.targetConnection;
+      prev?.connect(one.previousConnection!);
+      l.forEach((b) => unitOf(b).dispose(true));
+      id = one.id;
+    });
+    pick(id);
+  };
+  /** The symbol becomes ordinary elements again, at this place only. */
+  const detach = (b: B) => {
+    const def = ws.getBlockById(String(b.getFieldValue('SYMBOL'))), ids: string[] = [];
+    if (!def) return;
+    const o = symbolOrigin(def, g.cw, g.ch), dc = at(b, 'COL', 1) - o.col, dr = at(b, 'ROW', 1) - o.row;
+    step(() => {
+      const l: any[] = [];
+      for (let x = input(def, 'DO'); x; x = x.getNextBlock()) if (x.isEnabled()) l.push(saveOne(x));
+      if (!l.length) return;
+      const big = (j: any) => (j.type === 'comp_oled_print' && j.fields.SIZE === '2' ? 2 : 1);
+      const go = (j: any) => {
+        for (const [n, i] of Object.entries<any>(j.inputs ?? {})) {
+          const q = i.block ?? i.shadow;
+          const d = (/^(COL|X)/.test(n) ? dc : dr) * (n[0] === 'X' ? g.cw : n[0] === 'Y' ? g.ch : 1 / big(j)), place_ = /^(COL|ROW|FROM|TO|[XY][12]?)$/.test(n);
+          if (place_ && q?.fields?.KEYS) q.fields.KEYS = keysText(parseKeys(q.fields.KEYS).map(([k, v]) => [k, v + d]));
+          else if (place_ && q?.fields?.NUM !== undefined) q.fields.NUM = Math.round(Number(q.fields.NUM) + d);
+          else if (n === 'DO') for (let y = i.block; y; y = y.next?.block) go(y);
+        }
+      };
+      l.forEach(go);
+      const first = Blockly.serialization.blocks.append(chained(l), ws, { recordUndo: true }), prev = b.previousConnection!.targetConnection;
+      b.unplug(true);
+      prev?.connect(first.previousConnection!);
+      for (let x: B | null = first, k = l.length; x && k--; x = x.getNextBlock()) ids.push(x.id);
+      b.dispose(true);
+    });
+    pick(ids[0] ?? null, ids);
+  };
+  /* ---- Timeline ---- */
+  let foot: 'pages' | 'time' = 'pages', playing = 0;
+  const timeBox = $('.lv-time');
+  const POS = ['X', 'Y', 'X1', 'Y1', 'X2', 'Y2', 'COL', 'ROW'];
+  const animIn = (b: B) => b.inputList.map((i) => i.name).filter((n) => input(b, n)?.type === 'film_val');
+  const onOf = (b: B) => { const s = showOf(b), c = s && input(s, 'COND'); return c?.type === 'film_on' ? c : null; };
+  const msOf = () => Number(view()?.film?.getFieldValue('MS') ?? 3000);
+  const seek = (x: number) => {
+    stop();
+    now.t = x;
+    refresh();
+    if (!prop.contains(document.activeElement)) props();
+  };
+  const stop = () => {
+    if (!playing) return;
+    cancelAnimationFrame(playing);
+    playing = 0;
+  };
+  const play = () => {
+    if (playing) return stop(), seek(Math.round(now.t / 50) * 50);
+    const ms = msOf(), loop = view().film?.getFieldValue('MODE') === 'loop', from = performance.now() - (now.t >= ms ? 0 : now.t);
+    const turn = () => {
+      const x = performance.now() - from;
+      if (box !== el || (!loop && x >= ms)) return (playing = 0), box === el && seek(ms);
+      now.t = x % ms;
+      views = screenViews(ws, part, t);
+      paintView(cv, part, view(), K);
+      place();
+      tl.tick(now.t, ms);
+      playing = requestAnimationFrame(turn);
+    };
+    playing = requestAnimationFrame(turn);
+    tl.draw();
+  };
+  /** The page goes into an animated scene. */
+  const startFilm = () => {
+    const v = view();
+    if (v.film || v.symbol) return;
+    let film: B | null = null;
+    step(() => {
+      const inPages = v.into?.getSourceBlock().type === 'comp_scr_page', setup = !!prog()?.getInputTargetBlock('SETUP')?.getDescendants(false).includes(v.blocks[0]) || (!v.blocks.length && v.into === prog()?.getInput('SETUP')?.connection);
+      film = Blockly.serialization.blocks.append({ type: 'comp_scr_film', fields: { PART: part.id, MODE: setup ? 'once' : 'loop', MS: 3000 } }, ws, { recordUndo: true });
+      const inner = film.getInput('DO')!.connection!, first = v.blocks[0] ?? null;
+      if (first) {
+        const home = first.getSurroundParent(), top = (b: B) => { let x: B | null = b; while (x && x.getSurroundParent() !== home) x = x.getSurroundParent(); return x; };
+        const mine = new Set(v.blocks.map(top).filter(Boolean));
+        let last = first;
+        for (let b: B | null = first; b && b.type !== 'arduino_delay'; b = b.getNextBlock()) if (mine.has(b)) last = b;
+        const prev = first.previousConnection!.targetConnection, next = last.getNextBlock();
+        next?.previousConnection!.disconnect();
+        first.previousConnection!.disconnect();
+        inner.connect(first.previousConnection!);
+        prev?.connect(film.previousConnection!);
+        if (next) film.nextConnection!.connect(next.previousConnection!);
+      } else {
+        const old = v.into!.targetBlock();
+        old?.previousConnection!.disconnect();
+        v.into!.connect(film.previousConnection!);
+        if (old) film.nextConnection!.connect(old.previousConnection!);
+      }
+      if (!v.blocks.some(isClear)) { // the scene is drawn again and again: it starts from an empty screen
+        const clear: any = kind === 'tft' ? { type: 'comp_tft_clear', fields: { PART: part.id }, inputs: { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x0000' } }) } } : { type: 'comp_screen_clear', fields: { PART: part.id } };
+        const made = Blockly.serialization.blocks.append(chained([clear, ...(v.back?.items ?? []).map((i) => saveOne(unitOf(i.b)))]), ws, { recordUndo: true });
+        let tail = made as B;
+        while (tail.getNextBlock()) tail = tail.getNextBlock()!;
+        const old = inner.targetBlock();
+        old?.previousConnection!.disconnect();
+        inner.connect(made.previousConnection!);
+        if (old) tail.nextConnection!.connect(old.previousConnection!);
+      }
+      const wait = film.getNextBlock();
+      let others = false;
+      for (let b: B | null = film; b; b = b.getPreviousBlock()) if (b !== film && startsPage(b, part.id) && b.getSurroundParent() === film.getSurroundParent()) others = true;
+      for (let b = film.getNextBlock(); b; b = b.getNextBlock()) if (startsPage(b, part.id)) others = true;
+      if (wait?.type === 'arduino_delay' && !setup) {
+        if (others && !inPages) film.setFieldValue(Math.max(1000, constant(wait, 'MS') ?? 3000), 'MS');
+        wait.dispose(true);
+      }
+      if (others && !inPages) film.setFieldValue('once', 'MODE');
+    });
+    const k = views.findIndex((x) => x.film?.id === film!.id);
+    if (k >= 0) cur = k;
+    now.t = 0;
+    pick(null);
+  };
+  const prog = () => ws.getBlocksByType('arduino_programme', false)[0];
+  /** Writes when an element is there; the whole scene: the condition goes away. */
+  const setSpan = (b: B, l: [number, number][] | null, blink?: boolean) => {
+    const c = onOf(b), ms = msOf(), all = !l || (l.length === 1 && l[0][0] <= 0 && l[0][1] >= ms);
+    if (c && all && !(blink ?? c.getFieldValue('MODE') === 'blink')) return setShow('mode', '', b);
+    if (c) return void (l && c.setFieldValue(spansText(l), 'KEYS'), blink !== undefined && c.setFieldValue(blink ? 'blink' : 'vu', 'MODE'));
+    if (all && !blink) return;
+    const json = { type: 'film_on', fields: { MODE: blink ? 'blink' : 'vu', KEYS: spansText(l ?? [[0, ms]]) } }, s = showOf(b);
+    if (s) return plug(s, 'COND', json);
+    const made = Blockly.serialization.blocks.append({ type: 'comp_scr_show', fields: { PART: part.id, MODE: 'if', FX: '0' }, inputs: { COND: { block: json } } }, ws, { recordUndo: true }), prev = b.previousConnection!.targetConnection;
+    b.unplug(true);
+    prev?.connect(made.previousConnection!);
+    made.getInput('DO')!.connection!.connect(b.previousConnection!);
+  };
+  /** Gives key frames to a number. */
+  const animate = (b: B, n: string, k: [number, number][], soft = true) => {
+    if (constant(b, n) === null) return;
+    if (input(b, n)?.type === 'film_val') input(b, n)!.setFieldValue(keysText(k), 'KEYS'), input(b, n)!.setFieldValue(soft ? '1' : '0', 'EASE');
+    else plug(b, n, { type: 'film_val', fields: { KEYS: keysText(k), EASE: soft ? '1' : '0' } });
+  };
+  const FX: [string, string][] = [['left', 'Arrive par la gauche'], ['right', 'Arrive par la droite'], ['top', 'Arrive par le haut'], ['bottom', 'Arrive par le bas'], ['cross', 'Traverse l’écran'], ['grow', 'Grandit'], ['on', 'Apparaît maintenant'], ['off', 'Disparaît maintenant'], ['blink', 'Clignote']];
+  const fxFor = (b: B) => FX.filter(([k]) => {
+    const px = isFree(b), has = (n: string) => constant(b, n) !== null;
+    if (/^(left|top)$/.test(k)) return px;
+    if (k === 'right' || k === 'cross') return px || has('COL');
+    if (k === 'bottom') return px || has('ROW');
+    if (k === 'grow') return has('R') || has('W');
+    return true;
+  });
+  const effect = (b: B, k: string) => {
+    const i = view().all.find((x) => x.b === b);
+    if (!i) return;
+    const ms = msOf(), t0 = now.t < 1e8 ? Math.min(keyTime(), ms - 300) : 0, t1 = Math.min(ms, t0 + 800), xs = ['X', 'X1', 'X2'].filter((n) => constant(b, n) !== null), ys = ['Y', 'Y1', 'Y2'].filter((n) => constant(b, n) !== null);
+    const slide = (l: string[], d: number) => l.forEach((n) => { const v = constant(b, n)!; animate(b, n, [[t0, v + d], [t1, v]]); });
+    if (k === 'left') slide(xs, -(i.x + i.w));
+    else if (k === 'top') slide(ys, -(i.y + i.h));
+    else if (k === 'right') xs.length ? slide(xs, g.w - i.x) : animate(b, 'COL', [[t0, Math.floor(g.cols / sizeOf(b))], [t1, constant(b, 'COL')!]]);
+    else if (k === 'bottom') ys.length ? slide(ys, g.h - i.y) : animate(b, 'ROW', [[t0, Math.floor(g.rows / sizeOf(b))], [t1, constant(b, 'ROW')!]]);
+    else if (k === 'cross') xs.length ? xs.forEach((n) => { const v = constant(b, n)!; animate(b, n, [[0, v - i.x - i.w], [ms, v - i.x + g.w]], false); }) : animate(b, 'COL', [[0, 1], [ms, Math.floor(g.cols / sizeOf(b))]], false);
+    else if (k === 'grow') ['R', 'W', 'H'].forEach((n) => { const v = constant(b, n); if (v !== null) animate(b, n, [[t0, n === 'R' ? 1 : 2], [t1, v]]); });
+    else if (k === 'on') setSpan(b, [[t0, ms]]);
+    else if (k === 'off') setSpan(b, [[0, Math.max(50, keyTime())]]);
+    else if (k === 'blink') setSpan(b, onOf(b) ? parseSpans(onOf(b)!.getFieldValue('KEYS')) : [[0, ms]], true);
+  };
+  const eachKey = (b: B, f: (k: [number, number][]) => [number, number][]) => animIn(b).forEach((n) => {
+    const x = input(b, n)!, k = f(parseKeys(x.getFieldValue('KEYS')));
+    if (k.length > 1) x.setFieldValue(keysText(k), 'KEYS');
+    else { // a single place left: a simple number again
+      const v = k[0]?.[1] ?? valueNow(x);
+      x.dispose(true);
+      plug(b, n, N(v));
+    }
+  });
+  const blockOf = (id: string) => ws.getBlockById(id)!;
+  const tl = timeline(timeBox, {
+    t,
+    state: () => {
+      const v = view();
+      if (!v?.film) return null;
+      const on = new Set(picked().map((i) => i.b.id)), one = item();
+      return {
+        ms: msOf(), loop: v.film.getFieldValue('MODE') === 'loop', t: Math.min(now.t, msOf()), playing: !!playing, key: null, fx: one ? fxFor(one.b) : [],
+        rows: [...v.all].reverse().map((i) => ({ id: i.b.id, name: layerInfo(i.b.id).n ?? autoName(i.b), kind: kindOf(i.b.type), on: on.has(i.b.id), spans: onOf(i.b) ? parseSpans(onOf(i.b)!.getFieldValue('KEYS')) : null, blink: onOf(i.b)?.getFieldValue('MODE') === 'blink', keys: [...new Set(animIn(i.b).flatMap((n) => parseKeys(input(i.b, n)!.getFieldValue('KEYS')).map((k) => k[0])))].sort((a, b) => a - b) })),
+      };
+    },
+    start: startFilm, seek, play: () => play(),
+    select: (id) => sel !== id && pick(id),
+    key: (id) => {
+      const b = blockOf(id), at0 = keyTime();
+      step(() => POS.concat(['W', 'H', 'R']).forEach((n) => {
+        const v = constant(b, n), x = input(b, n);
+        if (v === null || (/^[WHR]$/.test(n) && x?.type !== 'film_val')) return;
+        if (x?.type === 'film_val') setValue(b, n, v);
+        else animate(b, n, at0 ? [[0, v], [at0, v]] : [[0, v], [Math.min(1000, msOf()), v]]);
+      }));
+      props();
+    },
+    moveKey: (id, a, b, grp) => step(() => eachKey(blockOf(id), (k) => k.map((q) => (q[0] === a ? [b, q[1]] : q))), grp),
+    dropKey: (id, x) => (step(() => eachKey(blockOf(id), (k) => k.filter((q) => q[0] !== x))), props()),
+    span: (id, a, b, grp) => (step(() => setSpan(blockOf(id), [[a, b]]), grp), sel !== id && pick(id)),
+    fx: (id, k) => (step(() => effect(blockOf(id), k)), (now.t = /^(on|off)$/.test(k) ? now.t : 0), refresh(), props(), play()),
+    clean: (id) => (step(() => (setSpan(blockOf(id), null, false), eachKey(blockOf(id), (k) => k.slice(-1)))), props()),
+    set: (o) => step(() => { const f = view().film!; if (o.ms) f.setFieldValue(o.ms, 'MS'); if (o.loop !== undefined) f.setFieldValue(o.loop ? 'loop' : 'once', 'MODE'); }),
+  });
+  const setFoot = (x: typeof foot) => {
+    stop();
+    foot = x;
+    recording = x === 'time';
+    now.t = recording ? 0 : 1e9;
+    strip.hidden = recording;
+    timeBox.hidden = !recording;
+    el.classList.toggle('timing', recording);
+    el.querySelectorAll<HTMLElement>('[data-foot]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.foot === x)));
+    refresh(false);
+    props();
+  };
   /* ---- Pages ---- */
   const pageOf = (v: View | undefined): Stretch | null => {
     if (!v) return null;
     const p = v.into?.getSourceBlock();
     if (p?.type === 'comp_scr_page') return { first: p, last: p, page: true };
-    const c = v.blocks.find(isClear);
+    const c = v.film ?? v.blocks.find(isClear);
     return c ? stretchOf(c, part.id) : null;
   };
   const chain = (b: B) => { while (b.getPreviousBlock()?.getNextBlock() === b) b = b.getPreviousBlock()!; return b; };
   const pages = () => {
     if (!full) return;
+    if (foot === 'time') return tl.draw();
     const sig = views.map((v) => v.name).join('|') + g.w;
     if (sig !== shown.pages) {
       shown.pages = sig;
@@ -707,7 +1006,7 @@ export function openLiveScreen(host: LiveHost) {
       paintView(d.querySelector('canvas')!, part, views[i], Number(strip.dataset.k));
       d.classList.toggle('on', i === cur);
       d.classList.toggle('fixed', !pageOf(views[i]));
-      d.querySelector<HTMLElement>('[data-pg=dup]')!.hidden = !views[i].all.length;
+      d.querySelector<HTMLElement>('[data-pg=dup]')!.hidden = !views[i].all.length || !!views[i].symbol;
       d.querySelector<HTMLElement>('[data-pg=del]')!.hidden = !pageOf(views[i]);
     });
   };
@@ -770,8 +1069,8 @@ export function openLiveScreen(host: LiveHost) {
   const condJson = (c: ValueChoice | undefined): any => !c ? { type: 'logic_boolean', fields: { BOOL: 'TRUE' } }
     : conds().some((x) => x.label === c.label) ? c.json
       : { type: 'logic_compare', fields: { OP: 'GT' }, inputs: { A: { block: c.json }, B: { shadow: N(25) } } };
-  const setShow = (what: string, value: string) => {
-    const b = item()!.b, s = showOf(b);
+  const setShow = (what: string, value: string, of?: B) => {
+    const b = of ?? item()!.b, s = showOf(b);
     step(() => {
       if (what === 'mode' && !value && s) {
         const first = input(s, 'DO')!, prev = s.previousConnection!.targetConnection;
@@ -789,7 +1088,7 @@ export function openLiveScreen(host: LiveHost) {
         const loop = ws.getBlocksByType('arduino_programme', false)[0]?.getInput('LOOP')?.connection;
         const inSetup = !!ws.getBlocksByType('arduino_programme', false)[0]?.getInputTargetBlock('SETUP')?.getDescendants(false).includes(b);
         b.unplug(true);
-        if (inSetup && loop) prev = loop; // the condition must be looked at all the time
+        if (inSetup && loop && !filmOf(b)) prev = loop; // the condition must be looked at all the time
         prev?.connect(made.previousConnection!);
         made.getInput('DO')!.connection!.connect(b.previousConnection!);
       } else if (!s) return;
@@ -806,6 +1105,7 @@ export function openLiveScreen(host: LiveHost) {
         }
       }
     });
+    if (of) return;
     const k = views.findIndex((v) => v.items.some((i) => i.b.id === b.id));
     if (k >= 0) cur = k;
     pick(b.id);
@@ -901,7 +1201,7 @@ export function openLiveScreen(host: LiveHost) {
       ${tx ? `<label class="lv-text">${esc(t(tx === 'LABEL' ? 'Nom' : 'Texte'))} <input data-t="${tx}" value="${esc(markup(input(b, tx)))}"></label>${tx === 'TEXT' ? choices('+ ' + t('valeur'), 'data-ins="TEXT"') : ''}` : ''}
       ${b.getInput('VALUE') ? `<label>${esc(t('Valeur'))} <b>${esc(markup(input(b, 'VALUE')))}</b></label>${choices(t('changer…'), 'data-src="VALUE"')}` : ''}${b.getInput('UNIT') ? `<label>${esc(t('Unité'))} <input data-t="UNIT" size="4" value="${esc(markup(input(b, 'UNIT')))}"></label>` : ''}</div>
       <div class="lv-row">${num('ROW', t('Ligne'), 1, g.rows)}${num('COL', t('Colonne'), 1, g.cols)}${num('X', 'x', 0, g.w - 1)}${num('Y', 'y', 0, g.h - 1)}${num('W', t('Largeur'), 1, g.w)}${num('H', t('Hauteur'), 1, g.h)}${num('R', t('Rayon'), 1, 200)}
-      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}${kind === 'lcd' ? '' : drop('LETTERS', t('Lettres'))}${kind === 'tft' ? drop('COLOR', t('Couleur')) : ''}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${b.type === 'comp_scr_react' ? `<div class="lv-row lv-show">🔥 ${num('HIGH', t('Au-dessus de'), -1e6, 1e6)}${drop('HICON', '')}${drop('HFX', '')}</div><div class="lv-row lv-show">❄ ${num('LOW', t('Au-dessous de'), -1e6, 1e6)}${drop('LICON', '')}${drop('LFX', '')}<button data-l="calm">${esc(t('Ne plus réagir'))}</button></div>` : b.type === 'comp_scr_value' ? `<div class="lv-row lv-show"><button data-l="react">🔥 ${esc(t('Faire réagir à un seuil'))}</button></div>` : ''}${arrangeRow(1)}${b.type === 'comp_scr_marquee' ? `<div class="lv-row"><label>${esc(t('Vitesse'))} <select data-ms>${[[500, 'lente'], [300, 'normale'], [150, 'rapide']].map(([v, l]) => `<option value="${v}"${constant(b, 'MS') === v ? ' selected' : ''}>${esc(t(String(l)))}</option>`).join('')}</select></label></div>` : ''}${showProps(b)}`;
+      ${drop('SIZE', t('Taille'))}${drop('ALIGN', t('Place'))}${drop('ICON', t('Icône'))}${drop('MODE', t('Dessin'))}${drop('STYLE', t('Style'))}${kind === 'lcd' ? '' : drop('LETTERS', t('Lettres'))}${kind === 'tft' ? drop('COLOR', t('Couleur')) : ''}<button data-l="go">${esc(t('Voir le bloc'))}</button><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${b.type === 'comp_scr_react' ? `<div class="lv-row lv-show">🔥 ${num('HIGH', t('Au-dessus de'), -1e6, 1e6)}${drop('HICON', '')}${drop('HFX', '')}</div><div class="lv-row lv-show">❄ ${num('LOW', t('Au-dessous de'), -1e6, 1e6)}${drop('LICON', '')}${drop('LFX', '')}<button data-l="calm">${esc(t('Ne plus réagir'))}</button></div>` : b.type === 'comp_scr_value' ? `<div class="lv-row lv-show"><button data-l="react">🔥 ${esc(t('Faire réagir à un seuil'))}</button></div>` : ''}${b.type === 'comp_scr_symbol' ? `<div class="lv-row"><button data-l="edsym">${lineIcon('pencil', 15)} ${esc(t('Modifier le symbole'))}</button><button data-l="detach">${esc(t('Détacher'))}</button></div>` : ''}${arrangeRow(1)}${b.type === 'comp_scr_marquee' ? `<div class="lv-row"><label>${esc(t('Vitesse'))} <select data-ms>${[[500, 'lente'], [300, 'normale'], [150, 'rapide']].map(([v, l]) => `<option value="${v}"${constant(b, 'MS') === v ? ' selected' : ''}>${esc(t(String(l)))}</option>`).join('')}</select></label></div>` : ''}${showProps(b)}`;
   };
   const refresh = (withProps = true) => {
     choicesNow = host.values();
@@ -957,6 +1257,7 @@ export function openLiveScreen(host: LiveHost) {
     return g.rows;
   };
   const edit = () => {
+    if (item()?.b.type === 'comp_scr_symbol') return void ((cur = Math.max(0, views.findIndex((v) => v.symbol === item()!.b.getFieldValue('SYMBOL')))), pick(null));
     const i = item(), tx = i && textInput(i.b);
     if (!i || !tx) return;
     const k = scale();
@@ -992,7 +1293,7 @@ export function openLiveScreen(host: LiveHost) {
     const r = cv.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * g.w, y: ((e.clientY - r.top) / r.height) * g.h };
   };
-  const hit = (p: { x: number; y: number }) => [...view().items].reverse().find((i) => !locked(i.b) && p.x >= i.x - 1 && p.x <= i.x + i.w + 1 && p.y >= i.y - 1 && p.y <= i.y + i.h + 1);
+  const hit = (p: { x: number; y: number }) => [...view().items].reverse().find((i) => !i.gone && !locked(i.b) && p.x >= i.x - 1 && p.x <= i.x + i.w + 1 && p.y >= i.y - 1 && p.y <= i.y + i.h + 1);
   const wrap = $('.lv-wrap');
   /** The edges and the middle of the others, and of the screen, pull what is moved. */
   const magnet = (box0: { x: number; y: number; w: number; h: number }, dx: number, dy: number, pull: boolean) => {
@@ -1110,7 +1411,7 @@ export function openLiveScreen(host: LiveHost) {
   };
   const nudge = (b: B, n: string, d: number, min: number, max: number) => {
     const v = constant(b, n);
-    if (v !== null && d) input(b, n)!.setFieldValue(Math.max(min, Math.min(max, v + d)), 'NUM');
+    if (v !== null && d) setValue(b, n, Math.max(min, Math.min(max, v + d)));
   };
   const isFree = (b: B) => !!b.getInput('X') || !!b.getInput('X1');
   const shift = (b: B, dx: number, dy: number) => {
@@ -1195,6 +1496,19 @@ export function openLiveScreen(host: LiveHost) {
     const v = view(), wait = () => ({ type: 'arduino_delay', inputs: { MS: sh(N(2000)) } });
     const loops = v.name.startsWith(t('En boucle')), waits = v.after?.getNextBlock()?.type === 'arduino_delay';
     const clear: any = kind === 'tft' ? { type: 'comp_tft_clear', fields: { PART: part.id }, inputs: { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x0000' } }) } } : { type: 'comp_screen_clear', fields: { PART: part.id } };
+    if (v.film) { // after the scene, which now ends
+      const film = v.film, next = film.getNextBlock();
+      let id = '';
+      step(() => {
+        film.setFieldValue('once', 'MODE');
+        const made = Blockly.serialization.blocks.append({ ...clear, ...(loops ? { next: { block: wait() } } : {}) }, ws, { recordUndo: true }), last = made.getNextBlock() ?? made;
+        id = made.id;
+        next?.previousConnection!.disconnect();
+        film.nextConnection!.connect(made.previousConnection!);
+        if (next) last.nextConnection!.connect(next.previousConnection!);
+      });
+      return void (cur = Math.max(0, views.findIndex((x) => x.blocks.some((b) => b.id === id))));
+    }
     if (loops && v.back && v.items.length) step(() => { // the first page also starts by clearing: the last one comes before it
       const first = Blockly.serialization.blocks.append(clear, ws, { recordUndo: true });
       let head = v.blocks[0];
@@ -1230,6 +1544,18 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'grid') return (grid = !grid), remember('grid', grid ? '1' : ''), refresh(false);
     if (d.z) return zoomTo(d.z === '0' ? 0 : d.z === '+' ? 1 : -1);
     if (d.tab) return (tab = d.tab), remember('tab', tab), panels();
+    if (d.foot) return setFoot(d.foot as typeof foot);
+    if (d.l === 'detach') return detach(item()!.b);
+    if (d.l === 'edsym' || d.sy === 'edit') {
+      const id = d.sy ? b.closest<HTMLElement>('.sy')!.dataset.id : item()!.b.getFieldValue('SYMBOL');
+      return (cur = Math.max(0, views.findIndex((v) => v.symbol === id))), pick(null);
+    }
+    if (d.sy === 'make') return makeSymbol();
+    if (d.sy) {
+      const id = b.closest<HTMLElement>('.sy')!.dataset.id!, o = symbolOrigin(blockOf(id), g.cw, g.ch);
+      if (d.sy === 'put') return put(symbolJson(id, o.row, o.col), true);
+      return step(() => blockOf(id).dispose(false)), pick(null);
+    }
     if (d.ly) {
       const id = b.closest<HTMLElement>('.ly')!.dataset.id!, x = ws.getBlockById(id)!;
       if (d.ly === 'lock') setLayer(id, { l: layerInfo(id).l ? undefined : 1 }), host.changed?.(), refresh();
@@ -1310,6 +1636,8 @@ export function openLiveScreen(host: LiveHost) {
       return host.changed?.(), f.blur(), refresh();
     }
     if ('v' in d) return;
+    const sy = f.closest<HTMLElement>('.sy')?.dataset.id;
+    if (sy) return f.blur(), step(() => f.value.trim() && blockOf(sy).setFieldValue(f.value.trim(), 'NAME'));
     if (d.l === 'view') return void ((cur = Number(f.value)), pick(null));
     if (!i) return;
     if (d.show) return setShow(d.show, f.value);
@@ -1328,7 +1656,7 @@ export function openLiveScreen(host: LiveHost) {
       i.b.setFieldValue(f.value, d.f!);
       keepPlace(i.b, z);
     });
-    else if (d.n && f.value !== '') step(() => plug(i.b, d.n!, N(Math.max(Number(f.min), Math.min(Number(f.max), Number(f.value))))));
+    else if (d.n && f.value !== '') step(() => setValue(i.b, d.n!, Math.max(Number(f.min), Math.min(Number(f.max), Number(f.value)))));
     else return;
     f.blur();
     props();
@@ -1394,7 +1722,8 @@ export function openLiveScreen(host: LiveHost) {
     const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], key = e.ctrlKey || e.metaKey ? e.key.toLowerCase() : '';
     if (e.key === 'Escape') tool !== 'sel' ? setTool('sel') : i ? pick(null) : close();
     else if (full && !key && /^[+=\-0]$/.test(e.key)) zoomTo(e.key === '0' ? 0 : e.key === '-' ? -1 : 1);
-    else if (i && (e.key === 'Delete' || e.key === 'Backspace')) remove();
+    else if (recording && e.key === ' ' && view().film) play();
+    else if (i && (e.key === 'Delete' || e.key === 'Backspace')) (recording && tl.dropPicked()) || remove();
     else if (i && e.key === 'Enter') edit();
     else if (i && arrow) move(arrow[0] * (free ? far : g.cw * Math.max(...all.map((x) => sizeOf(x.b)))), arrow[1] * (free ? far : g.ch * Math.max(...all.map((x) => sizeOf(x.b)))));
     else if (key === 'a') pick(view().items.at(-1)?.b.id ?? null, view().items.map((x) => x.b.id));
@@ -1438,6 +1767,9 @@ export function openLiveScreen(host: LiveHost) {
     ws.removeChangeListener(listen);
     window.removeEventListener('resize', resized);
     tries.clear();
+    stop();
+    recording = false;
+    now.t = 1e9;
     clearTimeout(soon);
     el.remove();
     if (box === el) box = null;
@@ -1451,6 +1783,7 @@ export function openLiveScreen(host: LiveHost) {
   const loopAt = views.findIndex((v) => v.name === t('En boucle') && v.items.length);
   cur = loopAt >= 0 ? loopAt : Math.max(0, written);
   const asked = views.findIndex((v) => v.items.some((i) => i.b.id === host.select));
+  setFoot(host.time && full ? 'time' : 'pages');
   if (host.select && asked >= 0) (cur = asked), pick(host.select);
   else refresh();
   $('.lv-stage').focus();

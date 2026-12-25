@@ -1,4 +1,5 @@
 import { fastTft } from './fasttft';
+import { filmOf, parseKeys, parseSpans, symbolOf, symbolOrigin } from './film';
 import { OLED_NEGATIVE, TFT_ICON, TITLE_CODE, titleCall, reactCode } from './screenlook';
 import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed, chipCode, setCode, segSize } from './segments';
@@ -254,6 +255,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   lcdReserve = 0;
   /** Last block of a page redrawn without flicker → the line that ends it. */
   pageEnds = new Map<string, string>();
+  filmBack = '0x0000'; // what is behind the elements of an animated scene
   /** Tables of the user's fonts, to complete with the special letters of the program. */
   letterRows = new Map<string, (ch: string) => string>();
   /** The parts named by the blocks. */
@@ -304,7 +306,14 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   }
 
   value(block: Blockly.Block, name: string, order: number, fallback = '0') {
-    return this.valueToCode(block, name, order) || fallback;
+    const code = this.valueToCode(block, name, order) || fallback;
+    // inside a symbol, everything moves with the place where it is put
+    if (/^(COL|ROW|FROM|TO|[XY][12]?)$/.test(name) && block.type.startsWith('comp_') && symbolOf(block)) {
+      const big = block.type === 'comp_oled_print' && block.getFieldValue('SIZE') === '2' ? ' / 2' : '';
+      const g_ = partOf(String(block.getFieldValue('PART') ?? ''))?.type === 'tft' ? [12, 16] : [6, 8];
+      return `(${code} + ${/^(COL|X)/.test(name) ? 'symC' : 'symL'}${name[0] === 'X' ? ' * ' + g_[0] : name[0] === 'Y' ? ' * ' + g_[1] : big})`;
+    }
+    return code;
   }
 }
 
@@ -1922,19 +1931,19 @@ f['comp_oled_print'] = (b, g) => {
   return `oledEcrire(texte(${g.value(b, 'TEXT', Order.NONE, '""')}), ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')}, ${b.getFieldValue('SIZE')});\n`;
 };
 /* « effacer » followed by the writing of the new page: the old one must not disappear in between (it would flicker). */
-const PAGE_WRITES = new Set(['comp_scr_title', 'comp_scr_react', 'comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show',
+const PAGE_WRITES = new Set(['comp_scr_title', 'comp_scr_react', 'comp_lcd_print', 'comp_lcd_center', 'comp_lcd_bar', 'comp_lcd_icon', 'comp_oled_print', 'comp_scr_align', 'comp_scr_text', 'comp_scr_value', 'comp_scr_blink', 'comp_scr_icon', 'comp_scr_marquee', 'comp_scr_show', 'comp_scr_symbol',
   'comp_oled_text_xy', 'comp_oled_pixel', 'comp_oled_line', 'comp_oled_rect', 'comp_oled_circle', 'comp_oled_bar', 'comp_oled_gauge', 'comp_oled_graph', 'comp_scr_font', 'comp_scr_chart', 'comp_oled_pattern']);
 const PAGE_SILENT = new Set(['variables_set', 'math_change', 'texte_set', 'texte_append', 'arduino_serial_print', 'comp_led']);
-const PAGE_TFT = /^comp_(tft_(text|rect|circle|line|pixel|bar)|scr_(title|react|align|text|value|blink|icon|marquee))$/;
+const PAGE_TFT = /^comp_(tft_(text|rect|circle|line|pixel|bar)|scr_(title|react|align|text|value|blink|icon|marquee|symbol|show))$/;
 /** A « si » that only draws, or not, on the page. */
-const quietIf = (b: Blockly.Block, id: string) => b.type === 'controls_if' && b.getDescendants(false).every((x) => !!x.outputConnection || x.type === 'controls_if' || PAGE_SILENT.has(x.type) || (PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id) || x.id === b.nextConnection?.targetBlock()?.id || !inside(b, x));
+const quietIf = (b: Blockly.Block, id: string) => b.type === 'controls_if' && b.getDescendants(false).every((x) => !!x.outputConnection || x.type === 'controls_if' || PAGE_SILENT.has(x.type) || (PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id && x.type !== 'comp_scr_show') || x.id === b.nextConnection?.targetBlock()?.id || !inside(b, x));
 const inside = (b: Blockly.Block, x: Blockly.Block) => { for (let p = x.getSurroundParent(); p; p = p.getSurroundParent()) if (p === b) return true; return false; };
 function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled' | 'tft'): boolean {
   if (kind === 'lcd' && g.lcdReserve === 8) return false; // big digits and charts change the drawings: a real clear is safer
   let last: Blockly.Block | null = null;
   for (let x = b.getNextBlock(); x; x = x.getNextBlock()) {
     if (!x.isEnabled()) continue;
-    if (kind === 'tft') { if ((PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id) || quietIf(x, id)) last = x; else if (!PAGE_SILENT.has(x.type)) break; }
+    if (kind === 'tft') { if ((PAGE_TFT.test(x.type) && x.getFieldValue('PART') === id && (x.type !== 'comp_scr_show' || (x.getFieldValue('FX') === '0' && filmOf(x)))) || quietIf(x, id)) last = x; else if (!PAGE_SILENT.has(x.type)) break; }
     else if (PAGE_WRITES.has(x.type) && x.getFieldValue('PART') === id && (x.type !== 'comp_scr_show' || x.getFieldValue('FX') === '0')) last = x;
     else if (!PAGE_SILENT.has(x.type)) break;
   }
@@ -5552,11 +5561,24 @@ f['comp_scr_react'] = (b, g) => {
   const inLoop = top.type.startsWith('procedures_') || !!top.getInputTargetBlock('LOOP')?.getDescendants(false).includes(b);
   return `ecrReagir(${k}, ${textOf(b, g, 'LABEL')}, ${n('VALUE', '0')}, ${textOf(b, g, 'UNIT')}, ${n('ROW', '1')}, ${n('HIGH', '30')}, ${ic('HICON')}, ${b.getFieldValue('HFX') || 0}, ${n('LOW', '0')}, ${ic('LICON')}, ${b.getFieldValue('LFX') || 0});\n${inLoop ? '' : `ecrRea[${k}].vu = 255;  // écrit une seule fois : il clignote jusqu'à la prochaine page\n`}`;
 };
+/** Writes spaces in place of a text. */
+function useBlanks(g: Gen) {
+  g.definitions.set('ecrmontre', `// Écrit des espaces à la place d'un texte
+void ecrBlancs(String s, int c, int l, int taille) {
+  String v = "";
+  for (int i = ecrLong(s); i > 0; i--) v += ' ';
+  ${g.ecrKinds.has('oled') ? `${g.ecrKinds.size > 1 ? 'if (ecrGenre == 1) ' : ''}oledEcrire(v, c, l, taille);${g.ecrKinds.size > 1 ? '\n  else ecrEcrire(v, c, l);' : ''}` : 'ecrEcrire(v, c, l);'}
+}`);
+}
 /** What takes a block away from the screen. */
 function eraser(b: Blockly.Block, g: Gen): string {
   const v = (n: string, d = '0') => g.value(b, n, Order.NONE, d), kind = partOf(String(b.getFieldValue('PART') ?? ''))?.type;
-  const zone = (x: string, y: string, w: string, h: string) => (kind === 'tft' ? `tftRempli(${x}, ${y}, ${w}, ${h}, 0x0000);\n` : `oledRectangle(${x}, ${y}, ${w}, ${h}, 2);\n`);
+  const zone = (x: string, y: string, w: string, h: string) => (kind === 'tft' ? `tftRempli(${x}, ${y}, ${w}, ${h}, ${g.filmBack});\n` : `oledRectangle(${x}, ${y}, ${w}, ${h}, 2);\n`);
   const blank = (size: string) => `ecrBlancs(${textOf(b, g, 'TEXT')}, ${v('COL', '1')}, ${v('ROW', '1')}, ${size});\n`;
+  if (b.type === 'comp_scr_symbol') {
+    const def = b.workspace.getBlockById(String(b.getFieldValue('SYMBOL'))), o = def && symbolOrigin(def, kind === 'tft' ? 12 : 6, kind === 'tft' ? 16 : kind === 'lcd' ? 9 : 8);
+    return def ? `symL = ${v('ROW', '1')} - ${o!.row};\nsymC = ${v('COL', '1')} - ${o!.col};\n${chain(def, 'DO').filter((x) => x.isEnabled()).map((x) => eraser(x, g)).join('')}symL = symC = 0;\n` : '';
+  }
   if (b.type === 'comp_scr_marquee') return `ecrDef[${Math.max(0, marquees(g).findIndex((x) => x.id === b.id))}].vu = 0;\necrLigneVide(${v('ROW', '1')});\n`;
   if (/^comp_(scr_(align|value|blink|react|title)|lcd_(center|bar|scroll))$/.test(b.type)) return `ecrLigneVide(${v('ROW', '1')});\n`;
   if (/^comp_(lcd_print|scr_text)$/.test(b.type)) return blank('1');
@@ -5579,12 +5601,7 @@ f['comp_scr_show'] = (b, g) => {
   const draw = g.statementToCode(b, 'DO');
   if (/oledRectangle/.test(erase)) oledDraw(b, g, '');
   ecrOf(b, g);
-  g.definitions.set('ecrmontre', `// Écrit des espaces à la place d'un texte
-void ecrBlancs(String s, int c, int l, int taille) {
-  String v = "";
-  for (int i = ecrLong(s); i > 0; i--) v += ' ';
-  ${g.ecrKinds.has('oled') ? `${g.ecrKinds.size > 1 ? 'if (ecrGenre == 1) ' : ''}oledEcrire(v, c, l, taille);${g.ecrKinds.size > 1 ? '\n  else ecrEcrire(v, c, l);' : ''}` : 'ecrEcrire(v, c, l);'}
-}`);
+  useBlanks(g);
   const cond = g.value(b, 'COND', Order.NONE, 'true');
   const show = b.getFieldValue('MODE') === 'blink' ? `!(${cond}) || (millis() / 400) % 2 == 0` : cond;
   const lines = (c: string, d: number) => g.prefixLines(c, g.INDENT.repeat(d)).replace(/[ \t]+$/, '');
@@ -5614,6 +5631,129 @@ ${lines(erase, 2)}    montre = false;
   }
 }
 `;
+};
+
+/* ---- Animated scenes and symbols (film.ts) ---- */
+function useFilm(g: Gen) {
+  g.definitions.set('film', `// Scène animée : le temps passé (en ms), et la valeur d'un réglage à ce moment-là
+unsigned long filmT = 0;
+int filmVal(const int16_t *cles, uint8_t nb, bool doux) {  // cles : temps (en 1/100 s), valeur, temps, valeur…
+  int t = filmT / 10;
+  int avantT = pgm_read_word(cles), avantV = (int16_t)pgm_read_word(cles + 1);
+  if (t <= avantT) return avantV;
+  for (uint8_t i = 1; i < nb; i++) {
+    int t2 = pgm_read_word(cles + 2 * i), v2 = (int16_t)pgm_read_word(cles + 2 * i + 1);
+    if (t < t2) {
+      float f = (float)(t - avantT) / (t2 - avantT);
+      if (doux) f = f * f * (3 - 2 * f);
+      return round(avantV + (v2 - avantV) * f);
+    }
+    avantT = t2;
+    avantV = v2;
+  }
+  return avantV;
+}
+bool filmVu(const int16_t *cles, uint8_t nb) {  // cles : de, à, de, à…
+  int t = filmT / 10;
+  for (uint8_t i = 0; i < nb; i++) if (t >= (int)pgm_read_word(cles + 2 * i) && t < (int)pgm_read_word(cles + 2 * i + 1)) return true;
+  return false;
+}`);
+}
+/** A table of key frames in flash memory; the same one twice is written once. */
+function filmTable(g: Gen, nums: number[]): string {
+  const id = 'filmcle:' + nums.join();
+  if (!g.definitions.has(id)) {
+    const n_ = [...g.definitions.keys()].filter((k) => k.startsWith('filmcle:')).length + 1;
+    g.definitions.set(id, `const int16_t FILM_CLES_${n_}[] PROGMEM = {${nums.join(', ')}};`);
+  }
+  return /FILM_CLES_\d+/.exec(g.definitions.get(id)!)![0];
+}
+const short16 = (v: number) => Math.max(-32768, Math.min(32767, Math.round(v)));
+f['film_val'] = (b, g) => {
+  const k = parseKeys(b.getFieldValue('KEYS'));
+  if (k.length < 2) return [String(k[0]?.[1] ?? 0), Order.ATOMIC];
+  useFilm(g);
+  return [`filmVal(${filmTable(g, k.flatMap(([t, v]) => [short16(t / 10), short16(v)]))}, ${k.length}, ${b.getFieldValue('EASE') !== '0'})`, Order.ATOMIC];
+};
+f['film_on'] = (b, g) => {
+  const end = Number(filmOf(b)?.getFieldValue('MS') ?? 1e9), k = parseSpans(b.getFieldValue('KEYS'));
+  if (!k.length) return ['false', Order.ATOMIC];
+  useFilm(g);
+  const c = `filmVu(${filmTable(g, k.flatMap(([a, z]) => [short16(a / 10), z >= end ? 32767 : short16(z / 10)]))}, ${k.length})`;
+  return b.getFieldValue('MODE') === 'blink' ? [`(${c} && (filmT / 250) % 2 == 0)`, Order.ATOMIC] : [c, Order.ATOMIC];
+};
+f['comp_scr_film'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  useFilm(g);
+  const I = g.INDENT, ms = Math.max(100, Number(b.getFieldValue('MS')) || 3000), once = b.getFieldValue('MODE') === 'once', id = String(b.getFieldValue('PART'));
+  let body = g.statementToCode(b, 'DO'), before = '';
+  if (!body.trim()) return '';
+  const own = (x: Blockly.Block | null, out: Blockly.Block[] = []): Blockly.Block[] => {
+    for (; x; x = x.getNextBlock()) if (x.isEnabled()) out.push(x), x.inputList.forEach((i) => i.type === Blockly.inputs.inputTypes.STATEMENT && own(i.connection!.targetBlock(), out));
+    return out;
+  };
+  const all = own(b.getInputTargetBlock('DO')), clear = all.find((x) => /_clear$/.test(x.type));
+  const page = /(?<![A-Za-z])(lcd|oled|tft)DebutPage\(/.test(body);
+  let first = '';
+  if (!page) { // no picture kept in memory: only what moves is wiped, then everything is written again
+    if (clear) {
+      const [c] = [g.blockToCode(clear, true) as string], line = c.split('\n').find((l) => /Effacer|Rempli/.test(l)) ?? '';
+      if (line) (body = body.replace(line, `if (filmDebut) ${line}`)), (first = once ? 'bool filmDebut = true;' : 'bool filmDebut = false;');
+    }
+    if (clear?.type === 'comp_tft_clear') g.filmBack = tftCol(clear, g, 'COLOR', '0');
+    const wipes: string[] = [];
+    for (const x of all) {
+      if (String(x.getFieldValue('PART') ?? '') !== id) continue;
+      const vals = x.getDescendants(false).filter((y) => y.type === 'film_val' && y.isEnabled()).filter((y) => { let p: Blockly.Block | null = y.getParent(); while (p?.outputConnection) p = p.getParent(); return p === x; });
+      const erase = vals.length ? eraser(x, g) : '';
+      if (!erase) continue;
+      const sum = vals.map((y, i) => `${(g.blockToCode(y) as unknown as Val)[0]}${i ? ' * ' + (31 * i) + 'L' : ''}`).join(' + ');
+      wipes.push(`{\n${I}filmT = filmAvant;\n${I}long ici = ${sum};\n${I}filmT = filmLa;\n${I}if (ici != ${sum}) {\n${I}${I}filmT = filmAvant;\n${g.prefixLines(erase, I + I)}${I}${I}filmT = filmLa;\n${I}}\n}\n`);
+    }
+    if (wipes.length) before = `unsigned long filmLa = filmT;\n${wipes.join('')}filmAvant = filmLa;\n`;
+    if (/oledRectangle/.test(before)) oledDraw(b, g, '');
+    g.filmBack = '0x0000';
+    ecrOf(b, g);
+    if (/ecrBlancs/.test(before)) useBlanks(g);
+  }
+  const past = before ? 'filmAvant = 0' : '';
+  if (once) return `{  // scène animée : ${ms / 1000} s
+${I}unsigned long filmDepuis = millis()${past ? ', ' + past : ''};
+${first ? I + first + '\n' : ''}${I}bool filmFini = false;
+${I}while (!filmFini) {
+${I}${I}filmT = min(millis() - filmDepuis, ${ms}UL);
+${I}${I}filmFini = filmT >= ${ms}UL;
+${g.prefixLines(before, I + I)}${g.prefixLines(body, I)}${first ? `${I}${I}filmDebut = false;\n` : ''}${I}${I}delay(1);
+${I}}
+}
+`;
+  return `{  // scène animée : elle recommence toutes les ${ms / 1000} s
+${I}static unsigned long filmDepuis = 0, filmVuA = 0${past ? ', ' + past : ''};
+${first ? I + first + '\n' : ''}${I}if (filmVuA == 0 || (long)(millis() - filmVuA) > 2000) {  // elle (re)commence du début
+${I}${I}filmDepuis = millis();
+${first ? `${I}${I}filmDebut = true;\n` : ''}${I}}
+${I}filmVuA = millis() | 1;
+${I}filmT = (millis() - filmDepuis) % ${ms}UL;
+${g.prefixLines(before, I)}${body}}
+`;
+};
+f['ecran_symbole'] = (b, g) => {
+  g.definitions.set('symboles', '// Les symboles : décalage en colonnes et en lignes pendant leur dessin\nint symC = 0, symL = 0;');
+  if (!b.workspace.getBlocksByType('comp_scr_symbol', false).some((x) => x.getFieldValue('SYMBOL') === b.id && x.isEnabled())) return null;
+  const inside_ = chain(b, 'DO').find((x) => partOf(String(x.getFieldValue('PART') ?? ''))), kind = partOf(String(inside_?.getFieldValue('PART') ?? ''))?.type;
+  const o = symbolOrigin(b, kind === 'tft' ? 12 : 6, kind === 'tft' ? 16 : kind === 'lcd' ? 9 : 8), name = symbolName(b, g);
+  const body = g.statementToCode(b, 'DO');
+  g.prototypes.set(name, `void ${name}(int ligne, int colonne);`);
+  g.functions.set(name, `// Symbole « ${String(b.getFieldValue('NAME')).replace(/[\r\n]/g, ' ')} »\nvoid ${name}(int ligne, int colonne) {\n${g.INDENT}symL = ligne - ${o.row};\n${g.INDENT}symC = colonne - ${o.col};\n${body}${g.INDENT}symL = symC = 0;\n}`);
+  return null;
+};
+const symbolName = (def: Blockly.Block, g: Gen) => g.getProcedureName('symbole_' + (String(def.getFieldValue('NAME') ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/[^\w]/g, '_') || 'sans_nom') + (def.workspace.getBlocksByType('ecran_symbole', false).filter((x) => x.getFieldValue('NAME') === def.getFieldValue('NAME')).findIndex((x) => x.id === def.id) || ''));
+f['comp_scr_symbol'] = (b, g) => {
+  if (!ecrOf(b, g)) return notWired(b);
+  const def = b.workspace.getBlockById(String(b.getFieldValue('SYMBOL')));
+  if (!def || def.type !== 'ecran_symbole') return '// ⚠ ce symbole n’existe plus : choisis-en un autre\n';
+  if (symbolOf(b)) return '// ⚠ pas de symbole dans un symbole\n';
+  return `${symbolName(def, g)}(${g.valueToCode(b, 'ROW', Order.NONE) || '1'}, ${g.valueToCode(b, 'COL', Order.NONE) || '1'});\n`;
 };
 
 /* ---- Messages on top, typing, long texts, journal, QR code (screenplus.ts) ---- */
