@@ -1092,3 +1092,10 @@ body[data-ui=simple] :is(#step, #write, #space-sel, #sb-mem, #tabs [data-tab=cab
 .ba-marks i { position: absolute; top: 0; height: 5px; border-radius: 3px; background: #f5a623; }
 .ba-at { min-width: 52px; text-align: right; }
 .ba-diffs { display: flex; flex-wrap: wrap; gap: 6px; max-height: 96px; overflow: auto; }
+/* « Carte en direct » */
+#live-dlg { position: fixed; z-index: 60; right: 10px; top: 96px; bottom: 34px; width: 330px; max-width: calc(100vw - 20px); display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 28px rgba(0,0,0,.35); font-size: 12px; }
+#live-dlg .dr-head { padding: 8px 10px; margin: 0; } .live-body { overflow: auto; padding: 0 10px 10px; } .live-body > details { border-top: 1px solid var(--border); padding: 6px 0; } .live-body summary { font-weight: 600; cursor: pointer; padding: 2px 0; }
+#live-dlg input { box-sizing: border-box; } .live-body p { margin: 5px 0; } .live-body .bad { color: #e5786d; } .live-body table { width: 100%; border-collapse: collapse; } .live-body td { padding: 2px 0; } .live-body td + td { width: 55%; text-align: right; } .live-body td input { width: 100%; text-align: right; font-weight: 600; }
+.lv-go { display: block; width: 100%; text-align: left; white-space: normal; } .lv-path { margin: 4px 0; padding-left: 20px; } .lv-path li { margin: 2px 0; }
+.lv-tune { padding: 5px 0; } .lv-tune > div { display: flex; gap: 6px; align-items: center; margin-top: 4px; } .lv-tune input[type=range] { flex: 1; min-width: 0; } .lv-tune input[type=number] { width: 66px; }
+.lv-id { display: flex; gap: 6px; margin: 5px 0; } .lv-id input { flex: 1; min-width: 0; } .lv-net { display: flex; gap: 6px; align-items: flex-start; } .lv-screens > div { overflow: hidden; margin: 6px 0; pointer-events: none; } .lv-text { max-height: 150px; overflow: auto; margin: 4px 0; white-space: pre-wrap; }

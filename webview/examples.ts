@@ -22,6 +22,7 @@ export interface Project {
   scenarios?: Scenario[]; // actions recorded in the simulation
   light?: boolean; // « Alléger le programme »
   breakpoints?: string[]; // ids of the blocks where the simulation stops
+  tuned?: string[]; // ids of the numbers changed live on the real board
 }
 
 /* Tiny helpers to write Blockly JSON by hand ------------------------- */

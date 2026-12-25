@@ -20,7 +20,7 @@ import * as Fr from 'blockly/msg/fr';
 import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom, translateLater } from './i18n';
 import '@wokwi/elements';
-import { TEXT_TYPE, toolbox, registerListCategory, registerCircuitCategory } from './blocks';
+import { LIST_TYPE, TEXT_TYPE, toolbox, registerListCategory, registerCircuitCategory } from './blocks';
 import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { Weight, weigh } from './lighten';
 import { setupNotes } from './notes';
@@ -34,7 +34,7 @@ import { setupMultiSelect } from './multiselect';
 import { lookDialog } from './screenlook';
 import { ICONS_OR_NOT, TITLE_COLORS } from './blocks';
 import { replaceDialog } from './replace';
-import { readDialog } from './readprog';
+import { readDialog, sentence } from './readprog';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
@@ -86,6 +86,7 @@ import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
+import { BlackBox, followed, liveCode, LiveFeed, LiveVar, LIVE_BAUD } from './live';
 import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './mirror';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
 import { initStudio, openStudio, studioOn } from './studio';
@@ -115,6 +116,7 @@ app.innerHTML = `
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
  <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
+ <button id="board-live" title="Variables, réglages et boîte noire de la vraie carte, à côté des blocs">📡 Carte en direct</button>
  <button id="board-mirror" title="Voir en direct ce que montrent les écrans de la vraie carte, à côté de la simulation">📺 Voir le vrai écran</button>
  <button id="screen-speed" title="Mesurer les images par seconde, trouver le bloc qui ralentit et accélérer l’envoi à l’écran">⚡ Écran plus fluide</button>
  <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
@@ -2896,6 +2898,9 @@ function loadProject(p: Project | undefined | null) {
   scResults.clear();
   breakpoints.clear();
   if (Array.isArray(project.breakpoints)) for (const id of project.breakpoints) ws.getBlockById(id) && breakpoints.add(id);
+  livePanel?.close();
+  tuned.clear();
+  if (Array.isArray(project.tuned)) for (const id of project.tuned) ws.getBlockById(id) && tuned.add(id);
   paintBreakpoints();
   refreshCode();
   runChecks();
@@ -3328,7 +3333,7 @@ for (const id of ['#lv-table', '#st-vars']) {
 let varBadges = true;
 function showVarBadges(r: AVRRunner | null, past?: string) {
   let layer = document.getElementById('var-badges');
-  if (!r || !varBadges) {
+  if ((!r && past === undefined) || !varBadges) {
     layer?.remove();
     return;
   }
@@ -3337,7 +3342,7 @@ function showVarBadges(r: AVRRunner | null, past?: string) {
     layer.id = 'var-badges';
     document.body.appendChild(layer);
   }
-  const vals = past === undefined ? varValues(r) : new Map(past.split('\n').map((x) => [x.slice(0, x.indexOf(' = ')), x.slice(x.indexOf(' = ') + 3)] as [string, string]));
+  const vals = past === undefined ? varValues(r!) : new Map(past.split('\n').map((x) => [x.slice(0, x.indexOf(' = ')), x.slice(x.indexOf(' = ') + 3)] as [string, string]));
   const area = $('#blockly').getBoundingClientRect();
   let html = '';
   for (const b of ws.getAllBlocks(false)) {
@@ -5802,7 +5807,7 @@ $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -6085,7 +6090,7 @@ window.addEventListener('keydown', (e) => {
   const stash = document.createElement('div');
   stash.id = 'cmd-stash';
   stash.hidden = true;
-  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'board-mirror', 'screen-speed', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'board-live', 'board-mirror', 'screen-speed', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
     const el = byId(id);
     if (el) stash.appendChild(el);
   }
@@ -6156,7 +6161,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
-      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: () => setTimeout(wifiUploadDialog, 0) }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: () => setTimeout(wifiUploadDialog, 0) }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Carte en direct (variables, réglages, boîte noire)…', run: click('board-live') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
@@ -6917,6 +6922,7 @@ function renderSendPage() {
       ${tool('board-check', 'usb', 'Chercher ma carte', 'Trouve la carte branchée et les problèmes de connexion')}
       ${tool('board-test', 'test', 'Tester ma carte', 'Essaie chaque composant un par un')}
       ${tool('screen-fix', 'screen', 'Mon écran reste vide', 'Cherche son adresse et vérifie ses fils')}
+      ${tool('board-live', 'usb', 'Carte en direct', 'Ses variables, tes réglages, et où elle s’est bloquée')}
       ${tool('board-mirror', 'screen', 'Voir le vrai écran', 'En direct, à côté de la simulation')}
       ${tool('screen-speed', 'play', 'Écran plus fluide', 'Images par seconde, et envoi plus rapide')}
       ${tool('calibrate', 'gear', 'Régler les capteurs', 'Mesure les vrais capteurs et corrige les blocs')}
@@ -8353,6 +8359,245 @@ function mirrorDialog() {
   };
 }
 $('#board-mirror').onclick = mirrorDialog;
+
+/* ---------------- « Carte en direct »: the real board's variables, its black box, numbers changed live, screens over the Wi-Fi (live.ts) ---------------- */
+/** The number blocks (math_number) that can be changed on the real board. */
+const tuned = new Set<string>();
+interface Installed { mark: number; ids: string[]; vars: LiveVar[]; tunes: string[] }
+let livePanel: { refresh: () => void; close: () => void } | null = null;
+let liveWifiPass = '';
+const numbersOf = (b?: Blockly.Block | null) => (b?.inputList ?? []).map((i) => i.connection?.targetBlock()).filter((x): x is Blockly.Block => x?.type === 'math_number');
+const tunable = (b?: Blockly.Block | null) => (b?.type === 'math_number' ? [b] : numbersOf(b));
+Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_tune',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: (scope) => '🎚 ' + (tunable(scope.block).every((x) => tuned.has(x.id)) ? t('Ne plus régler en direct') : t('Régler en direct sur la vraie carte')),
+  preconditionFn: (scope) => (scope.block && !scope.block.isInFlyout && tunable(scope.block).length ? 'enabled' : 'hidden'),
+  callback: (scope) => {
+    const l = tunable(scope.block), off = l.every((x) => tuned.has(x.id));
+    for (const x of l) off ? tuned.delete(x.id) : tuned.size < 20 && tuned.add(x.id);
+    scheduleSave();
+    if (!livePanel) livePanelOpen();
+    livePanel?.refresh();
+  },
+  weight: -11,
+});
+function liveProgram(wifi: { ssid: string; pass: string } | null): { code: string; made: Installed } {
+  const c = ed.circuit, parts = c.parts;
+  for (const id of tuned) if (!ws.getBlockById(id)) tuned.delete(id);
+  const tunes = [...tuned];
+  // the ready-made libraries talk to the screen by themselves: our own driver takes their place
+  ed.circuit = { ...c, parts: parts.map((p) => (p.officialLib ? { ...p, officialLib: false } : p)) };
+  try {
+    arduino.live = tunes;
+    const code = generateBlocks(), ids = [...arduino.stepIds], vars = followed([...arduino.stepVars]);
+    const r = liveCode(code, { vars, tunes: tunes.map((id) => Number(ws.getBlockById(id)!.getFieldValue('NUM'))), esp: onEsp(), wifi, parts: ed.circuit.parts, title: t('Ma carte en direct') });
+    return { code: r.code, made: { mark: r.mark, ids, vars, tunes } };
+  } finally {
+    arduino.live = null;
+    ed.circuit = c;
+    generateBlocks(); // the lines of the shown code again
+  }
+}
+const RESETS: Record<number, string> = { 1: 'Elle a été rallumée.', 3: 'Le programme l’a redémarrée lui-même.', 4: 'Le programme a planté (accès interdit ou mémoire abîmée).', 5: 'Le programme est resté coincé : la puce l’a redémarrée.', 6: 'Le programme est resté coincé : la puce l’a redémarrée.', 7: 'Le programme est resté coincé : la puce l’a redémarrée.', 9: 'Le courant a faibli : l’alimentation est trop juste.' };
+const seconds = (ms: number) => (ms >= 90000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0).replace('.', lang === 'en' ? '.' : ',')} s`);
+function livePanelOpen() {
+  if (livePanel) return livePanel.refresh();
+  if (codeOverride !== null) return void setStatus(t('« Carte en direct » suit les blocs : reviens d’abord aux blocs (mode code)'), 'err');
+  goStep('programmer');
+  const wifiBlock = () => ws.getAllBlocks(false).some((b) => ['wifi_connect', 'wifi_create', 'wifi_portal'].includes(b.type) && b.isEnabled());
+  const box = document.createElement('div');
+  box.id = 'live-dlg';
+  const cell = (a: string, title: string, body: string, open = true) => `<details data-s="${a}"${open ? ' open' : ''}><summary>${esc(t(title))}</summary>${body}</details>`;
+  box.innerHTML = `<div class="dr-head"><b>📡 ${esc(t('Carte en direct'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="live-body"><div class="bl-host"></div>
+    <div class="insp-row"><button data-a="join">↺ ${esc(t('Me relier sans renvoyer'))}</button></div>
+    ${onEsp() ? cell('wifi', 'Sans câble (Wi-Fi)', `<label class="lv-net"><input type="checkbox" data-w="on"${localStorage.getItem('blocs-live-wifi') === '1' ? ' checked' : ''}> ${esc(t('La carte montre aussi ses écrans, variables et messages par Wi-Fi'))}</label>
+      <div class="lv-own">${wifiBlock() ? `<p class="hint">${esc(t('Ton programme se connecte déjà au Wi-Fi : la carte utilise ce réseau.'))}</p>` : `<div class="lv-id"><input data-w="ssid" placeholder="${esc(t('Nom du Wi-Fi'))}" aria-label="${esc(t('Nom du Wi-Fi'))}" value="${esc(localStorage.getItem('blocs-live-ssid') ?? '')}"><input data-w="pass" type="password" placeholder="${esc(t('Mot de passe'))}" aria-label="${esc(t('Mot de passe'))}" value="${esc(liveWifiPass)}"></div><p class="hint">${esc(t('Sans nom de Wi-Fi, la carte crée son propre réseau « Blocs-Arduino », ouvert à tous.'))}</p>`}
+      <div class="lv-id"><input data-w="address" placeholder="192.168.1.42" aria-label="${esc(t('Adresse de la carte'))}" value="${esc(localStorage.getItem('blocs-wifi-adresse') ?? '')}"><button data-a="wifi">📶 ${esc(t('Me relier par Wi-Fi'))}</button></div>
+      <p class="lv-phone hint"></p></div>`) : ''}
+    ${cell('box', 'Boîte noire', '<div class="lv-box"></div>')}
+    ${cell('vars', 'Variables', '<div class="lv-vars"></div>')}
+    ${cell('tunes', 'Réglages en direct', '<div class="lv-tunes"></div>')}
+    ${onEsp() ? cell('screens', 'Écrans', '<div class="lv-screens"></div>') : ''}
+    ${cell('text', 'Messages', '<pre class="lv-text"></pre>', false)}</div>`;
+  document.body.appendChild(box);
+  const q = <T extends HTMLElement>(s: string) => box.querySelector<T>(s)!;
+  let on: Installed | null = null, feed = new LiveFeed(ed.circuit.parts), said = '', wifiNow = false, ask = 0, shownBlock = -1, boxShown: BlackBox | null = null;
+  try {
+    on = JSON.parse(localStorage.getItem('blocs-live') ?? 'null');
+  } catch {
+    /* no program sent yet */
+  }
+  const store = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* full: not remembered */ } };
+  const order = (text: string) => vscode.postMessage({ type: 'probe', op: 'write', text });
+  const fresh = () => ((feed = new LiveFeed(ed.circuit.parts)), (said = ''), (shownBlock = -1), (boxShown = null), screens(), draw(true));
+  const link = boardLink(box, () => {}, () => ((wifiNow = false), fresh()), {
+    baud: LIVE_BAUD,
+    code: () => {
+      const wanted = onEsp() && !!box.querySelector<HTMLInputElement>('[data-w=on]')?.checked;
+      if (onEsp()) store('blocs-live-wifi', wanted ? '1' : '0');
+      const ssid = box.querySelector<HTMLInputElement>('[data-w=ssid]')?.value.trim() ?? '';
+      liveWifiPass = box.querySelector<HTMLInputElement>('[data-w=pass]')?.value ?? '';
+      if (wanted) store('blocs-live-ssid', ssid);
+      const r = liveProgram(wanted ? { ssid, pass: liveWifiPass } : null);
+      on = r.made;
+      store('blocs-live', JSON.stringify(on));
+      draw(true);
+      return r.code;
+    },
+    raw: (d) => {
+      const before = feed.mark;
+      said = (said + feed.feed(d)).slice(-4000);
+      if (feed.mark && feed.mark !== before) clearInterval(ask);
+      if (feed.mark && on && feed.mark !== on.mark) {
+        q('.bl-state').textContent = '⚠ ' + t('La carte a un autre programme que le dernier envoyé d’ici : renvoie-le.');
+        q('.bl-state').className = 'bl-state bad';
+        return false;
+      }
+      return feed.seen > 0;
+    },
+    start: t('Envoyer et suivre ma carte'), live: t('En direct'),
+    hint: t('Branche la carte en USB. Ton programme part avec un suivi : la carte dit ses variables et le bloc joué. Il peut rester dans la carte ; « Remettre mon programme » l’enlève.'),
+  });
+  /** Reads a board that already has the program: by the cable or by Wi-Fi. */
+  const join = (address?: string) => {
+    if (!on) return void (q('.bl-state').textContent = t('Envoie d’abord le programme une fois.'));
+    wifiNow = !!address;
+    fresh();
+    vscode.postMessage(address ? { type: 'probe', op: 'wifi', address } : { type: 'probe', op: 'join', fqbn: board.fqbn, baud: LIVE_BAUD });
+    clearInterval(ask);
+    if (!address) ask = window.setInterval(() => (feed.mark ? clearInterval(ask) : order('?')), 2500);
+  };
+  const same = () => !!on && feed.mark === on.mark;
+  const nameOf = (n: number) => { const b = on?.ids[n] ? ws.getBlockById(on.ids[n]) : null; return b ? sentence(b) : t('(bloc supprimé)'); };
+  const go = (n: number, words = nameOf(n)) => `<button class="lv-go" data-b="${n}">${esc(words)}</button>`;
+  const screens = () => {
+    const host = box.querySelector('.lv-screens');
+    if (!host) return;
+    const list = ed.circuit.parts.filter((p) => canMirror(p) || p.type === 'tft');
+    host.innerHTML = list.length ? (wifiNow ? '' : `<p class="hint">${esc(t('Les images arrivent par Wi-Fi : coche « Sans câble », envoie, puis « Me relier par Wi-Fi ».'))}</p>`) : `<p class="hint">${esc(t('Ce montage n’a pas d’écran.'))}</p>`;
+    for (const p of list) {
+      const el = feed.els.get(p.id), [w, h] = sizeOf(p), k = Math.min(1.4, 290 / w), d = document.createElement('div');
+      Object.assign(el.style, { transform: `scale(${k})`, transformOrigin: '0 0', display: 'block', width: w + 'px' });
+      d.style.height = h * k + 'px';
+      d.append(el);
+      host.append(d);
+    }
+  };
+  const report = (b: BlackBox) => {
+    const stuck = b.alive - b.last > 1500, last = b.path[b.path.length - 1], low = b.free < (onEsp() ? 8000 : 120);
+    return `<p>${esc(t('Avant de redémarrer, la carte a tourné'))} <b>${seconds(b.alive)}</b>. ${RESETS[b.cause] ? esc(t(RESETS[b.cause])) : ''}</p>
+      ${last === undefined ? '' : `<p class="${stuck ? 'bad' : ''}">${stuck ? `⚠ ${esc(t('Elle est restée bloquée'))} <b>${seconds(b.alive - b.last)}</b> ${esc(t('sur ce bloc :'))}` : esc(t('Dernier bloc joué :'))}</p>${go(last)}`}
+      ${low ? `<p class="bad">⚠ ${esc(t('Il ne restait que'))} ${b.free} ${esc(t('octets de mémoire libre : c’est sans doute la cause.'))}</p>` : ''}
+      ${b.path.length > 1 ? `<details><summary>${esc(t('Les blocs juste avant'))}</summary><ol class="lv-path">${b.path.slice(0, -1).map((n) => `<li>${go(n)}</li>`).join('')}</ol></details>` : ''}
+      <p class="hint">${esc(t('Redémarrages depuis qu’elle est allumée :'))} ${b.restarts}</p>`;
+  };
+  const draw = (all = false) => {
+    const live = same();
+    if (all || feed.box !== boxShown) {
+      boxShown = feed.box;
+      q('.lv-box').innerHTML = boxShown && live ? report(boxShown) : `<p class="hint">${esc(t('Laisse ce programme dans la carte. Si elle se bloque ou redémarre, branche-la sans couper son courant et clique « Me relier sans renvoyer » : tu verras où elle s’est arrêtée.'))}</p>`;
+    }
+    if (all) {
+      const vars = on?.vars ?? [];
+      q('.lv-vars').innerHTML = vars.length ? `<table>${vars.map((v, i) => `<tr><td>${esc(v.label ?? v.name)}</td><td>${v.type === LIST_TYPE ? `<span data-v="${i}">—</span>` : `<input data-v="${i}" ${v.type === TEXT_TYPE ? 'maxlength="30"' : 'inputmode="decimal"'} aria-label="${esc(v.label ?? v.name)}" value="—">`}</td></tr>`).join('')}</table>` : `<p class="hint">${esc(t('Le programme n’a pas de variable.'))}</p>`;
+      const list = [...tuned].map((id) => ws.getBlockById(id)).filter((b) => !!b) as Blockly.Block[];
+      q('.lv-tunes').innerHTML = (list.length ? list.map((b) => {
+        const v = Number(b.getFieldValue('NUM')), k = on?.tunes.indexOf(b.id) ?? -1, max = Math.max(10, Math.abs(v) * 4), par = b.getParent();
+        return `<div class="lv-tune" data-id="${esc(b.id)}"><button class="lv-go" data-id="${esc(b.id)}">${esc(par ? sentence(par) : String(v))}</button><div><input type="range" min="${v < 0 ? -max : 0}" max="${max}" step="${v % 1 ? 0.1 : 1}" value="${v}" aria-label="${esc(t('Valeur'))}"${k < 0 ? ' disabled' : ''}><input type="number" step="any" value="${v}" aria-label="${esc(t('Valeur'))}"${k < 0 ? ' disabled' : ''}><button data-a="untune" title="${esc(t('Ne plus régler en direct'))}">✕</button></div>${k < 0 ? `<p class="hint">${esc(t('Renvoie le programme pour régler ce nombre.'))}</p>` : ''}</div>`;
+      }).join('') + `<button data-a="keep" class="primary">✔ ${esc(t('Écrire ces valeurs dans les blocs'))}</button>` : '') + `<p class="hint">${esc(t('Clic droit sur un bloc qui contient un nombre › « Régler en direct sur la vraie carte ».'))}</p>`;
+    }
+    if (live) {
+      for (const [i, v] of feed.values) {
+        const el = box.querySelector<HTMLInputElement>(`[data-v="${i}"]`);
+        if (el && el !== document.activeElement) 'value' in el ? el.value !== v && (el.value = v) : ((el as HTMLElement).textContent = v);
+      }
+      showVarBadges(null, on!.vars.map((v, i) => `${v.label ?? v.name} = ${feed.values.get(i) ?? '…'}`).join('\n'));
+      for (const [k, v] of feed.tunes) {
+        const row = box.querySelector<HTMLElement>(`.lv-tune[data-id="${CSS.escape(on!.tunes[k] ?? '')}"]`);
+        if (row && !row.contains(document.activeElement)) row.querySelectorAll<HTMLInputElement>('input').forEach((el) => (el.value = v));
+      }
+      if (feed.block !== shownBlock) ws.highlightBlock(on!.ids[(shownBlock = feed.block)] ?? null);
+      if (feed.address) {
+        const field = box.querySelector<HTMLInputElement>('[data-w=address]'), phone_ = box.querySelector('.lv-phone');
+        if (field && phone_ && !phone_.textContent) {
+          field.value = feed.address;
+          store('blocs-wifi-adresse', feed.address);
+          phone_.innerHTML = `📱 ${esc(t('Sur le téléphone (même réseau) :'))} <b>http://${esc(feed.address)}:8080</b>`;
+        }
+      }
+      if (wifiNow) feed.draw();
+    }
+    const pre = q('.lv-text');
+    if (pre.textContent !== said) (pre.textContent = said), (pre.scrollTop = pre.scrollHeight);
+  };
+  const setTune = (row: HTMLElement, v: number) => {
+    const k = on?.tunes.indexOf(row.dataset.id!) ?? -1;
+    if (k < 0 || !Number.isFinite(v)) return;
+    clearTimeout(tuneTimer);
+    tuneTimer = window.setTimeout(() => order(`r${k}=${v}`), 60);
+  };
+  let tuneTimer = 0;
+  const esp = onEsp();
+  const timer = window.setInterval(() => (onEsp() === esp ? draw() : livePanel?.close()), 120); // another board: another panel
+  livePanel = {
+    refresh: () => draw(true),
+    close: () => {
+      clearInterval(timer), clearInterval(ask);
+      link.stop();
+      box.remove();
+      showVarBadges(null);
+      if (!runner) ws.highlightBlock(null);
+      livePanel = null;
+    },
+  };
+  box.addEventListener('input', (e) => {
+    const el = e.target as HTMLInputElement, row = el.closest<HTMLElement>('.lv-tune');
+    if (!row) return;
+    row.querySelectorAll('input').forEach((x) => x !== el && (x.value = el.value));
+    if (el.value.trim()) setTune(row, Number(el.value));
+  });
+  box.addEventListener('change', (e) => {
+    const el = e.target as HTMLInputElement, i = el.dataset.v;
+    if (i === undefined || !same()) return;
+    const text = on!.vars[Number(i)].type === TEXT_TYPE;
+    const v = text ? el.value : el.value.trim().replace(',', '.');
+    if (text || (v && Number.isFinite(Number(v)))) order(`v${i}=${v}`);
+    el.blur();
+  });
+  box.onkeydown = (e) => {
+    e.stopPropagation();
+    if (e.key === 'Escape') livePanel?.close();
+    else if (e.key === 'Enter' && (e.target as HTMLElement).dataset.v) (e.target as HTMLElement).blur();
+  };
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!el) return;
+    const id = el.dataset.b !== undefined ? on?.ids[Number(el.dataset.b)] : el.dataset.id;
+    if (id && ws.getBlockById(id)) return ws.centerOnBlock(id), (ws.getBlockById(id) as Blockly.BlockSvg).select();
+    const a = el.dataset.a;
+    if (a === 'close') livePanel?.close();
+    else if (a === 'join') join();
+    else if (a === 'wifi') {
+      const address = q<HTMLInputElement>('[data-w=address]').value.trim();
+      if (address) store('blocs-wifi-adresse', address);
+      join(address || '?');
+    } else if (a === 'untune') tuned.delete(el.closest<HTMLElement>('.lv-tune')!.dataset.id!), scheduleSave(), draw(true);
+    else if (a === 'keep') {
+      Blockly.Events.setGroup(true);
+      box.querySelectorAll<HTMLElement>('.lv-tune').forEach((row) => {
+        const v = row.querySelector<HTMLInputElement>('input[type=number]')!.value;
+        if (v !== '' && Number.isFinite(Number(v))) ws.getBlockById(row.dataset.id!)?.setFieldValue(v, 'NUM');
+      });
+      Blockly.Events.setGroup(false);
+      setStatus(t('Valeurs écrites dans les blocs'), 'ok');
+    }
+  };
+  screens();
+  draw(true);
+}
+$('#board-live').onclick = livePanelOpen;
 
 /** « Dépanneur d’écran I2C » */
 function screenFixDialog() {

@@ -99,7 +99,7 @@ export class Mirror {
   private oleds = new Map<string, Oled>();
   private hts = new Map<string, Ht16k33>();
   private rest = '';
-  constructor(private parts: CPart[]) {
+  constructor(protected parts: CPart[]) {
     for (const p of parts) this.els.set(p.id, CircuitEditor.pictureOf(p));
     this.reset();
   }
@@ -134,8 +134,11 @@ export class Mirror {
       data = data.slice(b + 1);
     }
   }
+  /** Messages that are not about a screen (« Carte en direct »). */
+  protected other(_kind: string, _n: number, _text: string) { return false; }
   private message(m: string) {
     const kind = m[0], n = parseInt(m.slice(1, 3), 16), ok = m.endsWith('!');
+    if (!Number.isNaN(n) && this.other(kind, n, m.slice(3))) return;
     if (Number.isNaN(n) || !/[!?]$/.test(m)) return;
     const bytes: number[] = [];
     let acc = 0, nb = 0;
@@ -147,6 +150,7 @@ export class Mirror {
     }
     this.frames++;
     if (kind === 'R') return (this.started = true), this.reset();
+    if ('OLHF'.includes(kind)) return this.picture(kind, n, bytes);
     const segs = segList(), nth = (type: string, k: number) => this.parts.filter((p) => p.type === type)[k];
     const p = kind === 'W' ? this.parts.find((x) => i2cOf(x) === n) : kind === 'P' ? this.parts.find((x) => x.type === 'lcd' && x.lcdBus === 'parallele') : kind === 'T' ? nth('tm1637', 0) && segs.filter((x) => x.p.type === 'tm1637')[n]?.p : kind === 'D' ? nth('display', 0) : segs[n]?.p;
     if (!p) return;
@@ -163,6 +167,32 @@ export class Mirror {
     const el = this.els.get(p.id);
     if (el.show) el.show(bytes, true, p.bright ?? 7);
     else el.values = bytes.flatMap((v) => Array.from({ length: 8 }, (_, i) => (v >> i) & 1));
+  }
+  /** A whole screen at once (over the Wi-Fi). */
+  private picture(kind: string, n: number, b: number[]) {
+    const p = kind === 'F' ? this.parts.find((x) => x.type === 'tft') : n ? this.parts.find((x) => i2cOf(x) === n) : this.parts.find((x) => x.type === 'lcd' && x.lcdBus === 'parallele');
+    if (!p) return;
+    this.ok.set(p.id, true);
+    const el = this.els.get(p.id);
+    for (const m of [this.lcds, this.hts]) if (m.has(p.id)) m.get(p.id)!.dirty = false; // the picture is not made here
+    if (kind === 'O') {
+      const o = this.oleds.get(p.id)!;
+      o.on = !!b[0], o.contrast = b[1] || 0xcf, o.rows = b[2] >= 16 ? b[2] : 64, o.vram.set(b.slice(3, 1027)), (o.dirty = true);
+    } else if (kind === 'L') {
+      const w = p.rows === 4 ? 20 : 16, out: number[] = [];
+      for (let r = 0; r < (p.rows === 4 ? 4 : 2); r++) out.push(...b.slice(1 + [0, 40, 20, 60][r], 1 + [0, 40, 20, 60][r] + w));
+      el.characters = new Uint8Array(out);
+      el.backlight = !!b[0];
+      el.font = lcdFontWithGlyphs(fontA00, new Uint8Array(b.slice(81, 145)));
+    } else if (kind === 'H') el.show([0, 2, 6, 8].map((a) => b[a]), !!(b[16] && b[17]), b[18], !!(b[4] & 2));
+    else {
+      const c = el.canvas as HTMLCanvasElement | null, g = c?.getContext('2d');
+      if (!c || !g) return;
+      const img = g.createImageData(240, 20);
+      let x = 0;
+      for (let k = 0; k + 1 < b.length; k += 2) for (let r = b[k]; r-- && x < 4800; x++) img.data.set([(b[k + 1] >> 5) * 36, ((b[k + 1] >> 2) & 7) * 36, (b[k + 1] & 3) * 85, 255], x * 4);
+      g.putImageData(img, 0, n * 20);
+    }
   }
   /** Draws what changed. */
   draw() {

@@ -50,6 +50,8 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
   melodies = new Map<string, string>(); // notes → name of the table
   /** Step-by-step mode: a call before each block tells the simulator where the program is. */
   stepping = false;
+  /** « Carte en direct »: each block says its number to the real board; these numbers can be changed from the computer. */
+  live: string[] | null = null;
   stepIds: string[] = [];
   stepVars: { name: string; type: string; label?: string }[] = [];
   /** Ordinary variables that hold a text (« mettre mot à Bonjour »): found from what the blocks put in them. */
@@ -280,6 +282,9 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       if (this.stepping) {
         this.stepIds.push(block.id);
         code = `blocsPas(${this.stepIds.length - 1});\n` + code;
+      } else if (this.live) {
+        this.stepIds.push(block.id);
+        code = `suiviBloc(${this.stepIds.length - 1});\n` + code;
       }
       code = `\u0001${block.id}\u0002${code.slice(0, -1)}\u0003${block.id}\u0002\n`;
     }
@@ -621,7 +626,9 @@ f['controls_for'] = (b, g) => {
 f['controls_flow_statements'] = (b) => (b.getFieldValue('FLOW') === 'BREAK' ? 'break;\n' : 'continue;\n');
 
 /* ---- Maths ---- */
-f['math_number'] = (b) => {
+f['math_number'] = (b, g) => {
+  const k = g.live?.indexOf(b.id) ?? -1;
+  if (k >= 0) return [`suiviNombres[${k}]`, Order.ATOMIC];
   const n = Number(b.getFieldValue('NUM'));
   return [String(n), n < 0 ? Order.PREFIX : Order.ATOMIC];
 };

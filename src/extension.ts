@@ -1,5 +1,6 @@
 import * as vscode from 'vscode';
 import * as fs from 'fs';
+import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
 import { execFile, spawn } from 'child_process';
@@ -453,20 +454,63 @@ function stopProbe() {
   probe?.kill();
   probe = undefined;
 }
+/** « Carte en direct » over the Wi-Fi: asks the board what changed, several times a second. */
+async function followWifi(tell: (m: object) => unknown, alive: () => boolean, address: string) {
+  let n = '0', m = '0', lost = 0;
+  while (alive()) {
+    try {
+      const text = await new Promise<string>((ok, no) => {
+        const q = http.get({ host: address, port: 8080, path: `/d?n=${n}&m=${m}`, timeout: 4000 }, (r) => {
+          const parts: Buffer[] = [];
+          r.on('data', (d: Buffer) => parts.push(d));
+          r.on('end', () => ok(Buffer.concat(parts).toString()));
+          r.on('error', no);
+        });
+        q.on('timeout', () => q.destroy(new Error('timeout')));
+        q.on('error', no);
+      });
+      const next = /\x02N00(\d+),(\d+)\x03/.exec(text);
+      if (!next) throw new Error('?');
+      [, n, m] = next;
+      if (alive()) tell({ data: text });
+      lost = 0;
+    } catch {
+      if (alive() && ++lost === 3) tell({ state: 'error', text: 'La carte ne répond pas par Wi-Fi : vérifie l’adresse, et que l’ordinateur est sur le même réseau qu’elle.' });
+    }
+    await new Promise((r) => setTimeout(r, lost ? 1500 : 200));
+  }
+}
+let probeAddress = '';
 async function runProbe(webview: vscode.Webview, msg: any) {
+  if (msg.op === 'write') {
+    // an order for the board (« Carte en direct »): one short line
+    const text = String(msg.text ?? '').replace(/[\x00-\x1f]/g, '').slice(0, 38);
+    if (probeAddress) http.get({ host: probeAddress, port: 8080, path: '/c?q=' + encodeURIComponent(text), timeout: 4000 }, (r) => r.resume()).on('error', () => {});
+    else probe?.stdin?.write('\x10' + text + '\n');
+    return;
+  }
   stopProbe();
+  probeAddress = '';
   if (msg.op === 'stop') return;
   const turn = probeTurn;
   const tell = (m: object) => turn === probeTurn && void webview.postMessage({ type: 'probe', ...m });
+  if (msg.op === 'wifi') {
+    if (typeof msg.address !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(msg.address)) return tell({ state: 'error', text: 'Adresse incorrecte : par exemple 192.168.1.42.' });
+    probeAddress = msg.address;
+    tell({ state: 'listen' });
+    return void followWifi(tell, () => turn === probeTurn, msg.address);
+  }
   const cli = findCli();
   if (!cli) return tell({ state: 'error', text: 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).' });
-  if (typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
-  tell({ state: 'compile' });
+  const join = msg.op === 'join'; // the program is already on the board
+  if (!join && typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
+  if (!join) tell({ state: 'compile' });
   const ports = (await listPorts(cli)).map((p) => ({ label: p.address, description: p.name }));
   if (!ports.length) return tell({ state: 'error', text: 'Aucune carte trouvée : branche l’Arduino en USB, puis recommence.' });
   const pick = ports.length === 1 ? ports[0] : await vscode.window.showQuickPick(ports, { placeHolder: 'Sur quel port est branchée la carte ?' });
   if (turn !== probeTurn) return;
   if (!pick) return tell({ state: 'error', text: 'Aucun port choisi.' });
+  if (join) return listen(cli, pick.label, msg.baud, tell);
   const dir = path.join(os.tmpdir(), 'blocs-arduino', 'mesure');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'mesure.ino'), msg.code);
@@ -478,11 +522,15 @@ async function runProbe(webview: vscode.Webview, msg: any) {
   if (turn !== probeTurn) return;
   if (!sent.ok) return tell({ state: 'error', text: explainFix(sent.out + sent.err)?.text ?? 'Envoi impossible : ferme le moniteur série de l’IDE, vérifie le câble USB et la carte choisie.' });
   if (msg.op === 'restore') return tell({ state: 'restored' });
+  listen(cli, pick.label, msg.baud, tell);
+}
+function listen(cli: string, port: string, baud: unknown, tell: (m: object) => unknown) {
   tell({ state: 'listen' });
   // stdin stays open: the monitor stops when it closes
-  const p = (probe = spawn(cli, ['monitor', '-p', pick.label, '--config', `baudrate=${msg.baud === 115200 ? 115200 : 9600}`, '--quiet', ...cliConfig()]));
+  const p = (probe = spawn(cli, ['monitor', '-p', port, '--config', `baudrate=${baud === 115200 ? 115200 : 9600}`, '--quiet', ...cliConfig()]));
   let err = '';
-  p.stdout!.on('data', (d: Buffer) => tell({ data: d.toString() }));
+  p.stdin!.on('error', () => {}); // the board was unplugged
+  p.stdout!.setEncoding('utf8').on('data', (d: string) => tell({ data: d }));
   p.stderr!.on('data', (d: Buffer) => (err += d));
   p.on('error', (e) => tell({ state: 'error', text: e.message }));
   p.on('close', () => tell({ state: 'error', text: err.trim().split('\n')[0] || 'La lecture s’est arrêtée : la carte a-t-elle été débranchée ?' }));
