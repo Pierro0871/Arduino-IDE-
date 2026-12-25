@@ -2,10 +2,12 @@
 
 Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **blocs puzzle** (Blockly), voir le code C++ généré, et **simuler le montage** (LEDs, boutons, buzzer, potentiomètre, afficheur 7 segments) directement dans l’IDE, sans carte.
 
+**📘 [Le guide complet en PDF](docs/Blocs-Arduino-guide.pdf)** : toutes les fonctions, 10 tutos en images, des liens cliquables partout.
+
 ## Installation
 
 1. Ferme l’Arduino IDE.
-2. Copie `blocs-arduino-0.1.0.vsix` dans le dossier `plugins` (crée-le s’il n’existe pas) :
+2. Copie le fichier `.vsix` de la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest) dans le dossier `plugins` (crée-le s’il n’existe pas) :
    - Windows : `C:\Users\<toi>\.arduinoIDE\plugins\`
    - macOS / Linux : `~/.arduinoIDE/plugins/`
 3. Relance l’Arduino IDE. Un bouton **Blocs** apparaît dans la barre d’état en bas à gauche
