@@ -5557,7 +5557,7 @@ function wifiUploadDialog() {
       ${has ? `<ol class="wup"><li>${esc(t('La première fois : téléverse ce programme avec le câble USB.'))}</li><li>${esc(t('Ensuite, la carte et l’ordinateur sur le même Wi-Fi, le câble ne sert plus.'))}</li></ol>
       <div class="insp-row"><label>${esc(t('Adresse de la carte'))} <input data-k="addr" value="${esc(address)}" placeholder="192.168.1.42" spellcheck="false"${busy ? ' disabled' : ''}></label><button data-a="find"${busy ? ' disabled' : ''}>🔍 ${esc(t('Chercher'))}</button></div>
       ${found ? (found.length ? `<div class="insp-row">${found.map((x) => `<button data-ip="${esc(x.address)}">📟 ${esc(x.name)}</button>`).join('')}</div>` : `<p class="hint">${esc(t('Aucune carte trouvée. Son adresse est écrite dans le moniteur série au démarrage.'))}</p>`) : ''}
-      <p class="wup-say ${wifiUp?.state ?? ''}">${esc(wifiUp?.state === 'search' ? t('Je cherche les cartes du réseau…') : t(wifiUp?.text ?? ''))}</p>
+      <div class="wup-say ${wifiUp?.state ?? ''}">${esc(wifiUp?.state === 'search' ? t('Je cherche les cartes du réseau…') : t(wifiUp?.text ?? ''))}</div>
       <div class="insp-row"><button class="primary" data-a="go"${busy || !address ? ' disabled' : ''}>⬆ ${esc(t('Téléverser par Wi-Fi'))}</button><button data-a="usb">🔌 ${esc(t('Par câble USB'))}</button></div>`
         : `<p>${esc(t('Le programme doit avoir le bloc « accepter le téléversement par Wi-Fi », après la connexion au Wi-Fi.'))}</p><div class="insp-row"><button class="primary" data-a="add">➕ ${esc(t('L’ajouter au programme'))}</button></div>`}</div>`;
   };
@@ -5612,6 +5612,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
 }
 /* « Téléversement rapide »: the extension compiles as soon as this page opens, the click only sends. */
 let quickState: { state: string; text?: string; port?: string; at?: string; buildMs?: number; sendMs?: number; again?: boolean } = { state: 'idle' };
+let quickProg: Prog | null = null;
 let quickId = 0, quickKey = '';
 const quickMsg = (op: 'prepare' | 'send') => ({ type: 'quick', op, id: quickId, code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
 /** Compiles ahead when the program has changed; nothing to do while it is being sent. */
@@ -5622,14 +5623,47 @@ function quickPrepare() {
   quickKey = key;
   m.id = ++quickId;
   quickState = { state: 'preparing' };
+  quickProg = null;
   drawQuick();
   vscode.postMessage(m);
+}
+/** The bar of an upload: how far, how long is left. */
+interface Prog { step: 'build' | 'send'; steps: number; percent: number | null; left: number | null; files: number }
+function leftText(ms: number) {
+  const s = Math.ceil(ms / 1000);
+  if (s <= 3) return t('presque fini');
+  const r = s > 20 ? Math.ceil(s / 5) * 5 : s;
+  return `≈ ${r >= 60 ? `${Math.floor(r / 60)} min${r % 60 ? ` ${String(r % 60).padStart(2, '0')}` : ''}` : `${r} s`} ${t('restantes')}`;
+}
+function progHtml(p: Prog, port = '', ahead = false) {
+  const name = p.step === 'build' ? t(ahead ? 'Préparation du programme' : 'Compilation') : `${t('Envoi sur')} ${port || t('la carte')}`;
+  const files = p.step === 'build' && p.files > 1 ? `${p.files} ${t('fichiers compilés')}` : '';
+  return `<div class="up-top"><span>${p.steps > 1 ? `${esc(t('Étape'))} ${p.step === 'build' ? 1 : 2}/2 · ` : ''}${esc(name)}</span><b>${p.percent === null ? '' : `${p.percent} %`}</b></div>
+    <div class="up-bar${p.percent === null ? ' unknown' : ''}" role="progressbar" aria-label="${esc(name)}"${p.percent === null ? '' : ` aria-valuenow="${p.percent}" aria-valuemin="0" aria-valuemax="100"`}><i style="width:${p.percent ?? 30}%"></i></div>
+    <div class="up-foot"><span>${esc(p.left === null ? t('Première mesure avec cette carte : le pourcentage et le temps restant s’afficheront dès la prochaine fois.') : leftText(p.left))}</span><span>${esc(files)}</span></div>`;
+}
+/** Draws it again without starting the bar anew, so that it slides. */
+function putProg(box: HTMLElement, html: string) {
+  const bar = box.querySelector<HTMLElement>('.up-bar'), was = bar?.classList.contains('unknown'), fresh = document.createElement('div');
+  fresh.innerHTML = html;
+  const next = fresh.querySelector<HTMLElement>('.up-bar')!;
+  if (!bar || was !== next.classList.contains('unknown')) return void (box.innerHTML = html);
+  box.querySelector('.up-top')!.replaceWith(fresh.querySelector('.up-top')!);
+  box.querySelector('.up-foot')!.replaceWith(fresh.querySelector('.up-foot')!);
+  for (const a of Array.from(next.attributes)) bar.setAttribute(a.name, a.value);
+  bar.querySelector('i')!.style.width = next.querySelector('i')!.style.width;
 }
 function drawQuick() {
   const box = document.querySelector<HTMLElement>('.sp-quick');
   if (!box) return;
   const q = quickState, s = (ms = 0) => (ms / 1000).toLocaleString('fr-FR', { maximumFractionDigits: 1 });
   const why = q.text ? esc(q.text) : '';
+  if (quickProg && ['preparing', 'build', 'send'].includes(q.state) && (q.state === 'send') === (quickProg.step === 'send')) {
+    box.className = 'sp-quick going';
+    putProg(box, progHtml(quickProg, q.state === 'send' ? q.text : '', q.state === 'preparing'));
+    ($('#upload') as HTMLButtonElement).disabled = q.state !== 'preparing';
+    return;
+  }
   box.className = 'sp-quick ' + (q.state === 'done' ? 'ok' : q.state === 'failed' || q.state === 'notready' ? 'bad' : ['build', 'send', 'preparing'].includes(q.state) ? 'busy' : '');
   box.innerHTML = {
     preparing: esc(t('Le programme se prépare pendant que tu branches la carte…')),
@@ -6245,10 +6279,21 @@ window.addEventListener('message', (event) => {
       if ((msg.state === 'ready' || msg.state === 'notready') && (msg.id !== quickId || quickState.state !== 'preparing')) break; // an older program
       if (msg.state === 'nocli' && quickState.state === 'build') ideUpload(); // asked for: by the other way
       quickState = msg;
+      if (!['build', 'send'].includes(msg.state)) quickProg = null;
       if (msg.state === 'done') setStatus(t('Programme envoyé'), 'ok');
       if (msg.state === 'failed') setStatus(t('L’envoi a échoué.'), 'err');
       drawQuick();
       break;
+    case 'quickProgress':
+      quickProg = msg;
+      drawQuick();
+      if (curStep !== 'envoyer' && ['build', 'send'].includes(quickState.state)) setStatus(`${t(msg.step === 'build' ? 'Compilation' : 'Envoi sur la carte')}${msg.percent === null ? '…' : ` : ${msg.percent} % · ${leftText(msg.left)}`}`, 'busy');
+      break;
+    case 'wifiProgress': {
+      const box = document.querySelector<HTMLElement>('#wup-dlg .wup-say');
+      if (box && wifiUp?.state === 'busy') putProg(box, progHtml(msg, t('la carte')));
+      break;
+    }
     case 'wifiUpload':
       wifiUp = msg;
       wifiUpDraw?.();

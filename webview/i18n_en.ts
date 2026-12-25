@@ -3145,4 +3145,11 @@ export const EN_MORE: Record<string, string> = {
   'Garde des fichiers : des mesures notées au fil du temps, à ouvrir ensuite sur un ordinateur.': 'Keeps files: measurements over time, to open later on a computer.',
   'Quatre chiffres qui partagent les mêmes segments : le programme les allume l’un après l’autre, si vite que l’œil les voit tous. 12 broches, une résistance de 1 kΩ par segment.': 'Four digits sharing the same segments: the program lights them one after the other, so fast that the eye sees them all. 12 pins, one 1 kΩ resistor per segment.',
   'la même que COM.1': 'same as COM.1',
+  'presque fini': 'almost done',
+  'restantes': 'left',
+  'Préparation du programme': 'Preparing the program',
+  'Compilation': 'Compiling',
+  'la carte': 'the board',
+  'fichiers compilés': 'files compiled',
+  'Première mesure avec cette carte : le pourcentage et le temps restant s’afficheront dès la prochaine fois.': 'First measurement with this board: the percentage and the time left will show from the next time.',
 };

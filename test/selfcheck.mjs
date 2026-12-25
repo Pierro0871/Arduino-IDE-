@@ -114,6 +114,28 @@ const { QuickUpload } = await load('src/quick.ts');
   assert(r.ok && r.port === 'COM9');
 }
 
+// Upload progress: what each tool prints, and a percentage that only goes up
+const { sentPart, Track } = await load('src/progress.ts');
+{
+  assert(sentPart('Connecting....', true) === null);
+  assert(sentPart('Writing at 0x00001000... (100 %)', true) === 0 && sentPart('Writing at 0x00000000... (50 %)', false) === 0.5);
+  assert(sentPart('Writing at 0x00010000... (3 %)\nWriting at 0x0001c3e2... (12 %)', true) === 0.12);
+  assert(Math.abs(sentPart('Writing at 0x00014000 [====>     ]  45.5% 98304/216000 bytes...', true) - 0.455) < 1e-9);
+  assert(sentPart('Reading | ' + '#'.repeat(50) + ' | 100% 0.00s\nWriting | ' + '##\n'.repeat(10), false) === 0.4);
+  assert(sentPart('Writing | ' + '#'.repeat(50) + ' | 100% 1.36s\n# end', false) === 1);
+  assert(sentPart('Uploading: [====      ] 7% \rUploading: [=====     ] 45% ', false) === 0.45);
+  let now = 0, top = -1;
+  const tr = new Track({ build: 8000, files: 20, send: 10000 }, true, true, 15000, () => now);
+  const see = () => { const v = tr.look(); assert(v.percent >= top && v.percent <= 99 && v.left >= 0, JSON.stringify(v)); top = v.percent; return v; };
+  for (; now <= 14000; now += 500) see(); // slower than the last time
+  assert(see().percent < 46 && see().steps === 2);
+  tr.begin('send');
+  for (let k = 0; k <= 100; k += 5, now += 500) tr.heard(`Writing at 0x00010000... (${k} %)\n`), see();
+  assert(see().percent > 95 && see().left < 2000);
+  const none = new Track({}, true, true, 15000, () => now).look();
+  assert(none.percent === null && none.left === null);
+}
+
 // Effects: fxgen.ts is up to date, and every effect gives 0 to 3 on every grid (never a crash on a tiny one)
 const { generated } = await import('../webview/fxlist.mjs');
 assert.strictEqual(fs.readFileSync('webview/fxgen.ts', 'utf8'), generated(), 'npm run build remakes webview/fxgen.ts');

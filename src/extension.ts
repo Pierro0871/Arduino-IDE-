@@ -6,6 +6,7 @@ import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
 import { QuickUpload } from './quick';
+import { Times, Track, watching } from './progress';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
@@ -332,7 +333,8 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
     quickCli = cli;
     quick = new QuickUpload({
       dir: path.join(context.globalStorageUri.fsPath, 'rapide'),
-      run: (args) => cliRun(cli, args),
+      run: (args, heard) => cliRun(cli, args, heard && ((l) => heard(l + '\n'))),
+      progress: (v) => void webview.postMessage({ type: 'quickProgress', ...v }),
       ports: () => listPorts(cli),
       choose: async (list) => {
         const p = await vscode.window.showQuickPick(list.map((x) => ({ label: x.address, description: x.name })), { placeHolder: 'Sur quel port est branchée la carte ?' });
@@ -411,7 +413,7 @@ async function upload(code: string, fqbn: string, big = false) {
 }
 
 /* « Téléverser par Wi-Fi » (ESP32): the board answers on the network, its programme has the block that accepts it. */
-async function wifiUpload(webview: vscode.Webview, msg: any) {
+async function wifiUpload(context: vscode.ExtensionContext, webview: vscode.Webview, msg: any) {
   const tell = (state: 'busy' | 'ok' | 'error', text: string) => void webview.postMessage({ type: 'wifiUpload', state, text });
   const cli = findCli();
   if (!cli) return tell('error', 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).');
@@ -435,9 +437,12 @@ async function wifiUpload(webview: vscode.Webview, msg: any) {
   const model = OUR_BOARDS.test(msg.fqbn) && msg.fqbn.startsWith('esp') ? String(msg.fqbn) : 'esp32:esp32:esp32', old = model.startsWith('esp8266');
   const fqbn = withRoom(model, code, msg.big === true, true);
   tell('busy', 'Compilation…');
+  const times = new Times(path.join(context.globalStorageUri.fsPath, 'rapide', 'durees.json')), key = 'wifi ' + fqbn;
+  const track = new Track(times.of(key), false, true, 20000), show = (v: object) => void webview.postMessage({ type: 'wifiProgress', ...v });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-ota-'));
   try {
-    const made = await cliRun(cli, ['compile', '--fqbn', fqbn, '--output-dir', dir, folder]);
+    const made = await watching(track, show, () => cliRun(cli, ['compile', '--fqbn', fqbn, '--output-dir', dir, folder]));
+    if (made.ok) times.keep(key, { build: track.elapsed });
     if (!made.ok) return tell('error', explainFix(made.out + made.err)?.text ?? 'Le programme ne se compile pas : ' + made.err.trim().split('\n')[0]);
     // arduino-cli only sends to a board that it found by itself, never to a typed address: we call the tool of the ESP32 package
     const bin = fs.readdirSync(dir).find((f) => /\.ino\.bin$/.test(f));
@@ -451,7 +456,10 @@ async function wifiUpload(webview: vscode.Webview, msg: any) {
     tell('busy', 'Envoi par Wi-Fi…');
     const args = ['-r', '-i', address, '-p', old ? '8266' : '3232', '--auth=' + password, '-f', path.join(dir, bin)];
     const silent = /Sending invitation[^\n]*\.{3}/; // one point for each 10 seconds without an answer: no need to wait for the 10 tries
-    const sent = tool.endsWith('.exe') ? await run(tool, args, undefined, silent) : await run(python, [tool, ...args], undefined, silent);
+    const heard = (l: string) => track.heard(l + '\n');
+    track.begin('send');
+    const sent = await watching(track, show, () => (tool.endsWith('.exe') ? run(tool, args, heard, silent) : run(python, [tool, ...args], heard, silent)));
+    if (sent.ok) times.keep(key, { send: track.elapsed });
     if (sent.ok) return tell('ok', 'Programme envoyé : la carte redémarre.');
     const all = sent.out + sent.err;
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
@@ -1125,7 +1133,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         await runProbe(webview, msg);
         break;
       case 'wifiUpload':
-        await wifiUpload(webview, msg);
+        await wifiUpload(context, webview, msg);
         break;
       case 'quick':
         await quickUpload(context, webview, msg);
