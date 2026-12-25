@@ -1,6 +1,6 @@
 /* « Voir le vrai écran »: the program sent to the real board also repeats on the USB cable everything it says to its screens.
  * Here, the same models as in the simulation (LCD, OLED, 7 segments) turn these bytes back into a picture. */
-import { CPart, CircuitEditor } from './circuit';
+import { CPart, CircuitEditor, oledShift, tftDim } from './circuit';
 import { i2cOf } from './measure';
 import { segList } from './segments';
 import { Ht16k33, LcdI2C, Oled, lcdFontWithGlyphs } from './simulator';
@@ -41,7 +41,7 @@ struct EcranCopie {
   // les mêmes fonctions que Wire : elles passent tout au vrai Wire
   void begin() { Wire.begin(); }
   void begin(int sda, int scl) {
-#ifdef ESP32
+#if defined(ESP32) || defined(ESP8266)
     Wire.begin(sda, scl);
 #endif
   }
@@ -80,7 +80,7 @@ export function mirrorCode(code: string, parts: CPart[]): string {
   code = code
     .replace(/^[ \t]*Serial\.begin\(\d+\);\n/gm, '')
     .replace('void setup() {\n', `void setup() {\n  Serial.begin(${MIRROR_BAUD});\n  ecranCopie.cases('R', 0, 0, 0);\n`)
-    .replace(/(void tmEnvoyer\(\) \{\n)/, `$1  ecranCopie.cases('T', ${/\btmNum\b/.test(code) ? 'tmNum' : '0'}, tmSeg, 4);\n`)
+    .replace(/(void tmEnvoyer\(\) \{\n)/, `$1  ecranCopie.cases('T', ${/\btmNum\b/.test(code) ? 'tmNum' : '0'}, tmSeg, ${/\bTM_NB\b/.test(code) ? 'TM_NB' : '4'});\n`)
     .replace(/(digitalWrite\(LCD_RS, v & 0x01\);)/, `ecranCopie.cases('P', 0, &v, 1);\n  $1`)
     .replace(/(digitalWrite\(AFF_VERROU, LOW\);)/, `const uint8_t copie[2] = {dizaines, unites};\n  ecranCopie.cases('D', 0, copie, 2);\n  $1`);
   if (own.length) code = code.replace(/(void segEnvoyer\(uint8_t a, const uint8_t \*c\) \{[\s\S]*?segSur\[a\] = true;\n)/, `$1  if (${own.map((i) => `a == ${i}`).join(' || ')}) ecranCopie.cases('S', a, c, SEG_TAILLE[a]);\n`);
@@ -109,7 +109,7 @@ export class Mirror {
       if (p.type === 'ht16k33') this.hts.set(p.id, new Ht16k33());
       if (p.type === 'oled') {
         const o = new Oled();
-        if (p.oledChip === 'sh1106') o.offset = 2;
+        o.offset = oledShift(p);
         this.oleds.set(p.id, o);
       }
     }
@@ -188,9 +188,9 @@ export class Mirror {
     else {
       const c = el.canvas as HTMLCanvasElement | null, g = c?.getContext('2d');
       if (!c || !g) return;
-      const img = g.createImageData(240, 20);
+      const w = tftDim(p)[0], img = g.createImageData(w, 20);
       let x = 0;
-      for (let k = 0; k + 1 < b.length; k += 2) for (let r = b[k]; r-- && x < 4800; x++) img.data.set([(b[k + 1] >> 5) * 36, ((b[k + 1] >> 2) & 7) * 36, (b[k + 1] & 3) * 85, 255], x * 4);
+      for (let k = 0; k + 1 < b.length; k += 2) for (let r = b[k]; r-- && x < w * 20; x++) img.data.set([(b[k + 1] >> 5) * 36, ((b[k + 1] >> 2) & 7) * 36, (b[k + 1] & 3) * 85, 255], x * 4);
       g.putImageData(img, 0, n * 20);
     }
   }

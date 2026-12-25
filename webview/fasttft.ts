@@ -1,15 +1,17 @@
+import { code8266 } from './boards';
 /* « Écran couleur plus fluide »: the board keeps the list of what is on the screen. A page drawn again is compared with it, and only
  * the pieces that changed are painted, line by line, each pixel once: nothing is ever cleared first, so nothing flickers. */
 
 /** The C++ of the screen (generator.ts, useTft) → the same functions, with the list. */
 export function fastTft(code: string, esp: boolean, big: boolean): string {
-  const NB = esp ? 90 : big ? 48 : 18, LET = esp ? 1200 : big ? 480 : 110, BANDE = esp ? 240 : 32;
+  const NB = esp ? 90 : big ? 48 : 18, LET = esp ? 1200 : big ? 480 : 110, BANDE = esp ? 'TFT_L' : 32, FIN = esp ? 'TFT_L - 1' : 31;
   // the old functions that send pixels stay, under other names
   let c = code
     .replace(/\btftFenetre\(/g, 'tftZone(').replace(/\btftRempli\(/g, 'tftBoite(')
     .replace(/void tftPixel\(int x[^\n]*\n/, '').replace(/\/\/ Glissement :[\s\S]*?\n}\n/, '')
     .replace(/void tftLigne\([\s\S]*$/, '');
-  if (esp) c = c.replace('SPI.setClockDivider(SPI_CLOCK_DIV2);', 'SPI.setFrequency(40000000);');
+  const small = /ST7735/.test(code);
+  if (esp) c = c.replace('SPI.setClockDivider(SPI_CLOCK_DIV2);', small ? 'SPI.setFrequency(20000000);' : 'SPI.setFrequency(40000000);');
   return c + `// Écran rapide : la carte retient ce qui est affiché, et ne repeint que ce qui change
 enum { T_PLEIN, T_CADRE, T_DISQUE, T_CERCLE, T_LIGNE, T_TEXTE, T_BARRE, T_ICONE };
 struct TftOrdre { uint8_t type, t, n, m; bool vu; int16_t x, y, l, h; uint16_t c, f; const uint8_t *p; };  // m : lettres gardées (sans les espaces de la fin)
@@ -30,19 +32,19 @@ uint16_t tftDebutMots(uint8_t k) { uint16_t d = 0; for (uint8_t i = 0; i < k; i+
 
 uint16_t tftBande[${BANDE}];
 void tftTrait(int a, int x0, int x1, uint16_t c) {  // les pixels x0 à x1 de la ligne, dans le morceau qui commence à a
-  x0 = max(x0 - a, 0); x1 = min(x1 - a, ${BANDE - 1});
+  x0 = max(x0 - a, 0); x1 = min(x1 - a, ${FIN});
   while (x0 <= x1) tftBande[x0++] = c;
 }
 int tftDemi(int r, int dy, int plus) { float v = (float)r * r + plus - (float)dy * dy; return v < 0 ? -1 : (int)sqrt(v); }
 /** Repeint un rectangle : chaque pixel est calculé une seule fois, avec tout ce qui passe dessus */
 void tftPeindre(int x0, int y0, int x1, int y1) {
-  x0 = max(x0, 0); y0 = max(y0, 0); x1 = min(x1, 239); y1 = min(y1, 319);
+  x0 = max(x0, 0); y0 = max(y0, 0); x1 = min(x1, TFT_L - 1); y1 = min(y1, TFT_H - 1);
   if (x0 > x1 || y0 > y1) return;
   tftZone(x0, y0, x1, y1);
   digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
   for (int y = y0; y <= y1; y++)
     for (int a = x0; a <= x1; a += ${BANDE}) {
-      int b = min(a + ${BANDE - 1}, x1);
+      int b = min(a + ${FIN}, x1);
       tftTrait(a, a, b, tftFond);
       uint16_t mots = 0;
       for (uint8_t k = 0; k < tftNb; k++) {
@@ -82,7 +84,7 @@ void tftPeindre(int x0, int y0, int x1, int y1) {
           }
         }
       }
-${esp ? '      SPI.writePixels(tftBande, (b - a + 1) * 2);' : '      for (uint8_t i = 0; i <= b - a; i++) { SPI.transfer(tftBande[i] >> 8); SPI.transfer(tftBande[i] & 0xFF); }'}
+${code8266() ? '      for (int i = 0; i <= b - a; i++) SPI.write16(tftBande[i]);' : esp ? '      SPI.writePixels(tftBande, (b - a + 1) * 2);' : '      for (uint8_t i = 0; i <= b - a; i++) { SPI.transfer(tftBande[i] >> 8); SPI.transfer(tftBande[i] & 0xFF); }'}
     }
   digitalWrite(TFT_CS, HIGH);
 }
@@ -119,7 +121,7 @@ void tftLibre() {  // un dessin que la liste ne sait pas garder : jusqu'à la pr
   tftLibreMode = true;
 }
 void tftVide(uint16_t c) {  // tout l'écran d'une couleur
-  if (tftLibreMode || c != tftFond) { tftBoite(0, 0, 240, 320, c); tftNbSale = 0; }
+  if (tftLibreMode || c != tftFond) { tftBoite(0, 0, TFT_L, TFT_H, c); tftNbSale = 0; }
   else for (uint8_t k = 0; k < tftNb; k++) tftSalirOrdre(tftListe[k]);
   tftFond = c;
   tftNb = tftCurseur = 0;
@@ -227,10 +229,10 @@ void tftTour() {
 
 void tftFenetre(int x0, int y0, int x1, int y1) { tftLibre(); tftZone(x0, y0, x1, y1); }
 void tftRempli(int x, int y, int l, int h, uint16_t c) {
-  if (x <= 0 && y <= 0 && x + l >= 240 && y + h >= 320) { tftVide(c); return; }
+  if (x <= 0 && y <= 0 && x + l >= TFT_L && y + h >= TFT_H) { tftVide(c); return; }
   if (x < 0) { l += x; x = 0; }
   if (y < 0) { h += y; y = 0; }
-  l = min(l, 240 - x); h = min(h, 320 - y);
+  l = min(l, TFT_L - x); h = min(h, TFT_H - y);
   if (l <= 0 || h <= 0) return;
   if (!tftOrdre({T_PLEIN, 1, 0, 0, true, (int16_t)x, (int16_t)y, (int16_t)l, (int16_t)h, c, 0, 0}, 0)) tftBoite(x, y, l, h, c);
 }
@@ -238,12 +240,12 @@ void tftPixel(int x, int y, uint16_t c) { tftRempli(x, y, 1, 1, c); }
 // Glissement : l'image monte et sort par le haut (défilement de l'écran), puis on revient à zéro
 void tftSortie() {
   tftLibre();
-  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
+${small ? '  for (int d = 0; d < TFT_H; d += 8) { tftBoite(0, d, TFT_L, 8, 0x0000); delay(8); }' : `  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
   for (int d = 16; d <= 320; d += 16) {
     tftBoite(0, d - 16, 240, 16, 0x0000);  // la bande qui revient en bas est noire
     tftCmd(0x37); tftData16(d % 320);
   }
-  tftCmd(0x37); tftData16(0);
+  tftCmd(0x37); tftData16(0);`}
 }
 @@RESTE@@
 void tftBarre(float pourcent, int x, int y, int l, int h, uint16_t c) {
@@ -277,11 +279,11 @@ function rest(code: string): string {
     if (c == 0xDF) c = 127;  // le degré
     if (c < 32 || c >= 0x80 + LETTRES_NB) c = '?';
     if (x < 0) { x += 6 * t; continue; }
-    if (n >= sizeof(mots) || x + 6 * t * (n + 1) > 240) break;
+    if (n >= sizeof(mots) || x + 6 * t * (n + 1) > TFT_L) break;
     mots[n++] = c;
     if (c != ' ') m = n;
   }
-  if (!n || y < 0 || y + 8 * t > 320) return;
+  if (!n || y < 0 || y + 8 * t > TFT_H) return;
   if (tftOrdre({T_TEXTE, (uint8_t)t, n, m, true, (int16_t)x, (int16_t)y, (int16_t)(n * 6 * t), (int16_t)(8 * t), fg, bg, 0}, mots)) return;
   for (uint8_t i = 0; i < n; i++) tftCar(mots[i], x + i * 6 * t, y, t, fg, bg);
 }`,

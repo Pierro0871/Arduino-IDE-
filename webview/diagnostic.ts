@@ -30,6 +30,7 @@ const CHECKS: Partial<Record<PartType, { see: string; fix: string }>> = {
   display: { see: 'affiche des chiffres', fix: 'Vérifie les fils DATA, CLOCK et LATCH.' },
   seg4: { see: 'affiche 1234', fix: 'Vérifie les broches des segments et des chiffres, et le modèle (cathode ou anode commune).' },
   tm1637: { see: 'affiche 1234', fix: 'Vérifie CLK et DIO, et l’alimentation 5V.' },
+  pca9685: { see: 'fait tourner le servo de la sortie 0', fix: 'Vérifie SDA et SCL, le courant des servos sur le bornier V+ (5 V), et le GND commun avec la carte.' },
   ht16k33: { see: 'affiche 1234', fix: 'Vérifie SDA et SCL, l’alimentation, et l’adresse (0x70 si aucun pont n’est soudé au dos).' },
   max7219: { see: 'affiche 12345678', fix: 'Vérifie DIN, CS et CLK, et l’alimentation 5V. Le côté des fils est l’entrée (DIN, pas DOUT).' },
   strip: { see: 's’allume en couleur', fix: 'Vérifie le sens du ruban (flèche DIN vers la sortie), une résistance de 330 Ω sur DIN, et une alimentation assez forte.' },
@@ -59,6 +60,7 @@ export function diagnosticProgramme(c: Circuit, label: (p: CPart) => string) {
       case 'rgb': out = [[255, 0, 0], [0, 255, 0], [0, 0, 255], [0, 0, 0]].flatMap(([r, g, b]) => [{ type: 'comp_rgb_mix', fields: P, inputs: { R: num(r), G: num(g), B: num(b) } }, wait(500)]); break;
       case 'buzzer': out = [{ type: 'comp_tone', fields: P, inputs: { FREQ: num(1000), DURATION: num(300) } }, wait(400)]; break;
       case 'servo': out = [0, 180, 90].flatMap((a) => [{ type: 'comp_servo', fields: P, inputs: { ANGLE: num(a) } }, wait(700)]); break;
+      case 'pca9685': out = [0, 180, 90].flatMap((a) => [{ type: 'comp_pca_servo', fields: P, inputs: { N: num(0), ANGLE: num(a) } }, wait(700)]); break;
       case 'lcd': case 'oled': case 'tft':
         out = [{ type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt('Test OK'), ROW: num(1) } }, { type: 'comp_scr_align', fields: { ...P, ALIGN: '1' }, inputs: { TEXT: txt(name.slice(0, 16)), ROW: num(2) } }, wait(1000)];
         break;

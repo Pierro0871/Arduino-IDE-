@@ -1,4 +1,5 @@
 /* The « Historique » panel: each change in words, and a click goes back to it. The steps are those of Ctrl+Z (main.ts). */
+import { BOARDS } from './boards';
 import * as Blockly from 'blockly/core';
 import { partLabel, type Circuit } from './circuit';
 import { icon } from './icons';
@@ -66,7 +67,7 @@ export function sayCircuit(before: string | undefined, after: Circuit, t: T): st
   const names = (c: Circuit, l: Circuit['parts']) => cut(l.map((p) => partLabel(c, p)).join(', '), 44);
   const had = new Map(old.parts.map((p) => [p.id, p])), has = new Map(after.parts.map((p) => [p.id, p]));
   const plus = after.parts.filter((p) => !had.has(p.id)), minus = old.parts.filter((p) => !has.has(p.id));
-  if ((old.board ?? 'uno') !== (after.board ?? 'uno')) return `${t('Carte')} : ${{ uno: 'Arduino Uno', nano: 'Arduino Nano', mega: 'Arduino Mega', esp32: 'ESP32' }[after.board ?? 'uno']}`;
+  if ((old.board ?? 'uno') !== (after.board ?? 'uno')) return `${t('Carte')} : ${BOARDS[after.board ?? 'uno']?.label}`;
   if (plus.length && minus.length) return `${t('Remplacer')} : ${names(old, minus)} → ${names(after, plus)}`;
   if (plus.length) return `${t('Ajouter')} : ${names(after, plus)}`;
   if (minus.length) return `${t('Supprimer')} : ${names(old, minus)}`;

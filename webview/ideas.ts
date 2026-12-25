@@ -96,6 +96,13 @@ export const IDEES: Partial<Record<PartType, Idea[]>> = {
     { titre: 'Choisir dans un menu', quoi: 'Tourner change de choix, appuyer valide.', blocs: 'menu sur l’écran : suivant = encodeur tourné vers la droite · valider = bouton de l’encodeur', code: 'if (encCran(encDroite)) choix++;' },
     { titre: 'Régler un nombre', quoi: 'La position monte et descend quand on tourne.', blocs: 'position de l’encodeur · afficher', code: 'Serial.println(encPosition);' },
   ],
+  pca9685: [
+    { titre: 'Bras ou robot à plusieurs servos', quoi: 'Chaque servo a sa sortie : 0 pour la base, 1 pour le coude, 2 pour la pince.', blocs: 'servo n° 0 à 90 ° · servo n° 1 à 45 ° · attendre 500 ms', code: 'pcaServo(0, 0, 90);' },
+    { titre: 'Seize LED qui s’allument en vague', quoi: 'Chaque LED monte puis descend, l’une après l’autre.', blocs: 'compter de 0 à 15 · sortie n° i à 100 % · attendre · sortie n° i à 0 %', code: 'pcaSortie(0, i, 4096);' },
+  ],
+  alim: [
+    { titre: 'Des servos qui ne tremblent plus', quoi: 'Le module donne leur courant, la carte ne donne que les ordres.', blocs: 'clique sur l’alimentation, puis « Nourrir avec elle »', code: '// GND du module relié au GND de la carte' },
+  ],
   ht16k33: [
     { titre: 'Horloge et écran ensemble', quoi: 'L’heure en gros chiffres et les détails sur un OLED : les deux partagent SDA et SCL.', blocs: 'horloge … h … min sur l’afficheur · écrire … sur l’écran', code: 'segHeure(0, 12, 34, true);' },
   ],

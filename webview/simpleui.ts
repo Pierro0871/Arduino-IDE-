@@ -30,7 +30,7 @@ export function simpleMenu<T extends { label: string } | '-'>(items: T[]): T[] {
 export function currentToolbox(): any {
   if (!state.simple) return toolbox;
   const more = { kind: 'button', text: '⋯ ' + t('Tous les blocs (interface complète)'), callbackKey: 'FULLUI' };
-  const contents = (toolbox as any).contents.filter((c: any) => !PRO_CATS.has(c.custom) && !/arduino_display_setup|test_egal/.test(JSON.stringify(c.contents ?? '')) && (board.id === 'esp32' || !/wifi_connect/.test(JSON.stringify(c.contents ?? ''))));
+  const contents = (toolbox as any).contents.filter((c: any) => !PRO_CATS.has(c.custom) && !/arduino_display_setup|test_egal/.test(JSON.stringify(c.contents ?? '')) && (!!board.esp || !/wifi_connect/.test(JSON.stringify(c.contents ?? ''))));
   return { ...toolbox, contents: contents.map((c: any) => {
     if (!c.contents) return c;
     const kept = c.contents.filter((b: any) => !PRO_BLOCKS.has(b.type));

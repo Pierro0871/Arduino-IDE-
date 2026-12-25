@@ -293,7 +293,7 @@ export function readCode(count: number, kinds: Set<Kind>): string {
     Wire.endTransmission();
 #endif
   `,
-    tft: 'tftRempli(230, (l - 1) * 16, 6, 16, plein ? 0xFFFF : 0x39E7);',
+    tft: 'tftRempli(115 * TFT_T, (l - 1) * 8 * TFT_T, 3 * TFT_T, 8 * TFT_T, plein ? 0xFFFF : 0x39E7);',
   };
   const list = (['lcd', 'oled', 'tft'] as Kind[]).filter((k) => kinds.has(k)), num = { lcd: 0, oled: 1, tft: 2 };
   const bar = list.length > 1 ? list.map((k, i) => `${i ? 'else ' : ''}if (ecrGenre == ${num[k]}) { ${code[k]} }`).join('\n  ') : code[list[0]];
@@ -471,20 +471,20 @@ export const qrTft = `void qrTft(const String &s, const String &titre) {
   if (pareil) return;
   avant = s;
   qrFaire(s);
-  int z = 224 / qrTaille, g = (240 - qrTaille * z) / 2;
-  tftRempli(0, 0, 240, 240, 0xFFFF);
+  int z = (TFT_L - 8 * TFT_T) / qrTaille, g = (TFT_L - qrTaille * z) / 2;
+  tftRempli(0, 0, TFT_L, TFT_L, 0xFFFF);
   for (int y = 0; y < qrTaille; y++) for (int x = 0; x < qrTaille; x++) {
     int n = 0;
     while (qrPoint(x + n, y)) n++;
     if (n) { tftRempli(g + x * z, g + y * z, n * z, z, 0x0000); x += n; }
   }
-  tftRempli(0, 240, 240, 80, 0x0000);
+  tftRempli(0, TFT_L, TFT_L, TFT_H - TFT_L, 0x0000);
   unsigned int i = 0, fin;
-  for (int l = 0; l < 4 && i < titre.length(); l++) {
+  for (int l = 0; l < (TFT_T == 1 ? 3 : 4) && i < titre.length(); l++) {
     unsigned int d = i;
     i = ecrCoupe(titre, i, 19, 0, fin);
     String ligne = titre.substring(d, fin);
-    tftTexte(ligne, max(0, (240 - ecrLong(ligne) * 12) / 2), 248 + l * 18, 2, 0xFFFF, 0x0000);
+    tftTexte(ligne, max(0, (TFT_L - ecrLong(ligne) * 6 * TFT_T) / 2), TFT_L + 4 * TFT_T + l * 9 * TFT_T, TFT_T, 0xFFFF, 0x0000);
   }
 }`;
 /** « WIFI:… » : what the phones understand to join a network. */

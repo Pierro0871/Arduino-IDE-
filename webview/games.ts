@@ -14,7 +14,7 @@ export function gameCommon(h: number, buzzer: string | null): string {
 void jeuBip(int f, int ms) {${buzzer ? `\n  tone(${buzzer}, f, ms);` : '  // pas de buzzer dans le montage'}
 }
 uint16_t jeuRecord(uint8_t n) {
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
   EEPROM.begin(1024);
 #endif
   if (EEPROM.read(1000 + n * 3) != 0xA7) return 0;
@@ -25,7 +25,7 @@ uint16_t jeuRecord(uint8_t n) {
 void jeuNoteRecord(uint8_t n, uint16_t r) {
   EEPROM.put(1001 + n * 3, r);
   EEPROM.write(1000 + n * 3, 0xA7);
-#if defined(ESP32)
+#if defined(ESP32) || defined(ESP8266)
   EEPROM.commit();
 #endif
 }
@@ -225,7 +225,21 @@ export const GAME_FN: Record<string, string> = { course: 'jeuCourse', attrape: '
 /* ---------- The same games on a text screen (LCD) and on the colour screen ---------- */
 const TITLES: Record<string, string> = { course: 'COURSE', attrape: 'POMMES', serpent: 'SERPENT', casse: 'BRIQUES' };
 /** Start and end screens, for a screen that is not the OLED; the sounds and the best score stay the same. */
-export function gameCommonFor(kind: 'lcd' | 'tft', rows: number, buzzer: string | null): string {
+/** The colour games are written for 240 × 320: on a 128 × 160 screen everything is halved, 4 points from the edge. */
+const half = (code: string) => code.replace(/\btft(Rempli|Texte|Rect)\(/g, 'mini$1(');
+const MINI = `// Écran de 128×160 : les jeux sont écrits pour 240×320, tout est dessiné deux fois plus petit
+void miniRempli(int x, int y, int l, int h, uint16_t c) {
+  if (x <= 0 && l >= 240) { tftRempli(0, y >> 1, TFT_L, max(1, ((y + h) >> 1) - (y >> 1)), c); return; }
+  tftRempli((x >> 1) + 4, y >> 1, max(1, ((x + l) >> 1) - (x >> 1)), max(1, ((y + h) >> 1) - (y >> 1)), c);
+}
+void miniTexte(String s, int x, int y, int t, uint16_t fg, uint16_t bg) { tftTexte(s, (x >> 1) + 4, y >> 1, max(1, t / 2), fg, bg); }
+void miniRect(int x, int y, int l, int h, uint16_t c, bool plein) { tftRect((x >> 1) + 4, y >> 1, l >> 1, h >> 1, c, plein); }
+`;
+export function gameCommonFor(kind: 'lcd' | 'tft', rows: number, buzzer: string | null, small = false): string {
+  const code = commonFor(kind, rows, buzzer);
+  return small ? MINI + half(code) : code;
+}
+function commonFor(kind: 'lcd' | 'tft', rows: number, buzzer: string | null): string {
   const base = gameCommon(64, buzzer);
   const head = base.slice(0, base.indexOf('void jeuDebut('));
   if (kind === 'lcd') {
@@ -296,7 +310,10 @@ void jeuFin(unsigned long score, uint8_t n, bool (*b1)()) {
 }`;
 }
 /** The player and the object on the colour screen. */
-export function gameHooksTft(id: string, player: { w: number; h: number; code: string } | null, thing: { w: number; h: number; code: string } | null): string {
+export function gameHooksTft(id: string, player: { w: number; h: number; code: string } | null, thing: { w: number; h: number; code: string } | null, small = false): string {
+  // a sprite keeps its true size: it counts double in the halved game
+  const real = (s: typeof player) => s && small ? { w: s.w * 2, h: s.h * 2, code: `x = (x >> 1) + 4; y >>= 1; ${s.code}` } : s;
+  player = real(player); thing = real(thing);
   const d: Record<string, [number, number, string, number, number, string]> = {
     course: [18, 24, 'tftRempli(x, y, 18, 24, 0x07FF); tftRempli(x + 11, y + 5, 3, 4, 0x0000);', 14, 26, 'tftRempli(x, y, l, h, 0x07E0);'],
     attrape: [48, 12, 'tftRempli(x, y, 48, 12, 0xFD20);', 14, 14, 'tftRempli(x, y, 14, 14, 0xF800);'],
@@ -306,8 +323,8 @@ export function gameHooksTft(id: string, player: { w: number; h: number; code: s
 const int JOUEUR_L = ${player?.w ?? v[0]}, JOUEUR_H = ${player?.h ?? v[1]};
 const int OBJET_L = ${thing?.w ?? v[3]}, OBJET_H = ${thing?.h ?? v[4]};
 const bool OBJET_DESSIN = ${thing ? 'true' : 'false'};  // vrai : l'objet a toujours la taille de ton sprite
-void jeuJoueur(int x, int y) { ${player?.code ?? v[2]} }
-void jeuObjet(int x, int y, int l, int h) { ${thing?.code ?? v[5]} }`;
+void jeuJoueur(int x, int y) { ${player?.code ?? (small ? half(v[2]) : v[2])} }
+void jeuObjet(int x, int y, int l, int h) { ${thing?.code ?? (small ? half(v[5]) : v[5])} }`;
 }
 
 const SIGN = '(bool (*b1)(), bool (*b2)(), uint8_t vitesse, int (*pos)())';
@@ -659,4 +676,4 @@ void ${name}${SIGN} {
   }
 }`;
 }
-export const gameFor = (id: string, kind: 'lcd' | 'tft', rows: number) => (kind === 'lcd' ? gameLcd(id, rows) : gameTft(id));
+export const gameFor = (id: string, kind: 'lcd' | 'tft', rows: number, small = false) => (kind === 'lcd' ? gameLcd(id, rows) : small ? half(gameTft(id)) : gameTft(id));

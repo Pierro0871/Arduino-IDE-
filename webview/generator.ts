@@ -14,10 +14,10 @@ import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
-import { partLabel, pinName } from './circuit';
+import { oledShift, partLabel, pinName, tftDim } from './circuit';
 import { nowName, nowNames, WebPage, pageOf } from './webpage';
-import { hostName, nowCode, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode } from './netgen';
-import { A, board, espCode, megaCode, onEsp, ESP_ANALOG, ESP_TWIN, megaChip } from './boards';
+import { hostName, nowCode, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode, to8266 } from './netgen';
+import { A, board, chip, code8266, espCode, espName, espPin, hasBt, megaCode, onEsp, ESP_ANALOG, ESP_TWIN, megaChip, pinNumber, twinGpio } from './boards';
 import { fontA00 } from '@wokwi/elements';
 import { uniqueCells, MAX_CELLS } from './lcdpix';
 import type { Sprite } from './state';
@@ -189,21 +189,22 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     for (const [k, v] of this.definitions) this.definitions.set(k, fillLetters(v, letters).replace('@LCD_RESERVE@', this.lcdReserve ? ` = {${Array(lcdList(this).length || 1).fill(`{${Array(this.lcdReserve).fill(255).join(', ')}}`).join(', ')}}` : ''));
     // in the simulation, a pin number computed by the program (a list, a variable) goes through this table
     if (onEsp() && !espCode() && /\bbroche\(/.test(this.mainSetup + this.mainLoop + [...this.functions.values(), ...this.setups.values()].join('')))
-      this.definitions.set('broche', `// Simulation : la broche de la puce simulée qui joue une broche de l'ESP32\nuint8_t broche(int n) {\n  switch (n) {\n${Object.entries(ESP_TWIN).map(([a, b]) => `    case ${a}: return ${b};`).join('\n')}\n${ESP_ANALOG.map((a, k) => `    case ${a}: return A${k};`).join('\n')}\n  }\n  return 49;\n}`);
+      this.definitions.set('broche', `// Simulation : la broche de la puce simulée qui joue une broche de l'ESP32\nuint8_t broche(int n) {\n  switch (n) {\n${twinGpio().map(([a, b]) => `    case ${a}: return ${b};`).join('\n')}\n  }\n  return 49;\n}`);
     if (espCode())
       for (const [k, v] of this.definitions) this.definitions.set(k, v.replace(/uint8_t sreg = SREG;\s*cli\(\);/g, 'noInterrupts();').replace(/SREG = sreg;/g, 'interrupts();').replace(/^void irChangement\(\)/m, 'void IRAM_ATTR irChangement()'));
-    if (onEsp()) {
+    if (code8266()) for (const [k, v] of this.definitions) this.definitions.set(k, to8266(v));
+    if (onEsp() && !code8266()) {
       // the pins that the program names
       let text = this.mainSetup + this.mainLoop;
       for (const m of [this.definitions, this.functions, this.setups]) for (const v of m.values()) text += v;
       const used = (re: RegExp) => [...new Set([...text.matchAll(re)].map((m) => Number(m[1])))].sort((x, y) => x - y);
-      const dn = used(/\bD(\d+)\b/g).filter((n) => n in ESP_TWIN || ESP_ANALOG.includes(n)), an = used(/\bA([0-5])\b/g);
-      const real = (n: number) => (ESP_ANALOG.includes(n) ? (espCode() ? n : 54 + ESP_ANALOG.indexOf(n)) : espCode() ? n : ESP_TWIN[n]);
-      const lines = [dn.length ? `const uint8_t ${dn.map((n) => `D${n} = ${real(n)}`).join(', ')};` : '', ...(espCode() ? an.map((k) => `#define A${k} ${ESP_ANALOG[k]}`) : [])].filter(Boolean);
+      const dn = used(/\bD(\d+)\b/g).filter((n) => espPin(String(n))), an = used(/\bA([0-5])\b/g);
+      const real = (n: number) => (chip() !== '8266' && ESP_ANALOG.includes(n) ? (espCode() ? n : 54 + ESP_ANALOG.indexOf(n)) : espCode() ? n : ESP_TWIN[n]);
+      const lines = [dn.length ? `const uint8_t ${dn.map((n) => `D${n} = ${real(n)}`).join(', ')};` : '', ...(espCode() ? an.filter((k) => ESP_ANALOG[k] !== undefined).map((k) => `#define A${k} ${ESP_ANALOG[k]}`) : [])].filter(Boolean);
       if (lines.length) {
         const rest = [...this.definitions];
         this.definitions.clear();
-        this.definitions.set('esp32', `// Broches de l'ESP32${espCode() ? '' : ' (simulation : le programme tourne sur une puce ATmega2560)'}\n${lines.join('\n')}`);
+        this.definitions.set('esp32', `// Broches de l'${espName()}${espCode() ? '' : ' (simulation : le programme tourne sur une puce ATmega2560)'}\n${lines.join('\n')}`);
         for (const [k, v] of rest) this.definitions.set(k, v);
       }
       if (espCode() && /analogRead\(/.test(text)) this.setups = new Map([['adc', 'analogReadResolution(10);  // des mesures de 0 à 1023, comme sur les autres cartes'], ...this.setups]);
@@ -383,14 +384,13 @@ const f = arduino.forBlock as Record<string, (b: Blockly.Block, g: Gen) => strin
 const rawPin = (b: Blockly.Block, field: string): string => {
   const v = String(b.getFieldValue(field));
   if (!onEsp()) return v;
-  if (/^A[0-5]$/.test(v)) return 'D' + ESP_ANALOG[Number(v[1])];
-  return /^\d+$/.test(v) && (Number(v) in ESP_TWIN || ESP_ANALOG.includes(Number(v))) ? 'D' + v : v;
+  return espPin(v) ?? v;
 };
 /** A pin given by a value: « D13 » when it is written there, a computed number otherwise. */
 const pinValue = (b: Blockly.Block, g: Gen): string => {
   const v = g.value(b, 'PIN', Order.NONE);
   if (!onEsp()) return v;
-  return /^\d+$/.test(v) && (Number(v) in ESP_TWIN || ESP_ANALOG.includes(Number(v))) ? 'D' + v : espCode() ? v : `broche(${v})`;
+  return espPin(v) ?? (espCode() ? v : `broche(${v})`);
 };
 const outputPin = (g: Gen, pin: string) => g.setups.set('pin' + pin, `pinMode(${pin}, OUTPUT);`);
 
@@ -455,6 +455,7 @@ ${I}}
 };
 f['arduino_sleep'] = (b, g) => {
   const sec = g.value(b, 'S', Order.NONE, '8');
+  if (code8266()) return `delay((unsigned long)(${sec}) * 1000);  // l'ESP8266 ralentit tout seul pendant une attente\n`;
   if (espCode()) return `esp_sleep_enable_timer_wakeup((uint64_t)(${sec}) * 1000000ULL);\nesp_light_sleep_start();  // veille légère : le programme continue après\n`;
   g.definitions.set('dormir', `// Veille profonde : le chien de garde (watchdog) réveille la carte
 #include <avr/sleep.h>
@@ -490,7 +491,7 @@ void dormir(float secondes) {
   return `dormir(${sec});\n`;
 };
 f['arduino_millis'] = () => ['(float)millis()', Order.PREFIX];
-f['arduino_random_seed'] = () => 'randomSeed(analogRead(A5) + micros());\n';
+f['arduino_random_seed'] = () => `randomSeed(analogRead(${chip() === '8266' ? 'A0' : 'A5'}) + micros());\n`;
 f['arduino_tone'] = (b, g) => `tone(${rawPin(b, 'PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;
 f['arduino_tone_duration'] = (b, g) => {
   const pin = rawPin(b, 'PIN');
@@ -1025,7 +1026,12 @@ f['comp_display'] = (b, g) => {
 f['comp_servo'] = (b, g) => {
   const c = comp(b, 'servos');
   if (!c) return notWired(b);
-  if (espCode()) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde (le PWM de l'ESP32 s'en charge)
+  if (code8266()) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde
+#include <Servo.h>
+Servo servos[17];
+void servoAttach(uint8_t broche) { servos[broche].attach(broche, 544, 2400); }
+void servoWrite(uint8_t broche, float angle) { servos[broche].write((int)constrain(angle, 0, 180)); }`);
+  else if (espCode()) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde (le PWM de l'ESP32 s'en charge)
 #if ESP_ARDUINO_VERSION_MAJOR < 3
 uint8_t servoCanal[40], servoSuivant = 15;  // en partant de la fin : tone() et analogWrite() prennent les premiers
 #endif
@@ -1108,6 +1114,61 @@ f['comp_servo_speed'] = (b, g) => {
   const code = f['comp_servo'](b, g) as string;  // the servo code, with a stop position
   if (!code.startsWith('servoWrite(')) return code;
   return code.replace(/, [^;]*\);\n$/, `, 90 + constrain(${g.value(b, 'SPEED', Order.NONE, '0')}, -100, 100) * 0.9);  // 90 = arrêt\n`);
+};
+
+/* ---- PCA9685 : 16 sorties PWM sur le bus I2C ---- */
+function usePca(b: Blockly.Block, g: Gen): string | null {
+  if (!mod(b)) return null;
+  const all = state.circuit.parts.filter((p) => p.type === 'pca9685' && state.sim?.mods.some((m) => m.id === p.id)), n = all.length;
+  const servo = b.workspace.getAllBlocks(false).some((x) => x.type === 'comp_pca_servo' && x.isEnabled());
+  g.definitions.set('pca', `// Carte PCA9685 : 16 sorties sur 2 fils (I2C). ${servo ? '50 impulsions par seconde, comme il faut aux servomoteurs' : '1000 impulsions par seconde : les LED ne scintillent pas'}
+#include <Wire.h>
+const uint8_t PCA_ADRESSES[${n}] = {${all.map((p) => hexByte(p.i2cAddr ?? 0x40)).join(', ')}};
+void pcaRegistre(uint8_t c, uint8_t registre, uint8_t v) {
+  Wire.beginTransmission(PCA_ADRESSES[c]);
+  Wire.write(registre);
+  Wire.write(v);
+  Wire.endTransmission();
+}
+void pcaSortie(uint8_t c, int sortie, int part) {  // part : de 0 (éteint) à 4096 (allumé tout le temps)
+  if (sortie < 0 || sortie > 15) return;
+  part = constrain(part, 0, 4096);
+  Wire.beginTransmission(PCA_ADRESSES[c]);
+  Wire.write(0x06 + 4 * sortie);  // 4 registres par sortie : début et fin de l'impulsion
+  Wire.write(0);
+  Wire.write(part == 4096 ? 0x10 : 0);
+  Wire.write(part & 0xFF);
+  Wire.write(part == 0 ? 0x10 : (part >> 8) & 0x0F);
+  Wire.endTransmission();
+}
+${servo ? `void pcaServo(uint8_t c, int sortie, float angle) {  // 0 à 180 degrés : impulsion de 0,5 à 2,4 ms toutes les 20 ms
+  pcaSortie(c, sortie, (544 + constrain(angle, 0, 180) * (2400 - 544) / 180) * 4096 / 20000);
+}
+` : ''}void pcaCouper(uint8_t c) { for (uint8_t i = 0; i < 16; i++) pcaSortie(c, i, 0); }
+void pcaDemarrer() {
+  Wire.begin();
+  for (uint8_t c = 0; c < ${n}; c++) {
+    pcaRegistre(c, 0x00, 0x10);  // endormie : on ne règle la fréquence que comme ça
+    pcaRegistre(c, 0xFE, ${servo ? 121 : 5});    // 25 MHz / 4096 / ${servo ? '122 = 50' : '6 = 1017'} fois par seconde
+    pcaRegistre(c, 0x00, 0x20);  // réveillée, les registres avancent tout seuls
+    delay(1);
+    pcaCouper(c);
+  }
+}`);
+  g.setups.set('pca', 'pcaDemarrer();');
+  return String(all.findIndex((p) => p.id === b.getFieldValue('PART')));
+}
+f['comp_pca_servo'] = (b, g) => {
+  const c = usePca(b, g);
+  return c === null ? notWired(b) : `pcaServo(${c}, ${g.value(b, 'N', Order.NONE, '0')}, ${g.value(b, 'ANGLE', Order.NONE, '90')});\n`;
+};
+f['comp_pca_level'] = (b, g) => {
+  const c = usePca(b, g);
+  return c === null ? notWired(b) : `pcaSortie(${c}, ${g.value(b, 'N', Order.NONE, '0')}, constrain(${g.value(b, 'VALUE', Order.NONE, '0')}, 0, 100) * 4096L / 100);\n`;
+};
+f['comp_pca_off'] = (b, g) => {
+  const c = usePca(b, g);
+  return c === null ? notWired(b) : `pcaCouper(${c});\n`;
 };
 
 /* ---- Capteur ultrason HC-SR04 ---- */
@@ -1452,12 +1513,20 @@ function oledList(g: Gen) {
   const used = all.filter((x) => g.screens.has(x.id));
   return (used.length ? used : all.slice(0, 1)).map((x) => partOf(x.id)!).filter(Boolean);
 }
+/** What each chip needs to be told at the start. */
+const oledStart = (chip: string) => chip === 'st7567' ? `  const uint8_t init[] = {0xE2, 0xAE, 0x40, 0xA1, 0xC0, 0xA6, 0xA2, 0x2C, 0x2E, 0x2F, 0x23, 0x81, 0x32, 0xA4, 0xAF};  // 0x2C, 0x2E, 0x2F : la puce fabrique sa haute tension
+  for (uint8_t i = 0; i < sizeof(init); i++) { oledCmd(init[i]); if ((init[i] & 0xF8) == 0x28) delay(50); }` : `  const uint8_t init[] = ${chip === 'sh1106' ? `{0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}` : `{0xAE, 0xD5, 0x80, 0xA8, (uint8_t)(OLED_HAUTEUR - 1), 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
+                          0xA1, 0xC8, 0xDA, (uint8_t)(OLED_HAUTEUR == 64 ? 0x12 : 0x02), 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}`};
+  for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);`;
 function useOled(g: Gen, rows = 64) {
   const list = oledList(g);
   const nb = list.length, multi = nb > 1;
-  const sh = list.every((p) => p.oledChip === 'sh1106'), some = !sh && list.some((p) => p.oledChip === 'sh1106');
-  if (multi) rows = Math.max(...list.map((p) => (p.oledRows === 32 && p.oledChip !== 'sh1106' ? 32 : 64)));
-  const mixed = multi && list.some((p) => (p.oledRows === 32 && p.oledChip !== 'sh1106' ? 32 : 64) !== rows);
+  // SH1106 (1.3") and ST7567 (graphic LCD): no window, one page at a time
+  const chips = new Set(list.map((p) => p.oledChip ?? 'ssd1306')), one = chips.size === 1 ? [...chips][0] : null;
+  const sh = !!one && one !== 'ssd1306', some = !one;
+  if (multi) rows = Math.max(...list.map((p) => (p.oledRows === 32 && !p.oledChip ? 32 : 64)));
+  const mixed = multi && list.some((p) => (p.oledRows === 32 && !p.oledChip ? 32 : 64) !== rows);
   const height = mixed ? `const uint8_t OLED_HAUTEURS[OLED_NB] = {${list.map((p) => (p.oledRows === 32 ? 32 : 64)).join(', ')}};
 #define OLED_HAUTEUR OLED_HAUTEURS[oledN]
 #define OLED_PAGES (OLED_HAUTEUR / 8)` : `#define OLED_HAUTEUR ${rows}
@@ -1465,7 +1534,7 @@ function useOled(g: Gen, rows = 64) {
   const choice = multi ? `// ${nb} écrans OLED : oledN dit sur lequel on dessine (${list.map((p, k) => `${k} : ${partLabel(state.circuit, p)}, ${hexAddr(p.i2cAddr ?? 0x3c)}`).join(' ; ')})
 const uint8_t OLED_NB = ${nb};
 uint8_t oledN = 0;` : 'const uint8_t OLED_NB = 1, oledN = 0;';
-  if (sh) rows = 64; // SH1106 screens are 128×64
+  if (sh) rows = 64; // these screens are 128×64
   useSansAccent(g);
   useTexte(g);
   const adresse = hexAddr(list[0]?.i2cAddr ?? 0x3c);
@@ -1562,7 +1631,7 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
     g.setups.set('oled', lum == null ? 'oledInit();' : `oledInit();\n  oledLuminosite(${lum});`);
     return;
   }
-  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (${sh ? 'SH1106' : 'SSD1306'}, adresse ${adresse} ; adresses courantes : 0x3C ou 0x3D)
+  g.definitions.set('oled', `// Écran OLED 128×${rows} I2C (${(one ?? 'ssd1306').toUpperCase()}${one === 'st7567' ? ', LCD graphique' : ''}, adresse ${adresse} ; adresses courantes : 0x3C ou 0x3D)
 ${choice}
 ${height}
 #include <Wire.h>
@@ -1579,17 +1648,17 @@ void oledCmd(uint8_t c) {
   Wire.endTransmission();
 }
 
-${some ? `const bool OLED_SH1106[OLED_NB] = {${list.map((p) => p.oledChip === 'sh1106').join(', ')}};\n` : ''}#ifdef OLED_TAMPON
+${some ? `const uint8_t OLED_PUCE[OLED_NB] = {${list.map((p) => (p.oledChip === 'sh1106' ? 1 : p.oledChip ? 2 : 0)).join(', ')}};  // 0 SSD1306, 1 SH1106, 2 ST7567\n` : ''}#ifdef OLED_TAMPON
 uint16_t oledSommes[OLED_NB][8];  // un résumé de chaque bande de l'écran : une bande qui n'a pas changé n'est pas renvoyée
 #endif
 void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
 #ifdef OLED_TAMPON
   for (uint8_t p = page1; p <= page2 && p < 8; p++) oledSommes[oledN][p] = 0;
 #endif
-${sh || some ? `${some ? '  if (OLED_SH1106[oledN]) {\n' : ''}  // SH1106 : pas de zone, seulement la page et la colonne de départ (sa mémoire commence 2 colonnes avant l'écran)
-  oledCmd(0xB0 | page1);
-  oledCmd(0x00 | ((col1 + 2) & 0x0F));
-  oledCmd(0x10 | ((col1 + 2) >> 4));${some ? '\n  return;\n  }' : ''}` : ''}${sh ? '' : `${some ? '\n' : ''}  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
+${sh || some ? `${some ? '  if (OLED_PUCE[oledN]) {\n' : ''}  // ${one ? one.toUpperCase() : 'SH1106, ST7567'} : pas de zone, seulement la page et la colonne de départ (sa mémoire commence ${one ? `${oledShift(list[0])} colonnes` : 'quelques colonnes'} avant l'écran)
+${one ? '' : '  const uint8_t bord = OLED_PUCE[oledN] * 2;\n'}  oledCmd(0xB0 | page1);
+  oledCmd(0x00 | ((col1 + ${one ? oledShift(list[0]) : 'bord'}) & 0x0F));
+  oledCmd(0x10 | ((col1 + ${one ? oledShift(list[0]) : 'bord'}) >> 4));${some ? '\n  return;\n  }' : ''}` : ''}${sh ? '' : `${some ? '\n' : ''}  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
   oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);`}
 }
 
@@ -1686,21 +1755,13 @@ void oledFinPage() {
 
 void oledLuminosite(int pourcent) {
   oledCmd(0x81);
-  oledCmd(constrain(pourcent, 0, 100) * 255L / 100);
+  oledCmd(${one === 'st7567' ? 'map(constrain(pourcent, 0, 100), 0, 100, 25, 63));  // ici : le contraste, de 0 à 63' : some && chips.has('st7567') ? 'OLED_PUCE[oledN] == 2 ? map(constrain(pourcent, 0, 100), 0, 100, 25, 63) : constrain(pourcent, 0, 100) * 255L / 100);' : 'constrain(pourcent, 0, 100) * 255L / 100);'}
 }
 
 void oledInit() {
   Wire.begin();
   Wire.setClock(400000);
-${each(`${some ? `  if (OLED_SH1106[oledN]) {
-  const uint8_t init[] = {0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
-                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF};
-  for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);
-  } else {
-` : ''}  const uint8_t init[] = ${sh ? `{0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
-                          0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}` : `{0xAE, 0xD5, 0x80, 0xA8, (uint8_t)(OLED_HAUTEUR - 1), 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-                          0xA1, 0xC8, 0xDA, (uint8_t)(OLED_HAUTEUR == 64 ? 0x12 : 0x02), 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}`};
-  for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);${some ? '\n  }' : ''}
+${each(`${[...chips].map((c, i) => { const body = oledStart(c); return some ? `  ${i ? 'else ' : ''}if (OLED_PUCE[oledN] == ${['ssd1306', 'sh1106', 'st7567'].indexOf(c)}) {\n${body.replace(/^/gm, '  ')}\n  }` : body; }).join('\n')}
   oledEffacer();`)}
 }
 
@@ -2141,6 +2202,12 @@ void IRAM_ATTR rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t oct
   portEXIT_CRITICAL(&rubanVerrou);
   delayMicroseconds(80);  // pause de plus de 50 µs : les LEDs gardent les couleurs reçues
 }`;
+const RUBAN_8266 = RUBAN_ESP.replace('portMUX_TYPE rubanVerrou = portMUX_INITIALIZER_UNLOCKED;\n', '')
+  .replace('getCpuFrequencyMhz(), masque = 1UL << (broche & 31)', 'ESP.getCpuFreqMHz(), masque = 1UL << broche')
+  .replace(/ {2}volatile uint32_t \*haut[^\n]*\n[^\n]*\n/, '').replace('*haut = masque;', 'GPOS = masque;').replace('*bas = masque;', 'GPOC = masque;')
+  .replace('portENTER_CRITICAL(&rubanVerrou);', 'noInterrupts();').replace('portEXIT_CRITICAL(&rubanVerrou);', 'interrupts();');
+/** The C3 has 22 pins: only one register. */
+const RUBAN_C3 = RUBAN_ESP.replace('(broche < 32 ? GPIO_OUT_W1TS_REG : GPIO_OUT1_W1TS_REG)', 'GPIO_OUT_W1TS_REG').replace('(broche < 32 ? GPIO_OUT_W1TC_REG : GPIO_OUT1_W1TC_REG)', 'GPIO_OUT_W1TC_REG').replace('(broche & 31)', 'broche');
 const RUBAN_AVR = `// Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
 void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {
   volatile uint8_t *port = portOutputRegister(digitalPinToPort(broche));
@@ -2173,7 +2240,7 @@ function useStrip(b: Blockly.Block, g: Gen, m: Record<string, string>) {
   const part = state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'));
   const n = part?.count ?? 8;
   const buf = 'ruban_' + cname(b);
-  g.definitions.set('ruban', `${espCode() ? RUBAN_ESP : RUBAN_AVR}
+  g.definitions.set('ruban', `${code8266() ? RUBAN_8266 : espCode() && chip() === 'c3' ? RUBAN_C3 : espCode() ? RUBAN_ESP : RUBAN_AVR}
 
 void rubanCouleur(uint8_t *ruban, int nombre, int n, float r, float v, float b) {
   if (n < 1 || n > nombre) return;
@@ -2208,25 +2275,36 @@ f['comp_strip_fill'] = (b, g) => {
 };
 
 /* ---- Écran couleur TFT ILI9341 (SPI) ---- */
+const hexByte = (n: number) => '0x' + n.toString(16).toUpperCase().padStart(2, '0');
 const TFT_COLORS: [string, string][] = [['noir', '0x0000'], ['blanc', '0xFFFF'], ['rouge', '0xF800'], ['vert', '0x07E0'], ['bleu', '0x001F'], ['jaune', '0xFFE0'], ['orange', '0xFD20'], ['cyan', '0x07FF'], ['magenta', '0xF81F'], ['violet', '0x780F'], ['rose', '0xFE19'], ['gris', '0x8410']];
 function useTft(b: Blockly.Block, g: Gen): Record<string, string> | null {
   const m = mod(b);
   if (!m) return null;
   useSansAccent(g);
-  g.definitions.set('tft', `// Écran couleur TFT ILI9341 240×320 en SPI : CS ${m.CS}, D/C ${m['D/C']}, RST ${m.RST} (MOSI et SCK sont les broches SPI de la carte)
+  const p = partOf(String(b.getFieldValue('PART'))), chip = p?.tftChip, [W, H] = tftDim(p);
+  // red and blue the other way round, colours in negative: some screens are made so
+  const madctl = hexByte((chip === 'st7735' ? 0xc0 : chip ? 0x00 : 0x48) ^ (p?.tftSwap ? 0x08 : 0)), inv = (chip === 'st7789') !== !!p?.tftNeg ? '0x21' : '0x20';
+  const shift = chip === 'st7735' && p?.tftShift;
+  g.definitions.set('tft', `// Écran couleur TFT ${chip ? chip.toUpperCase() : 'ILI9341'} ${W}×${H} en SPI : CS ${m.CS}, D/C ${m['D/C']}, RST ${m.RST} (MOSI et SCK sont les broches SPI de la carte)
 #include <SPI.h>
 const uint8_t TFT_CS = ${m.CS}, TFT_DC = ${m['D/C']}, TFT_RST = ${m.RST};
+const int TFT_L = ${W}, TFT_H = ${H};  // largeur et hauteur
+const uint8_t TFT_T = ${chip === 'st7735' ? 1 : 2};              // taille des lettres quand on compte en lignes et en colonnes
 const uint8_t POLICE_T[96 + LETTRES_NB][5] PROGMEM = {
   ${fontTable()},
   @LETTRES_POLICE@
 };
 const uint8_t TFT_INIT[] PROGMEM = {
-  0xEF, 3, 0x03, 0x80, 0x02, 0xCF, 3, 0x00, 0xC1, 0x30, 0xED, 4, 0x64, 0x03, 0x12, 0x81, 0xE8, 3, 0x85, 0x00, 0x78,
+${chip === 'st7735' ? `  0xB1, 3, 0x01, 0x2C, 0x2D, 0xB2, 3, 0x01, 0x2C, 0x2D, 0xB3, 6, 0x01, 0x2C, 0x2D, 0x01, 0x2C, 0x2D, 0xB4, 1, 0x07,
+  0xC0, 3, 0xA2, 0x02, 0x84, 0xC1, 1, 0xC5, 0xC2, 2, 0x0A, 0x00, 0xC3, 2, 0x8A, 0x2A, 0xC4, 2, 0x8A, 0xEE, 0xC5, 1, 0x0E,
+  ${inv}, 0, 0x36, 1, ${madctl}, 0x3A, 1, 0x05,
+  0xE0, 16, 0x02, 0x1C, 0x07, 0x12, 0x37, 0x32, 0x29, 0x2D, 0x29, 0x25, 0x2B, 0x39, 0x00, 0x01, 0x03, 0x10,
+  0xE1, 16, 0x03, 0x1D, 0x07, 0x06, 0x2E, 0x2C, 0x29, 0x2D, 0x2E, 0x2E, 0x37, 0x3F, 0x00, 0x00, 0x02, 0x10, 0x13, 0, 0` : chip === 'st7789' ? `  0x3A, 1, 0x55, 0x36, 1, ${madctl}, ${inv}, 0, 0x13, 0, 0` : `  0xEF, 3, 0x03, 0x80, 0x02, 0xCF, 3, 0x00, 0xC1, 0x30, 0xED, 4, 0x64, 0x03, 0x12, 0x81, 0xE8, 3, 0x85, 0x00, 0x78,
   0xCB, 5, 0x39, 0x2C, 0x00, 0x34, 0x02, 0xF7, 1, 0x20, 0xEA, 2, 0x00, 0x00, 0xC0, 1, 0x23, 0xC1, 1, 0x10,
-  0xC5, 2, 0x3E, 0x28, 0xC7, 1, 0x86, 0x36, 1, 0x48, 0x37, 1, 0x00, 0x3A, 1, 0x55, 0xB1, 2, 0x00, 0x18,
+  0xC5, 2, 0x3E, 0x28, 0xC7, 1, 0x86, 0x36, 1, ${madctl}, 0x37, 1, 0x00, 0x3A, 1, 0x55, 0xB1, 2, 0x00, 0x18,
   0xB6, 3, 0x08, 0x82, 0x27, 0xF2, 1, 0x00, 0x26, 1, 0x01,
   0xE0, 15, 0x0F, 0x31, 0x2B, 0x0C, 0x0E, 0x08, 0x4E, 0xF1, 0x37, 0x07, 0x10, 0x03, 0x0E, 0x09, 0x00,
-  0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F, 0
+  0xE1, 15, 0x00, 0x0E, 0x14, 0x03, 0x11, 0x07, 0x31, 0xC1, 0x48, 0x08, 0x0F, 0x0C, 0x31, 0x36, 0x0F,${p?.tftNeg ? ' 0x21, 0,' : ''} 0`}
 };
 void tftCmd(uint8_t c) { digitalWrite(TFT_DC, LOW); digitalWrite(TFT_CS, LOW); SPI.transfer(c); digitalWrite(TFT_CS, HIGH); }
 void tftData(uint8_t d) { digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW); SPI.transfer(d); digitalWrite(TFT_CS, HIGH); }
@@ -2238,16 +2316,15 @@ void tftInit() {
   SPI.setClockDivider(SPI_CLOCK_DIV2);
   digitalWrite(TFT_RST, HIGH); delay(5); digitalWrite(TFT_RST, LOW); delay(20); digitalWrite(TFT_RST, HIGH); delay(150);
   tftCmd(0x01); delay(150);
-  for (const uint8_t *p = TFT_INIT; pgm_read_byte(p); ) {
+${chip ? '  tftCmd(0x11); delay(150);\n' : ''}  for (const uint8_t *p = TFT_INIT; pgm_read_byte(p); ) {
     tftCmd(pgm_read_byte(p++));
     uint8_t n = pgm_read_byte(p++);
     while (n--) tftData(pgm_read_byte(p++));
   }
-  tftCmd(0x11); delay(120);
-  tftCmd(0x29);
+${chip ? '  tftCmd(0x29); delay(20);' : '  tftCmd(0x11); delay(120);\n  tftCmd(0x29);'}
 }
 void tftFenetre(int x0, int y0, int x1, int y1) {
-  tftCmd(0x2A); tftData16(x0); tftData16(x1);
+${shift ? '  x0 += 2; x1 += 2; y0 += 1; y1 += 1;  // la mémoire de cet écran commence un peu avant l\'image\n' : ''}  tftCmd(0x2A); tftData16(x0); tftData16(x1);
   tftCmd(0x2B); tftData16(y0); tftData16(y1);
   tftCmd(0x2C);
 }
@@ -2260,8 +2337,8 @@ void tftFlux(uint16_t c, uint32_t n) {
 void tftRempli(int x, int y, int l, int h, uint16_t c) {
   if (x < 0) { l += x; x = 0; }
   if (y < 0) { h += y; y = 0; }
-  if (x + l > 240) l = 240 - x;
-  if (y + h > 320) h = 320 - y;
+  if (x + l > TFT_L) l = TFT_L - x;
+  if (y + h > TFT_H) h = TFT_H - y;
   if (l <= 0 || h <= 0) return;
   tftFenetre(x, y, x + l - 1, y + h - 1);
   tftFlux(c, (uint32_t)l * h);
@@ -2269,12 +2346,12 @@ void tftRempli(int x, int y, int l, int h, uint16_t c) {
 void tftPixel(int x, int y, uint16_t c) { tftRempli(x, y, 1, 1, c); }
 // Glissement : l'image monte et sort par le haut (défilement de l'écran), puis on revient à zéro
 void tftSortie() {
-  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
+${chip === 'st7735' ? '  for (int d = 0; d < TFT_H; d += 8) { tftRempli(0, d, TFT_L, 8, 0x0000); delay(8); }' : `  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
   for (int d = 16; d <= 320; d += 16) {
     tftRempli(0, d - 16, 240, 16, 0x0000);  // la bande qui revient en bas est noire
     tftCmd(0x37); tftData16(d % 320);
   }
-  tftCmd(0x37); tftData16(0);
+  tftCmd(0x37); tftData16(0);`}
 }
 void tftLigne(int x0, int y0, int x1, int y1, uint16_t c) {
   if (y0 == y1) { tftRempli(min(x0, x1), y0, abs(x1 - x0) + 1, 1, c); return; }
@@ -2309,7 +2386,7 @@ void tftCercle(int cx, int cy, int r, uint16_t c, bool plein) {
 void tftCar(uint8_t ch, int x, int y, int t, uint16_t fg, uint16_t bg) {
   if (ch == 0xDF) ch = 127;  // le degré
   if (ch < 32 || ch >= 0x80 + LETTRES_NB) ch = '?';
-  if (x < 0 || y < 0 || x + 6 * t > 240 || y + 8 * t > 320) return;
+  if (x < 0 || y < 0 || x + 6 * t > TFT_L || y + 8 * t > TFT_H) return;
   tftFenetre(x, y, x + 6 * t - 1, y + 8 * t - 1);
   digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
   for (uint8_t ligne = 0; ligne < 8; ligne++)
@@ -2335,13 +2412,15 @@ void tftBarre(float pourcent, int x, int y, int l, int h, uint16_t c) {
   g.setups.set('tft', 'tftInit();');
   return m;
 }
+/** A letter of the colour screen when the program counts in lines and columns. */
+const tftCell = (b: Blockly.Block) => { const p = partOf(String(b.getFieldValue('PART'))) ?? state.circuit.parts.find((x) => x.type === 'tft'); return p?.tftChip === 'st7735' ? [6, 8] : [12, 16]; };
 const tftCol = (b: Blockly.Block, g: Gen, name: string, dflt: string) => g.value(b, name, Order.NONE, dflt);
 f['tft_color'] = (b) => [String(b.getFieldValue('COLOR') || '0xFFFF'), Order.ATOMIC];
 f['tft_rgb'] = (b, g) => {
   g.definitions.set('tftcouleur', `uint16_t tftCouleur(int r, int v, int b) { return ((constrain(r, 0, 255) & 0xF8) << 8) | ((constrain(v, 0, 255) & 0xFC) << 3) | (constrain(b, 0, 255) >> 3); }`);
   return [`tftCouleur(${g.value(b, 'R', Order.NONE, '0')}, ${g.value(b, 'G', Order.NONE, '0')}, ${g.value(b, 'B', Order.NONE, '0')})`, Order.ATOMIC];
 };
-f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? stopMarquees(g) + (tftFast(b.getFieldValue('PART')) && newPage(b, g, String(b.getFieldValue('PART')), 'tft') ? `tftDebutPage(${tftCol(b, g, 'COLOR', '0')});  // la page est comparée à celle qui est affichée\n` : `tftRempli(0, 0, 240, 320, ${tftCol(b, g, 'COLOR', '0')});\n`) : notWired(b));
+f['comp_tft_clear'] = (b, g) => (useTft(b, g) ? stopMarquees(g) + (tftFast(b.getFieldValue('PART')) && newPage(b, g, String(b.getFieldValue('PART')), 'tft') ? `tftDebutPage(${tftCol(b, g, 'COLOR', '0')});  // la page est comparée à celle qui est affichée\n` : `tftRempli(0, 0, TFT_L, TFT_H, ${tftCol(b, g, 'COLOR', '0')});\n`) : notWired(b));
 f['comp_tft_text'] = (b, g) => (useTft(b, g) ? `tftTexte(${textOf(b, g, 'TEXT')}, ${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'SIZE', Order.NONE, '2')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${tftCol(b, g, 'BG', '0')});\n` : notWired(b));
 f['comp_tft_rect'] = (b, g) => (useTft(b, g) ? `tftRect(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'W', Order.NONE, '10')}, ${g.value(b, 'H', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
 f['comp_tft_circle'] = (b, g) => (useTft(b, g) ? `tftCercle(${g.value(b, 'X', Order.NONE, '0')}, ${g.value(b, 'Y', Order.NONE, '0')}, ${g.value(b, 'R', Order.NONE, '10')}, ${tftCol(b, g, 'COLOR', '0xFFFF')}, ${b.getFieldValue('MODE') === '1'});\n` : notWired(b));
@@ -2364,10 +2443,10 @@ void tftJauge(float v, float mini, float maxi, int cx, int cy, int r, uint16_t c
   tftLigne(cx + 1, cy, cx + 1 - (r - 8) * cos(t), cy - (r - 8) * sin(t), c);
   tftCercle(cx, cy, 4, c, true);
 }
-uint8_t tftHisto[240];
+uint8_t tftHisto[TFT_L];
 uint8_t tftNbPoints = 0;
 void tftCourbe(float v, float mini, float maxi, int x, int y, int l, int h, uint16_t c) {
-  l = constrain(l, 2, 240);
+  l = constrain(l, 2, TFT_L);
   uint8_t ny = h - 1 - (uint8_t)(constrain((v - mini) / (maxi - mini), 0, 1) * (h - 1));
   if (tftNbPoints == 0) tftRect(x - 1, y - 1, l + 2, h + 2, 0x8410, false);
   if (tftNbPoints < l) {  // la courbe avance vers la droite
@@ -2700,7 +2779,7 @@ function fastColour(g: Gen) {
   if (!c || !state.circuit.parts.some((p) => p.type === 'tft' && p.fast)) return;
   g.definitions.set('tft', fastTft(c, espCode(), onEsp() || megaChip()));
   for (const [k, v] of g.definitions) if (/ECR_ICONES\[i\]/.test(v))
-    g.definitions.set(k, v.replace(/for \(uint8_t y = 0; y < 8; y\+\+\)\n    for \(uint8_t x = 0; x < 5; x\+\+\) tftRempli\(\(c - 1\) \* 12[^\n]*?0x0000\);/, 'tftPetite(ECR_ICONES[i], (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);')
+    g.definitions.set(k, v.replace(/for \(uint8_t y = 0; y < 8; y\+\+\)\n    for \(uint8_t x = 0; x < 5; x\+\+\) tftRempli\(\(c - 1\) \* 6[^\n]*?0x0000\);/, 'tftPetite(ECR_ICONES[i], (c - 1) * 6 * TFT_T, (l - 1) * 8 * TFT_T, TFT_T, 0xFFFF, 0x0000);')
       .replace(/for \(uint8_t j = 0; j < 8; j\+\+\)\n    for \(uint8_t k = 0; k < 5; k\+\+\) tftRempli\([^\n]*/, 'tftPetite(ECR_ICONES[i], x, y, t, c, fond);'));
   g.mainLoop = g.INDENT + 'tftTour();\n' + g.mainLoop;
 }
@@ -2767,13 +2846,18 @@ function autoLight(g: Gen) {
 function useTm(g: Gen) {
   const all = segList().filter((x) => x.p.type === 'tm1637'), many = all.length > 1, m = all[0].pins;
   const lum = many ? 'tmLums[tmNum]' : 'tmLum';
-  g.definitions.set('tm1637', `// Afficheur 4 chiffres TM1637 : ${all.map((x) => `CLK ${x.pins.CLK}, DIO ${x.pins.DIO}`).join(' ; ')}
+  // the 6-digit model: its chip numbers the digits 3 2 1 6 5 4
+  const sizes = all.map((x) => segSize(x.p)), top = Math.max(...sizes), six = top === 6, mixed = new Set(sizes).size > 1, nb = six ? 'TM_NB' : '4';
+  g.definitions.set('tm1637', `// Afficheur ${mixed ? '4 et 6' : top} chiffres TM1637 : ${all.map((x) => `CLK ${x.pins.CLK}, DIO ${x.pins.DIO}`).join(' ; ')}
 ${many ? `const uint8_t TM_BROCHES[${all.length}][2] = {${all.map((x) => `{${x.pins.CLK}, ${x.pins.DIO}}`).join(', ')}};
 uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};  // celui dont on parle : tmChoisir() le change` : `const uint8_t TM_CLK = ${m.CLK}, TM_DIO = ${m.DIO};`}
-const uint8_t TM_CHIFFRES[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
-${many ? `uint8_t tmMem[${all.length}][4], *tmSeg = tmMem[0];  // ce qui est affiché (segments a à g, point)
+${!six ? '' : `const uint8_t TM_PLACES[6] = {2, 1, 0, 5, 4, 3};  // sur 6 chiffres, la puce les range dans cet ordre
+${mixed ? `const uint8_t TM_TAILLES[${all.length}] = {${sizes.join(', ')}};
+uint8_t TM_NB = ${sizes[0]};  // nombre de chiffres de celui dont on parle
+` : 'const uint8_t TM_NB = 6;  // nombre de chiffres\n'}`}const uint8_t TM_CHIFFRES[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};
+${many ? `uint8_t tmMem[${all.length}][${top}], *tmSeg = tmMem[0];  // ce qui est affiché (segments a à g, point)
 uint8_t tmLums[${all.length}] = {${all.map(() => 7).join(', ')}}, tmNum = 0;  // luminosité de 0 à 7
-void tmChoisir(uint8_t n) { tmNum = n; tmSeg = tmMem[n]; TM_CLK = TM_BROCHES[n][0]; TM_DIO = TM_BROCHES[n][1]; }` : `uint8_t tmSeg[4] = {0, 0, 0, 0};  // ce qui est affiché (segments a à g, point)
+void tmChoisir(uint8_t n) { tmNum = n; tmSeg = tmMem[n]; ${mixed ? 'TM_NB = TM_TAILLES[n]; ' : ''}TM_CLK = TM_BROCHES[n][0]; TM_DIO = TM_BROCHES[n][1]; }` : `uint8_t tmSeg[${top}] = {${Array(top).fill(0).join(', ')}};  // ce qui est affiché (segments a à g, point)
 uint8_t tmLum = 7;                // luminosité de 0 à 7`}
 
 void tmDebut() {
@@ -2817,7 +2901,7 @@ void tmOctet(uint8_t b) {
 void tmEnvoyer() {
   tmDebut(); tmOctet(0x40); tmFin();  // écriture avec adresse qui avance
   tmDebut(); tmOctet(0xC0);
-  for (uint8_t i = 0; i < 4; i++) tmOctet(tmSeg[i]);
+  for (uint8_t i = 0; i < ${nb}; i++) tmOctet(tmSeg[${six ? (mixed ? 'TM_NB == 6 ? TM_PLACES[i] : i' : 'TM_PLACES[i]') : 'i'}]);
   tmFin();
   tmDebut(); tmOctet(0x88 | ${lum}); tmFin();  // allumé, luminosité
 }
@@ -2825,11 +2909,11 @@ void tmEnvoyer() {
 void tmNombre(long n) {
   bool negatif = n < 0;
   if (negatif) n = -n;
-  for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
-  if (n > (negatif ? 999 : 9999)) {
-    for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0x40;  // trop grand : ----
+  for (uint8_t i = 0; i < ${nb}; i++) tmSeg[i] = 0;
+  if (n > ${mixed ? '(TM_NB == 6 ? (negatif ? 99999L : 999999L) : (negatif ? 999L : 9999L))' : six ? '(negatif ? 99999L : 999999L)' : '(negatif ? 999 : 9999)'}) {
+    for (uint8_t i = 0; i < ${nb}; i++) tmSeg[i] = 0x40;  // trop grand : des tirets
   } else {
-    int i = 3;
+    int i = ${six ? 'TM_NB - 1' : 3};
     do {
       tmSeg[i--] = TM_CHIFFRES[n % 10];
       n /= 10;
@@ -2842,10 +2926,10 @@ void tmNombre(long n) {
 void tmHeure(int a, int b) {
   a = constrain(a, 0, 99);
   b = constrain(b, 0, 99);
-  tmSeg[0] = TM_CHIFFRES[a / 10];
-  tmSeg[1] = TM_CHIFFRES[a % 10] | 0x80;  // le point du 2e chiffre allume les deux-points
-  tmSeg[2] = TM_CHIFFRES[b / 10];
-  tmSeg[3] = TM_CHIFFRES[b % 10];
+${six ? '  for (uint8_t i = 0; i < TM_NB; i++) tmSeg[i] = 0;\n  uint8_t *m = tmSeg + (TM_NB - 4) / 2;  // sur 6 chiffres : au milieu\n' : ''}  ${six ? 'm' : 'tmSeg'}[0] = TM_CHIFFRES[a / 10];
+  ${six ? 'm' : 'tmSeg'}[1] = TM_CHIFFRES[a % 10] | 0x80;  // le point du 2e chiffre allume les deux-points
+  ${six ? 'm' : 'tmSeg'}[2] = TM_CHIFFRES[b / 10];
+  ${six ? 'm' : 'tmSeg'}[3] = TM_CHIFFRES[b % 10];
   tmEnvoyer();
 }
 
@@ -2855,7 +2939,7 @@ void tmLuminosite(int niveau) {
 }
 
 void tmEffacer() {
-  for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
+  for (uint8_t i = 0; i < ${nb}; i++) tmSeg[i] = 0;
   tmEnvoyer();
 }`);
   g.setups.set('tm1637', all.map((x, i) => (many ? `tmChoisir(${i});\n  ` : '') + 'pinMode(TM_CLK, OUTPUT);\n  pinMode(TM_DIO, OUTPUT);' + (x.p.bright == null ? '' : `\n  tmLuminosite(${x.p.bright});`)).join('\n  '));
@@ -2889,7 +2973,7 @@ function useSeg(g: Gen, ...needs: SegNeed[]) {
 }
 /** A drawing or an animation: 4 bytes per picture, whatever the display. */
 function segPictures(g: Gen, data: string, part: string): { name: string; count: number } {
-  const w = Math.max(4, segSize({ type: partOf(part)?.type ?? '' }));
+  const w = Math.max(4, segSize(partOf(part) ?? { type: '' }));
   data = w + ':' + data;
   const rows = data.slice(2).split('|').map((f) => Array.from({ length: w }, (_, i) => parseInt(f.slice(i * 2, i * 2 + 2), 16) || 0));
   if (!g.segFrames.has(data)) g.segFrames.set(data, `const uint8_t SEG_IMAGE_${g.segFrames.size + 1}[] PROGMEM = {${rows.map((r) => r.map((v) => '0x' + v.toString(16).toUpperCase().padStart(2, '0')).join(', ')).join(',  ')}};`);
@@ -3042,7 +3126,7 @@ f['serial_number'] = (_b, g) => {
   return ['serieMessage.toFloat()', Order.POSTFIX];
 };
 /* ---- Wi-Fi, page web, Internet (ESP32) : le C++ est dans netgen.ts ---- */
-const NOT_ESP = '// ⚠ Wi-Fi : choisis la carte ESP32 (Carte › Modèle de carte)\n';
+const NOT_ESP = '// ⚠ Wi-Fi : choisis une carte ESP32 ou ESP8266 (Carte › Modèle de carte)\n';
 const event = (g: Gen, line: string) => { if (!g.events.includes(g.INDENT + line + '\n')) g.events.unshift(g.INDENT + line + '\n'); };
 function useLink(g: Gen) {
   if (espCode()) return;
@@ -3190,6 +3274,7 @@ f['net_notify'] = (b, g) => {
 };
 f['bt_start'] = (b, g) => {
   if (!onEsp()) return '// ⚠ Bluetooth de la carte : choisis la carte ESP32 (Carte › Modèle de carte)\n';
+  if (!hasBt() && !state.sim?.mods.some((x) => x.type === 'bt')) return `// ⚠ L'${espName()} n'a pas ce Bluetooth : choisis « ESP32 DevKit », ou ajoute un module HC-05\n`;
   if (state.sim?.mods.some((x) => x.type === 'bt')) return '// Le module HC-05 est branché : c’est lui qui sert\n';
   useBt(g);
   return '';
@@ -3296,7 +3381,7 @@ f['comp_rfid_is'] = (b, g) => {
 /* ---- Bluetooth HC-05 (liaison série logicielle) ---- */
 function useBt(g: Gen): boolean {
   const m = state.sim?.mods.find((x) => x.type === 'bt');
-  const own = !m && onEsp() ? g.ws?.getBlocksByType('bt_start', false).find((x) => x.isEnabled()) : undefined;
+  const own = !m && hasBt() ? g.ws?.getBlocksByType('bt_start', false).find((x) => x.isEnabled()) : undefined;
   if (own) {
     const name = String(own.getFieldValue('NAME'));
     useLink(g);
@@ -3307,7 +3392,7 @@ function useBt(g: Gen): boolean {
   if (!m) return false;
   const rx = pinName(m.pins.TXD), tx = pinName(m.pins.RXD);
   g.definitions.set('bluetooth', `// Bluetooth HC-05 : son TXD va sur la broche ${rx}, son RXD sur la broche ${tx} (par un pont diviseur 1 kΩ / 2 kΩ : il accepte 3,3 V)
-${espCode() ? '#define bluetooth Serial2  // la deuxième liaison série de la carte' : `#include <SoftwareSerial.h>\nSoftwareSerial bluetooth(${rx}, ${tx});  // (réception, émission) côté Arduino`}
+${espCode() && !code8266() ? `#define bluetooth ${chip() === 'c3' ? 'Serial1' : 'Serial2'}  // la deuxième liaison série de la carte` : `#include <SoftwareSerial.h>\nSoftwareSerial bluetooth(${rx}, ${tx});  // (réception, émission) côté Arduino`}
 String btMessage = "", btLigne = "";
 bool btRecu() {  // vrai quand une ligne entière est arrivée
   while (bluetooth.available()) {
@@ -3317,7 +3402,7 @@ bool btRecu() {  // vrai quand une ligne entière est arrivée
   }
   return false;
 }`);
-  g.setups.set('bluetooth', (espCode() ? `bluetooth.begin(9600, SERIAL_8N1, ${rx}, ${tx});` : 'bluetooth.begin(9600);') + '\n  delay(100);  // le module se prépare');
+  g.setups.set('bluetooth', (espCode() && !code8266() ? `bluetooth.begin(9600, SERIAL_8N1, ${rx}, ${tx});` : 'bluetooth.begin(9600);') + '\n  delay(100);  // le module se prépare');
   return true;
 }
 f['event_bt'] = (b, g) => {
@@ -3656,7 +3741,7 @@ function ecrOf(b: Blockly.Block, g: Gen): { kind: 'lcd' | 'oled' | 'tft'; rows: 
   const icone: Record<'lcd' | 'oled' | 'tft', string> = {
     lcd: `for (uint8_t p = 0; p < ${used.length}; p++) if (ECR_UTILISES[p] == i) lcdCase(7 - p, lcdAdresse(c, l));`,
     tft: `for (uint8_t y = 0; y < 8; y++)
-    for (uint8_t x = 0; x < 5; x++) tftRempli((c - 1) * 12 + x * 2, (l - 1) * 16 + y * 2, 2, 2, (pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x))) ? 0xFFFF : 0x0000);`,
+    for (uint8_t x = 0; x < 5; x++) tftRempli((c - 1) * 6 * TFT_T + x * TFT_T, (l - 1) * 8 * TFT_T + y * TFT_T, TFT_T, TFT_T, (pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x))) ? 0xFFFF : 0x0000);`,
     oled: `for (uint8_t y = 0; y < 8; y++)
     for (uint8_t x = 0; x < 5; x++) oledPixel((c - 1) * 6 + x, (l - 1) * 8 + y, pgm_read_byte(&ECR_ICONES[i][y]) & (1 << (4 - x)));
   oledMontrer();`,
@@ -3668,8 +3753,8 @@ ${mixed ? `uint8_t ecrGenre = ${ECR_GENRE[kinds[0]]};  // l'écran choisi : 0 LC
 #define ECR_COL (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_COLONNES' : 16} : ecrGenre == 1 ? 21 : 20)
 #define ECR_LIG (ecrGenre == 0 ? ${g.ecrKinds.has('lcd') ? 'LCD_LIGNES' : 2} : ecrGenre == 1 ? ${g.ecrKinds.has('oled') ? 'OLED_PAGES' : 8} : 20)` : `#define ECR_COL ${size(kind, 'c')}
 #define ECR_LIG ${size(kind, 'l')}`}
-void ecrEcrire(String s, int c, int l) { ${per({ lcd: 'lcdEcrire(s, c, l);', oled: 'oledEcrire(s, c, l, 1);', tft: 'tftTexte(s, (c - 1) * 12, (l - 1) * 16, 2, 0xFFFF, 0x0000);' })} }
-void ecrEffacer() { ${stopMarquees(g).replace(/\n/g, ' ')}${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, 240, 320, 0x0000);' })} }
+void ecrEcrire(String s, int c, int l) { ${per({ lcd: 'lcdEcrire(s, c, l);', oled: 'oledEcrire(s, c, l, 1);', tft: 'tftTexte(s, (c - 1) * 6 * TFT_T, (l - 1) * 8 * TFT_T, TFT_T, 0xFFFF, 0x0000);' })} }
+void ecrEffacer() { ${stopMarquees(g).replace(/\n/g, ' ')}${per({ lcd: 'lcdEffacer();', oled: 'oledEffacer();', tft: 'tftRempli(0, 0, TFT_L, TFT_H, 0x0000);' })} }
 int ecrLong(const String &s) {  // nombre de lettres (un accent compte pour une)
   int n = 0;
   for (unsigned int i = 0; i < s.length(); i++) if (((uint8_t)s[i] & 0xC0) != 0x80) n++;
@@ -3760,9 +3845,9 @@ f['game_play'] = (b, g) => {
   if (kind === 'lcd') (g.lcdReserve = 8), useLcd(g, rows);
   else if (kind === 'tft') useTft(b, g);
   else useOled(g, h), useOledTampon(g);
-  const id = String(b.getFieldValue('GAME'));
+  const id = String(b.getFieldValue('GAME')), small = kind === 'tft' && partOf(String(b.getFieldValue('PART')))?.tftChip === 'st7735';
   const buz = state.sim?.buzzers[0], beep = buz ? pinName(buz.pin) : null;
-  g.definitions.set('jeux', kind === 'oled' ? gameCommon(h, beep) : gameCommonFor(kind, rows, beep));
+  g.definitions.set('jeux', kind === 'oled' ? gameCommon(h, beep) : gameCommonFor(kind, rows, beep, small));
   // the user's sprites for the player and the object (first picture of each)
   const spr = (field: string) => {
     const sp = state.sprites.find((x) => x.id === b.getFieldValue(field) && x.screen === kind);
@@ -3773,8 +3858,8 @@ f['game_play'] = (b, g) => {
     const p0 = sp.parts[0];
     return { w: p0.w, h: p0.h, code: `${sp.fullColor && kind === 'tft' ? 'sprPiece16' : 'sprPiece'}(${names[0]}, ${p0.w}, ${p0.h}, x, y, ${kind === 'oled'}, 999);` };
   };
-  if (kind !== 'lcd') g.definitions.set('jeuhooks', (kind === 'tft' ? gameHooksTft : gameHooks)(id, spr('PLAYER'), spr('THING')));
-  g.definitions.set('jeu_' + id, kind === 'oled' ? gameCode(id, h) : gameFor(id, kind, rows));
+  if (kind !== 'lcd') g.definitions.set('jeuhooks', kind === 'tft' ? gameHooksTft(id, spr('PLAYER'), spr('THING'), small) : gameHooks(id, spr('PLAYER'), spr('THING')));
+  g.definitions.set('jeu_' + id, kind === 'oled' ? gameCode(id, h) : gameFor(id, kind, rows, small));
   const fn = (name: string) => `[]() -> bool { return ${g.value(b, name, Order.NONE, 'false')}; }`;
   const pos = b.getInputTargetBlock('POS') ? `[]() -> int { return constrain((int)(${g.value(b, 'POS', Order.NONE, '50')}), 0, 100); }` : 'nullptr';
   return `${GAME_FN[id]}(${fn('B1')}, ${fn('B2')}, constrain(${g.value(b, 'SPEED', Order.NONE, '5')}, 1, 10), ${pos});  // le jeu ne s'arrête pas\n`;
@@ -3903,9 +3988,9 @@ void tftTransition(uint8_t effet, int ms) {
   int pause = max(0, ms / 20);
   switch (effet) {
     case 0: case 1: tftSortie(); break;  // la page glisse et s'en va
-    case 2: for (int x = 0; x < 240; x += 12) { tftRempli(x, 0, 12, 320, 0x0000); delay(pause); } break;
-    case 3: for (int i = 0; i < 120; i += 6) { tftRempli(i, 0, 6, 320, 0x0000); tftRempli(234 - i, 0, 6, 320, 0x0000); delay(pause); } break;
-    case 4: for (int y = 0; y < 320; y += 16) { tftRempli(0, y, 240, 16, 0x0000); delay(pause); } break;
+    case 2: for (int x = 0; x < TFT_L; x += 12) { tftRempli(x, 0, 12, TFT_H, 0x0000); delay(pause); } break;
+    case 3: for (int i = 0; i < TFT_L / 2; i += 6) { tftRempli(i, 0, 6, TFT_H, 0x0000); tftRempli(TFT_L - 6 - i, 0, 6, TFT_H, 0x0000); delay(pause); } break;
+    case 4: for (int y = 0; y < TFT_H; y += 16) { tftRempli(0, y, TFT_L, 16, 0x0000); delay(pause); } break;
     default:                             // dissolution (et fondu) : des carreaux au hasard
       for (uint16_t k = 0; k < 192; k++) {
         uint16_t t = (k * 37 + 11) % 192;
@@ -4041,34 +4126,34 @@ void ecrGraphique(double v, double mini, double maxi, String titre, String unite
   double k = maxi > mini ? constrain((v - mini) / (maxi - mini), 0.0, 1.0) : 0;
   String val = texte(v) + (unite.length() ? " " + unite : String(""));
   if (ecrGraphStyle != style) {  // nouveau graphique : écran noir
-    tftRempli(0, 0, 240, 320, 0x0000);
+    tftRempli(0, 0, TFT_L, TFT_H, 0x0000);
     ecrGraphStyle = style;
     tftNbPoints = 0;
     ecrBarresNb = 0;
   }
   while (ecrLong(titre) < 20) titre += ' ';  // avec des espaces : l'ancien texte est recouvert
-  tftTexte(titre, 0, 4, 2, 0xFFFF, 0x0000);
+  tftTexte(titre, 0, 2 * TFT_T, TFT_T, 0xFFFF, 0x0000);
   if (style == 4) {  // gros chiffres
-    int t = ecrLong(val) <= 6 ? 6 : 4;
-    tftRempli(0, 140, 240, 8 * 6, 0x0000);
-    tftTexte(val, (240 - ecrLong(val) * 6 * t) / 2, 140, t, 0xFFE0, 0x0000);
+    int t = ecrLong(val) <= 6 ? 3 * TFT_T : 2 * TFT_T;
+    tftRempli(0, 70 * TFT_T, TFT_L, 24 * TFT_T, 0x0000);
+    tftTexte(val, (TFT_L - ecrLong(val) * 6 * t) / 2, 70 * TFT_T, t, 0xFFE0, 0x0000);
     return;
   }
   while (ecrLong(val) < 13) val += ' ';
-  tftTexte(val, 0, 28, 3, 0xFFE0, 0x0000);
-  if (style == 0) tftCourbe(v, mini, maxi, 10, 80, 220, 220, 0x07E0);
+  tftTexte(val, 0, 14 * TFT_T, TFT_T == 1 ? 1 : 3, 0xFFE0, 0x0000);
+  if (style == 0) tftCourbe(v, mini, maxi, 5 * TFT_T, 40 * TFT_T, TFT_L - 10 * TFT_T, 110 * TFT_T, 0x07E0);
   else if (style == 1) {  // 22 barres, la plus récente à droite
     if (ecrBarresNb == 22) { memmove(ecrBarresH, ecrBarresH + 1, 21); ecrBarresNb = 21; }
-    ecrBarresH[ecrBarresNb++] = (uint8_t)(k * 219 + 0.5);
+    ecrBarresH[ecrBarresNb++] = (uint8_t)(k * (110 * TFT_T - 1) + 0.5);
     for (uint8_t i = 0; i < 22; i++) {
-      int x = 10 + i * 10;
+      int x = 5 * TFT_T + i * 5 * TFT_T;
       int j = (int)i - (22 - ecrBarresNb);
       uint8_t hh = j >= 0 ? ecrBarresH[j] : 0;
-      tftRempli(x, 80, 8, 220 - hh, 0x0000);
-      if (hh) tftRempli(x, 300 - hh, 8, hh, 0x07FF);
+      tftRempli(x, 40 * TFT_T, 4 * TFT_T, 110 * TFT_T - hh, 0x0000);
+      if (hh) tftRempli(x, 150 * TFT_T - hh, 4 * TFT_T, hh, 0x07FF);
     }
-  } else if (style == 2) tftJauge(v, mini, maxi, 120, 260, 110, 0xF800);
-  else tftBarre(k * 100, 10, 170, 220, 40, 0x07E0);
+  } else if (style == 2) tftJauge(v, mini, maxi, TFT_L / 2, 130 * TFT_T, 55 * TFT_T, 0xF800);
+  else tftBarre(k * 100, 5 * TFT_T, 85 * TFT_T, TFT_L - 10 * TFT_T, 20 * TFT_T, 0x07E0);
 }`;
 f['comp_scr_chart'] = (b, g) => {
   const e = ecrOf(b, g);
@@ -4659,7 +4744,7 @@ ${restore.length ? `  switch (${P}Ecran) {\n${S.map((s) => {
 function useIr(g: Gen, m: Record<string, string>) {
   const pin = m.DAT;
   const dn = Number(pin.slice(1));
-  const n = onEsp() ? ESP_TWIN[dn] ?? 54 + ESP_ANALOG.indexOf(dn) : Number(pin.replace(/^A/, '')) + (pin.startsWith('A') ? (megaCode() ? 54 : 14) : 0);
+  const n = onEsp() ? ESP_TWIN[dn] ?? 54 + Math.max(0, (pinNumber(pin) ?? A) - A) : Number(pin.replace(/^A/, '')) + (pin.startsWith('A') ? (megaCode() ? 54 : 14) : 0);
   const ext = espCode() || (megaCode() ? [2, 3, 18, 19, 20, 21].includes(n) : [2, 3].includes(n));
   // Uno / Nano: pins 0-7 → PCINT2, 8-13 → PCINT0, A0-A5 → PCINT1 ; Mega: 10-13 and 50-53 → PCINT0, A8-A15 → PCINT2
   const vec = ext ? '' : megaCode() ? ([10, 11, 12, 13, 50, 51, 52, 53].includes(n) ? 'PCINT0_vect' : n >= 62 && n <= 69 ? 'PCINT2_vect' : '') : n < 8 ? 'PCINT2_vect' : n < 14 ? 'PCINT0_vect' : 'PCINT1_vect';
@@ -4709,13 +4794,13 @@ int irLire() {  // le code de la touche, ou -1
 }
 f['comp_ir_key'] = (b, g) => {
   const m = mod(b);
-  if (!m) return notWiredVal(b);
+  if (!m?.DAT) return notWiredVal(b);
   useIr(g, m);
   return [`irTouche(${b.getFieldValue('KEY')})`, Order.ATOMIC];
 };
 f['comp_ir_code'] = (b, g) => {
   const m = mod(b);
-  if (!m) return notWiredVal(b);
+  if (!m?.DAT) return notWiredVal(b);
   useIr(g, m);
   return ['irLire()', Order.ATOMIC];
 };
@@ -4782,6 +4867,7 @@ f['comp_df_cmd'] = (b, g) => {
 /* ---- Carte micro SD (bibliothèque SD fournie avec l'Arduino IDE) ---- */
 /* ---- Tactile de l'écran couleur (XPT2046, sur le même bus SPI) ---- */
 function useTouch(g: Gen, m: Record<string, string>) {
+  const [W, H] = tftDim(state.circuit.parts.find((p) => p.type === 'tft'));
   g.definitions.set('tactile', `// Écran tactile XPT2046 : T_CS sur la broche ${m.T_CS}, T_IRQ sur la broche ${m.T_IRQ} (T_DIN, T_DO, T_CLK sur MOSI, MISO, SCK)
 #include <SPI.h>
 const uint8_t TOUCHE_CS = ${m.T_CS}, TOUCHE_IRQ = ${m.T_IRQ};
@@ -4797,8 +4883,8 @@ uint16_t toucheLire(uint8_t cmd) {  // une mesure de 12 bits (0 à 4095)
 }
 bool toucheAppui() { return digitalRead(TOUCHE_IRQ) == LOW; }  // T_IRQ passe à LOW quand on touche
 // Les mesures vont d'environ 200 à 3900 d'un bord à l'autre : à ajuster si ton écran est décalé
-int toucheX() { return constrain(map(toucheLire(0xD0), 200, 3900, 0, 239), 0, 239); }
-int toucheY() { return constrain(map(toucheLire(0x90), 200, 3900, 0, 319), 0, 319); }
+int toucheX() { return constrain(map(toucheLire(0xD0), 200, 3900, 0, ${W - 1}), 0, ${W - 1}); }
+int toucheY() { return constrain(map(toucheLire(0x90), 200, 3900, 0, ${H - 1}), 0, ${H - 1}); }
 bool toucheZone(int x, int y, int l, int h) {
   if (!toucheAppui()) return false;
   int tx = toucheX(), ty = toucheY();
@@ -4911,7 +4997,7 @@ f['comp_scr_anim'] = (b, g) => {
   }`
       : e.kind === 'oled'
         ? 'oledBarre(p, 4, (l - 1) * 8, 120, 8);'
-        : 'tftBarre(p, 10, (l - 1) * 16, 220, 14, 0x07E0);';
+        : 'tftBarre(p, 5 * TFT_T, (l - 1) * 8 * TFT_T, TFT_L - 10 * TFT_T, 7 * TFT_T, 0x07E0);';
   g.definitions.set('ecranim', `// Animations prêtes : 0 barre de chargement, 1 points, 2 roue, 3 va-et-vient, 4 compte à rebours, 5 texte clignotant
 void ecrBarreLigne(int p, int l) {
   ${bar}
@@ -4967,20 +5053,23 @@ void ecrAnimation(int type, String texte, unsigned long duree) {
 };
 f['comp_tm_anim'] = (b, g) => {
   const m = mod(b);
-  if (!m) return notWired(b);
+  if (!m || !segList().some((x) => x.p.type === 'tm1637')) return notWired(b);
   useTm(g);
-  g.definitions.set('tmanim', `// Animations prêtes de l'afficheur 4 chiffres : 0 tour, 1 chargement, 2 compte de 0 à 100, 3 clignote 8888
+  const tour = (n: number) => [...Array.from({ length: n }, (_, i) => [i, 1]), [n - 1, 2], [n - 1, 4], ...Array.from({ length: n }, (_, i) => [n - 1 - i, 8]), [0, 16], [0, 32]].map(([a, v]) => `{${a}, ${hexByte(v)}}`).join(', ');
+  const six = /TM_NB/.test(g.definitions.get('tm1637')!), nb = six ? 'TM_NB' : '4', turn = six ? '(TM_NB * 2 + 4)' : '12';
+  g.definitions.set('tmanim', `// Animations prêtes de l'afficheur 7 segments : 0 tour, 1 chargement, 2 compte de 0 à 100, 3 clignote 8888
 void tmAnimation(int type, unsigned long duree) {
-  const uint8_t tour[12][2] = {{0, 0x01}, {1, 0x01}, {2, 0x01}, {3, 0x01}, {3, 0x02}, {3, 0x04}, {3, 0x08}, {2, 0x08}, {1, 0x08}, {0, 0x08}, {0, 0x10}, {0, 0x20}};
+${six ? `  const uint8_t tour4[12][2] = {${tour(4)}}, tour6[16][2] = {${tour(6)}};
+  const uint8_t (*tour)[2] = TM_NB == 6 ? tour6 : tour4;` : `  const uint8_t tour[12][2] = {${tour(4)}};`}
   unsigned long debut = millis();
   int k = 0;
   while (millis() - debut < duree) {
     int p = (millis() - debut) * 100 / duree;
-    for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0;
-    if (type == 0) tmSeg[tour[k % 12][0]] = tour[k % 12][1];
-    else if (type == 1) for (int i = 0; i < 4; i++) tmSeg[i] = p >= (i + 1) * 25 ? 0x7F : (p > i * 25 ? 0x40 : 0);
+    for (uint8_t i = 0; i < ${nb}; i++) tmSeg[i] = 0;
+    if (type == 0) tmSeg[tour[k % ${turn}][0]] = tour[k % ${turn}][1];
+    else if (type == 1) for (int i = 0; i < ${nb}; i++) tmSeg[i] = p >= (i + 1) * 100 / ${nb} ? 0x7F : (p > i * 100 / ${nb} ? 0x40 : 0);
     else if (type == 2) { tmNombre(p); delay(40); k++; continue; }
-    else if (k % 2 == 0) for (uint8_t i = 0; i < 4; i++) tmSeg[i] = 0x7F;
+    else if (k % 2 == 0) for (uint8_t i = 0; i < ${nb}; i++) tmSeg[i] = 0x7F;
     tmEnvoyer();
     delay(type == 3 ? 300 : 80);
     k++;
@@ -5164,7 +5253,7 @@ ${kind === 'tft' ? `const uint16_t SPR_PAL[16] PROGMEM = {${SPR_TFT_PAL.join(', 
   ${index};
 }
 void sprPiece(const uint8_t *d, int w, int h, int x, int y, bool transp, int colonnes) {
-${kind === 'tft' ? `  if (!transp && colonnes >= w && x >= 0 && y >= 0 && x + w <= 240 && y + h <= 320) {  // d'un seul coup
+${kind === 'tft' ? `  if (!transp && colonnes >= w && x >= 0 && y >= 0 && x + w <= TFT_L && y + h <= TFT_H) {  // d'un seul coup
     tftFenetre(x, y, x + w - 1, y + h - 1);
     digitalWrite(TFT_DC, HIGH); digitalWrite(TFT_CS, LOW);
     for (int j = 0; j < h; j++)
@@ -5444,7 +5533,7 @@ f['comp_scr_bgfx'] = (b, g) => {
     useOled(g, oledRowsOf(b));
     useOledTampon(g);
   } else useTft(b, g);
-  const W = oled ? 128 : 240, H = oled ? 'OLED_HAUTEUR' : '320';
+  const W = oled ? 128 : 'TFT_L', H = oled ? 'OLED_HAUTEUR' : 'TFT_H';
   const on = oled ? 'oledPixel(px, py, true)' : 'tftPixel(px, py, c)';
   const off = oled ? 'oledPixel(px, py, false)' : 'tftPixel(px, py, 0x0000)';
   g.definitions.set('fonds' + (oled ? 'o' : 't'), `// Fonds animés : 0 étoiles qui défilent, 1 pluie, 2 neige, 3 scintillement
@@ -5452,7 +5541,7 @@ void fondAnime${oled ? 'Oled' : 'Tft'}(int type, unsigned long duree) {
   const int N = 40;
   int x[N], y[N], v[N];
   for (int i = 0; i < N; i++) { x[i] = random(${W}); y[i] = random(${H}); v[i] = random(1, 4); }
-  ${oled ? 'memset(oledTampon, 0, 128 * OLED_PAGES);' : 'tftRempli(0, 0, 240, 320, 0x0000);'}
+  ${oled ? 'memset(oledTampon, 0, 128 * OLED_PAGES);' : 'tftRempli(0, 0, TFT_L, TFT_H, 0x0000);'}
   unsigned long debut = millis();
   while (millis() - debut < duree) {
     for (int i = 0; i < N; i++) {
@@ -5632,7 +5721,7 @@ function eraser(b: Blockly.Block, g: Gen): string {
   const zone = (x: string, y: string, w: string, h: string) => (kind === 'tft' ? `tftRempli(${x}, ${y}, ${w}, ${h}, ${g.filmBack});\n` : `oledRectangle(${x}, ${y}, ${w}, ${h}, 2);\n`);
   const blank = (size: string) => `ecrBlancs(${textOf(b, g, 'TEXT')}, ${v('COL', '1')}, ${v('ROW', '1')}, ${size});\n`;
   if (b.type === 'comp_scr_symbol') {
-    const def = b.workspace.getBlockById(String(b.getFieldValue('SYMBOL'))), o = def && symbolOrigin(def, kind === 'tft' ? 12 : 6, kind === 'tft' ? 16 : kind === 'lcd' ? 9 : 8);
+    const def = b.workspace.getBlockById(String(b.getFieldValue('SYMBOL'))), o = def && symbolOrigin(def, kind === 'tft' ? tftCell(b)[0] : 6, kind === 'tft' ? tftCell(b)[1] : kind === 'lcd' ? 9 : 8);
     return def ? `symL = ${v('ROW', '1')} - ${o!.row};\nsymC = ${v('COL', '1')} - ${o!.col};\n${chain(def, 'DO').filter((x) => x.isEnabled()).map((x) => eraser(x, g)).join('')}symL = symC = 0;\n` : '';
   }
   if (b.type === 'comp_scr_marquee') return `ecrDef[${Math.max(0, marquees(g).findIndex((x) => x.id === b.id))}].vu = 0;\necrLigneVide(${v('ROW', '1')});\n`;
@@ -5797,7 +5886,7 @@ f['ecran_symbole'] = (b, g) => {
   g.definitions.set('symboles', '// Les symboles : décalage en colonnes et en lignes pendant leur dessin\nint symC = 0, symL = 0;');
   if (!b.workspace.getBlocksByType('comp_scr_symbol', false).some((x) => x.getFieldValue('SYMBOL') === b.id && x.isEnabled())) return null;
   const inside_ = chain(b, 'DO').find((x) => partOf(String(x.getFieldValue('PART') ?? ''))), kind = partOf(String(inside_?.getFieldValue('PART') ?? ''))?.type;
-  const o = symbolOrigin(b, kind === 'tft' ? 12 : 6, kind === 'tft' ? 16 : kind === 'lcd' ? 9 : 8), name = symbolName(b, g);
+  const o = symbolOrigin(b, kind === 'tft' ? tftCell(b)[0] : 6, kind === 'tft' ? tftCell(b)[1] : kind === 'lcd' ? 9 : 8), name = symbolName(b, g);
   const body = g.statementToCode(b, 'DO');
   g.prototypes.set(name, `void ${name}(int ligne, int colonne);`);
   g.functions.set(name, `// Symbole « ${String(b.getFieldValue('NAME')).replace(/[\r\n]/g, ' ')} »\nvoid ${name}(int ligne, int colonne) {\n${g.INDENT}symL = ligne - ${o.row};\n${g.INDENT}symC = colonne - ${o.col};\n${body}${g.INDENT}symL = symC = 0;\n}`);

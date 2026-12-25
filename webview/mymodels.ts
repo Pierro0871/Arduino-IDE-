@@ -118,7 +118,7 @@ export function asScreenModel(m: MyModel, adopt: (p: CPart, taken: Set<string>) 
       const to = targetOf(h.part);
       if (screenKind(h.part) && to !== m.on) {
         const kind = screenKind(h.part)!;
-        const r = swapScreen(project, m.part, { id: to, label: to, icon: '', type: kind, set: { ...(kind === 'lcd' && h.part.rows === 4 ? { rows: 4 } : {}), ...(kind === 'oled' && h.part.oledRows === 32 ? { oledRows: 32 } : {}) } } as Target);
+        const r = swapScreen(project, m.part, { id: to, label: to, icon: '', type: kind, set: { ...(kind === 'lcd' && h.part.rows === 4 ? { rows: 4 } : {}), ...(kind === 'oled' && h.part.oledRows === 32 ? { oledRows: 32 } : {}), ...(h.part.oledChip === 'st7567' ? { oledChip: 'st7567', i2cAddr: h.part.i2cAddr } : {}), ...(h.part.tftChip ? { tftChip: h.part.tftChip } : {}) } } as Target);
         project = r.project;
         notes(r.notes.filter((n) => n.kind === 'off').length);
       }

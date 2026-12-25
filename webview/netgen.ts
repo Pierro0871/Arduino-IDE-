@@ -641,3 +641,23 @@ void nowTour() {
   }
 }`;
 };
+
+/** The same program for an ESP8266: its libraries have other names, its ESP-NOW other functions. */
+export function to8266(code: string): string {
+  const swaps: [string | RegExp, string][] = [
+    [/#include <WiFi\.h>/g, '#include <ESP8266WiFi.h>'], [/#include <WebServer\.h>/g, '#include <ESP8266WebServer.h>'], [/#include <HTTPClient\.h>/g, '#include <ESP8266HTTPClient.h>'],
+    [/\bWebServer (\w+)\(/g, 'ESP8266WebServer $1('], [/(\/\/ Wi-Fi de l')ESP32/g, '$1ESP8266'], [/Les cartes ESP32 se parlent/g, 'Les cartes ESP se parlent'],
+    ['  WiFiClientSecure sur;\n', '  WiFiClientSecure sur;\n  WiFiClient clair;\n'], ['http.begin(adresse)', 'http.begin(clair, adresse)'],
+    // the choice of the box is kept by the chip itself
+    [/#include <Preferences\.h>\n/g, ''], [/ {2}Preferences memoire;\n {2}memoire\.begin\("blocs-wifi", false\);\n {2}String nom = [^\n]*\n {2}WiFi\.mode\(WIFI_STA\);\n/g, '  WiFi.persistent(true);  // la puce garde elle-même le nom et le mot de passe\n  WiFi.mode(WIFI_STA);\n  String nom = WiFi.SSID(), mdp = WiFi.psk();\n'],
+    [/memoire\.clear\(\);/g, 'WiFi.disconnect(true);'], [/memoire\.end\(\);\s?/g, ''], [/ ?memoire\.putString\("nom"[^;]*;[^;]*;/g, ''], [/appuie sur BOOT pour/g, 'appuie sur FLASH pour'], [/bouton BOOT/g, 'bouton FLASH'],
+    // ESP-NOW
+    ['#include <esp_now.h>\n#include <esp_wifi.h>', '#include <espnow.h>'], [/portMUX_TYPE nowVerrou[^\n]*\n/g, ''], [/portENTER_CRITICAL\(&nowVerrou\);/g, 'noInterrupts();'], [/portEXIT_CRITICAL\(&nowVerrou\);/g, 'interrupts();'],
+    [/#if ESP_ARDUINO_VERSION_MAJOR >= 3\nvoid nowQuandRecu[\s\S]*?#endif/g, 'void nowQuandRecu(uint8_t *, uint8_t *data, uint8_t taille) { nowRange(data, taille); }'],
+    ['esp_wifi_set_channel(c, WIFI_SECOND_CHAN_NONE);', 'wifi_set_channel(c);'], ['WiFi.setSleep(false);', 'WiFi.setSleepMode(WIFI_NONE_SLEEP);'], ['esp_now_init() != ESP_OK', 'esp_now_init() != 0'],
+    [/ {2}esp_now_register_recv_cb\(nowQuandRecu\);\n[\s\S]*?esp_now_add_peer\(&tous\);\n/g, '  esp_now_set_self_role(ESP_NOW_ROLE_COMBO);\n  esp_now_register_recv_cb(nowQuandRecu);\n  esp_now_add_peer((uint8_t *)NOW_TOUS, ESP_NOW_ROLE_COMBO, 0, NULL, 0);\n'],
+    [/ {2}esp_now_peer_info_t tous = \{\};\n {2}if \(esp_now_get_peer[\s\S]*?\n {2}\}\n/g, ''], ['nowMoi = esp_random();', 'nowMoi = ESP.random();'],
+    ['esp_now_send(NOW_TOUS, (const uint8_t *)m.c_str(),', 'esp_now_send((uint8_t *)NOW_TOUS, (uint8_t *)m.c_str(),'],
+  ];
+  return swaps.reduce((c, [a, b]) => (typeof a === 'string' ? c.split(a).join(b) : c.replace(a, b)), code);
+}

@@ -1,6 +1,6 @@
 /* « Mode code » on the ESP32: the text is made ready for the chip of the simulation (an ATmega2560). The pieces that the
  * blocks wrote are replaced by their simulated version; the rest works through espsim.h, which gives the ESP32's functions. */
-import { ESP_ANALOG, ESP_TWIN } from './boards';
+import { GPIO_8266, board, chip, twinGpio } from './boards';
 import { SIM_LINK } from './netgen';
 
 export interface Piece { real: string; sim: string }
@@ -8,7 +8,7 @@ export interface EspSim { code: string; header: string; unknown: string[] }
 
 /** What cannot be played: the library, in words. */
 const MISSING: [RegExp, string][] = [
-  [/#include\s*[<"](HTTPClient|WiFiClientSecure|WiFiClient)\.h/, 'HTTPClient (Internet)'], [/#include\s*[<"](WebServer|ESPAsyncWebServer|WiFiServer)\.h/, 'WebServer (page web)'],
+  [/#include\s*[<"](HTTPClient|ESP8266HTTPClient|WiFiClientSecure|WiFiClient)\.h/, 'HTTPClient (Internet)'], [/#include\s*[<"](WebServer|ESP8266WebServer|ESPAsyncWebServer|WiFiServer)\.h/, 'WebServer (page web)'],
   [/#include\s*[<"]BluetoothSerial\.h/, 'BluetoothSerial'], [/#include\s*[<"](BLE\w*|NimBLE\w*)\.h/, 'Bluetooth BLE'], [/#include\s*[<"]esp_now\.h/, 'ESP-NOW'],
   [/#include\s*[<"]Preferences\.h/, 'Preferences'], [/#include\s*[<"](SPIFFS|LittleFS|FS|SD_MMC)\.h/, 'fichiers (SPIFFS, LittleFS)'], [/#include\s*[<"]PubSubClient\.h/, 'MQTT (PubSubClient)'],
   [/#include\s*[<"](esp_camera|driver\/\w+)\.h/, 'driver'], [/\bxTaskCreate\w*\s*\(/, 'xTaskCreate (tâches)'], [/\bhw_timer_t\b|\btimerBegin\s*\(/, 'hw_timer_t (minuteries)'],
@@ -41,8 +41,8 @@ export function espToSim(src: string, pieces: Piece[], phoneSetup = 'Serial3.beg
     code = code.split(p.real).join(`\u0001${put.push(p.sim) - 1}\u0002${'\n'.repeat(lines)}`);
   }
   const unknown = MISSING.filter(([re]) => re.test(code.replace(/\/\/[^\n]*/g, ''))).map(([, n]) => n);
-  const wifi = /#include\s*[<"]WiFi\.h/.test(code) || /\bWiFi\./.test(code);
-  code = code.replace(/^\s*#include\s*[<"]WiFi\.h[>"].*$/gm, '').replace(/#include\s*[<"]ESP32Servo\.h[>"]/g, '#include <Servo.h>');
+  const wifi = /#include\s*[<"](?:ESP8266)?WiFi\.h/.test(code) || /\bWiFi\./.test(code);
+  code = code.replace(/^\s*#include\s*[<"](?:ESP8266)?WiFi\.h[>"].*$/gm, '').replace(/#include\s*[<"]ESP32Servo\.h[>"]/g, '#include <Servo.h>');
   if (wifi) link = true;
   const servoLib = /#include\s*[<"]Servo\.h/.test(code), soft = /SoftwareSerial/.test(code + put.join('')) || /\bSerial2\b/.test(code), ledc = /\bledc\w+\s*\(/.test(code);
   const oldLedc = /\bledcAttachPin\s*\(/.test(code) && !/\bledcAttach\s*\(/.test(code);
@@ -65,17 +65,20 @@ export function espToSim(src: string, pieces: Piece[], phoneSetup = 'Serial3.beg
   const header = `#pragma once
 #include <Arduino.h>
 ${servoLib || ledc ? '#include <Servo.h>\n' : ''}${soft ? '#include <SoftwareSerial.h>\n' : ''}// Les fonctions de l'ESP32, jouées par la puce de la simulation
-#define ESP32 1
+${chip() === '8266' ? `#define ESP8266 1
+const uint8_t ${GPIO_8266.map((n, i) => `D${i} = ${n}`).join(', ')};
+#undef A0
+#define A0 17
+#define ICACHE_RAM_ATTR` : '#define ESP32 1'}
 #define ESP_ARDUINO_VERSION_MAJOR ${oldLedc ? 2 : 3}
 #define IRAM_ATTR
 #define RTC_DATA_ATTR
 #define DRAM_ATTR
 #undef LED_BUILTIN
-#define LED_BUILTIN 2
+#define LED_BUILTIN ${chip() === '8266' ? 2 : board.led ?? 48}
 inline uint8_t broche(int n) {
   switch (n) {
-${Object.entries(ESP_TWIN).map(([a, b]) => `    case ${a}: return ${b};`).join('\n')}
-${ESP_ANALOG.map((a, k) => `    case ${a}: return ${54 + k};`).join('\n')}
+${twinGpio().map(([a, b]) => `    case ${a}: return ${b};`).join('\n')}
   }
   return 49;
 }

@@ -64,17 +64,18 @@ void ecrTitreOled(String s, int ic, uint8_t style, uint8_t force) {
 }`,
   tft: `// Titre d'une page (style : 0 barre, 1 étiquette, 2 lignes, 3 cadre ; ic : icône, -1 sans ; force : 2 grand)
 void ecrTitreTft(String s, int ic, uint8_t style, uint8_t force, uint16_t c, uint16_t lettres) {
-  int t = force == 2 ? 3 : 2, h = force == 2 ? 32 : 16, yt = (h - 8 * t) / 2;
-  int w = ecrLong(s) * 6 * t + (ic >= 0 ? 7 * t : 0), x = style == 1 ? 8 : max(0, (240 - w) / 2), x1 = x + w;
+  int t = force == 2 ? (TFT_T == 1 ? 2 : 3) : TFT_T, h = (force == 2 ? 16 : 8) * TFT_T, yt = (h - 8 * t) / 2;
+  int w = ecrLong(s) * 6 * t + (ic >= 0 ? 7 * t : 0), x = style == 1 ? 4 * TFT_T : max(0, (TFT_L - w) / 2), x1 = x + w;
   uint16_t fond = style < 2 ? c : 0x0000, encre = style < 2 ? lettres : 0xFFFF;
-  int g0 = style == 1 ? x - 6 : 0, g1 = style == 1 ? min(240, x1 + 6) : 240;  // la partie en couleur
+  int g0 = style == 1 ? x - 3 * TFT_T : 0, g1 = style == 1 ? min(TFT_L, x1 + 3 * TFT_T) : TFT_L;  // la partie en couleur
   if (style < 2) { tftRempli(g0, 0, x - g0, h, fond); tftRempli(x1, 0, g1 - x1, h, fond); }
   if (yt > 0) { tftRempli(x, 0, w, yt, fond); tftRempli(x, h - yt, w, yt, fond); }
   if (ic >= 0) { tftIcone(ic, x, yt, t, encre, fond); tftRempli(x + 5 * t, yt, 2 * t, 8 * t, fond); }
   tftTexte(s, x + (ic >= 0 ? 7 * t : 0), yt, t, encre, fond);
-  if (style == 1) tftRempli(0, h - 2, 240, 2, c);
-  if (style >= 2) { tftRempli(0, h / 2 - 1, x - 6, 2, c); tftRempli(x1 + 6, h / 2 - 1, 234 - x1, 2, c); }
-  if (style == 3) { tftRempli(0, h / 2, 2, 320 - h / 2, c); tftRempli(238, h / 2, 2, 320 - h / 2, c); tftRempli(0, 318, 240, 2, c); }
+  const int e = TFT_T, b = 3 * TFT_T;  // épaisseur des traits, espace autour du texte
+  if (style == 1) tftRempli(0, h - e, TFT_L, e, c);
+  if (style >= 2) { tftRempli(0, h / 2 - 1, x - b, e, c); tftRempli(x1 + b, h / 2 - 1, TFT_L - b - x1, e, c); }
+  if (style == 3) { tftRempli(0, h / 2, e, TFT_H - h / 2, c); tftRempli(TFT_L - e, h / 2, e, TFT_H - h / 2, c); tftRempli(0, TFT_H - e, TFT_L, e, c); }
 }`,
 };
 export const titleCall = (k: Kind, text: string, ic: string, style: string, force: string, color: string) =>
@@ -108,11 +109,11 @@ export function reactCode(kinds: Kind[], choose: string[], margin = false): stri
 }`,
     tft: `void ecrReaTft(EcrReagit &d, bool cache) {
   String s = cache ? String("") : d.s;
-  int m = 0, x = m + (d.ic >= 0 ? 16 : 0);
+  int m = 0, x = m + (d.ic >= 0 ? 8 * TFT_T : 0), y = (d.l - 1) * 8 * TFT_T;
   uint16_t c = d.fx & 2 ? (d.haut ? 0xF800 : 0x5DDF) : 0xFFFF;
-  if (d.ic >= 0) { tftIcone(d.ic, m, (d.l - 1) * 16, 2, d.haut ? 0xFD20 : 0x5DDF, 0x0000); tftRempli(m + 10, (d.l - 1) * 16, 6, 16, 0x0000); }
-  for (int i = ecrLong(s); x + i * 12 + 12 <= 240 - m; i++) s += ' ';
-  tftTexte(s, x, (d.l - 1) * 16, 2, c, 0x0000);
+  if (d.ic >= 0) { tftIcone(d.ic, m, y, TFT_T, d.haut ? 0xFD20 : 0x5DDF, 0x0000); tftRempli(m + 5 * TFT_T, y, 3 * TFT_T, 8 * TFT_T, 0x0000); }
+  for (int i = ecrLong(s); x + (i + 1) * 6 * TFT_T <= TFT_L - m; i++) s += ' ';
+  tftTexte(s, x, y, TFT_T, c, 0x0000);
 }`,
   };
   return `// Valeurs qui réagissent : au-delà d'un seuil, une icône, un clignotement, une couleur

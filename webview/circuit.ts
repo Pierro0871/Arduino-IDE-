@@ -1,13 +1,14 @@
 /* Circuit editor: parts placed around the Arduino, wires drawn pin to pin,
  * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
 
+import './newparts';
 import { i2cOf } from './measure';
 import { Note, noteBox } from './notes';
 import type { Curve, Range } from './simtools';
-import { A, board, pinName, pinNumber, boardPins, setBoard, BoardId, onEsp, silk, firstPins, ESP_5V } from './boards';
+import { A, BOARDS, board, pinName, pinNumber, boardPins, setBoard, BoardId, onEsp, silk, firstPins, ESP_5V, chip, espName, family } from './boards';
 
 export type PartType = 'led' | 'resistor' | 'button' | 'buzzer' | 'pot' | 'display' | 'servo' | 'ultrasonic' | 'lcd' | 'oled' | 'rgb' | 'light' | 'temp' | 'breadboard'
-  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rfid' | 'rain' | 'slide' | 'hx711' | 'seg7' | 'seg4' | 'ht16k33' | 'max7219' | 'custom';
+  | 'motor' | 'stepper' | 'strip' | 'keypad' | 'joystick' | 'pir' | 'dht' | 'rtc' | 'relay' | 'tm1637' | 'pca9685' | 'alim' | 'encoder' | 'sound' | 'gas' | 'flame' | 'tft' | 'ir' | 'dfplayer' | 'sd' | 'touch' | 'soil' | 'mpu' | 'bt' | 'rfid' | 'rain' | 'slide' | 'hx711' | 'seg7' | 'seg4' | 'ht16k33' | 'max7219' | 'custom';
 
 export interface CPart {
   id: string;
@@ -24,7 +25,12 @@ export interface CPart {
   anode?: true; // 7 segments (1 ou 4 chiffres) : anode commune (COM au +)
   points?: true; // TM1637 : modèle avec un point par chiffre au lieu des deux-points
   lcdBus?: 'parallele'; // LCD : écran à 16 broches branché directement (sans module I2C)
-  oledChip?: 'sh1106'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306
+  oledChip?: 'sh1106' | 'st7567'; // OLED 1,3" : contrôleur SH1106 au lieu du SSD1306 ; st7567 : écran LCD graphique GM12864-59N
+  tftChip?: 'st7735' | 'st7789'; // écran couleur 1,8" 128×160 ou 2,0" 240×320, au lieu de l'ILI9341
+  tftSwap?: boolean; // écran couleur : le rouge et le bleu sont échangés sur le vrai écran
+  tftNeg?: boolean; // écran couleur : les couleurs sont en négatif sur le vrai écran
+  tftShift?: boolean; // ST7735 : image décalée de 2 et 1 points (certains modèles)
+  digits?: 6; // TM1637 : modèle à 6 chiffres
   lcdDim?: boolean; // 16-pin LCD: backlight (A) on a PWM pin, dimmable
   servo360?: boolean; // servo: continuous rotation (the « angle » is a speed)
   lcdContrast?: boolean; // 16-pin LCD: contrast (V0) on a PWM pin, set by the program
@@ -87,6 +93,10 @@ export interface Issue {
 }
 
 export const UNO = 'uno';
+/** The size of a colour screen in pixels. */
+export { tftDim } from './fx';
+/** Page of memory where the picture of a 128 × 64 screen starts, for its chip. */
+export const oledShift = (p?: Partial<CPart>) => (p?.oledChip === 'sh1106' ? 2 : p?.oledChip === 'st7567' ? 4 : 0);
 
 const COLOR_F: Record<string, string> = {
   red: 'rouge', green: 'verte', blue: 'bleue', yellow: 'jaune', white: 'blanche', orange: 'orange',
@@ -108,19 +118,19 @@ const TYPE_NAMES: Record<PartType, string> = {
   slide: 'Potentiomètre à glissière',
   hx711: 'Balance HX711',
   seg7: 'Afficheur 7 segments', seg4: 'Afficheur 4 chiffres direct', ht16k33: 'Afficheur 4 chiffres I2C', max7219: 'Afficheur 8 chiffres',
-  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', sd: 'Carte SD', custom: 'Module',
+  pir: 'Détecteur de mouvement', dht: 'Capteur DHT22', rtc: 'Horloge', relay: 'Relais', pca9685: 'Carte 16 sorties PCA9685', alim: 'Alimentation MB V2', tm1637: 'Afficheur 4 chiffres', encoder: 'Encodeur rotatif', sound: 'Capteur de son', gas: 'Capteur de gaz', flame: 'Capteur de flamme', tft: 'Écran couleur TFT', ir: 'Télécommande IR', dfplayer: 'Lecteur MP3', sd: 'Carte SD', custom: 'Module',
 };
 const SIZES: Record<PartType, [number, number]> = {
   led: [40, 50], resistor: [12, 59], button: [68, 49], buzzer: [75, 84], pot: [80, 80], display: [128, 108],
   servo: [170, 124], ultrasonic: [170, 125], lcd: [302, 140], oled: [140, 92], rgb: [42, 77], light: [174, 90], temp: [135, 100], breadboard: [320, 182],
   touch: [140, 70], soil: [70, 150], mpu: [80, 70], bt: [150, 130], rfid: [190, 140], rain: [90, 110], slide: [160, 50], hx711: [150, 90], seg7: [50, 75], seg4: [190, 84], ht16k33: [150, 84], max7219: [250, 88], motor: [150, 110], stepper: [150, 150], strip: [190, 40], keypad: [266, 345], joystick: [103, 124], pir: [91, 120], encoder: [100, 105], sound: [100, 80], gas: [110, 90], flame: [90, 100], tft: [270, 390], ir: [180, 225], dfplayer: [130, 96], sd: [90, 110],
-  dht: [57, 160], rtc: [98, 88], relay: [110, 80], tm1637: [150, 84], custom: [120, 70],
+  dht: [57, 160], rtc: [98, 88], relay: [110, 80], pca9685: [300, 130], alim: [170, 100], tm1637: [150, 84], custom: [120, 70],
 };
 export const sizeOf = (p: CPart): [number, number] =>
-  p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
+  p.type === 'lcd' && p.rows === 4 ? [355, 184] : p.type === 'tft' && p.tftChip ? (p.tftChip === 'st7735' ? [140, 224] : [140, 226]) : p.type === 'tm1637' && p.digits === 6 ? [190, 84] : p.type === 'custom' ? [Math.max(90, (p.custom?.pins.length ?? 3) * 12 + 20), 70] : SIZES[p.type];
 
 /** Pins of the modules and what each must reach on the Arduino. */
-type Need = 'GND' | '5V' | '3.3V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'miso' | 'sck';
+type Need = 'GND' | '5V' | 'fort' | '3.3V' | 'digital' | 'pwm' | 'analog' | 'sda' | 'scl' | 'mosi' | 'miso' | 'sck';
 const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   servo: { PWM: 'digital', 'V+': '5V', GND: 'GND' },
   ultrasonic: { VCC: '5V', TRIG: 'digital', ECHO: 'digital', GND: 'GND' },
@@ -156,15 +166,16 @@ const MODULES: Partial<Record<PartType, Record<string, Need>>> = {
   rtc: { GND: 'GND', '5V': '5V', SDA: 'sda', SCL: 'scl' },
   relay: { IN: 'digital', VCC: '5V', GND: 'GND' },
   tm1637: { CLK: 'digital', DIO: 'digital', VCC: '5V', GND: 'GND' },
+  pca9685: { GND: 'GND', SCL: 'scl', SDA: 'sda', VCC: '5V', 'V+': 'fort' },
   ht16k33: { GND: 'GND', VCC: '5V', SDA: 'sda', SCL: 'scl' },
   max7219: { VCC: '5V', GND: 'GND', DIN: 'digital', CS: 'digital', CLK: 'digital' },
 };
 const NEED_TEXT: Record<Need, string> = {
-  GND: 'GND', '5V': '5V', '3.3V': '3,3V (pas 5V !)', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
+  fort: '5V, ou une alimentation à part (dès 2 ou 3 servos)', GND: 'GND', '5V': '5V', '3.3V': '3,3V (pas 5V !)', digital: 'une broche', pwm: 'une broche ~ (PWM)', analog: 'une entrée analogique (A0…)', sda: 'SDA', scl: 'SCL', mosi: 'MOSI (SPI)', miso: 'MISO (SPI)', sck: 'SCK (SPI)',
 };
 /** Where a pin must go, in words. */
 const needText = (need: Need, type: PartType) =>
-  !onEsp() ? NEED_TEXT[need] : need === '5V' ? (ESP_5V.has(type) ? 'VIN (5 V)' : '3V3 (3,3 V, pas VIN)') : need === '3.3V' ? '3V3 (3,3 V, pas VIN)' : need === 'analog' ? 'une entrée analogique (D34, D35, VP, VN, D32 ou D33)' : need === 'digital' || need === 'pwm' ? 'une broche (pas D34, D35, VP, VN : ce sont des entrées seulement)' : need === 'sda' ? 'D21 (SDA)' : need === 'scl' ? 'D22 (SCL)' : NEED_TEXT[need];
+  !onEsp() || need === 'fort' ? NEED_TEXT[need].replace('5V', onEsp() ? `${silk('5V')} (5 V)` : '5V') : need === '5V' ? (ESP_5V.has(type) ? `${silk('5V')} (5 V)` : `3V3 (3,3 V, pas ${silk('5V')})`) : need === '3.3V' ? `3V3 (3,3 V, pas ${silk('5V')})` : need === 'analog' ? `une entrée analogique (${firstPins([A]).map((n) => silk(pinName(n))).join(', ')})` : need === 'digital' || need === 'pwm' ? 'une broche (pas D34, D35, VP, VN : ce sont des entrées seulement)' : need === 'sda' ? 'D21 (SDA)' : need === 'scl' ? 'D22 (SCL)' : NEED_TEXT[need];
 export const SENSOR_DEFAULT: Partial<Record<PartType, number>> = { rain: 0, slide: 50, hx711: 0, mpu: 0, soil: 40, sound: 10, gas: 5, flame: 0, ultrasonic: 100, light: 50, temp: 22, pir: 0, dht: 22 };
 
 /** What a sensor can measure in the simulation: one or two values. */
@@ -227,14 +238,15 @@ class OledModule extends HTMLElement {
     if (!ctx || !this.canvas) return;
     // a 128×32 screen shows only its 32 rows (changing the height clears the canvas)
     if (this.canvas.height !== rows) this.canvas.height = rows;
-    const img = ctx.createImageData(128, rows);
+    const img = ctx.createImageData(128, rows), lcd = this.getAttribute('chip') === 'st7567';
     for (let y = 0; y < rows; y++) {
       for (let x = 0; x < 128; x++) {
         const on = (vram[(y >> 3) * 128 + x] >> (y & 7)) & 1;
         const i = (y * 128 + x) * 4;
-        img.data[i] = on ? 140 : 8;
-        img.data[i + 1] = on ? 220 : 12;
-        img.data[i + 2] = on ? 255 : 24;
+        // the graphic LCD: white dots on a blue light
+        img.data[i] = on ? (lcd ? 235 : 140) : lcd ? 24 : 8;
+        img.data[i + 1] = on ? (lcd ? 245 : 220) : lcd ? 66 : 12;
+        img.data[i + 2] = on ? 255 : lcd ? 214 : 24;
         img.data[i + 3] = 255;
       }
     }
@@ -652,13 +664,13 @@ export function describePin(circuit: Circuit, ref: string): string {
     if (pin.startsWith('GND')) return 'Arduino : GND (–)';
     if (pin === '5V') return 'Arduino : 5V (+)';
     if (pin === '3.3V' || pin === '3V3') return 'Arduino : 3,3V';
-    if (pin === 'VIN') return onEsp() ? 'ESP32 : VIN (5 V de l’USB)' : 'Arduino : VIN';
+    if (pin === 'VIN') return onEsp() ? `${espName()} : VIN (5 V de l’USB)` : 'Arduino : VIN';
     if (pin === board.sdaPin && pin !== pinName(board.sda)) return `Arduino : SDA (= ${pinName(board.sda)}, pour les écrans I2C)`;
     if (pin === board.sclPin && pin !== pinName(board.scl)) return `Arduino : SCL (= ${pinName(board.scl)}, pour les écrans I2C)`;
     if (pin.startsWith('5V')) return 'Arduino : 5V (+)';
     const n = pinNumber(pin.replace(/\.2$/, ''));
     if (n !== null) {
-      const extra = onEsp() && n >= A ? (n < A + 4 ? ' (analogique, entrée seulement)' : ' (analogique)') : n === board.sda ? ' = SDA' : n === board.scl ? ' = SCL' : board.analogOnly.includes(n) ? ' (analogique seulement)' : n >= A ? ' (analogique)' : board.pwm.has(n) ? ' (PWM ~)' : '';
+      const extra = onEsp() && n >= A ? (board.analogOnly.includes(n) ? ' (analogique, entrée seulement)' : ' (analogique)') : n === board.sda ? ' = SDA' : n === board.scl ? ' = SCL' : board.analogOnly.includes(n) ? ' (analogique seulement)' : n >= A ? ' (analogique)' : board.pwm.has(n) ? ' (PWM ~)' : '';
       return `Arduino : broche ${pinName(n)}${extra}`;
     }
     return 'Arduino : ' + pin;
@@ -692,7 +704,7 @@ export function describePin(circuit: Circuit, ref: string): string {
 export function partLabel(circuit: Circuit, part: CPart): string {
   if (part.name) return part.name;
   if (part.custom) return part.custom.label;
-  let base = TYPE_NAMES[part.type];
+  let base = part.type === 'oled' && part.oledChip === 'st7567' ? 'Écran LCD graphique' : part.type === 'tm1637' && part.digits === 6 ? 'Afficheur 6 chiffres' : TYPE_NAMES[part.type];
   if (part.type === 'led' || part.type === 'button') {
     const c = (part.type === 'led' ? COLOR_F : COLOR_M)[part.color ?? ''] ?? '';
     if (c) base += ' ' + c;
@@ -758,12 +770,25 @@ export function netSignals(c: Circuit, ref: string): { sigs: Signal[]; viaResist
   return { sigs: [], viaResistor: false };
 }
 
+/** Parts that take a lot of current: fed by the power supply when there is one. */
+const HUNGRY: PartType[] = ['servo', 'strip', 'stepper'];
+/** Parts whose 5 V comes from a power supply, not from the board. */
+export function fedApart(c: Circuit): Set<string> {
+  const out = new Set<string>(), alims = c.parts.filter((p) => p.type === 'alim');
+  if (!alims.length) return out;
+  const { nets } = buildNets(c);
+  const roots = new Set(alims.flatMap((p) => ['5V', '3.3V'].map((v) => nets.find(`${p.id}:${v}`))));
+  for (const v of ['5V', '3.3V']) roots.delete(nets.find(`${UNO}:${v}`));
+  for (const p of c.parts) if (p.type !== 'alim' && p.type !== 'breadboard' && partPins(p).some((x) => roots.has(nets.find(`${p.id}:${x}`)))) out.add(p.id);
+  return out;
+}
 function buildNets(c: Circuit) {
   const nets = new Nets();
   for (const g of board.gnd) nets.union(`${UNO}:GND.1`, `${UNO}:${g}`);
   for (const v of board.v5) nets.union(`${UNO}:5V`, `${UNO}:${v}`);
   for (const [x, y] of board.aliases) nets.union(`${UNO}:${x}`, `${UNO}:${y}`);
   for (const p of c.parts) {
+    if (p.type === 'alim') nets.union(`${p.id}:GND`, `${p.id}:GND.2`);
     if (p.type === 'button') {
       nets.union(`${p.id}:1.l`, `${p.id}:1.r`);
       nets.union(`${p.id}:2.l`, `${p.id}:2.r`);
@@ -788,6 +813,11 @@ function buildNets(c: Circuit) {
     const sig: Signal = pin === 'GND.1' ? 'GND' : pin === '5V' ? '5V' : pin === '3.3V' ? '3.3V' : pinNumber(pin)!;
     if (!signals.has(root)) signals.set(root, []);
     signals.get(root)!.push(sig);
+  }
+  // a power supply gives 5 V and 3.3 V too; its GND is a true GND only when it is joined to the one of the board
+  for (const p of c.parts) if (p.type === 'alim') for (const v of ['5V', '3.3V'] as const) {
+    const root = nets.find(`${p.id}:${v}`), list = signals.get(root) ?? [];
+    if (!list.includes(v)) signals.set(root, [...list, v]);
   }
   // Only nets that actually have a wire count as "connected" (an Arduino pin is its own net otherwise).
   const wired = new Set<string>();
@@ -834,8 +864,11 @@ const LCD_PARALLELE: Record<string, Need> = {
 };
 /** A 16-pin LCD whose backlight (A) is on a ~ pin: its brightness can be set by the program. */
 const LCD_PARALLELE_DIM: Record<string, Need> = { ...LCD_PARALLELE, A: 'pwm' };
+const TFT_ST7789: Record<string, Need> = { GND: 'GND', VCC: '3.3V', SCK: 'sck', MOSI: 'mosi', RST: 'digital', 'D/C': 'digital', CS: 'digital' };
 const specOf = (p: CPart) =>
   p.type === 'lcd' && p.lcdBus === 'parallele' ? { ...(p.lcdDim ? LCD_PARALLELE_DIM : LCD_PARALLELE), ...(p.lcdContrast ? { V0: 'pwm' as Need } : {}) }
+  : p.type === 'oled' && p.oledChip === 'st7567' ? { ...MODULES.oled!, VCC: '3.3V' as Need }
+  : p.type === 'tft' && p.tftChip === 'st7789' ? TFT_ST7789 : p.type === 'tft' && p.tftChip === 'st7735' ? { ...MODULES.tft!, LED: '3.3V' as Need }
   : p.type === 'seg7' && p.anode ? { ...MODULES.seg7!, 'COM.1': '5V' as Need } : MODULES[p.type];
 
 /** Where each pin of the simple parts must go (the modules use their spec), with a note for the reader. */
@@ -861,6 +894,7 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
       const ok =
         need === 'GND' ? sigs.includes('GND') :
         need === '5V' ? sigs.includes('5V') || sigs.includes('3.3V') :
+        need === 'fort' ? sigs.includes(onEsp() ? 'VIN' : '5V') :
         need === '3.3V' ? sigs.includes('3.3V') :
         need === 'analog' ? d !== undefined && d >= A :
         need === 'pwm' ? d !== undefined && board.pwm.has(d) :
@@ -880,7 +914,7 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
 export function partPins(p: CPart): string[] {
   const fixed: Partial<Record<PartType, string[]>> = {
     led: ['A', 'C'], resistor: ['1', '2'], button: ['1.l', '2.l'], buzzer: ['2', '1'], pot: ['VCC', 'SIG', 'GND'],
-    display: DM_PINS, oled: OLED_PINS, rgb: ['R', 'G', 'B', 'COM'],
+    display: DM_PINS, oled: OLED_PINS, rgb: ['R', 'G', 'B', 'COM'], alim: ['5V', 'GND', '3.3V', 'GND.2'],
   };
   if (p.type === 'custom') return p.custom?.pins ?? [];
   return fixed[p.type] ?? Object.keys(specOf(p) ?? {});
@@ -901,15 +935,19 @@ function espChecks(c: Circuit, k: { raw: (ref: string) => Signal[]; isWired: (re
           if (partPins(p).some((x) => nets.find(`${p.id}:${x}`) === nets.find(`${r.id}:${a}`))) for (const n of k.raw(`${r.id}:${b}`)) if (typeof n === 'number') pins.push({ x: '', n });
     if (['led', 'rgb', 'button', 'buzzer'].includes(p.type)) {
       const bad = pins.find((y) => board.analogOnly.includes(y.n));
-      if (bad) k.push('error', p, `${k.label(p)} : la broche ${pinName(bad.n)} de l’ESP32 est une entrée seulement${p.type === 'button' ? ', sans résistance interne : le bouton ne marchera pas bien' : ', elle ne peut rien allumer'}. Choisis une autre broche.`, k.fixWire(p));
+      if (bad) k.push('error', p, `${k.label(p)} : la broche ${pinName(bad.n)} de l’${espName()} est une entrée seulement${p.type === 'button' ? ', sans résistance interne : le bouton ne marchera pas bien' : ', elle ne peut rien allumer'}. Choisis une autre broche.`, k.fixWire(p));
     }
-    if (fed && p.type === 'button') k.push('error', p, `${k.label(p)} : 5 V sur une broche de l’ESP32 peut l’abîmer (3,3 V au plus). Relie le bouton au GND.`, k.fixWire(p));
-    if (fed && p.type === 'ultrasonic') k.push('warn', p, `${k.label(p)} : ECHO renvoie 5 V, trop pour l’ESP32. Mets une résistance de 1 kΩ entre ECHO et la broche, et une de 2 kΩ entre la broche et le GND. Ou prends un HC-SR04P, alimenté en 3V3.`);
-    if (fed && p.type === 'gas') k.push('warn', p, `${k.label(p)} : sa sortie peut monter à 5 V, trop pour l’ESP32. Mets une résistance de 1 kΩ entre AOUT et la broche, et une de 2 kΩ entre la broche et le GND.`);
+    if (fed && p.type === 'button') k.push('error', p, `${k.label(p)} : 5 V sur une broche de l’${espName()} peut l’abîmer (3,3 V au plus). Relie le bouton au GND.`, k.fixWire(p));
+    if (fed && p.type === 'ultrasonic') k.push('warn', p, `${k.label(p)} : ECHO renvoie 5 V, trop pour l’${espName()}. Mets une résistance de 1 kΩ entre ECHO et la broche, et une de 2 kΩ entre la broche et le GND. Ou prends un HC-SR04P, alimenté en 3V3.`);
+    if (fed && p.type === 'gas') k.push('warn', p, `${k.label(p)} : sa sortie peut monter à 5 V, trop pour l’${espName()}. Mets une résistance de 1 kΩ entre AOUT et la broche, et une de 2 kΩ entre la broche et le GND.`);
     if (fed && p.type === 'lcd' && p.lcdBus !== 'parallele') k.push('info', p, `${k.label(p)} : le module I2C en 5 V tire SDA et SCL vers 5 V. Pour bien faire, mets un convertisseur de niveau (3,3 V ↔ 5 V). Si le texte reste lisible, tu peux aussi l’alimenter en 3V3.`);
+    if (p.type === 'strip' && chip() === '8266' && pins.some((y) => y.n === 0)) k.push('error', p, `${k.label(p)} est sur D0 : cette broche est trop lente pour un ruban. Choisis une autre broche.`, k.fixWire(p));
     if (ESP_INPUTS.has(p.type)) {
-      const boot = pins.find((y) => y.n === 12 || y.n === 2);
-      if (boot) k.push('warn', p, boot.n === 12
+      const boot = pins.find((y) => board.esp!.boot.includes(y.n));
+      if ((p.type === 'ir' || p.type === 'encoder') && chip() === '8266' && pins.some((y) => y.n === 0)) k.push('error', p, `${k.label(p)} est sur D0 : cette broche ne peut pas prévenir le programme. Choisis une autre broche.`, k.fixWire(p));
+      if (p.type === 'button' && chip() === '8266' && pins.some((y) => y.n === 0)) k.push('error', p, `${k.label(p)} est sur D0 : cette broche n’a pas de résistance interne vers le 3,3 V, le bouton ne marchera pas. Choisis une autre broche.`, k.fixWire(p));
+      if (boot && chip() !== 'esp32') k.push('warn', p, `${k.label(p)} est sur ${pinName(boot.n)} : la carte lit cette broche quand elle démarre. Si le composant la tient au mauvais niveau, elle ne démarre pas. Choisis plutôt une autre broche.`, k.fixWire(p));
+      else if (boot) k.push('warn', p, boot.n === 12
         ? `${k.label(p)} est sur D12 : si cette broche reçoit 3,3 V à l’allumage, l’ESP32 ne démarre pas. Choisis une autre broche.`
         : `${k.label(p)} est sur D2 : cette broche sert au téléversement et à la LED bleue de la carte. Choisis plutôt une autre broche.`, k.fixWire(p));
     }
@@ -1135,7 +1173,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': case 'seg4': case 'ht16k33': case 'max7219': {
+      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': case 'seg4': case 'ht16k33': case 'max7219': case 'pca9685': {
         const spec = specOf(p)!;
         const got: Record<string, number> = {};
         const missing: string[] = [];
@@ -1146,6 +1184,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           const ok =
             need === 'GND' ? sigs.includes('GND') :
             need === '5V' ? sigs.includes('5V') || (p.type === 'oled' && sigs.includes('3.3V')) :
+            need === 'fort' ? sigs.includes(onEsp() ? 'VIN' : '5V') :
             need === '3.3V' ? sigs.includes('3.3V') :
             need === 'digital' ? d !== undefined && !board.analogOnly.includes(d) :
             need === 'pwm' ? d !== undefined && board.pwm.has(d) :
@@ -1170,13 +1209,23 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
           if (p.type === 'light') sim.lights.push({ id: p.id, channel: got.AO - A });
           if (p.type === 'sound' || p.type === 'gas' || p.type === 'flame' || p.type === 'soil' || p.type === 'rain' || p.type === 'slide') sim.lights.push({ id: p.id, channel: got.AOUT - A });
           if (p.type === 'temp') sim.temps.push({ id: p.id, channel: got.OUT - A });
-          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'rfid', 'hx711', 'seg7', 'seg4', 'ht16k33', 'max7219'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
+          if (['motor', 'stepper', 'strip', 'keypad', 'joystick', 'pir', 'dht', 'rtc', 'relay', 'tm1637', 'encoder', 'tft', 'ir', 'dfplayer', 'sd', 'touch', 'mpu', 'bt', 'rfid', 'hx711', 'seg7', 'seg4', 'ht16k33', 'max7219', 'pca9685'].includes(p.type)) sim.mods.push({ id: p.id, type: p.type, pins: got });
           const where = Object.entries(got).map(([k, v]) => `${k} ${pinName(v)}`).join(', ');
           push('ok', p, `${label(p)} branché${where ? ' (' + where + ')' : ''}.`);
         } else {
           const parts = [...wrong, ...(missing.length ? ['il manque ' + missing.join(', ')] : [])];
           push(wrong.length ? 'error' : missing.length === Object.keys(spec).length ? 'info' : 'warn', p, `${label(p)} : ${parts.join(' ; ')}.`, fixWire(p));
         }
+        break;
+      }
+      case 'alim': {
+        const same = (a: string, b: string) => nets.find(`${p.id}:${a}`) === nets.find(`${UNO}:${b}`);
+        const bad = (['5V', '3.3V'] as const).find((v) => same(v, 'GND.1') || nets.find(`${p.id}:${v}`) === nets.find(`${p.id}:GND`));
+        if (bad) push('error', p, `${label(p)} : court-circuit, son ${bad} est relié au GND ! Retire ce fil.`);
+        else if (nets.find(`${p.id}:5V`) === nets.find(`${p.id}:3.3V`)) push('error', p, `${label(p)} : le 5V et le 3,3V sont reliés ensemble ! Retire ce fil.`);
+        else if (!same('GND', 'GND.1')) push('warn', p, `${label(p)} : relie son GND au GND de la carte, sinon les composants qu’elle nourrit ne comprennent pas les signaux.`, fixWire(p));
+        else if (same('5V', '5V') || same('3.3V', '3.3V')) push('warn', p, `${label(p)} : elle nourrit aussi la carte. Ne branche pas l’USB en même temps, et de préférence laisse la carte sur l’USB : seuls les GND doivent se toucher.`);
+        else push('ok', p, `${label(p)} branchée : elle donne 5 V et 3,3 V, 700 mA au plus en tout.`);
         break;
       }
       case 'custom': {
@@ -1230,7 +1279,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
     if (!first) { byAddr.set(at, p); continue; }
     const hex = (n: number) => '0x' + n.toString(16).toUpperCase();
     const free = freeAddress(c, p);
-    push('error', p, `${label(first)} et ${label(p)} ont la même adresse I2C (${hex(at)}) : ils se mélangent. ${p.type === 'lcd' ? 'Donne une autre adresse au deuxième (sur le vrai module : soude le pont A0 au dos : 0x27 → 0x26).' : p.type === 'oled' ? 'Donne une autre adresse au deuxième (sur le vrai module : déplace la petite résistance au dos, 0x3C → 0x3D).' : 'Un seul des deux peut être branché.'}`,
+    push('error', p, `${label(first)} et ${label(p)} ont la même adresse I2C (${hex(at)}) : ils se mélangent. ${p.type === 'lcd' ? 'Donne une autre adresse au deuxième (sur le vrai module : soude le pont A0 au dos : 0x27 → 0x26).' : p.type === 'oled' ? 'Donne une autre adresse au deuxième (sur le vrai module : déplace la petite résistance au dos, 0x3C → 0x3D).' : p.type === 'pca9685' ? 'Donne une autre adresse à la deuxième (sur la vraie carte : soude le pont A0 : 0x40 → 0x41).' : 'Un seul des deux peut être branché.'}`,
       ed && free !== null ? [{ label: `Passer à ${hex(free)}`, run: () => ed.setAddress(p, free) }] : undefined);
   }
   if (used.has(0) || used.has(1)) {
@@ -1262,11 +1311,11 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
 }
 
 /** The I2C addresses a screen module can have, the usual ones first. */
-export const screenAddresses = (type: PartType) => (type === 'lcd' ? [0x27, 0x3f, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20] : type === 'ht16k33' ? [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77] : [0x3c, 0x3d]);
+export const screenAddresses = ({ type, oledChip }: Pick<CPart, 'type' | 'oledChip'>) => (oledChip === 'st7567' ? [0x3f, 0x3e, 0x3c, 0x3d] : type === 'pca9685' ? [0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47] : type === 'lcd' ? [0x27, 0x3f, 0x26, 0x25, 0x24, 0x23, 0x22, 0x21, 0x20] : type === 'ht16k33' ? [0x70, 0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77] : [0x3c, 0x3d]);
 function freeAddress(circuit: Circuit, p: CPart): number | null {
-  if (p.type !== 'lcd' && p.type !== 'oled' && p.type !== 'ht16k33') return null;
+  if (p.type !== 'lcd' && p.type !== 'oled' && p.type !== 'ht16k33' && p.type !== 'pca9685') return null;
   const taken = new Set(circuit.parts.filter((x) => x !== p).map(i2cOf));
-  return screenAddresses(p.type).filter((a) => a !== 0x3f).find((a) => !taken.has(a)) ?? null; // 0x3F is another chip, not a bridge to solder
+  return screenAddresses(p).filter((a) => a !== 0x3f).find((a) => !taken.has(a)) ?? null; // 0x3F is another chip, not a bridge to solder
 }
 
 /* ---------- Pins used by the generated program ---------- */
@@ -1435,14 +1484,14 @@ export class CircuitEditor {
       const n = pinNumber(name.replace(/\.2$/, ''));
       return n === board.sda ? 'sda' : n === board.scl ? 'scl' : n ?? name;
     };
-    const wasEsp = onEsp();
+    const wasEsp = onEsp(), wasFamily = family();
     const old = this.circuit.wires.map((w) => [w, [w.a, w.b].map((r) => (r.startsWith(UNO + ':') ? meaning(splitRef(r)[1]) : null))] as const);
     this.circuit.board = id;
     this.showBoard();
     const names = new Set((this.els.get(UNO)!.el.pinInfo ?? []).map((p: any) => p.name));
     // Uno ↔ ESP32: the pins have other numbers, each one gets a pin that does the same thing
     const moved = (this.moved = new Map<number, number>());
-    if (wasEsp !== onEsp()) {
+    if (wasFamily !== family()) {
       const spiPins = new Set(old.flatMap(([w, ms]) => (spiOf.has(w.a) || spiOf.has(w.b) ? ms : [])));
       const all = [...new Set([...old.flatMap(([, ms]) => ms), ...extra].filter((m) => !spiPins.has(m as number)).filter((m): m is number => typeof m === 'number'))];
       const free = new Set(boardPins().filter((n) => n >= 2 && ![board.sda, board.scl].includes(n)));
@@ -1451,7 +1500,7 @@ export class CircuitEditor {
       if (spiPins.size) for (const x of [board.mosi, board.miso, board.sck]) free.delete(x);
       for (const n of all.sort((x, y) => Number(isAnalog(y)) - Number(isAnalog(x)))) {
         const an = isAnalog(n);
-        const list = onEsp() ? firstPins([an ? A : 9]) : an ? [A, A + 1, A + 2, A + 3] : [9, 10, 6, 5, 3, 11, 2, 4, 7, 8, 12, 13, A + 3, A + 2, A + 1, A];
+        const list = onEsp() ? [...firstPins([an ? A : 9]), ...(an ? [] : boardPins())] : an ? [A, A + 1, A + 2, A + 3] : [9, 10, 6, 5, 3, 11, 2, 4, 7, 8, 12, 13, A + 3, A + 2, A + 1, A];
         const to = list.find((x) => free.has(x));
         if (to === undefined) continue;
         free.delete(to);
@@ -1555,7 +1604,7 @@ export class CircuitEditor {
       ...opts,
     };
     // a second screen: another address, or both would show the same thing
-    if ((type === 'lcd' || type === 'oled' || type === 'ht16k33') && part.i2cAddr === undefined && this.circuit.parts.some((p) => i2cOf(p) === i2cOf(part))) part.i2cAddr = freeAddress(this.circuit, part) ?? undefined;
+    if ((type === 'lcd' || type === 'oled' || type === 'ht16k33' || type === 'pca9685') && part.i2cAddr === undefined && this.circuit.parts.some((p) => i2cOf(p) === i2cOf(part))) part.i2cAddr = freeAddress(this.circuit, part) ?? undefined;
     this.circuit.parts.push(part);
     this.createPartElement(part);
     this.onAdded(part);
@@ -1738,6 +1787,14 @@ export class CircuitEditor {
     this.changed();
   }
 
+  /** Gives a part the 5 V of a power supply instead of the one of the board. */
+  feedFrom(part: CPart, alim: CPart) {
+    const pin = part.type === 'strip' ? '5V' : part.type === 'stepper' ? 'VCC' : 'V+', ref = `${part.id}:${pin}`;
+    this.circuit.wires = this.circuit.wires.filter((w) => w.a !== ref && w.b !== ref);
+    this.addWire(ref, `${alim.id}:5V`, '#d9342b');
+    this.changed();
+  }
+
   usedPins(except?: CPart): Set<number> {
     const used = new Set<number>();
     for (const w of this.circuit.wires) {
@@ -1802,7 +1859,7 @@ export class CircuitEditor {
         break;
       }
       case 'servo': case 'ultrasonic': case 'lcd': case 'oled': case 'light': case 'temp': case 'sound': case 'gas': case 'flame': case 'soil': case 'rain': case 'slide':
-      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': case 'seg4': case 'ht16k33': case 'max7219': {
+      case 'rfid': case 'motor': case 'stepper': case 'strip': case 'keypad': case 'joystick': case 'pir': case 'dht': case 'rtc': case 'relay': case 'tm1637': case 'encoder': case 'tft': case 'ir': case 'dfplayer': case 'sd': case 'touch': case 'mpu': case 'bt': case 'hx711': case 'seg7': case 'seg4': case 'ht16k33': case 'max7219': case 'pca9685': {
         const used = this.usedPins(part);
         const freePwm = (onEsp() ? firstPins([9]) : [...board.pwm].reverse()).filter((n) => !used.has(n) && ![board.sda, board.scl].includes(n));
         // usual pins first, then any other free pin of the board (analog pins work as digital too)
@@ -1819,6 +1876,10 @@ export class CircuitEditor {
             const ok = chosen !== undefined && (need === 'analog') === chosen >= A;
             target = pinName(ok ? chosen! : (need === 'analog' ? freeA : freeD).shift() ?? (need === 'analog' ? A : 7));
             chosen = undefined;
+          } else if (need === 'fort' || (need === '5V' && HUNGRY.includes(part.type))) {
+            const alim = this.circuit.parts.find((p) => p.type === 'alim');
+            this.addWire(P(name), alim ? `${alim.id}:5V` : `${UNO}:${silk('5V')}`, '#d9342b');
+            continue;
           } else target = need === 'GND' ? 'GND.2' : need === '5V' ? '5V' : need === '3.3V' ? '3.3V' : need === 'sda' ? board.sdaPin : need === 'mosi' ? pinName(board.mosi) : need === 'miso' ? pinName(board.miso) : need === 'sck' ? pinName(board.sck) : board.sclPin;
           const n = pinNumber(target);
           if (n !== null) for (const list of [freeD, freeA, freePwm]) if (list.includes(n)) list.splice(list.indexOf(n), 1); // taken now
@@ -1826,9 +1887,13 @@ export class CircuitEditor {
         }
         break;
       }
+      case 'alim':
+        this.addWire(P('GND'), U('GND.1')); // the 5 V and the 3.3 V stay apart from those of the board
+        break;
       case 'display': {
         const used = this.usedPins(part);
-        const triplets: [number, number, number][] = onEsp() ? [[13, 14, 27], [26, 25, 4], [16, 17, 5]] : [[A + 1, A + 2, A + 3], [5, 6, 7], [10, 11, 12], [2, 3, 4]];
+        const free = firstPins([9]).filter((x) => !used.has(x) && ![board.sda, board.scl].includes(x));
+        const triplets: [number, number, number][] = chip() === 'esp32' ? [[13, 14, 27], [26, 25, 4], [16, 17, 5]] : onEsp() ? [[free[0] ?? 5, free[1] ?? 6, free[2] ?? 7]] : [[A + 1, A + 2, A + 3], [5, 6, 7], [10, 11, 12], [2, 3, 4]];
         const t: [number, number, number] =
           pin !== undefined ? [pin, extra?.clock ?? pin + 1, extra?.latch ?? pin + 2] : triplets.find((tr) => tr.every((x) => !used.has(x))) ?? triplets[0];
         this.addWire(P('VCC'), U('5V'));
@@ -1846,7 +1911,7 @@ export class CircuitEditor {
       const n = this.circuit.parts.filter((p) => p.type === 'breadboard').length;
       return { x: -360, y: -40 + n * 200 };
     }
-    const bottom = ['pot', 'display', 'lcd', 'oled', 'light', 'temp', 'sound', 'gas', 'flame', 'soil', 'rain', 'slide', 'joystick', 'rtc', 'ht16k33'].includes(type);
+    const bottom = ['pot', 'display', 'lcd', 'oled', 'light', 'temp', 'sound', 'gas', 'flame', 'soil', 'rain', 'slide', 'joystick', 'rtc', 'ht16k33', 'pca9685', 'alim'].includes(type);
     const extraH = type === 'led' || type === 'rgb' ? 80 : 0; // room for the series resistor
     const firstRow = type === 'button' ? 1 : 0;
     const rowY = (row: number) => (bottom ? board.h + 70 + row * 150 : -70 - row * 210 - h - extraH);
@@ -1890,9 +1955,9 @@ export class CircuitEditor {
   }
 
   /** The picture of a part, for the lists: the same drawing as in the montage. */
-  static picture(type: PartType, rows?: number): { el: HTMLElement; w: number; h: number } {
-    const p = { id: 'pic', type, x: 0, y: 0, ...(rows ? { rows } : {}) } as CPart;
-    const [w, h] = type === 'lcd' && rows === 4 ? [355, 184] : SIZES[type];
+  static picture(type: PartType, extra: Partial<CPart> = {}): { el: HTMLElement; w: number; h: number } {
+    const p = { id: 'pic', type, x: 0, y: 0, ...extra } as CPart;
+    const [w, h] = sizeOf(p);
     const el = CircuitEditor.drawingOf(p);
     if (type === 'led') el.setAttribute('color', 'red');
     if (type === 'button') el.setAttribute('color', 'blue');
@@ -1912,10 +1977,12 @@ export class CircuitEditor {
       servo: 'wokwi-servo', ultrasonic: 'wokwi-hc-sr04', lcd: p.rows === 4 ? 'wokwi-lcd2004' : 'wokwi-lcd1602', oled: 'ba-oled', rgb: 'wokwi-rgb-led',
       light: 'wokwi-photoresistor-sensor', temp: 'wokwi-ntc-temperature-sensor', breadboard: 'ba-breadboard',
       motor: 'ba-moteur', stepper: 'ba-pasapas', strip: 'ba-ruban', keypad: 'wokwi-membrane-keypad', joystick: 'wokwi-analog-joystick',
-      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: 'ba-tm1637', ht16k33: 'ba-ht16k33', max7219: 'ba-max7219', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rfid: 'ba-rfid', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', seg7: 'wokwi-7segment', seg4: 'wokwi-7segment', custom: 'ba-module',
+      pir: 'wokwi-pir-motion-sensor', dht: 'wokwi-dht22', rtc: 'wokwi-ds1307', relay: 'ba-relais', tm1637: p.digits === 6 ? 'ba-tm1637-6' : 'ba-tm1637', pca9685: 'ba-pca9685', alim: 'ba-alim', ht16k33: 'ba-ht16k33', max7219: 'ba-max7219', encoder: 'wokwi-ky-040', sound: 'wokwi-small-sound-sensor', gas: 'wokwi-gas-sensor', flame: 'wokwi-flame-sensor', tft: p.tftChip ? 'ba-tft' : 'wokwi-ili9341', ir: 'ba-ir', dfplayer: 'ba-dfplayer', sd: 'wokwi-microsd-card', touch: 'ba-tactile', soil: 'ba-sol', mpu: 'ba-mpu', bt: 'ba-bluetooth', rfid: 'ba-rfid', rain: 'ba-pluie', slide: 'ba-glissiere', hx711: 'ba-balance', seg7: 'wokwi-7segment', seg4: 'wokwi-7segment', custom: 'ba-module',
     };
     const el = document.createElement(tag[p.type]) as any;
     if (p.type === 'lcd') el.setAttribute('pins', p.lcdBus === 'parallele' ? 'full' : 'i2c');
+    if (p.type === 'tft' && p.tftChip) el.setAttribute('chip', p.tftChip);
+    if (p.type === 'oled' && p.oledChip === 'st7567') el.setAttribute('chip', 'st7567');
     if (p.type === 'keypad') el.connector = true; // its flat cable, where the pins are
     if (p.type === 'seg4') el.setAttribute('digits', '4'), (el.values = new Array(32).fill(0));
     if (p.type === 'strip') {
@@ -2650,7 +2717,7 @@ export function migrateCircuit(raw: any, ed: CircuitEditor): Circuit {
         ed.rewire(part, old.data, { clock: old.clock, latch: old.latch });
       } else {
         const opts: Partial<CPart> = {};
-        for (const k of ['id', 'color', 'rows', 'name', 'sensor', 'count', 'cols', 'zigzag', 'toggle', 'lcdBus', 'oledRows', 'oledChip', 'i2cAddr', 'fast', 'anode', 'points'] as const) if ((old as any)[k] !== undefined) (opts as any)[k] = (old as any)[k];
+        for (const k of ['id', 'color', 'rows', 'name', 'sensor', 'count', 'cols', 'zigzag', 'toggle', 'lcdBus', 'oledRows', 'oledChip', 'i2cAddr', 'fast', 'anode', 'points', 'tftChip', 'digits'] as const) if ((old as any)[k] !== undefined) (opts as any)[k] = (old as any)[k];
         const part = ed.addPart(old.type, opts);
         if (old.type !== 'resistor') ed.rewire(part, old.pin);
       }

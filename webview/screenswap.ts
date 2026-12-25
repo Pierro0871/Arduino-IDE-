@@ -10,8 +10,11 @@ export const TARGETS: Target[] = [
   { id: 'oled64', label: 'OLED 128×64', icon: '◼', type: 'oled', set: {} },
   { id: 'oled32', label: 'OLED 128×32', icon: '▪', type: 'oled', set: { oledRows: 32 } },
   { id: 'tft', label: 'Écran couleur TFT 240×320', icon: '🎨', type: 'tft', set: {} },
+  { id: 'tft18', label: 'Écran couleur 1,8" 128×160', icon: '🎨', type: 'tft', set: { tftChip: 'st7735' } },
+  { id: 'tft20', label: 'Écran couleur 2,0" 240×320', icon: '🎨', type: 'tft', set: { tftChip: 'st7789' } },
+  { id: 'gm12864', label: 'LCD graphique 128×64', icon: '◻', type: 'oled', set: { oledChip: 'st7567', i2cAddr: 0x3f } },
 ];
-export const targetOf = (p: CPart) => (p.type === 'lcd' ? (p.rows === 4 ? 'lcd20' : 'lcd16') : p.type === 'oled' ? (p.oledRows === 32 ? 'oled32' : 'oled64') : p.type);
+export const targetOf = (p: CPart) => (p.type === 'lcd' ? (p.rows === 4 ? 'lcd20' : 'lcd16') : p.type === 'oled' ? (p.oledChip === 'st7567' ? 'gm12864' : p.oledRows === 32 ? 'oled32' : 'oled64') : p.tftChip === 'st7735' ? 'tft18' : p.tftChip ? 'tft20' : p.type);
 /** What happened to a block. off: put to sleep; back: awake again; check: to look at; same: another block, same result. */
 export interface SwapNote { kind: 'off' | 'back' | 'check' | 'same'; id: string; text: string }
 
@@ -40,7 +43,8 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
   const part: CPart = project.circuit.parts.find((p: CPart) => p.id === id);
   const from = screenKind(part)!, to = target.type, gf = screenGrid(part);
   // the part keeps its id, its name and its place; its wiring is made again when the kind of screen changes
-  for (const k of ['rows', 'oledRows', ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
+  const lcdIn = part.oledChip === 'st7567' || target.set.oledChip === 'st7567';
+  for (const k of ['rows', 'oledRows', 'tftChip', 'tftSwap', 'tftNeg', 'tftShift', ...(lcdIn ? ['oledChip', 'i2cAddr', 'officialLib'] : []), ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
   Object.assign(part, { type: to }, target.set);
   const gt = screenGrid(part);
   // a sleeping block keeps the id of its screen in its data: its own menu may not list that screen any more
@@ -73,7 +77,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
 
   // 2. the line on the new screen
   const spread = from === 'lcd' && to !== 'lcd' ? Math.min(2, Math.max(1, Math.floor(gt.rows / gf.rows))) : 1;
-  const tall = from === 'tft' && to === 'oled' ? Math.min((gf.ch * 128) / 240 / gt.ch, gt.rows / Math.max(1, ...[...all.ys].map((y) => y + 1))) : 1;
+  const tall = from === 'tft' && to === 'oled' ? Math.min((gf.ch * 128) / gf.w / gt.ch, gt.rows / Math.max(1, ...[...all.ys].map((y) => y + 1))) : 1;
   const plain = (y: number) => Math.floor(y * spread * tall + 1e-6) + 1;
   const fits = (ys: Set<number>) => {
     const r = [...ys].map(plain);
@@ -158,15 +162,22 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
       }
       if (name === 'big' && to !== 'lcd') {
         if (to === 'oled') become(b, 'comp_oled_print', { SIZE: '2' }, { TEXT: b.inputs?.NUM, ROW: num(gt.rows > 4 ? 2 : 1), COL: num(1) });
-        else become(b, 'comp_tft_text', {}, { TEXT: b.inputs?.NUM, X: num(20), Y: num(60), SIZE: num(6), COLOR: colour('0xFFFF'), BG: colour('0x0000') });
+        else become(b, 'comp_tft_text', {}, { TEXT: b.inputs?.NUM, X: num(10 * gt.k), Y: num(30 * gt.k), SIZE: num(3 * gt.k), COLOR: colour('0xFFFF'), BG: colour('0x0000') });
         return note('same', b, 'gros nombre : écrit en grand');
       }
       if (name === 'bgfx' && to === 'lcd') return off(b, 'un LCD n’a pas de fond animé');
       if (name === 'font' && to === 'lcd') return print(b), note('check', b, 'écrit avec les lettres du LCD');
-      if (name === 'font') return scaled(b, 'X', k), scaled(b, 'Y', from === 'tft' ? Math.min(k, gt.h / gf.h) : k);
+      if (name === 'font') return scaled(b, 'X', k), scaled(b, 'Y', from === to ? k : from === 'tft' ? Math.min(k, gt.h / gf.h) : k);
       if (STEADY.has(b.type) || !b.inputs?.ROW) return;
       const p = place(b, inner(b, 'TEXT'));
       if (p) (b.inputs.ROW = p.ROW), b.inputs.COL && (b.inputs.COL = p.COL);
+      return;
+    }
+    if (from === to && to === 'tft') {
+      // the same drawing on a colour screen of another size
+      if (gt.w === gf.w) return;
+      for (const n of ['X', 'Y', 'W', 'H', 'X1', 'Y1', 'X2', 'Y2', 'R']) if (b.inputs?.[n]) scaled(b, n, k);
+      if (b.inputs?.SIZE) setNum(b, 'SIZE', Math.max(1, Math.round((fixed(b, 'SIZE', 2) ?? 2) * k)));
       return;
     }
     if (from === to) {
@@ -187,8 +198,8 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
       case 'lcd_print': case 'oled_print': return print(b, b.fields?.SIZE === '2');
       case 'oled_text_xy':
         if (to === 'lcd') return print(b);
-        return become(b, 'comp_tft_text', {}, { ...b.inputs, SIZE: num(2 * Number(b.fields?.SIZE ?? 1)), COLOR: colour('0xFFFF'), BG: colour('0x0000') }), scaled(b, 'X', k), scaled(b, 'Y', 2);
-      case 'tft_text': return print(b, (fixed(b, 'SIZE', 2) ?? 2) > 3);
+        return become(b, 'comp_tft_text', {}, { ...b.inputs, SIZE: num(gt.k * Number(b.fields?.SIZE ?? 1)), COLOR: colour('0xFFFF'), BG: colour('0x0000') }), scaled(b, 'X', k), scaled(b, 'Y', gt.k);
+      case 'tft_text': return print(b, (fixed(b, 'SIZE', 2) ?? 2) > 2 * gf.k - 1);
       case 'lcd_center': case 'lcd_clear_line': {
         const p = place(b, null);
         if (p) become(b, 'comp_scr_align', { ALIGN: name === 'center' ? '1' : '0' }, { TEXT: b.inputs?.TEXT ?? str(''), ROW: p.ROW });

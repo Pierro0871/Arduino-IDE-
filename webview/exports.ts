@@ -8,7 +8,12 @@ const PIO_BOARDS: Record<string, [string, string]> = {
   uno: ['atmelavr', 'uno'],
   nano: ['atmelavr', 'nanoatmega328new'],
   mega: ['atmelavr', 'megaatmega2560'],
+  megapro: ['atmelavr', 'megaatmega2560'],
   esp32: ['espressif32', 'esp32dev'],
+  esp32s3: ['espressif32', 'esp32-s3-devkitc-1'],
+  s3n16r8: ['espressif32', 'esp32-s3-devkitc-1'],
+  esp32c3: ['espressif32', 'esp32-c3-devkitm-1'],
+  esp8266: ['espressif8266', 'nodemcuv2'],
 };
 
 /** Libraries PlatformIO must download, from the #include lines (Wire, SPI, EEPROM and SoftwareSerial come with the board). */
@@ -19,7 +24,7 @@ const PIO_LIBS: Record<string, string[]> = {
 };
 export function platformioIni(boardId: string, code = ''): string {
   const [platform, board] = PIO_BOARDS[boardId] ?? PIO_BOARDS.uno;
-  const libs = [...new Set([...code.matchAll(/#include\s*<([^>]+)>/g)].flatMap((m) => (boardId === 'esp32' && m[1] === 'SD.h' ? [] : PIO_LIBS[m[1]] ?? [])))];
+  const libs = [...new Set([...code.matchAll(/#include\s*<([^>]+)>/g)].flatMap((m) => (/esp|s3/.test(boardId) && m[1] === 'SD.h' ? [] : PIO_LIBS[m[1]] ?? [])))];
   return ['; Généré par Blocs Arduino. Ce fichier va à la racine du projet PlatformIO.', '', '[env:' + board + ']', 'platform = ' + platform, 'board = ' + board, 'framework = arduino', 'monitor_speed = 9600', ...(boardId === 'esp32' && code.includes('BluetoothSerial.h') ? [`board_build.partitions = ${code.includes('ArduinoOTA.h') ? 'min_spiffs' : 'huge_app'}.csv`] : []), ...(libs.length ? ['lib_deps =', ...libs.map((l) => '  ' + l)] : []), ''].join('\n');
 }
 /** src/main.cpp: the Arduino IDE adds Arduino.h and announces the functions by itself, PlatformIO does not. */

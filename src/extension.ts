@@ -314,9 +314,11 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
   return true;
 }
 
-/** Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory. */
-const withRoom = (fqbn: string, code: string, big: boolean) =>
-  fqbn === 'esp32:esp32:esp32' && (big || code.includes('BluetoothSerial.h')) ? fqbn + (code.includes('ArduinoOTA.h') ? ':PartitionScheme=min_spiffs' : ':PartitionScheme=huge_app') : fqbn;
+/** The boards of the extension: the same list as webview/boards.ts. */
+const OUR_BOARDS = /^(arduino:avr:(uno|nano|mega)|esp32:esp32:(esp32|esp32s3(:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB)?|esp32c3:CDCOnBoot=cdc)|esp8266:esp8266:nodemcuv2)$/;
+/** Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory. The ESP8266 and the 16 MB board have no such choice to make. */
+const withRoom = (fqbn: string, code: string, big: boolean, ota = code.includes('ArduinoOTA.h')) =>
+  fqbn.startsWith('esp32:') && !fqbn.includes('PartitionScheme') && (big || code.includes('BluetoothSerial.h')) ? fqbn + (fqbn.split(':').length > 3 ? ',' : ':') + 'PartitionScheme=' + (ota ? 'min_spiffs' : 'huge_app') : fqbn;
 
 /* « Téléversement rapide »: compiled ahead in a folder that is kept, sent without touching the sketch. */
 let quick: QuickUpload | undefined;
@@ -325,7 +327,7 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
   const tell = (m: object) => void webview.postMessage({ type: 'quick', ...m });
   const cli = findCli();
   if (!cli) return tell({ state: 'nocli' });
-  if (typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
+  if (typeof msg.code !== 'string' || !OUR_BOARDS.test(msg.fqbn)) return;
   if (!quick || quickCli !== cli) {
     quickCli = cli;
     quick = new QuickUpload({
@@ -430,7 +432,8 @@ async function wifiUpload(webview: vscode.Webview, msg: any) {
   const folder = sketchFolder();
   if (!folder) return tell('error', 'Aucun sketch ouvert.');
   // Wi-Fi and Bluetooth together: bigger halves, with room for two programmes (the Wi-Fi needs that)
-  const fqbn = 'esp32:esp32:esp32' + (msg.big === true || code.includes('BluetoothSerial.h') ? ':PartitionScheme=min_spiffs' : '');
+  const model = OUR_BOARDS.test(msg.fqbn) && msg.fqbn.startsWith('esp') ? String(msg.fqbn) : 'esp32:esp32:esp32', old = model.startsWith('esp8266');
+  const fqbn = withRoom(model, code, msg.big === true, true);
   tell('busy', 'Compilation…');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-ota-'));
   try {
@@ -440,12 +443,15 @@ async function wifiUpload(webview: vscode.Webview, msg: any) {
     const bin = fs.readdirSync(dir).find((f) => /\.ino\.bin$/.test(f));
     const props = await cliRun(cli, ['compile', '--fqbn', fqbn, '--show-properties=expanded', folder]);
     const home = /^runtime\.platform\.path=(.+)$/m.exec(props.out)?.[1].trim();
-    const tool = home && path.join(home, 'tools', process.platform === 'win32' ? 'espota.exe' : 'espota.py');
-    if (!bin || !tool || !fs.existsSync(tool)) return tell('error', 'L’outil d’envoi par Wi-Fi est introuvable : mets à jour le paquet « esp32 » (Outils › Carte › Gestionnaire de cartes).');
+    const tool = home && path.join(home, 'tools', process.platform === 'win32' && !old ? 'espota.exe' : 'espota.py');
+    // the package of the ESP8266 brings its own Python
+    const own = old && /^runtime\.tools\.python3\.path=(.+)$/m.exec(props.out)?.[1].trim();
+    const python = own ? path.join(own, 'python3') : 'python3';
+    if (!bin || !tool || !fs.existsSync(tool)) return tell('error', 'L’outil d’envoi par Wi-Fi est introuvable : mets à jour le paquet de la carte (Outils › Carte › Gestionnaire de cartes).');
     tell('busy', 'Envoi par Wi-Fi…');
-    const args = ['-r', '-i', address, '-p', '3232', '--auth=' + password, '-f', path.join(dir, bin)];
+    const args = ['-r', '-i', address, '-p', old ? '8266' : '3232', '--auth=' + password, '-f', path.join(dir, bin)];
     const silent = /Sending invitation[^\n]*\.{3}/; // one point for each 10 seconds without an answer: no need to wait for the 10 tries
-    const sent = process.platform === 'win32' ? await run(tool, args, undefined, silent) : await run('python3', [tool, ...args], undefined, silent);
+    const sent = tool.endsWith('.exe') ? await run(tool, args, undefined, silent) : await run(python, [tool, ...args], undefined, silent);
     if (sent.ok) return tell('ok', 'Programme envoyé : la carte redémarre.');
     const all = sent.out + sent.err;
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
@@ -515,7 +521,7 @@ async function runProbe(webview: vscode.Webview, msg: any) {
   const cli = findCli();
   if (!cli) return tell({ state: 'error', text: 'arduino-cli introuvable : indique son chemin dans les paramètres (blocsArduino.cliPath).' });
   const join = msg.op === 'join'; // the program is already on the board
-  if (!join && typeof msg.code !== 'string' || !/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn)) return;
+  if (!join && typeof msg.code !== 'string' || !OUR_BOARDS.test(msg.fqbn)) return;
   if (!join) tell({ state: 'compile' });
   const ports = (await listPorts(cli)).map((p) => ({ label: p.address, description: p.name }));
   if (!ports.length) return tell({ state: 'error', text: 'Aucune carte trouvée : branche l’Arduino en USB, puis recommence.' });
@@ -909,7 +915,7 @@ function compile(code: string, fqbn = 'arduino:avr:uno', header?: string): Promi
     if (header) fs.writeFileSync(path.join(sketchDir, 'espsim.h'), header);
     else fs.rmSync(path.join(sketchDir, 'espsim.h'), { force: true });
 
-    if (!/^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(fqbn)) fqbn = 'arduino:avr:uno';
+    if (!OUR_BOARDS.test(fqbn)) fqbn = 'arduino:avr:uno';
     const args = ['compile', '--fqbn', fqbn, '--build-path', buildDir + '-' + fqbn.split(':')[2]];
     const ideConfig = path.join(os.homedir(), '.arduinoIDE', 'arduino-cli.yaml');
     if (fs.existsSync(ideConfig)) args.push('--config-file', ideConfig);
@@ -1125,7 +1131,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         await quickUpload(context, webview, msg);
         break;
       case 'upload':
-        await upload(msg.code, /^(arduino:avr:(uno|nano|mega)|esp32:esp32:esp32)$/.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno', msg.big === true);
+        await upload(msg.code, OUR_BOARDS.test(msg.fqbn) ? msg.fqbn : 'arduino:avr:uno', msg.big === true);
         break;
       case 'realSize': {
         // the size on the real ESP32: compiled apart, the sketch does not change
@@ -1136,7 +1142,8 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         }
         fs.mkdirSync(dir, { recursive: true });
         fs.writeFileSync(path.join(dir, 'taille.ino'), msg.code);
-        const r = await cliRun(cli, ['compile', '--fqbn', 'esp32:esp32:esp32:PartitionScheme=huge_app', '--build-path', path.join(os.tmpdir(), 'blocs-arduino', 'build-esp32'), dir]);
+        const real = withRoom(OUR_BOARDS.test(msg.fqbn) && msg.fqbn.startsWith('esp') ? msg.fqbn : 'esp32:esp32:esp32', msg.code, true, false);
+        const r = await cliRun(cli, ['compile', '--fqbn', real, '--build-path', path.join(os.tmpdir(), 'blocs-arduino', 'build-' + real.split(':')[2]), dir]);
         const sizes = parseSizes(r.out);
         webview.postMessage(r.ok && sizes.flash ? { type: 'realSize', code: msg.code, sizes } : { type: 'realSize', error: explainFix(r.out + r.err)?.text ?? 'Le programme ne se compile pas : ' + r.err.trim().split('\n')[0] });
         break;

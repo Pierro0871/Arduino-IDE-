@@ -37,7 +37,7 @@ const when = (IF0: Json, ...DO0: Json[]) => b('controls_if', {}, { IF0, DO0: cha
 /** The blocks of a screen or of a 7-segment display, by meaning. */
 function on(h: ModelHost) {
   const p = h.part, kind = screenKind(p), PART = p.id;
-  const g = kind ? screenGrid(p) : { rows: 0, cols: 4 };
+  const g = kind ? screenGrid(p) : { rows: 0, cols: 4, k: 1 }, K = g.k;
   // the lines are spread on the tall screens: 1-2, 1…4, 1-3-5-7, 2-5-8-11
   const row = (n: number) => (g.rows > 8 ? 2 + (n - 1) * 3 : g.rows > 4 ? 1 + (n - 1) * 2 : n);
   return {
@@ -47,8 +47,8 @@ function on(h: ModelHost) {
     number: (v: Json, unit = '') => b('comp_seg_number', { SEG: PART, PART, DEC: '0', PAD: '0', UNIT: unit, BIG: '0' }, { NUM: v }),
     graph: (v: Json, lo: number, hi: number) =>
       kind === 'oled' ? b('comp_oled_graph', { PART }, { VALUE: v, MIN: num(lo), MAX: num(hi), X: num(0), Y: num(42), W: num(128), H: num(22) })
-        : b('comp_tft_graph', { PART }, { VALUE: v, MIN: num(lo), MAX: num(hi), X: num(10), Y: num(180), W: num(220), H: num(120), COLOR: colour('0x07FF') }),
-    big: (text: Json) => (kind === 'tft' ? b('comp_tft_text', { PART }, { TEXT: text, X: num(30), Y: num(110), SIZE: num(6), COLOR: colour('0xFFE0'), BG: colour('0x0000') })
+        : b('comp_tft_graph', { PART }, { VALUE: v, MIN: num(lo), MAX: num(hi), X: num(5 * K), Y: num(90 * K), W: num(110 * K), H: num(60 * K), COLOR: colour('0x07FF') }),
+    big: (text: Json) => (kind === 'tft' ? b('comp_tft_text', { PART }, { TEXT: text, X: num(15 * K), Y: num(55 * K), SIZE: num(3 * K), COLOR: colour('0xFFE0'), BG: colour('0x0000') })
       : kind === 'oled' && g.rows > 4 ? b('comp_oled_print', { PART, SIZE: '2' }, { TEXT: text, ROW: num(2), COL: num(3) })
         : b('comp_scr_align', { PART, ALIGN: '1' }, { TEXT: text, ROW: num(2) })),
   };

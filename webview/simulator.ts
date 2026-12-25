@@ -747,6 +747,32 @@ export class Ht16k33 implements I2CDevice {
     this.dirty = true;
   }
 }
+/** PCA9685: 16 outputs, 4 registers each from 0x06 (start and end of the pulse), the rate in 0xFE. */
+export class Pca9685 implements I2CDevice {
+  private reg = new Uint8Array(256);
+  private ptr = 0;
+  private first = true;
+  dirty = true;
+  constructor() { this.reg[0] = 0x11, this.reg[0xfe] = 0x1e; for (let i = 0; i < 16; i++) this.reg[9 + 4 * i] = 0x10; }
+  get hz() { return 25e6 / 4096 / (this.reg[0xfe] + 1); }
+  /** Part of the time each output is on, 0 to 1. */
+  get duty() {
+    return Array.from({ length: 16 }, (_, i) => {
+      const [a, b, c, d] = this.reg.subarray(6 + 4 * i, 10 + 4 * i);
+      if (this.reg[0] & 0x10 || d & 0x10) return 0;
+      if (b & 0x10) return 1;
+      return ((((d & 15) << 8) | c) - (((b & 15) << 8) | a) + 4096) % 4096 / 4096;
+    });
+  }
+  begin() { this.first = true; }
+  write(v: number) {
+    if (this.first) return void ((this.first = false), (this.ptr = v));
+    if (this.ptr !== 0xfe || this.reg[0] & 0x10) this.reg[this.ptr] = v; // the rate can only be set while it sleeps
+    if (this.reg[0] & 0x20) this.ptr = (this.ptr + 1) & 255;
+    this.dirty = true;
+  }
+  read() { const v = this.reg[this.ptr]; if (this.reg[0] & 0x20) this.ptr = (this.ptr + 1) & 255; return v; }
+}
 /** MAX7219: 8 digits, 16 bits at a time, taken when CS goes back up. */
 export class Max7219 {
   private reg = new Uint8Array(16);
@@ -843,7 +869,7 @@ export class Oled implements I2CDevice {
 
 /** ILI9341 colour screen on the SPI bus: only the commands that draw (window, memory write) are followed. */
 export class Ili9341 {
-  readonly img = new Uint8ClampedArray(240 * 320 * 4);
+  readonly img: Uint8ClampedArray;
   dirty = true;
   dc = false; // the D/C pin: low = a command, high = data
   private cmd = 0;
@@ -852,13 +878,16 @@ export class Ili9341 {
   private cx = 0; private cy = 0;
   private hi = -1;
   scroll = 0; // first memory row shown at the top (vertical scrolling, command 0x37)
-  constructor() {
+  /** dx, dy: where the picture starts in the memory of the chip. */
+  constructor(readonly w = 240, readonly h = 320, private dx = 0, private dy = 0) {
+    this.img = new Uint8ClampedArray(w * h * 4);
+    this.x1 = w - 1, this.y1 = h - 1;
     for (let i = 3; i < this.img.length; i += 4) this.img[i] = 255;
   }
   /** What the screen shows: the memory, moved up by the scrolling. */
   view(): Uint8ClampedArray {
     if (!this.scroll) return this.img;
-    const n = this.scroll * 240 * 4;
+    const n = this.scroll * this.w * 4;
     const out = new Uint8ClampedArray(this.img.length);
     out.set(this.img.subarray(n));
     out.set(this.img.subarray(0, n), this.img.length - n);
@@ -878,7 +907,7 @@ export class Ili9341 {
     if (this.cmd === 0x37) {
       this.params.push(b);
       if (this.params.length === 2) {
-        this.scroll = ((this.params[0] << 8) | this.params[1]) % 320;
+        this.scroll = ((this.params[0] << 8) | this.params[1]) % this.h;
         this.dirty = true;
       }
       return;
@@ -889,8 +918,8 @@ export class Ili9341 {
         const [a, c, d, e] = this.params;
         const lo = (a << 8) | c;
         const hi = (d << 8) | e;
-        if (this.cmd === 0x2a) [this.x0, this.x1] = [lo, hi];
-        else [this.y0, this.y1] = [lo, hi];
+        if (this.cmd === 0x2a) [this.x0, this.x1] = [lo - this.dx, hi - this.dx];
+        else [this.y0, this.y1] = [lo - this.dy, hi - this.dy];
       }
     } else if (this.cmd === 0x2c) {
       if (this.hi < 0) {
@@ -899,8 +928,8 @@ export class Ili9341 {
       }
       const c = (this.hi << 8) | b;
       this.hi = -1;
-      if (this.cx < 240 && this.cy < 320) {
-        const i = (this.cy * 240 + this.cx) * 4;
+      if (this.cx >= 0 && this.cy >= 0 && this.cx < this.w && this.cy < this.h) {
+        const i = (this.cy * this.w + this.cx) * 4;
         this.img[i] = ((c >> 11) & 31) * 255 / 31;
         this.img[i + 1] = ((c >> 5) & 63) * 255 / 63;
         this.img[i + 2] = (c & 31) * 255 / 31;
@@ -1041,14 +1070,15 @@ export class SdCard {
 /** The touch controller XPT2046 on the SPI bus: a command byte (0xD0 = x, 0x90 = y) then two bytes of answer (12 bits << 3). */
 export class Xpt2046 {
   pressed = false;
-  x = 0; // pixels of the screen, 0-239
-  y = 0; // 0-319
+  x = 0; // pixels of the screen
+  y = 0;
+  constructor(private w = 240, private h = 320) {}
   private out: number[] = [];
   transfer(v: number): number {
     const r = this.out.length ? this.out.shift()! : 0;
     if (v & 0x80) {
       const ch = (v >> 4) & 7;
-      const raw = !this.pressed ? 0 : ch === 5 ? Math.round(200 + (this.x / 239) * 3700) : ch === 1 ? Math.round(200 + (this.y / 319) * 3700) : 0;
+      const raw = !this.pressed ? 0 : ch === 5 ? Math.round(200 + (this.x / (this.w - 1)) * 3700) : ch === 1 ? Math.round(200 + (this.y / (this.h - 1)) * 3700) : 0;
       const w = (raw & 0xfff) << 3;
       this.out = [(w >> 8) & 0xff, w & 0xff];
     }

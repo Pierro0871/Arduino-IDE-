@@ -1,6 +1,7 @@
 /* « Carte en direct »: the program sent to the real board also says its variables and the block it plays, keeps a black box
  * that survives a restart, takes new values from the computer and, on an ESP32, shows all of it over the Wi-Fi. */
-import type { CPart } from './circuit';
+import { chip } from './boards';
+import { type CPart, oledShift, tftDim } from './circuit';
 import { i2cOf } from './measure';
 import { canMirror, Mirror } from './mirror';
 import { t } from './i18n';
@@ -32,11 +33,12 @@ export function liveCode(code: string, o: LiveSetup): { code: string; mark: numb
   if (wifi) {
     const segs = segList().map((x, i) => (['seg4', 'seg7', 'display', 'max7219'].includes(x.p.type) ? i : -1)).filter((i) => i >= 0);
     code = code
-      .replace(/(void tmEnvoyer\(\) \{\n)/, `$1  suiviCases('T', ${/\btmNum\b/.test(code) ? 'tmNum' : '0'}, tmSeg, 4);\n`)
+      .replace(/(void tmEnvoyer\(\) \{\n)/, `$1  suiviCases('T', ${/\btmNum\b/.test(code) ? 'tmNum' : '0'}, tmSeg, ${/\bTM_NB\b/.test(code) ? 'TM_NB' : '4'});\n`)
       .replace(/(digitalWrite\(LCD_RS, v & 0x01\);)/, 'suiviLcd(0, v | 0x0C);\n  suiviLcd(0, (v | 0x08) & ~0x04);\n  $1')
       .replace(/(digitalWrite\(AFF_VERROU, LOW\);)/, "const uint8_t copie[2] = {dizaines, unites};\n  suiviCases('D', 0, copie, 2);\n  $1");
     if (segs.length) code = code.replace(/(void segEnvoyer\(uint8_t a, const uint8_t \*c\) \{[\s\S]*?segSur\[a\] = true;\n)/, `$1  if (${segs.map((i) => `a == ${i}`).join(' || ')}) suiviCases('S', a, c, SEG_TAILLE[a]);\n`);
   }
+  const old = o.esp && chip() === '8266';
   const head = `${libs ? libs + '\n' : ''}struct BoiteNoire;
 ${wifi ? 'struct SuiviImage;\n' : ''}// Suivi en direct (seulement pour « Carte en direct ») : la carte dit ses variables et le bloc joué,
 // et garde une boîte noire qui survit à un redémarrage
@@ -46,14 +48,17 @@ struct BoiteNoire {
   uint16_t bloc, redemarrages, chemin[16];
   uint8_t tete, cause;
 };
-${o.esp ? `#include <esp_timer.h>
+${old ? `#include <Ticker.h>
+#include <user_interface.h>
+Ticker suiviMontre;
+BoiteNoire suiviBoites[2] __attribute__((section(".noinit")));  // [0] : maintenant, [1] : avant le redémarrage` : o.esp ? `#include <esp_timer.h>
 RTC_NOINIT_ATTR BoiteNoire suiviBoites[2];  // [0] : maintenant, [1] : avant le redémarrage` : `BoiteNoire suiviBoites[2] __attribute__((section(".noinit")));  // [0] : maintenant, [1] : avant le redémarrage`}
 float suiviNombres[] = {${o.tunes.join(', ') || '0'}};  // les nombres réglables depuis l'ordinateur
 void suiviOrdre(const char *q);
 void suiviTour();
 void suiviVariable(Print &p, uint8_t i);
 void suiviChanger(uint8_t i, const char *v);
-HardwareSerial &suiviVraie = Serial;
+decltype(Serial) &suiviVraie = Serial;
 // Le câble USB : les ordres de l'ordinateur commencent par le code 16, le reste est pour le programme
 class SuiviSerie : public Stream {
   uint8_t tampon[32], tete = 0, queue = 0, lu = 0;
@@ -121,7 +126,7 @@ void suiviOrdre(const char *q) {
   if (*q == 'v' && v && i < ${vars.length}) { suiviChanger(i, v + 1); suiviAvant[i] = 0; }
   if (*q == 'r' && v && i < ${o.tunes.length}) { suiviNombres[i] = atof(v + 1); suiviDebut(suiviVraie, 'R', i); suiviNombre(suiviVraie, suiviNombres[i]); suiviVraie.write((uint8_t)3); }
 }
-${wifi ? WIFI(o, own) : ''}${o.esp ? 'void suiviVivant(void *) { suiviBoites[0].vie = millis(); }' : 'ISR(TIMER0_COMPA_vect) { suiviBoites[0].vie = millis(); }  // continue même si le programme est bloqué'}
+${wifi ? WIFI(o, own) : ''}${old ? 'void suiviVivant() { suiviBoites[0].vie = millis(); }' : o.esp ? 'void suiviVivant(void *) { suiviBoites[0].vie = millis(); }' : 'ISR(TIMER0_COMPA_vect) { suiviBoites[0].vie = millis(); }  // continue même si le programme est bloqué'}
 void suiviDepart() {
   suiviVraie.begin(${LIVE_BAUD});
   BoiteNoire &b = suiviBoites[0];
@@ -135,7 +140,9 @@ void suiviDepart() {
   b.libre = 0xFFFFFFFF;
   b.redemarrages = fois;
   b.marque = SUIVI_MARQUE;
-${o.esp ? `  if (connue) suiviBoites[1].cause = esp_reset_reason();
+${old ? `  const uint8_t causes[] = {1, 5, 4, 5, 3, 0, 0};  // les raisons de l'ESP8266, dans les numéros de l'ESP32
+  if (connue) suiviBoites[1].cause = causes[min((int)ESP.getResetInfoPtr()->reason, 6)];
+  suiviMontre.attach_ms(20, suiviVivant);` : o.esp ? `  if (connue) suiviBoites[1].cause = esp_reset_reason();
   static esp_timer_handle_t montre;
   esp_timer_create_args_t reveil = {};
   reveil.callback = suiviVivant;
@@ -204,6 +211,7 @@ ${vars.map((v, i) => (isList(v) ? '' : `    case ${i}: ${v.name} = ${isText(v) ?
 
 /* ---- The Wi-Fi part (ESP32) ---- */
 const WIFI = (o: LiveSetup, own: boolean) => {
+  const [tw, th] = tftDim(o.parts.find((p) => p.type === 'tft')), strip = tw * 20;
   const oleds = o.parts.filter((p) => p.type === 'oled' && i2cOf(p) !== null), lcds = o.parts.filter((p) => p.type === 'lcd' && i2cOf(p) !== null), hts = o.parts.filter((p) => p.type === 'ht16k33' && i2cOf(p) !== null);
   const at = (l: CPart[]) => l.map((p) => `a == ${i2cOf(p)}`).join(' || ') || 'false', tft = o.parts.some((p) => p.type === 'tft');
   const lcd4 = o.parts.filter((p) => p.type === 'lcd' && p.rows === 4), i2c = oleds.length + lcds.length + hts.length > 0;
@@ -280,7 +288,7 @@ struct SuiviFil {
     uint8_t *d = s->d;
     if (!mode) { mode = v & 0x40 ? 2 : 1; return; }
     if (mode == 2) {
-      int x = e.col - (${oleds.filter((p) => p.oledChip === 'sh1106').map((p) => `adresse == ${i2cOf(p)}`).join(' || ') || 'false'} ? 2 : 0);
+      int x = e.col - ${oleds.filter(oledShift).map((p) => `(adresse == ${i2cOf(p)} ? ${oledShift(p)} : 0)`).join(' - ') || '0'};
       if (x >= 0 && x < 128 && d[3 + e.page * 128 + x] != v) { d[3 + e.page * 128 + x] = v; s->version = ++suiviVersion; }
       if (!e.sens) { if (++e.col > e.c1) { e.col = e.c0; if (++e.page > e.p1) e.page = e.p0; } }
       else if (e.col < 131) e.col++;
@@ -343,14 +351,14 @@ extern const uint8_t TFT_CS, TFT_DC;
 struct SuiviSpi {
   uint8_t *image = nullptr, ordre = 0, nb = 0, p[4], haut = 0;
   bool moitie = false, essaye = false;
-  uint16_t x0 = 0, x1 = 239, y0 = 0, y1 = 319, x = 0, y = 0;
+  uint16_t x0 = 0, x1 = ${tw - 1}, y0 = 0, y1 = ${th - 1}, x = 0, y = 0;
   uint32_t bandes[16] = {0};
   void commande(uint8_t c) { ordre = c; nb = 0; moitie = false; if (c == 0x2C) { x = x0; y = y0; } }
   void point(uint8_t h, uint8_t b) {
-    if (!image && !essaye) { essaye = true; image = (uint8_t *)calloc(240, 320); }
-    if (image && x < 240 && y < 320) {
+    if (!image && !essaye) { essaye = true; image = (uint8_t *)calloc(${tw}, ${th}); }
+    if (image && x < ${tw} && y < ${th}) {
       uint8_t c = (h & 0xE0) | ((h & 7) << 2) | ((b >> 3) & 3);
-      uint8_t &o = image[y * 240 + x];
+      uint8_t &o = image[y * ${tw} + x];
       if (o != c || !bandes[y / 20]) { o = c; bandes[y / 20] = ++suiviVersion; }
     }
     if (++x > x1) { x = x0; if (++y > y1) y = y0; }
@@ -392,7 +400,7 @@ struct SuiviSpi {
   uint32_t fait = suiviVersion;
   for (SuiviImage &s : suiviImages) if (s.d && s.version > connu) { suiviDebut(p, s.genre, s.n); suiviSix(p, s.d, s.taille); }
 ${tft ? `  // les bandes de l'écran couleur, la plus ancienne d'abord, quatre à la fois
-  static uint8_t paquet[2 * 4800];
+  static uint8_t paquet[2 * ${strip}];
   for (uint8_t k = 0; k <= 4; k++) {
     int8_t b = -1;
     for (uint8_t i = 0; i < 16; i++) if (suiviSpi.bandes[i] > connu && (b < 0 || suiviSpi.bandes[i] < suiviSpi.bandes[b])) b = i;
@@ -400,8 +408,8 @@ ${tft ? `  // les bandes de l'écran couleur, la plus ancienne d'abord, quatre �
     if (k == 4) { fait = connu; break; }  // la suite à la prochaine demande
     connu = suiviSpi.bandes[b];
     uint32_t n = 0;
-    const uint8_t *d = suiviSpi.image + b * 4800;
-    for (uint16_t i = 0; i < 4800; ) { uint8_t c = d[i], r = 0; while (i < 4800 && d[i] == c && r < 255) { i++; r++; } paquet[n++] = r; paquet[n++] = c; }
+    const uint8_t *d = suiviSpi.image + b * ${strip};
+    for (uint16_t i = 0; i < ${strip}; ) { uint8_t c = d[i], r = 0; while (i < ${strip} && d[i] == c && r < 255) { i++; r++; } paquet[n++] = r; paquet[n++] = c; }
     suiviDebut(p, 'F', b);
     suiviSix(p, paquet, n);
   }
@@ -433,6 +441,7 @@ void suiviReseau() {
 
 /** The page that the board shows to a phone: the screens, the variables, the settings, the messages. */
 function phonePage(o: LiveSetup): string {
+  const [tw, th] = tftDim(o.parts.find((p) => p.type === 'tft'));
   const names = JSON.stringify(followed(o.vars).map((v) => v.label ?? v.name)).replace(/</g, '\\u003c');
   return `<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>${o.title.replace(/[<>&]/g, '')}</title>
 <style>body{font:16px system-ui,sans-serif;background:#17191d;color:#eceef1;margin:auto;padding:14px;max-width:520px}h1{font-size:19px;margin:0 0 10px}canvas{display:block;width:100%;max-width:480px;image-rendering:pixelated;border-radius:8px;background:#000;margin:0 0 12px}canvas.t{max-width:300px}table{width:100%;border-collapse:collapse}td{padding:7px 4px;border-bottom:1px solid #333}td:last-child{text-align:right;font-weight:600}input{width:100%}pre{background:#0d0f12;border-radius:8px;padding:10px;max-height:180px;overflow:auto;white-space:pre-wrap}#e{color:#e8912d}</style>
@@ -440,11 +449,11 @@ function phonePage(o: LiveSetup): string {
 <script>
 var N=${names},n=0,m=0,C={},T='',R={},$=function(i){return document.getElementById(i)};
 function six(t){var o=[],a=0,b=0;for(var i=0;i<t.length;i++){a=(a<<6|t.charCodeAt(i)-48)&65535;b+=6;if(b>=8)b-=8,o.push(a>>b&255)}return o}
-function cv(k,w,h){var c=C[k];if(!c){c=C[k]=document.createElement('canvas');c.width=w;c.height=h;if(w==240)c.className='t';$('s').appendChild(c)}return c.getContext('2d')}
+function cv(k,w,h){var c=C[k];if(!c){c=C[k]=document.createElement('canvas');c.width=w;c.height=h;if(k=='F')c.className='t';$('s').appendChild(c)}return c.getContext('2d')}
 function seg(k,l){var g=cv(k,l.length*44+8,76);g.fillStyle='#111';g.fillRect(0,0,999,76);l.forEach(function(v,i){var x=8+i*44;[[4,0,24,5],[28,5,5,26],[28,37,5,26],[4,63,24,5],[-1,37,5,26],[-1,5,5,26],[4,31,24,5],[34,63,6,6]].forEach(function(q,b){g.fillStyle=v>>b&1?'#ff4030':'#2a1512';g.fillRect(x+q[0],4+q[1],q[2],q[3])})})}
 function draw(g,i,d){var c,k,x,y,b;
 if(g=='O'){c=cv(g+i,128,d[2]>=16?d[2]:64);var p=c.createImageData(128,64);for(k=0;k<1024;k++)for(b=0;b<8;b++){x=((k>>3+4)*8+b)*128+(k&127);y=d[3+k]>>b&1&&d[0]?255:0;p.data.set([y*.6,y*.85,y,255],x*4)}c.putImageData(p,0,0)}
-else if(g=='F'){c=cv('F',240,320);var q=c.createImageData(240,20);x=0;for(k=0;k+1<d.length;k+=2)for(b=d[k];b--;x++)q.data.set([(d[k+1]>>5)*36,(d[k+1]>>2&7)*36,(d[k+1]&3)*85,255],x*4);c.putImageData(q,0,i*20)}
+else if(g=='F'){c=cv('F',${tw},${th});var q=c.createImageData(${tw},20);x=0;for(k=0;k+1<d.length;k+=2)for(b=d[k];b--;x++)q.data.set([(d[k+1]>>5)*36,(d[k+1]>>2&7)*36,(d[k+1]&3)*85,255],x*4);c.putImageData(q,0,i*20)}
 else if(g=='L'){var four=${lcdRows(o)},w=four?20:16,h=four?4:2;c=cv(g+i,w*12+8,h*20+8);c.fillStyle=d[0]?'#9c1':'#451';c.fillRect(0,0,999,999);c.fillStyle='#120';c.font='bold 15px monospace';for(y=0;y<h;y++)for(x=0;x<w;x++){k=d[1+[0,40,20,60][y]+x];if(k<16)for(b=0;b<40;b++){if(d[81+(k&7)*8+(b/5|0)]>>4-b%5&1)c.fillRect(5+x*12+b%5*2,5+y*20+(b/5|0)*2,2,2)}else c.fillText(k==223?'\\u00b0':k==126?'\\u2192':k==127?'\\u2190':k==255?'\\u2588':String.fromCharCode(k),5+x*12,19+y*20)}}
 else if(g=='H')seg(g+i,d[17]?[d[0],d[2]|(d[4]&2?128:0),d[6],d[8]]:[0,0,0,0]);
 else seg(g+i,d)}

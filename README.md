@@ -62,6 +62,18 @@ La catégorie « Tests » contient le bloc « tester … doit valoir … ». Le 
 - **Rebond :** un bouton peut rebondir à l'appui, comme un vrai contact mécanique.
 - **Qui consomme le plus ?** : le bilan énergétique classe les composants par consommation.
 
+## Cartes
+
+| Carte | Nom à choisir dans l'Arduino IDE | Bon à savoir |
+|---|---|---|
+| Arduino Uno, Nano, Mega | le même | |
+| Mega 2560 Pro | Arduino Mega or Mega 2560 | Mêmes broches que la Mega. L'ordre des broches du dessin peut différer de ta carte : fie-toi aux numéros imprimés. |
+| ESP32 DevKit (ESP32-WROOM-32D) | ESP32 Dev Module | |
+| ESP32-S3 (WROOM-1) | ESP32S3 Dev Module | Pas de Bluetooth « série » (HC-05 possible). |
+| ESP32-S3 N16R8 | ESP32S3 Dev Module, Flash Size 16MB, PSRAM « OPI PSRAM » | 3 Mo pour le programme. |
+| ESP32-C3 SuperMini | ESP32C3 Dev Module, USB CDC On Boot « Enabled » | Sans ce réglage, le moniteur série reste vide. La LED bleue (8) s'allume à l'état BAS. |
+| ESP8266 (NodeMCU, ESP8266MOD) | NodeMCU 1.0 (ESP-12E Module) | Fichier › Préférences › URL de gestionnaire de cartes : `http://arduino.esp8266.com/stable/package_esp8266com_index.json`, puis installe « esp8266 ». Une seule entrée analogique (A0), 9 broches. |
+
 ## ESP32
 
 L'ESP32 DevKit peut être choisi comme carte : les blocs se traduisent, et le téléversement utilise le cœur ESP32 d'Arduino IDE (à installer dans le gestionnaire de cartes). **La simulation marche aussi**, avec un téléphone à l'écran qui montre la page web, les notifications et le Bluetooth, et qui joue la box et Internet. Elle tourne sur une puce de remplacement (ATmega2560) : la vraie vitesse, la vraie mémoire et la portée radio de l'ESP32 ne sont pas simulées, et le code tapé à la main ne l'est pas non plus. En passant de l'Uno à l'ESP32 (ou l'inverse), les fils et les broches écrites dans les blocs changent tout seuls. Le câblage automatique alimente les modules en 3,3 V (3V3), ou en 5 V (VIN) pour ceux qui en ont besoin, et le vérificateur signale ce qui peut abîmer la carte : 5 V sur une broche, broche qui empêche le démarrage, entrée seulement (D34, D35, VP, VN).
@@ -369,3 +381,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **Se repérer** : le panneau Historique écrit tes actions en mots, un clic revient à ce moment. Un fil d'Ariane en bas à gauche dit où tu es (Projet › Écran › Page › Texte) et un clic remonte. Au survol d'un outil : son nom, une phrase et une petite animation. Menus rangés autrement et plus courts, avec un menu Écrans. « Carte en direct » et « Lire mon programme » sont des panneaux ; les autres fenêtres s'ouvrent toujours à droite.
 - **55 effets tout prêts** (3.2.0) : barres de chargement, flèches, clignotements, barres et effets (feu, pluie, radar…), pour l’OLED, le LCD, l’écran couleur, les rubans et les matrices de LED, avec la taille des pixels, la place, le sens et la vitesse ; et 33 animations pour les 7 segments. Studio d’écran, onglet « Effets ».
 - **20 nouveaux projets tout prêts** (3.3.0), montage câblé et blocs écrits : minuteur, réveil, coffre-fort à code, barrière de parking, thermostat, alarme incendie, antivol, journal sur carte SD, sonnette ESP32, guirlande, cheminée, lampe à télécommande, tableau de score, duel, boule magique, pierre-feuille-ciseaux, bras de robot, commandes tactiles… 57 projets en tout, rangés par thème dans l’accueil.
+- **Nouvelles cartes et nouveaux modules (3.4.0)** : cartes ESP32-S3 (WROOM-1 et N16R8), ESP32-C3 SuperMini, ESP8266 (NodeMCU) et Mega 2560 Pro ; écrans couleur 1,8" ST7735 et 2,0" ST7789 (GMT020-02-7P), LCD graphique GM12864-59N, afficheur 6 chiffres TM1637, carte 16 servos PCA9685, alimentation Power MB V2 ; la recherche de composants comprend les références imprimées sur les modules.

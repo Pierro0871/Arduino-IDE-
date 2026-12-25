@@ -1,5 +1,5 @@
 /* « Effets »: the gallery of the ready-made animations, played live as the chosen screen will show them. */
-import type { CPart } from './circuit';
+import { type CPart, tftDim } from './circuit';
 import { FX, FX_COLORS, FX_DIRS, FX_TURN, FX_ZONES, type Fx, type FxGrid, fxAt, fxDir, fxGrid, sizesOf } from './fx';
 import { isSeg, segSize } from './segments';
 import { segPresets, segSvg, writeFrames } from './segedit';
@@ -22,7 +22,7 @@ const TALL = new Set('roue sablier alerte croix coeur respire radar vague cardio
 
 /** The dots of the whole screen in the preview. */
 const dots = (p: CPart): [number, number] =>
-  p.type === 'lcd' ? (p.rows === 4 ? [119, 35] : [95, 17]) : p.type === 'oled' ? [128, p.oledRows === 32 ? 32 : 64] : p.type === 'tft' ? [240, 320] : [(p.cols ?? p.count ?? 8) * 4, (p.cols ? Math.max(1, Math.floor((p.count ?? 8) / p.cols)) : 1) * 4];
+  p.type === 'lcd' ? (p.rows === 4 ? [119, 35] : [95, 17]) : p.type === 'oled' ? [128, p.oledRows === 32 ? 32 : 64] : p.type === 'tft' ? tftDim(p) : [(p.cols ?? p.count ?? 8) * 4, (p.cols ? Math.max(1, Math.floor((p.count ?? 8) / p.cols)) : 1) * 4];
 function paint(c: CanvasRenderingContext2D, p: CPart, f: Fx, g: FxGrid, dir: number, rgb: string, k: number) {
   const [W, H] = dots(p), lcd = p.type === 'lcd', led = p.type === 'strip';
   const main = lcd ? '#1f2a08' : p.type === 'oled' ? '#cfeaff' : `rgb(${rgb})`, dim = `rgb(${rgb.split(',').map((v) => Math.round(Number(v) / 3))})`;

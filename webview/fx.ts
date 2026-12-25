@@ -1,6 +1,8 @@
 /* Ready-made effects (fxlist.mjs) on every screen: which grid of squares fits on it, and the C++ that draws it. */
 import type { CPart } from './circuit';
 import { FX, FX_HELPERS, type Fx } from './fxgen';
+/** Size of a colour screen, in dots. */
+export const tftDim = (p?: Partial<CPart>): [number, number] => (p?.tftChip === 'st7735' ? [128, 160] : [240, 320]);
 export { FX, type Fx };
 
 export type FxKind = 'lcd' | 'oled' | 'tft' | 'strip';
@@ -37,7 +39,7 @@ export function fxGrid(p: CPart, zone: string, size: number): FxGrid {
     }
     return { x, y, cw, ch, t, w: t === 1 ? cw * 5 : cw, h: t === 1 ? ch * 8 : t === 4 ? ch * 2 : ch };
   }
-  const W = p.type === 'oled' ? 128 : p.type === 'tft' ? 240 : p.cols ?? p.count ?? 8, H = p.type === 'oled' ? (p.oledRows === 32 ? 32 : 64) : p.type === 'tft' ? 320 : stripRows(p);
+  const W = p.type === 'oled' ? 128 : p.type === 'tft' ? tftDim(p)[0] : p.cols ?? p.count ?? 8, H = p.type === 'oled' ? (p.oledRows === 32 ? 32 : 64) : p.type === 'tft' ? tftDim(p)[1] : stripRows(p);
   let l = W, h = H, x = 0, y = 0;
   const band = p.type === 'tft' ? 48 : Math.max(p.type === 'oled' ? 8 : Math.min(2, H), H >> 2);
   if (zone === 'haut' || zone === 'milieu' || zone === 'bas') (h = band), (y = zone === 'haut' ? 0 : zone === 'bas' ? H - h : (H - h) >> 1);

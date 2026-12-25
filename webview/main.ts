@@ -52,7 +52,7 @@ import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
 import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
-import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
+import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Pca9685, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
   Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide,
   programPinsFromCode, UNO,
@@ -73,7 +73,7 @@ import { ficheOf, datasheetUrl, FICHES } from './fiches';
 import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
-import { screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
+import { fedApart, oledShift, tftDim, screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
@@ -83,7 +83,7 @@ import { BLOCK_STYLES, CATEGORY_STYLES, spreadBlocks } from './blocklook';
 import { currentToolbox, simpleMenu } from './simpleui';
 import { initPanels, Step } from './panels';
 import { isScreen, linesOf, ScreenTest, shows, testDialog, TestResult } from './screentest';
-import { ESP_RAM, estimateEsp, espPartition } from './espsize';
+import { espRam, estimateEsp, espPartition } from './espsize';
 import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
@@ -98,7 +98,7 @@ import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps,
 import { initTips } from './hovertips';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
-import { megaChip, onEsp, pinNumber, planTwin, setTwin, simFqbn, A, BOARDS, BoardId, board, boardPins } from './boards';
+import { megaChip, blockPin, chip, espName, family, onEsp, pinNumber, planTwin, setTwin, simFqbn, GPIO_8266, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
@@ -117,7 +117,7 @@ app.innerHTML = `
   <button id="home-open" title="Accueil : exemples, leçons, nouveau projet">🏠</button>
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
-  <select id="board" title="Carte Arduino"><option value="uno">Arduino Uno</option><option value="nano">Arduino Nano</option><option value="mega">Arduino Mega</option><option value="esp32">ESP32 DevKit</option></select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
+  <select id="board" title="Carte Arduino">${Object.values(BOARDS).map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
@@ -179,13 +179,13 @@ app.innerHTML = `
         <button data-add="resistor">Résistance</button>
         <select id="add-more" title="Autres composants"><option value="">+ Autres…</option>
           <option value="custom">Composant personnalisé…</option>
-          <option value="breadboard">Plaque d’essai</option>
+          <option value="breadboard">Plaque d’essai</option><option value="alim">Alimentation de plaque d’essai (Power MB V2)</option><option value="pca9685">Carte 16 servos ou LED (PCA9685)</option>
           <option value="servo">Servomoteur</option><option value="ultrasonic">Capteur ultrason</option>
           <option value="rgb">LED RGB</option><option value="light">Capteur de lumière</option><option value="temp">Capteur de température</option>
           <option value="motor">Moteur + pont L298N</option><option value="stepper">Moteur pas à pas</option><option value="relay">Relais (lampe)</option>
           <option value="strip">Ruban LED (NeoPixel)</option><option value="keypad">Clavier 4×4</option><option value="joystick">Joystick</option>
-          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="rfid">Lecteur de badges RFID RC522</option><option value="rain">Capteur de pluie</option><option value="slide">Potentiomètre à glissière</option><option value="hx711">Balance HX711 (poids)</option><option value="seg7">Afficheur 7 segments (1 chiffre)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
-          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="seg4">Afficheur 4 chiffres sans module (12 broches)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="ht16k33">Afficheur 4 chiffres I2C HT16K33 (2 fils)</option><option value="max7219">Afficheur 8 chiffres MAX7219 (3 fils)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option>
+          <option value="encoder">Encodeur rotatif (KY-040)</option><option value="tft">Écran couleur TFT (ILI9341)</option><option value="tft18">Écran couleur 1,8" 128×160 (ST7735)</option><option value="tft20">Écran couleur 2,0" 240×320 (ST7789, GMT020-02)</option><option value="touch">Tactile de l’écran TFT (XPT2046)</option><option value="soil">Capteur d’humidité du sol</option><option value="mpu">Accéléromètre MPU6050 (inclinaison)</option><option value="bt">Bluetooth HC-05 (téléphone)</option><option value="rfid">Lecteur de badges RFID RC522</option><option value="rain">Capteur de pluie</option><option value="slide">Potentiomètre à glissière</option><option value="hx711">Balance HX711 (poids)</option><option value="seg7">Afficheur 7 segments (1 chiffre)</option><option value="ir">Télécommande infrarouge</option><option value="dfplayer">Lecteur MP3 (DFPlayer Mini)</option><option value="sd">Carte micro SD (enregistreur)</option><option value="sound">Capteur de son</option><option value="gas">Capteur de gaz</option><option value="flame">Capteur de flamme</option><option value="pir">Détecteur de mouvement</option><option value="dht">Capteur DHT22 (température, humidité)</option><option value="rtc">Horloge DS1307</option>
+          <option value="lcd">Écran LCD 16×2 (I2C)</option><option value="lcd4">Écran LCD 20×4 (I2C)</option><option value="seg4">Afficheur 4 chiffres sans module (12 broches)</option><option value="tm1637">Afficheur 4 chiffres TM1637 (horloge)</option><option value="tm6">Afficheur 6 chiffres TM1637</option><option value="ht16k33">Afficheur 4 chiffres I2C HT16K33 (2 fils)</option><option value="max7219">Afficheur 8 chiffres MAX7219 (3 fils)</option><option value="lcdp">Écran LCD 16×2 à 16 broches (sans module I2C)</option><option value="oled">Écran OLED 128×64 (I2C)</option><option value="gm12864">Écran LCD graphique 128×64 GM12864-59N (I2C)</option>
         </select>
         <button id="open-drawings" title="Dessiner des images et des animations pour l’écran OLED">🎨 Dessins</button>
         <button id="open-sprites" title="Dessiner tes propres jauges, barres, icônes, boutons, chiffres, personnages…">👾 Sprites</button>
@@ -1337,7 +1337,7 @@ fondSel.onchange = () => {
 };
 $('#c-tidy').onclick = () => ed.tidy();
 /* « Ma carte » : the boards plugged in, and what to check when none is found */
-const FQBN_BOARD: [RegExp, BoardId][] = [[/^arduino:avr:uno/, 'uno'], [/^arduino:avr:nano/, 'nano'], [/^arduino:avr:mega/, 'mega'], [/^esp32:/, 'esp32']];
+const FQBN_BOARD: [RegExp, BoardId][] = [[/^arduino:avr:uno/, 'uno'], [/^arduino:avr:nano/, 'nano'], [/^arduino:avr:mega/, 'mega'], [/^esp32:esp32:\w*(s3|S3)/, 'esp32s3'], [/^esp32:esp32:\w*(c3|C3)/, 'esp32c3'], [/^esp32:/, 'esp32'], [/^esp8266:/, 'esp8266']];
 function boardBox(body: string) {
   document.getElementById('board-dlg')?.remove();
   const box = document.createElement('div');
@@ -1381,9 +1381,10 @@ function showBoards(msg: { noCli?: boolean; ports?: { address: string; name: str
   }
   const rows = ports.map((p) => {
     const id = FQBN_BOARD.find(([re]) => p.fqbn && re.test(p.fqbn))?.[1];
+    const same = id && (id === board.id || BOARDS[id].fqbn.split(':', 3).join() === board.fqbn.split(':', 3).join()); // Mega and Mega Pro, both ESP32-S3
     const what = !p.fqbn
       ? esc(t('carte non reconnue : souvent un clone (puce CH340). Choisis le modèle toi-même ; s’il ne téléverse pas, essaie un autre modèle.'))
-      : id === board.id
+      : same
         ? `✓ ${esc(t('c’est la carte choisie dans le projet'))}`
         : id
           ? `${esc(t('le projet est réglé sur'))} ${esc(board.label)} <button data-a="use" data-board="${id}">${esc(t('Utiliser'))} ${esc(BOARDS[id].label)}</button>`
@@ -1960,7 +1961,11 @@ ed.onSelect = (sel) => {
   if (sensorRanges(p).length) html += `<button id="insp-curve">📈 ${esc(p.curves ? t('Modifier la courbe…') : t('Faire bouger tout seul…'))}</button>`;
   if (p.type === 'button') html += `<label title="${esc(t('Comme un interrupteur : un clic appuie, le clic suivant relâche.'))}"><input type="checkbox" id="insp-toggle"${p.toggle ? ' checked' : ''}> ${esc(t('interrupteur (reste appuyé)'))}</label>`;
   if (p.type === 'seg7' || p.type === 'seg4') html += `<label>${esc(t('Modèle'))} ${select([['cathode', t('cathode commune')], ['anode', t('anode commune')]], p.anode ? 'anode' : 'cathode', 'insp-anode')}</label><div class="hint">${esc(p.type === 'seg7' ? (p.anode ? t('Anode commune : COM va au 5V.') : t('Cathode commune : COM va au GND.')) : t('Mets une résistance de 1 kΩ sur chaque segment (A à G et DP) : la broche d’un chiffre reçoit le courant de 8 segments, et elle supporte 40 mA au plus.'))} ${esc(t('Les chiffres sont à l’envers (éteints au lieu d’allumés) ? Choisis l’autre modèle.'))}</div>`;
-  if (p.type === 'tm1637') html += `<label>${esc(t('Modèle'))} ${select([['', t('avec deux-points (12:45)')], ['p', t('avec des points (1.2.4.5.)')]], p.points ? 'p' : '', 'insp-points')}</label>`;
+  if (p.type === 'tm1637') html += `<label>${esc(t('Modèle'))} ${select([['', t('4 chiffres avec deux-points (12:45)')], ['p', t('4 chiffres avec des points (1.2.4.5.)')], ['6', t('6 chiffres')]], p.digits === 6 ? '6' : p.points ? 'p' : '', 'insp-points')}</label>`;
+  if (p.type === 'alim') {
+    const hungry = ed.circuit.parts.filter((x) => ['servo', 'strip', 'stepper', 'pca9685'].includes(x.type) && !fedApart(ed.circuit).has(x.id));
+    html += `<div class="hint">${esc(t('Elle nourrit les composants gourmands (servos, rubans, moteurs) à la place de la carte. Seuls les GND se touchent.'))}</div>${hungry.length ? `<button id="insp-feed" class="primary">⚡ ${esc(t('Nourrir avec elle :'))} ${esc(hungry.map((x) => partLabel(ed.circuit, x)).join(', '))}</button>` : ''}`;
+  }
   if (p.type === 'servo') html += `<label title="${esc(t('Un servo 360° tourne en continu : le bloc « vitesse » règle sa vitesse et son sens au lieu d’un angle.'))}"><input type="checkbox" id="insp-servo360"${p.servo360 ? ' checked' : ''}> ${esc(t('rotation continue (servo 360°)'))}</label>`;
   if (p.type === 'button') html += `<label><input type="checkbox" id="insp-bounce"${p.bounce ? ' checked' : ''}> ${esc(t('rebond du contact'))}</label>`;
   if (p.type === 'lcd') {
@@ -1997,11 +2002,16 @@ ed.onSelect = (sel) => {
   if (screenKind(p)) html += `<button id="insp-write" class="primary">✏ ${esc(t('Écrire sur l’écran'))}</button> <button id="insp-swap">🔁 ${esc(t('Changer d’écran'))}</button><div class="hint">${esc(t('Ou double-clic sur l’écran du montage.'))}</div>`;
   if (isSeg(p)) html += `<button id="insp-segs" class="primary">✏ ${esc(t('Dessiner avec les segments'))}</button><div class="hint">${esc(t('Ou double-clic sur l’afficheur du montage.'))}</div>`;
   if (p.type === 'oled') {
-    html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")']], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
-    if (p.oledChip !== 'sh1106') html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
+    html += `<label title="${esc(t('Les écrans de 1,3 pouce utilisent souvent le SH1106 : avec le mauvais choix, l’image est décalée ou brouillée.'))}">${esc(t('Puce'))} ${select([['ssd1306', 'SSD1306 (0,96")'], ['sh1106', 'SH1106 (1,3")'], ['st7567', t('ST7567 (LCD graphique GM12864-59N)')]], p.oledChip ?? 'ssd1306', 'insp-oled-chip')}</label>`;
+    if (!p.oledChip) html += `<label>${esc(t('Écran'))} ${select([['64', '128×64'], ['32', '128×32']], String(p.oledRows ?? 64), 'insp-oled-rows')}</label>`;
   }
-  if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && p.oledChip !== 'sh1106'))
+  if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && !p.oledChip))
     html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
+  if (p.type === 'tft') {
+    html += `<label>${esc(t('Modèle'))} ${select([['', 'ILI9341 240×320'], ['st7735', '1,8" 128×160 (ST7735)'], ['st7789', '2,0" 240×320 (ST7789, GMT020-02)']], p.tftChip ?? '', 'insp-tft-chip')}</label>`;
+    const fix: [string, keyof CPart, string][] = [['swap', 'tftSwap', 'le rouge et le bleu sont échangés'], ['neg', 'tftNeg', 'les couleurs sont en négatif'], ...(p.tftChip === 'st7735' ? [['shift', 'tftShift', 'l’image est décalée, avec un bord brouillé'] as [string, keyof CPart, string]] : [])];
+    html += `<details class="fiche"${fix.some(([, k]) => p[k]) ? ' open' : ''}><summary>${esc(t('Sur le vrai écran, l’image est bizarre ?'))}</summary><div class="hint">${esc(t('Ces écrans existent en plusieurs versions. Coche ce que tu vois, puis téléverse de nouveau.'))}</div>${fix.map(([, k, l]) => `<label><input type="checkbox" data-tftfix="${k}"${p[k] ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</details>`;
+  }
   if (p.type === 'tft') html += `<label title="${esc(t('La carte retient ce qui est affiché et ne redessine que ce qui change : plus de clignotement. Prend un peu de mémoire (environ 550 octets sur une Uno).'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib)
     html += `<label title="${esc(t('Bus I2C rapide, et seuls les morceaux d’image qui changent sont envoyés. À décocher si le vrai écran affiche n’importe quoi.'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
@@ -2012,12 +2022,12 @@ ed.onSelect = (sel) => {
   }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled') {
     // the address printed on the module, or found with an I2C scanner: the screen stays blank with the wrong one
-    const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
+    const addrs = screenAddresses(p).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
     html += `<button id="insp-fix">🩺 ${esc(t('Rien ne s’affiche sur la vraie carte ?'))}</button><label title="${esc(t('Si l’écran reste vide sur la vraie carte, essaie l’autre adresse.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? Number(addrs[0][0])), 'insp-i2c')}</label>`;
   }
-  if (p.type === 'ht16k33') {
-    const addrs = screenAddresses(p.type).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
-    html += `<label title="${esc(t('0x70 sur un module neuf. Les ponts à souder A0, A1, A2 au dos changent l’adresse : utile pour en mettre plusieurs.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(p.i2cAddr ?? 0x70), 'insp-i2c')}</label>`;
+  if (p.type === 'ht16k33' || p.type === 'pca9685') {
+    const addrs = screenAddresses(p).map((a): [string, string] => [String(a), '0x' + a.toString(16).toUpperCase()]);
+    html += `<label title="${esc(t(p.type === 'pca9685' ? '0x40 sur une carte neuve. Les ponts à souder A0 à A5 changent l’adresse : utile pour en mettre plusieurs.' : '0x70 sur un module neuf. Les ponts à souder A0, A1, A2 au dos changent l’adresse : utile pour en mettre plusieurs.'))}">${esc(t('Adresse I2C'))} ${select(addrs, String(i2cOf(p)), 'insp-i2c')}</label>`;
   }
   if (p.type === 'custom') html += `<button id="insp-custom">${t('Modifier nom, couleur, broches…')}</button>`;
   if (p.type === 'strip') {
@@ -2088,12 +2098,24 @@ ed.onSelect = (sel) => {
     ed.select({ part: p.id });
   });
   document.getElementById('insp-oled-chip')?.addEventListener('change', (e) => {
-    p.oledChip = (e.target as HTMLSelectElement).value === 'sh1106' ? 'sh1106' : undefined;
-    if (p.oledChip) p.oledRows = undefined; // SH1106 : 128×64
-    ed.onChange();
+    const v = (e.target as HTMLSelectElement).value, lcd = p.oledChip === 'st7567';
+    const chip = v === 'ssd1306' ? undefined : (v as 'sh1106' | 'st7567');
+    // these two are always 128×64; the graphic LCD has its own address and its own picture
+    ed.patchPart(p, { oledChip: chip, ...(chip ? { oledRows: undefined, officialLib: undefined } : {}), ...((v === 'st7567') !== lcd ? { i2cAddr: lcd ? undefined : 0x3f } : {}) });
     refreshCode();
     ed.select({ part: p.id });
   });
+  document.getElementById('insp-tft-chip')?.addEventListener('change', (e) => {
+    const chip = ((e.target as HTMLSelectElement).value || undefined) as CPart['tftChip'];
+    ed.patchPart(p, { tftChip: chip, tftSwap: undefined, tftNeg: undefined, tftShift: undefined });
+    ed.rewire(p); // not the same pins on every model
+    ed.select({ part: p.id });
+  });
+  $('#inspector').querySelectorAll<HTMLInputElement>('[data-tftfix]').forEach((c) => (c.onchange = () => {
+    (p as any)[c.dataset.tftfix!] = c.checked || undefined;
+    ed.onChange();
+    refreshCode();
+  }));
   document.getElementById('insp-fx')?.addEventListener('click', () => effects(p));
   document.getElementById('insp-segs')?.addEventListener('click', () => drawSegments(p));
   document.getElementById('insp-anode')?.addEventListener('change', (e) => {
@@ -2104,10 +2126,15 @@ ed.onSelect = (sel) => {
     ed.select({ part: p.id });
   });
   document.getElementById('insp-points')?.addEventListener('change', (e) => {
-    p.points = (e.target as HTMLSelectElement).value ? true : undefined;
-    ed.applyAttrs(p);
-    ed.onChange();
+    const v = (e.target as HTMLSelectElement).value, six = v === '6';
+    p.points = v === 'p' ? true : undefined;
+    if (six === (p.digits === 6)) ed.applyAttrs(p), ed.onChange();
+    else ed.patchPart(p, { digits: six ? 6 : undefined }), ed.select({ part: p.id });
     refreshCode();
+  });
+  document.getElementById('insp-feed')?.addEventListener('click', () => {
+    for (const x of ed.circuit.parts.slice()) if (['servo', 'strip', 'stepper', 'pca9685'].includes(x.type) && !fedApart(ed.circuit).has(x.id)) ed.feedFrom(x, p);
+    ed.select({ part: p.id });
   });
   document.getElementById('insp-servo360')?.addEventListener('change', (e) => {
     p.servo360 = (e.target as HTMLInputElement).checked || undefined;
@@ -2315,6 +2342,11 @@ function customDialog(part?: CPart) {
   };
 }
 
+/** Models of the same part that have their own line in the list. */
+const PALETTE: Record<string, Partial<CPart> & { type: PartType }> = {
+  lcd4: { type: 'lcd', rows: 4 }, lcdp: { type: 'lcd', lcdBus: 'parallele' }, gm12864: { type: 'oled', oledChip: 'st7567', i2cAddr: 0x3f },
+  tft18: { type: 'tft', tftChip: 'st7735' }, tft20: { type: 'tft', tftChip: 'st7789' }, tm6: { type: 'tm1637', digits: 6 },
+};
 const addMore = $<HTMLSelectElement>('#add-more');
 addMore.onchange = () => {
   const v = addMore.value;
@@ -2322,9 +2354,10 @@ addMore.onchange = () => {
   if (!v) return;
   if (runner) stopSim();
   if (v === 'custom') customDialog();
-  else if (v === 'lcd4') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { rows: 4 });
-  else if (v === 'lcdp') ed.addFunction('lcd', undefined, undefined, ed.autoWire, { lcdBus: 'parallele' });
-  else ed.addFunction(v as PartType);
+  else {
+    const { type, ...extra } = PALETTE[v] ?? { type: v as PartType };
+    ed.addFunction(type, undefined, undefined, ed.autoWire, extra);
+  }
 };
 $('#open-drawings').onclick = () => openDrawings(drawingsChanged, insertDrawing);
 
@@ -2969,6 +3002,8 @@ const CATALOG: [PartType, string, string][] = [
   ['seg4', 'Afficheur 4 chiffres direct', '4 chiffres 7 segments sans module : 12 broches, le programme allume les chiffres l’un après l’autre.'],
   ['ht16k33', 'Afficheur 4 chiffres I2C', 'Module HT16K33 : 4 chiffres et deux-points, sur les mêmes 2 fils que le LCD et l’OLED.'],
   ['max7219', 'Afficheur 8 chiffres', 'Barrette MAX7219 : 8 chiffres sur 3 fils. Grands nombres, heure avec secondes, deux scores.'],
+  ['pca9685', 'Carte 16 servos ou LED', 'PCA9685 : 16 sorties réglables sur les 2 fils I2C (SDA, SCL). Parfait pour un robot.'],
+  ['alim', 'Alimentation Power MB V2', 'Donne 5 V et 3,3 V à la plaque d’essai : pour les servos, rubans et moteurs.'],
   ['breadboard', 'Plaque d’essai', 'Pour brancher sans soudure : les colonnes sont reliées.'],
 ];
 $('#open-library').onclick = () => {
@@ -3071,28 +3106,36 @@ $('#zoom-out').onclick = () => ed.zoom(1 / 1.2);
 $('#fit').onclick = () => ed.fit();
 
 const boardSel = $<HTMLSelectElement>('#board');
+/** What to choose in the Arduino IDE for the boards that have another name there. */
+const BOARD_NOTE: Partial<Record<BoardId, string>> = {
+  megapro: 'dans l’Arduino IDE, choisis « Arduino Mega or Mega 2560 »',
+  esp32: 'dans l’Arduino IDE, choisis « ESP32 Dev Module »',
+  esp32s3: 'dans l’Arduino IDE, choisis « ESP32S3 Dev Module »',
+  s3n16r8: 'dans l’Arduino IDE, choisis « ESP32S3 Dev Module », Flash Size 16MB, PSRAM « OPI »',
+  esp32c3: 'dans l’Arduino IDE, choisis « ESP32C3 Dev Module » et USB CDC On Boot « Enabled » (sinon le moniteur série reste vide)',
+  esp8266: 'dans l’Arduino IDE, installe d’abord le paquet « esp8266 » (gestionnaire de cartes), puis choisis « NodeMCU 1.0 »',
+};
 boardSel.onchange = () => {
   if (runner) stopSim();
   // the pins written in the blocks follow those of the wires
-  const wasEsp = onEsp();
-  const num = (v: string) => (wasEsp ? pinNumber('D' + v) : pinNumber(v));
+  const was = board, num = blockPin;
   const raw = ws.getAllBlocks(false).flatMap((b) => ['PIN', 'DATA', 'CLOCK', 'LATCH'].filter((k) => b.getField(k) && (k !== 'DATA' || b.getField('CLOCK')) && /^(\d+|A\d+)$/.test(String(b.getFieldValue(k)))).map((k) => ({ b, k, n: num(String(b.getFieldValue(k))) })));
   // lists of pin numbers (« 9, 10, 11 »): lists read in the PIN input of a block
   const pinLists = new Set(ws.getAllBlocks(false).flatMap((b) => b.getInputTargetBlock('PIN')?.getDescendants(false).map((x) => x.getFieldValue('LIST')) ?? []).filter(Boolean));
   const lists = ws.getAllBlocks(false).filter((b) => b.type === 'liste_remplir' && pinLists.has(b.getFieldValue('LIST')) && /^\s*\d+(\s*,\s*\d+)*\s*$/.test(b.getFieldValue('VALUES')));
   const inLists = lists.map((b) => String(b.getFieldValue('VALUES')).split(',').map((v) => num(v.trim())));
   const removed = ed.changeBoard(boardSel.value as BoardId, [...raw.map((r) => r.n), ...inLists.flat()].filter((n): n is number => n !== null));
-  if (wasEsp !== onEsp()) lists.forEach((b, i) => b.setFieldValue(inLists[i].map((n) => (n === null ? 0 : pinName(ed.moved.get(n) ?? n).replace(/^D/, ''))).join(', '), 'VALUES'));
-  if (wasEsp !== onEsp())
+  if (family(was) !== family()) lists.forEach((b, i) => b.setFieldValue(inLists[i].map((n) => (n === null ? 0 : pinName(ed.moved.get(n) ?? n).replace(/^D/, ''))).join(', '), 'VALUES'));
+  if (family(was) !== family())
     for (const { b, k, n } of raw) {
       if (n === null) continue;
-      // the LED on the board itself: 13, or D2 on the ESP32
+      // the LED on the board itself: 13, D2 on the ESP32, D8 on the C3, D4 on the ESP8266
       const alone = !ed.circuit.wires.length || !ed.usedPins().has(ed.moved.get(n) ?? -1);
-      const to = alone && n === (wasEsp ? 2 : 13) ? (onEsp() ? 2 : 13) : ed.moved.get(n);
+      const to = alone && n === (was.led ?? 13) && board.id !== 'esp32s3' && board.id !== 's3n16r8' ? board.led ?? 13 : ed.moved.get(n);
       (b.getField(k) as Blockly.FieldDropdown).getOptions(false);  // the list of this board
       if (to !== undefined) b.setFieldValue(pinName(to).replace(/^D/, ''), k);
     }
-  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''} · choisis aussi cette carte dans l’Arduino IDE pour téléverser`, removed ? 'busy' : 'ok');
+  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''}${BOARD_NOTE[board.id] ? ' · ' + t(BOARD_NOTE[board.id]!) : ' · choisis aussi cette carte dans l’Arduino IDE pour téléverser'}`, removed ? 'busy' : 'ok');
 };
 
 /* ---------------- Project loading ---------------- */
@@ -3752,9 +3795,9 @@ $('#st-pause').onclick = () => {
 
 /* ---------------- Power: current drawn and battery life ---------------- */
 const SUPPLIES: Record<string, [string, number]> = { usb: ['USB', 0], '9v': ['pile 9 V', 500], aa: ['4 piles AA', 2000], bank: ['batterie USB', 6000] };
-const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75, esp32: 50 };
+const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75, esp32: 50, esp32s3: 60, s3n16r8: 65, esp32c3: 30, esp8266: 75, megapro: 60 };
 /** The board when the microcontroller sleeps: what stays on (USB chip, regulator, ON LED). */
-const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35, esp32: 8 };
+const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35, esp32: 8, esp32s3: 8, s3n16r8: 8, esp32c3: 3, esp8266: 20, megapro: 25 };
 /** Most current each part can take (mA), for the estimate before simulating. */
 function maxCurrent(p: CPart): number {
   const s = analysis.sim;
@@ -3787,7 +3830,9 @@ function maxCurrent(p: CPart): number {
     case 'seg7': return 8 * 14;
     case 'seg4': return 8 * 3;
     case 'ht16k33': return 60;
+    case 'tm1637': return p.digits === 6 ? 80 : 60;
     case 'max7219': return 120;
+    case 'pca9685': return 10; // the board alone; the servos depend on what is plugged in
     case 'sd': return 50;
     default: return 0;
   }
@@ -3824,7 +3869,8 @@ function drawPowerGraph(mAh: number) {
 }
 function renderPower() {
   const supply = $<HTMLSelectElement>('#supply').value;
-  const max = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + maxCurrent(p), 0);
+  const apart = fedApart(ed.circuit), own = ed.circuit.parts.filter((p) => !apart.has(p.id)), fed = ed.circuit.parts.filter((p) => apart.has(p.id));
+  const max = BOARD_MA[board.id] + own.reduce((a, p) => a + maxCurrent(p), 0), other = fed.reduce((a, p) => a + maxCurrent(p), 0);
   const avg = power.n ? power.sum / power.n : 0;
   const [name, mAh] = SUPPLIES[supply];
   const life = (mA: number) => {
@@ -3836,7 +3882,7 @@ function renderPower() {
   if (mAh) lines.push(`${t('Autonomie sur')} ${name} : ≈ <b>${life(runner && avg ? avg : max)}</b>${runner && avg ? '' : ' (' + t('au maximum') + ')'}`);
   else lines.push(t('Sur l’USB, l’ordinateur donne au plus 500 mA.'));
   // Which power supply the project needs, from what it draws at most (max)
-  const motorised = ed.circuit.parts.some((p) => ['motor', 'servo', 'stepper'].includes(p.type));
+  const motorised = own.some((p) => ['motor', 'servo', 'stepper'].includes(p.type));
   const big = max > 900 || motorised;
   const advice = big
     ? 'une alimentation 5 V 2 A (chargeur USB 2 A), et pour les moteurs et servos une alimentation séparée avec le GND commun à l’Arduino'
@@ -3861,9 +3907,11 @@ function renderPower() {
     if (vin < 4.8) warn.push(t('Tension trop basse : l’Arduino peut redémarrer tout seul. Change les piles ou prends une alimentation 5 V.'));
     if (temp > 60) warn.push(t('Le régulateur chauffe beaucoup : une pile 9 V transforme l’excès de tension en chaleur. Préfère 4 piles AA ou une alimentation 5 V.'));
   }
+  if (fed.length) lines.push(`${t('Alimentation à part')} (${esc(fed.map((p) => partLabel(ed.circuit, p)).join(', '))}) : ${Math.round(other)} mA ${t('au maximum')}`);
+  if (other > 700) warn.push(t('Le module Power MB V2 donne 700 mA au plus : prends une vraie alimentation 5 V 2 A pour tout ça.'));
   if (max > 500) warn.push(t('Plus de 500 mA : l’USB ne suffit pas, prends une alimentation externe.'));
-  if (ed.circuit.parts.some((p) => ['motor', 'servo', 'stepper'].includes(p.type))) warn.push(t('Les moteurs et les servos tirent beaucoup de courant : en vrai, donne-leur leur propre alimentation (GND commun avec l’Arduino).'));
-  if (ed.circuit.parts.some((p) => p.type === 'strip' && (p.count ?? 8) > 8)) warn.push(t('Un long ruban LED à pleine luminosité tire beaucoup : baisse la luminosité ou alimente-le à part.'));
+  if (own.some((p) => ['motor', 'servo', 'stepper'].includes(p.type))) warn.push(t('Les moteurs et les servos tirent beaucoup de courant : en vrai, donne-leur leur propre alimentation (GND commun avec l’Arduino).'));
+  if (own.some((p) => p.type === 'strip' && (p.count ?? 8) > 8)) warn.push(t('Un long ruban LED à pleine luminosité tire beaucoup : baisse la luminosité ou alimente-le à part.'));
   // what draws the most (estimate per part): the first place to save battery
   const parts = ed.circuit.parts.map((p) => ({ name: partLabel(ed.circuit, p), mA: maxCurrent(p) })).filter((x) => x.mA > 0).sort((a, b) => b.mA - a.mA);
   const top = parts[0]?.mA ?? 1;
@@ -4364,7 +4412,7 @@ function startSim(hex: string) {
   r.speed = simSpeed;
   {
     // the deepest point of the stack: sampled every 1000 cycles (63 µs)
-    const end = RAM_END[onEsp() ? 'mega' : board.id];
+    const end = RAM_END[megaChip() ? 'mega' : board.id];
     if (end) {
       const sample = () => {
         if (runner !== r) return;
@@ -4391,8 +4439,9 @@ function startSim(hex: string) {
 
   phone?.close();
   phone = r.phone ? startPhone(r, pageOf(ws), nowNames(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content })) : null;
-  const led13 = new DutyMeter(r, onEsp() ? 2 : 13);
-  updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13.sample() > 0.05));
+  // on the C3 and the ESP8266, this LED lights when its pin is LOW
+  const ledPin = onEsp() ? board.led : 13, led13 = ledPin === undefined ? null : new DutyMeter(r, ledPin), upside = ['c3', '8266'].includes(chip());
+  updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13 !== null && (upside ? r.probe(ledPin!).output && led13.sample() < 0.95 : led13.sample() > 0.05)));
 
   let txFlash = 0;
   const utf8 = new TextDecoder();
@@ -4630,12 +4679,12 @@ function startSim(hex: string) {
     busy.add(at);
     const el = ed.elementFor(one.id);
     const oled = new Oled();
-    if (op?.oledChip === 'sh1106') oled.offset = 2;
+    oled.offset = oledShift(op);
     r.i2c.set(at, oled);
     updaters.push(() => {
       if (!oled.dirty) return;
       el.show(oled.vram, oled.rows);
-      if (el.canvas) el.canvas.style.opacity = String(oled.on ? 0.35 + (0.65 * oled.contrast) / 255 : 0); // luminosité réglée par le programme
+      if (el.canvas) el.canvas.style.opacity = String(oled.on ? 0.35 + (0.65 * oled.contrast) / (op?.oledChip === 'st7567' ? 63 : 255) : 0); // luminosité réglée par le programme
       oled.dirty = false;
     });
   }
@@ -4687,7 +4736,7 @@ function startSim(hex: string) {
         r.onPin(P.CLK, (high) => tm.setClk(high));
         r.onPin(P.DIO, (high) => tm.setDio(high));
         updaters.push(() => {
-          if (tm.dirty) el.show(tm.seg, tm.on, tm.level), (tm.dirty = false);
+          if (tm.dirty) el.show(part.digits === 6 ? [2, 1, 0, 5, 4, 3].map((i) => tm.seg[i]) : tm.seg, tm.on, tm.level), (tm.dirty = false);
         });
         break;
       }
@@ -4697,6 +4746,14 @@ function startSim(hex: string) {
         busy.add(at);
         r.i2c.set(at, ht);
         updaters.push(() => ht.dirty && (el.show(ht.cells, ht.on, ht.level, ht.colon), (ht.dirty = false)));
+        break;
+      }
+      case 'pca9685': {
+        const pca = new Pca9685(), at = part.i2cAddr ?? 0x40;
+        if (busy.has(at)) break;
+        busy.add(at);
+        r.i2c.set(at, pca);
+        updaters.push(() => pca.dirty && (el.show(pca.duty, pca.hz), (pca.dirty = false)));
         break;
       }
       case 'max7219': {
@@ -4904,17 +4961,17 @@ function startSim(hex: string) {
       }
       case 'touch': {
         // the mouse on the colour screen is the finger
-        const touch = new Xpt2046();
+        const tftPart = ed.circuit.parts.find((x) => x.type === 'tft'), [tw, th] = tftDim(tftPart);
+        const touch = new Xpt2046(tw, th);
         spiDevs.push({ cs: P.T_CS, xfer: (v) => touch.transfer(v) });
         r.setInput(P.T_IRQ, true);
-        const tftPart = ed.circuit.parts.find((x) => x.type === 'tft');
         const scr = tftPart ? (ed.elementFor(tftPart.id) as any) : null;
         const target: HTMLElement | null = scr?.canvas ?? scr;
         if (!target) break;
         const at = (e: PointerEvent) => {
           const rc = target.getBoundingClientRect();
-          touch.x = Math.max(0, Math.min(239, Math.round(((e.clientX - rc.left) / rc.width) * 240)));
-          touch.y = Math.max(0, Math.min(319, Math.round(((e.clientY - rc.top) / rc.height) * 320)));
+          touch.x = Math.max(0, Math.min(tw - 1, Math.round(((e.clientX - rc.left) / rc.width) * tw)));
+          touch.y = Math.max(0, Math.min(th - 1, Math.round(((e.clientY - rc.top) / rc.height) * th)));
         };
         const down = (e: PointerEvent) => {
           e.stopPropagation();
@@ -4966,7 +5023,8 @@ function startSim(hex: string) {
         break;
       }
       case 'tft': {
-        const tft = new Ili9341();
+        const me = ed.circuit.parts.find((x) => x.type === 'tft' && x.id === m.id), shift = me?.tftChip === 'st7735' && me.tftShift;
+        const tft = new Ili9341(...tftDim(me), shift ? 2 : 0, shift ? 1 : 0);
         r.onPin(P['D/C'], (high) => (tft.dc = high));
         spiDevs.push({ cs: P.CS, xfer: (v) => (tft.feed(v), 0xff) });
         const ctx = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d');
@@ -4974,7 +5032,7 @@ function startSim(hex: string) {
           if (!tft.dirty) return;
           tft.dirty = false;
           const c2 = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d') ?? ctx;
-          c2?.putImageData(new ImageData(tft.view(), 240, 320), 0, 0);
+          c2?.putImageData(new ImageData(tft.view() as any, tft.w, tft.h), 0, 0);
         });
         break;
       }
@@ -5108,11 +5166,12 @@ function startSim(hex: string) {
   const relayParts = sim.mods.filter((m) => m.type === 'relay');
   let powerTick = 0;
   let lastAngles = new Map<string, number>();
+  const apart = fedApart(ed.circuit);
   let oledLit = new Map<string, number>(); // part → fraction of lit pixels (refreshed now and then)
   // what each part draws, from what it is doing right now (mA)
   const STEADY: Partial<Record<PartType, number>> = {
     ultrasonic: 15, tft: 80, bt: 40, rfid: 26, sd: 25, dfplayer: 20, mpu: 4, hx711: 2, touch: 1, ir: 2, rtc: 2, gas: 150, soil: 5, rain: 5, flame: 3,
-    sound: 4, light: 1, temp: 1, pir: 1, dht: 2, joystick: 1, encoder: 1, slide: 1, pot: 1, keypad: 0, tm1637: 30, ht16k33: 40, max7219: 80,
+    sound: 4, light: 1, temp: 1, pir: 1, dht: 2, joystick: 1, encoder: 1, slide: 1, pot: 1, keypad: 0, tm1637: 30, ht16k33: 40, max7219: 80, pca9685: 10,
   };
   const moved = (id: string, a: number, lim: number) => {
     const m = Math.abs(a - (lastAngles.get(id) ?? a)) > lim;
@@ -5124,9 +5183,10 @@ function startSim(hex: string) {
     let mA = asleep ? BOARD_SLEEP_MA[board.id] ?? 30 : BOARD_MA[board.id];
     for (const { m, mA: i } of ledMeters) mA += m.sample() * i;
     for (const b of sim.buzzers) if (ed.elementFor(b.id).hasSignal) mA += 30;
-    for (const sv of sim.servos) mA += moved(sv.id, Number(ed.elementFor(sv.id).angle), 0.5) ? 200 : 8;
+    for (const sv of sim.servos) if (!apart.has(sv.id)) mA += moved(sv.id, Number(ed.elementFor(sv.id).angle), 0.5) ? 200 : 8;
     const tick = powerTick % 15 === 0;
     for (const p of ed.circuit.parts) {
+      if (apart.has(p.id)) continue; // it has its own supply
       const el = ed.elementFor(p.id) as any;
       mA += STEADY[p.type] ?? 0;
       if (p.type === 'rgb') mA += ((el.ledRed ?? 0) + (el.ledGreen ?? 0) + (el.ledBlue ?? 0)) * 13;
@@ -5428,7 +5488,7 @@ function handCode(): { code: string; header: string } | null {
   generateBlocks();
   const real = take();
   const mods = state.sim!.mods, gpio = (n?: number) => (n === undefined ? -1 : Number(pinName(n).slice(1)));
-  planTwin(ed.circuit.parts.some((p) => ['tft', 'touch', 'sd', 'rfid'].includes(p.type)), [...mods.filter((m) => m.type === 'ir').map((m) => gpio(m.pins.DAT)), ...irqPins(codeOverride!)], mods.filter((m) => m.type === 'bt').map((m) => gpio(m.pins.TXD)));
+  planTwin(ed.circuit.parts.some((p) => ['tft', 'touch', 'sd', 'rfid'].includes(p.type)), [...mods.filter((m) => m.type === 'ir').map((m) => gpio(m.pins.DAT)), ...irqPins(codeOverride!).map((n) => (chip() === '8266' ? GPIO_8266.indexOf(n) : n))], mods.filter((m) => m.type === 'bt').map((m) => gpio(m.pins.TXD)));
   setTwin(true);
   let sim: Map<string, string>[];
   try {
@@ -5522,7 +5582,7 @@ function wifiUploadDialog() {
       localStorage.setItem('blocs-wifi-adresse', address);
       wifiUp = { state: 'busy', text: 'Compilation…' };
       draw();
-      vscode.postMessage({ type: 'wifiUpload', op: 'send', big: espMemory().part.id !== 'default', code: generate(), address, password: String(b.getFieldValue('PASS')) });
+      vscode.postMessage({ type: 'wifiUpload', op: 'send', fqbn: board.fqbn, big: espMemory().part.id !== 'default', code: generate(), address, password: String(b.getFieldValue('PASS')) });
     }
   };
   draw();
@@ -6576,10 +6636,15 @@ window.addEventListener('keydown', (e) => {
     ['💡 Lumière et son', ['led', 'rgb', 'strip', 'buzzer', 'dfplayer']],
     ['🎛 Entrées', ['button', 'pot', 'slide', 'joystick', 'encoder', 'keypad', 'ir']],
     ['🌡 Capteurs', ['light', 'temp', 'dht', 'ultrasonic', 'pir', 'sound', 'gas', 'flame', 'soil', 'rain', 'hx711', 'mpu', 'rtc']],
-    ['🖥 Écrans', ['display', 'seg7', 'seg4', 'tm1637', 'ht16k33', 'max7219', 'lcd', 'lcd4', 'lcdp', 'oled', 'tft', 'touch']],
-    ['⚙ Moteurs', ['servo', 'motor', 'stepper', 'relay']],
-    ['🧰 Divers', ['resistor', 'breadboard', 'sd', 'bt', 'rfid', 'custom']],
+    ['🖥 Écrans', ['display', 'seg7', 'seg4', 'tm1637', 'tm6', 'ht16k33', 'max7219', 'lcd', 'lcd4', 'lcdp', 'oled', 'gm12864', 'tft', 'tft18', 'tft20', 'touch']],
+    ['⚙ Moteurs', ['servo', 'pca9685', 'motor', 'stepper', 'relay']],
+    ['🧰 Divers', ['resistor', 'breadboard', 'alim', 'sd', 'bt', 'rfid', 'custom']],
   ];
+  /** What is printed on the modules, for the search. */
+  const PRINTED: Record<string, string> = {
+    gm12864: 'GM12864-59N ST7567 LCD 12864 IIC', tft: 'ILI9341 2.8 SPI', tft18: '1.8 TFT SPI 128*160 ST7735', tft20: '2.0 TFT SPI GMT020-02-7P ST7789', tm1637: '4 digit LED display', tm6: '6 digit LED display', pca9685: '16-channel 12-bit PWM driver servo',
+    alim: 'Elegoo Power MB V2 MB102 breadboard power', stepper: 'ULN2003 28BYJ-48 stepper motor driver', oled: 'SSD1306 SH1106 IIC', lcd: '1602 PCF8574 IIC', lcd4: '2004 IIC', display: '74HC595', ultrasonic: 'HC-SR04', dht: 'DHT22', rtc: 'DS1307 DS3231', pir: 'HC-SR501', bt: 'HC-05', rfid: 'RC522', mpu: 'MPU-6050', touch: 'XPT2046', dfplayer: 'DFPlayer',
+  };
   const names = new Map<string, string>();
   for (const b of quick) names.set(b.dataset.add!, b.textContent!.trim());
   for (const o of Array.from(addSel.options)) if (o.value) names.set(o.value, o.textContent!.trim());
@@ -6610,10 +6675,9 @@ window.addEventListener('keydown', (e) => {
       if (!s.isIntersecting) continue;
       pics.unobserve(s.target);
       const k = (s.target as HTMLElement).dataset.pal!, host = s.target.querySelector<HTMLElement>('.pal-pic')!;
-      const alias: Record<string, [PartType, number?]> = { lcd4: ['lcd', 4], lcdp: ['lcd'] };
-      const [type, rows] = alias[k] ?? [k as PartType];
+      const { type, ...extra } = PALETTE[k] ?? { type: k as PartType };
       try {
-        const { el, w, h } = CircuitEditor.picture(type, rows);
+        const { el, w, h } = CircuitEditor.picture(type, extra);
         const f = Math.min(1, 76 / w, 48 / h);
         el.style.cssText = `position:absolute;left:50%;top:50%;width:${w}px;height:${h}px;margin:${-h / 2}px 0 0 ${-w / 2}px;transform:scale(${f.toFixed(3)});pointer-events:none`;
         host.appendChild(el);
@@ -6647,8 +6711,13 @@ window.addEventListener('keydown', (e) => {
     ed.onChange();
   });
   pal.querySelector<HTMLInputElement>('.pal-search')!.addEventListener('input', (e) => {
-    const q = (e.target as HTMLInputElement).value.trim().toLowerCase();
-    pal.querySelectorAll<HTMLElement>('[data-pal]').forEach((b) => (b.hidden = !!q && !b.textContent!.toLowerCase().includes(q)));
+    // each word, in any order, in the name or in what is printed on the module: « GMT020 », « tft 1.8 »
+    const plain = (x: string) => x.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/,/g, '.').replace(/[-×*]/g, (c) => (c === '-' ? '' : 'x'));
+    const words = plain((e.target as HTMLInputElement).value).split(/\s+/).filter(Boolean);
+    pal.querySelectorAll<HTMLElement>('[data-pal]').forEach((b) => {
+      const all = plain(`${b.textContent} ${b.title} ${PRINTED[b.dataset.pal!] ?? ''}`);
+      b.hidden = !words.every((w) => all.includes(w));
+    });
     pal.querySelectorAll<HTMLElement>('.pal-fam').forEach((f) => (f.hidden = !Array.from(f.querySelectorAll<HTMLElement>('[data-pal]')).some((b) => !b.hidden)));
   });
   const screens = document.createElement('div');
@@ -7487,7 +7556,7 @@ function flashUse(hex: string, sizes?: { flash: number[] | null; ram: number[] |
   // bytes of program in the Intel HEX file, against the flash memory of the board
   let n = 0;
   for (const line of hex.split(/\r?\n/)) if (line.startsWith(':') && line.slice(7, 9) === '00') n += parseInt(line.slice(1, 3), 16);
-  const max: Record<string, number> = { uno: 32256, nano: 30720, mega: 253952, esp32: 1310720 };
+  const max: Record<string, number> = { uno: 32256, nano: 30720, mega: 253952, megapro: 253952, esp32: 1310720 };
   mem.flash = sizes?.flash?.[0] ?? n;
   mem.flashMax = sizes?.flash?.[1] ?? max[board.id] ?? 32256;
   mem.ram = sizes?.ram?.[0] ?? -1;
@@ -7500,7 +7569,7 @@ let espReal: { code: string; flash: number; ram: number } | null = null, espAsk:
 function espMemory() {
   const code = lastCode, e = estimateEsp(code), real = espReal?.code === code ? espReal : null;
   const flash = real?.flash ?? e.flash, part = espPartition(code, flash);
-  return { code, flash, ram: real?.ram ?? e.ram, parts: e.parts, real: !!real, part, pc: Math.round((flash * 100) / part.max), rampc: Math.round(((real?.ram ?? e.ram) * 100) / ESP_RAM) };
+  return { code, flash, ram: real?.ram ?? e.ram, parts: e.parts, real: !!real, part, pc: Math.round((flash * 100) / part.max), rampc: Math.round(((real?.ram ?? e.ram) * 100) / espRam()) };
 }
 function espMemText() {
   const m = espMemory();
@@ -7513,9 +7582,9 @@ function espMemoryDialog() {
   const m = espMemory(), ko = (n: number) => (n >= 1e6 ? (n / 1048576).toFixed(2).replace('.', ',') + ' Mo' : Math.round(n / 1024) + ' ko');
   const bar = (n: number, max: number, c: string) => `<div class="mem-bar"><i style="width:${Math.min(100, (n * 100) / max)}%;background:${c}"></i></div>`;
   const busy = espAsk && !espAsk.error, wait = m.pc > 98;
-  box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧠 ${esc(t('Mémoire de la carte'))}</b><span class="dr-hint">ESP32</span><button data-a="close">${esc(t('Fermer'))}</button></div>
+  box.innerHTML = `<div class="dr-panel" style="width:min(520px,94vw)"><div class="dr-head"><b>🧠 ${esc(t('Mémoire de la carte'))}</b><span class="dr-hint">${esc(board.label)}</span><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div><b>Flash</b> (${esc(t('le programme'))}) : ${m.real ? '' : '≈ '}${ko(m.flash)} / ${ko(m.part.max)} — <b>${m.pc} %</b></div>${bar(m.flash, m.part.max, m.pc > 90 ? '#e5484d' : '#378ef0')}
-    <div><b>RAM</b> (${esc(t('au démarrage'))}) : ${m.real ? '' : '≈ '}${ko(m.ram)} / 320 ko — <b>${m.rampc} %</b></div>${bar(m.ram, ESP_RAM, '#2fb67c')}
+    <div><b>RAM</b> (${esc(t('au démarrage'))}) : ${m.real ? '' : '≈ '}${ko(m.ram)} / ${Math.round(espRam() / 1024)} ko — <b>${m.rampc} %</b></div>${bar(m.ram, espRam(), '#2fb67c')}
     <div class="${wait ? 'warn' : 'hint'}">${esc(wait ? t('Trop gros pour la carte : enlève le Bluetooth ou le téléversement par Wi-Fi.') : m.real ? t('Mesuré par le vrai compilateur de l’ESP32.') : t('Estimation. Le vrai compilateur donne la taille exacte.'))}</div>
     ${m.part.id === 'default' ? '' : `<div class="hint">${esc(t('Le programme dépasse la place normale : Blocs Arduino en réserve plus au téléversement. Dans l’Arduino IDE, choisis'))} : ${esc(t('Outils'))} › Partition Scheme › <b>${esc(m.part.menu)}</b></div>`}
     <div class="section-head">${esc(t('Ce qui prend de la place'))}</div>${[...m.parts].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div class="mem-row"><span>${esc(t(n))}</span><b>≈ ${ko(v)}</b></div>`).join('')}
@@ -7526,7 +7595,7 @@ function espMemoryDialog() {
     if (e.target === box || a === 'close') box.remove();
     if (a === 'real') {
       espAsk = { code: m.code };
-      vscode.postMessage({ type: 'realSize', code: m.code });
+      vscode.postMessage({ type: 'realSize', code: m.code, fqbn: board.fqbn });
       espMemoryDialog();
     }
   };
@@ -8852,14 +8921,14 @@ function livePanelOpen() {
   const cell = (a: string, title: string, body: string, open = true) => `<details data-s="${a}"${open ? ' open' : ''}><summary>${esc(t(title))}</summary>${body}</details>`;
   box.innerHTML = `<div class="live-body"><div class="bl-host"></div>
     <div class="insp-row"><button data-a="join">↺ ${esc(t('Me relier sans renvoyer'))}</button></div>
-    ${onEsp() ? cell('wifi', 'Sans câble (Wi-Fi)', `<label class="lv-net"><input type="checkbox" data-w="on"${localStorage.getItem('blocs-live-wifi') === '1' ? ' checked' : ''}> ${esc(t('La carte montre aussi ses écrans, variables et messages par Wi-Fi'))}</label>
+    ${onEsp() && chip() !== '8266' ? cell('wifi', 'Sans câble (Wi-Fi)', `<label class="lv-net"><input type="checkbox" data-w="on"${localStorage.getItem('blocs-live-wifi') === '1' ? ' checked' : ''}> ${esc(t('La carte montre aussi ses écrans, variables et messages par Wi-Fi'))}</label>
       <div class="lv-own">${wifiBlock() ? `<p class="hint">${esc(t('Ton programme se connecte déjà au Wi-Fi : la carte utilise ce réseau.'))}</p>` : `<div class="lv-id"><input data-w="ssid" placeholder="${esc(t('Nom du Wi-Fi'))}" aria-label="${esc(t('Nom du Wi-Fi'))}" value="${esc(localStorage.getItem('blocs-live-ssid') ?? '')}"><input data-w="pass" type="password" placeholder="${esc(t('Mot de passe'))}" aria-label="${esc(t('Mot de passe'))}" value="${esc(liveWifiPass)}"></div><p class="hint">${esc(t('Sans nom de Wi-Fi, la carte crée son propre réseau « Blocs-Arduino », ouvert à tous.'))}</p>`}
       <div class="lv-id"><input data-w="address" placeholder="192.168.1.42" aria-label="${esc(t('Adresse de la carte'))}" value="${esc(localStorage.getItem('blocs-wifi-adresse') ?? '')}"><button data-a="wifi">📶 ${esc(t('Me relier par Wi-Fi'))}</button></div>
       <p class="lv-phone hint"></p></div>`) : ''}
     ${cell('box', 'Boîte noire', '<div class="lv-box"></div>')}
     ${cell('vars', 'Variables', '<div class="lv-vars"></div>')}
     ${cell('tunes', 'Réglages en direct', '<div class="lv-tunes"></div>')}
-    ${onEsp() ? cell('screens', 'Écrans', '<div class="lv-screens"></div>') : ''}
+    ${onEsp() && chip() !== '8266' ? cell('screens', 'Écrans', '<div class="lv-screens"></div>') : ''}
     ${cell('text', 'Messages', '<pre class="lv-text"></pre>', false)}</div>`;
   panels.show('live');
   $('#live-host').replaceChildren(box);
@@ -8876,7 +8945,7 @@ function livePanelOpen() {
   const link = boardLink(box, () => {}, () => ((wifiNow = false), fresh()), {
     baud: LIVE_BAUD,
     code: () => {
-      const wanted = onEsp() && !!box.querySelector<HTMLInputElement>('[data-w=on]')?.checked;
+      const wanted = onEsp() && chip() !== '8266' && !!box.querySelector<HTMLInputElement>('[data-w=on]')?.checked;
       if (onEsp()) store('blocs-live-wifi', wanted ? '1' : '0');
       const ssid = box.querySelector<HTMLInputElement>('[data-w=ssid]')?.value.trim() ?? '';
       liveWifiPass = box.querySelector<HTMLInputElement>('[data-w=pass]')?.value ?? '';

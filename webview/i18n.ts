@@ -229,6 +229,13 @@ export function translateBlockJson<T>(o: T): T {
 
 /** A text of the page: as it is, or after its emoji or arrow (« 🔎 Chercher »), or before its colon. */
 const PATTERNS: [RegExp, string][] = [
+  [/^(.+) : court-circuit, son (.+) est relié au GND ! Retire ce fil\.$/, '$1: short circuit, its $2 is connected to GND! Remove this wire.'],
+  [/^(.+) : le 5V et le 3,3V sont reliés ensemble ! Retire ce fil\.$/, '$1: 5V and 3.3V are connected together! Remove this wire.'],
+  [/^(.+) : relie son GND au GND de la carte, .*$/, '$1: connect its GND to the GND of the board, or the parts it feeds will not understand the signals.'],
+  [/^(.+) : elle nourrit aussi la carte\. .*$/, '$1: it also feeds the board. Do not plug the USB at the same time; better, leave the board on the USB: only the GNDs must touch.'],
+  [/^(.+) branchée : elle donne 5 V et 3,3 V, 700 mA au plus en tout\.$/, '$1 connected: it gives 5 V and 3.3 V, 700 mA at most in all.'],
+  [/^(.+) est sur (D\d+) : la carte lit cette broche quand elle démarre\. .*$/, '$1 is on $2: the board reads this pin when it starts. If the part holds it at the wrong level, it does not start. Choose another pin.'],
+  [/^(.+) est sur D0 : cette broche .*$/, '$1 is on D0: this pin cannot do that job. Choose another pin.'],
   [/^Arduino : broche (.*?)( \(analogique\))?$/, 'Arduino: pin $1'],
   [/^(.+) branchée? sur la broche (.+?) et le$/, '$1 connected to pin $2 and'],
   [/^(.+) branchée? sur la broche (.+?)(?: \(résistance (.+?), ≈ (.+?)\))?\.$/, '$1 connected to pin $2.'],

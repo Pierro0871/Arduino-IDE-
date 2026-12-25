@@ -3,7 +3,7 @@
 import { icon as lineIcon } from './icons';
 import * as Blockly from 'blockly/core';
 import { state } from './state';
-import type { CPart } from './circuit';
+import { type CPart, tftDim } from './circuit';
 import { filmOf, keysText, now, parseKeys, parseSpans, seenNow, spansText, symbolOf, symbolOrigin, valueNow } from './film';
 import { timeline } from './timeline';
 import { glyphBits } from './lcdpix';
@@ -38,10 +38,13 @@ interface Pen { px: (x: number, y: number, w?: number, h?: number, c?: string) =
 export const screenKind = (p: CPart): Kind | null => (p.type === 'lcd' || p.type === 'oled' || p.type === 'tft' ? p.type : null);
 /** Size in letters and in pixels; an LCD letter takes 6 × 9 pixels with its gap. */
 export function screenGrid(p: CPart) {
-  const k = screenKind(p)!;
+  const kind = screenKind(p)!, [tw, th] = tftDim(p), k = kind === 'tft' && tw === 240 ? 2 : 1; // k: dots of the screen for one dot of a letter
+  return { ...gridOf(p, kind, tw, th, k), kind, k };
+}
+function gridOf(p: CPart, k: Kind, tw: number, th: number, dot: number) {
   if (k === 'lcd') return { cols: p.rows === 4 ? 20 : 16, rows: p.rows === 4 ? 4 : 2, cw: 6, ch: 9, w: (p.rows === 4 ? 20 : 16) * 6, h: (p.rows === 4 ? 4 : 2) * 9 };
   if (k === 'oled') return { cols: 21, rows: (p.oledRows ?? 64) / 8, cw: 6, ch: 8, w: 128, h: p.oledRows ?? 64 };
-  return { cols: 20, rows: 20, cw: 12, ch: 16, w: 240, h: 320 };
+  return { cols: 20, rows: 20, cw: 6 * dot, ch: 8 * dot, w: tw, h: th };
 }
 
 /* ---------- Values of the blocks ---------- */
@@ -142,7 +145,7 @@ const line = (b: B, g: ReturnType<typeof screenGrid>, s: string, col: number, ro
   const n = len(s), cols = Math.floor(g.cols / size);
   const cw = g.cw * size, ch = g.ch * size;
   const x = (col - 1) * cw, y = (row - 1) * ch; // the lines and columns of big letters are big too, as on the board
-  const base = g.cw === 12 ? 2 : 1;
+  const base = g.k;
   return { x, y, w: Math.max(1, n) * cw, h: ch, over: Math.max(0, col - 1 + n - cols), draw: (p) => (p.wipe(x, y, n * cw, ch), p.text([...s].slice(0, cols + 1).join(''), x, y, size * base)) };
 };
 /** Inside a frame, the whole lines leave one letter on each side. */
@@ -186,7 +189,7 @@ const xyText = (b: B, size: number): Omit<Item, 'b'> => {
   return { x, y, w: Math.max(1, len(s)) * 6 * size, h: 8 * size, over: Math.max(0, Math.ceil((x + len(s) * 6 * size - g.w - size) / (6 * size))), draw: (p) => p.text(s, x, y, size, hexColor(b, 'COLOR', '')) };
 };
 const icon = (b: B, g: ReturnType<typeof screenGrid>, bits: number[]): Omit<Item, 'b'> => {
-  const x = (at(b, 'COL', 1) - 1) * g.cw, y = (at(b, 'ROW', 1) - 1) * g.ch, k = g.cw === 12 ? 2 : 1;
+  const x = (at(b, 'COL', 1) - 1) * g.cw, y = (at(b, 'ROW', 1) - 1) * g.ch, k = g.k;
   return { x, y, w: 5 * k, h: 8 * k, over: 0, draw: (p) => bits.forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(x + i * k, y + j * k, k, k); }) };
 };
 /** The title of a page, as the board draws it. */
@@ -207,9 +210,9 @@ export function titleShape(g: ReturnType<typeof screenGrid>, kind: Kind, s: stri
     } };
   }
   const v = Number(o.color), big = o.letters === '2', bold = o.letters === '1' && kind === 'oled';
-  const T_ = kind === 'tft', z = T_ ? (big ? 3 : 2) : big ? 2 : 1, h = T_ ? (big ? 32 : 16) : 8 * z, yt = T_ ? (h - 8 * z) / 2 : 0;
+  const T_ = kind === 'tft', z = T_ ? (big ? (g.k === 1 ? 2 : 3) : g.k) : big ? 2 : 1, h = T_ ? (big ? 16 : 8) * g.k : 8 * z, yt = T_ ? (h - 8 * z) / 2 : 0;
   const c = T_ ? `rgb(${((v >> 11) & 31) * 8},${((v >> 5) & 63) * 4},${(v & 31) * 8})` : '', ink = st < 2 ? (T_ && ['0x001F', '0xF800', '0x780F', '0x03E0', '0x4208'].includes(o.color) ? '#fff' : 'off') : '';
-  const w = len(s) * (6 * z + (bold ? 1 : 0)) + (bits ? 7 * (T_ ? z : 1) : 0) - (T_ ? 0 : 1), x = st === 1 ? (T_ ? 8 : 4) : Math.max(0, Math.floor((g.w - w) / 2)), k = T_ ? 2 : 1;
+  const w = len(s) * (6 * z + (bold ? 1 : 0)) + (bits ? 7 * (T_ ? z : 1) : 0) - (T_ ? 0 : 1), x = st === 1 ? 4 * g.k : Math.max(0, Math.floor((g.w - w) / 2)), k = g.k;
   return { x: 0, y: 0, w: g.w, h, over: Math.max(0, Math.ceil((x + w - g.w) / (6 * z))), draw: (p) => {
     p.wipe(0, 0, g.w, h);
     if (st === 0) p.px(0, 0, g.w, h, c);
@@ -224,16 +227,16 @@ export function titleShape(g: ReturnType<typeof screenGrid>, kind: Kind, s: stri
   } };
 }
 const SHAPES: Record<string, Shape> = {
-  comp_scr_title: (b, g) => titleShape(g, g.cw === 12 ? 'tft' : g.ch === 9 ? 'lcd' : 'oled', txt(b), { style: b.getFieldValue('STYLE'), icon: b.getFieldValue('ICON'), letters: g.ch === 9 ? '0' : b.getFieldValue('LETTERS'), color: b.getFieldValue('COLOR') }),
+  comp_scr_title: (b, g) => titleShape(g, g.kind, txt(b), { style: b.getFieldValue('STYLE'), icon: b.getFieldValue('ICON'), letters: g.ch === 9 ? '0' : b.getFieldValue('LETTERS'), color: b.getFieldValue('COLOR') }),
   comp_scr_react: (b, g) => {
     const v = at(b, 'VALUE', 12), hi = v > at(b, 'HIGH', 1e9), lo = !hi && v < at(b, 'LOW', -1e9), ic = Number(hi ? b.getFieldValue('HICON') : lo ? b.getFieldValue('LICON') : -1), fx = Number(hi ? b.getFieldValue('HFX') : lo ? b.getFieldValue('LFX') : 0);
     const name = txt(b, 'LABEL'), s = `${name ? name + ' : ' : ''}${markup(input(b, 'VALUE'), true)}${txt(b, 'UNIT') ? ' ' + txt(b, 'UNIT') : ''}${g.ch === 9 && fx & 2 ? ' !' : ''}`;
-    const y = (at(b, 'ROW', 1) - 1) * g.ch, m = margin * g.cw, x = m + (ic >= 0 ? (g.cw === 12 ? 16 : g.ch === 9 ? 12 : 8) : 0), k = g.cw === 12 ? 2 : 1, neg = g.ch === 8 && !!(fx & 2);
+    const y = (at(b, 'ROW', 1) - 1) * g.ch, m = margin * g.cw, x = m + (ic >= 0 ? (g.ch === 9 ? 12 : 8 * g.k) : 0), k = g.k, neg = g.kind === 'oled' && !!(fx & 2);
     return { x: m, y, w: Math.max(g.cw, x - m + len(s) * g.cw), h: g.ch === 9 ? 8 : g.ch, over: Math.max(0, Math.ceil((x + len(s) * g.cw - g.w + m) / g.cw)), draw: (p) => {
       p.wipe(m, y, g.w - 2 * m, g.ch);
-      if (ic >= 0) ECR_ICONES[ic][1].split(',').map(Number).forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(m + i * k, y + j * k, k, k, g.cw === 12 ? (hi ? 'orange' : '#5cbcff') : ''); });
+      if (ic >= 0) ECR_ICONES[ic][1].split(',').map(Number).forEach((r, j) => { for (let i = 0; i < 5; i++) if (r & (16 >> i)) p.px(m + i * k, y + j * k, k, k, g.kind === 'tft' ? (hi ? 'orange' : '#5cbcff') : ''); });
       if (neg) p.px(x, y, len(s) * 6 + 3, 8);
-      p.text(s, x + (neg ? 2 : 0), y, k, neg ? 'off' : g.cw === 12 && fx & 2 ? (hi ? '#ff2020' : '#5cbcff') : '');
+      p.text(s, x + (neg ? 2 : 0), y, k, neg ? 'off' : g.kind === 'tft' && fx & 2 ? (hi ? '#ff2020' : '#5cbcff') : '');
     } };
   },
   comp_scr_symbol: (b, g) => {
@@ -257,7 +260,7 @@ const SHAPES: Record<string, Shape> = {
   comp_scr_marquee: (b, g) => ({ ...aligned(b, g, txt(b), 0, at(b, 'ROW', 1)), over: 0 }),
   comp_scr_log: (b, g) => ({ ...aligned(b, g, txt(b), 0, at(b, 'ROW', 1)), over: 0 }),
   comp_scr_read: (b, g) => {
-    const from = at(b, 'FROM', 1), n = Math.max(1, Math.min(g.rows, at(b, 'TO', g.rows)) - from + 1), y = (from - 1) * g.ch, k = g.cw === 12 ? 2 : 1;
+    const from = at(b, 'FROM', 1), n = Math.max(1, Math.min(g.rows, at(b, 'TO', g.rows)) - from + 1), y = (from - 1) * g.ch, k = g.k;
     const rows: string[] = [];
     for (const piece of txt(b).split(b.getFieldValue('MODE') === 'list' ? /[;\n] */ : '\n')) {
       let l = '';
@@ -271,7 +274,7 @@ const SHAPES: Record<string, Shape> = {
     } };
   },
   comp_scr_qr: (b, g) => {
-    const c = g.cw === 12 ? 240 : Math.min(64, g.h), z = Math.max(1, Math.floor((c - 2) / 21)), o = Math.floor((c - 21 * z) / 2), white = g.cw === 12 ? '#fff' : '';
+    const c = g.kind === 'tft' ? g.w : Math.min(64, g.h), z = Math.max(1, Math.floor((c - 2) / 21)), o = Math.floor((c - 21 * z) / 2), white = g.kind === 'tft' ? '#fff' : '';
     return { x: 0, y: 0, w: c, h: c, over: 0, draw: (p) => { // the shape of a QR code, not the true one: the board makes it
       p.px(0, 0, c, c, white);
       for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) {
@@ -279,7 +282,7 @@ const SHAPES: Record<string, Shape> = {
         const d = eye ? Math.max(Math.abs(x - eye[0] - 3), Math.abs(y - eye[1] - 3)) : 0;
         if (eye ? d !== 2 : (x * 7 + y * 13 + x * y) % 5 < 2) p.px(o + x * z, o + y * z, z, z, 'off');
       }
-      if (g.cw !== 12) p.text(txt(b, 'TITLE').slice(0, Math.floor((124 - c) / 6)), c + 4, 8, 1);
+      if (g.kind !== 'tft') p.text(txt(b, 'TITLE').slice(0, Math.floor((124 - c) / 6)), c + 4, 8, 1);
     } };
   },
   comp_lcd_scroll: (b, g) => ({ ...line(b, g, txt(b), 1, at(b, 'ROW', 1)), over: 0 }),
@@ -484,7 +487,7 @@ export function openLiveScreen(host: LiveHost) {
   const el = (box = document.createElement('div'));
   el.id = 'live-scr';
   el.setAttribute('role', 'dialog');
-  const K0 = kind === 'tft' ? 1 : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
+  const K0 = kind === 'tft' ? 3 - g.k : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
   let K = K0, zoom = 0; // dots of the picture, and pixels of the page, for one dot of the screen (0: as wide as the window)
   const shape = (id: string, ic: string, label: string) => (kind === 'lcd' ? '' : `<button data-add="${id}" title="${esc(t(label))}">${lineIcon(ic)}<span>${esc(t(label))}</span></button>`);
   const tabBtn = (id: string, ic: string, label: string) => `<button role="tab" data-tab="${id}">${lineIcon(ic, 15)} ${esc(t(label))}</button>`;
@@ -668,7 +671,7 @@ export function openLiveScreen(host: LiveHost) {
   const WHITE = { type: 'tft_color', fields: { COLOR: '0xFFFF' } };
   const shapeJson = (kind_: string, p: { x: number; y: number }, q: { x: number; y: number } | null, keep = false) => {
     const lim = (v: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(v))), col = kind === 'tft' ? { COLOR: sh(kind_ === 'bar' ? { type: 'tft_color', fields: { COLOR: '0x07E0' } } : WHITE) } : {};
-    const x = lim(p.x, g.w), y = lim(p.y, g.h), un = kind === 'tft' ? 2 : 1;
+    const x = lim(p.x, g.w), y = lim(p.y, g.h), un = g.k;
     let x2 = q ? lim(q.x, g.w) : lim(p.x + 40 * un, g.w), y2 = q ? lim(q.y, g.h) : lim(p.y + 20 * un, g.h);
     if (keep && kind_ === 'line') Math.abs(x2 - x) >= Math.abs(y2 - y) ? (y2 = y) : (x2 = x);
     if (keep && kind_ === 'rect') { const s = Math.max(Math.abs(x2 - x), Math.abs(y2 - y)); x2 = lim(x + s * (x2 < x ? -1 : 1), g.w); y2 = lim(y + s * (y2 < y ? -1 : 1), g.h); }
@@ -1622,7 +1625,7 @@ export function openLiveScreen(host: LiveHost) {
     else if (d.add === 'bar') {
       const V = { shadow: N(50), ...(host.values().length ? { block: v0 } : {}) };
       put(kind === 'lcd' ? { type: 'comp_lcd_bar', fields: { PART: part.id }, inputs: { VALUE: V, ROW: sh(N(r)) } }
-        : { type: `comp_${kind}_bar`, fields: { PART: part.id }, inputs: { VALUE: V, X: sh(N(4)), Y: sh(N((r - 1) * g.ch)), W: sh(N(g.w - 8)), H: sh(N(kind === 'tft' ? 16 : 8)), ...(kind === 'tft' ? { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x07E0' } }) } : {}) } }, true);
+        : { type: `comp_${kind}_bar`, fields: { PART: part.id }, inputs: { VALUE: V, X: sh(N(4)), Y: sh(N((r - 1) * g.ch)), W: sh(N(g.w - 8)), H: sh(N(8 * g.k)), ...(kind === 'tft' ? { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0x07E0' } }) } : {}) } }, true);
     } else if (d.add === 'clear') {
       newPage();
       pick(null);

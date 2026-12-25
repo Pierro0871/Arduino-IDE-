@@ -18,7 +18,7 @@
 :root body #toolbar button, :root body #toolbar select { height: 32px; box-sizing: border-box; padding: 0 12px; border-radius: var(--r); white-space: nowrap; }
 :root body #toolbar :is(#home-open, #b-undo, #b-redo, #help-open, #sim-pause) { width: 32px; padding: 0; justify-content: center; background: transparent; display: inline-flex; align-items: center; }
 :root body #toolbar :is(#home-open, #b-undo, #b-redo, #help-open):not(:disabled):hover { background: var(--btn); }
-:root body #toolbar #board { width: auto; max-width: 160px; min-width: 0; }
+:root body #toolbar #board { width: auto; max-width: 210px; min-width: 0; }
 :root body #toolbar .tb-seg { display: flex; gap: 6px; background: none; border: 0; padding: 0; }
 :root body #toolbar .tb-seg > button { margin: 0; border-radius: var(--r); }
 :root body #toolbar #run { background: var(--primary); color: #fff; font-weight: 600; padding: 0 16px; }

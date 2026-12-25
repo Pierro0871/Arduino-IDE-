@@ -19,14 +19,15 @@ const DIGITAL_PINS: [string, string][] = [];
 /** The pins for an LED, each with the name of the LED wired on it (« 9 · Alarme »), so the LED is found by its name. */
 function ledPinOptions(): [string, string][] {
   const leds = (state.sim?.leds ?? []) as { id: string; pin: number | null }[];
-  const base: [string, string][] = onEsp() ? [['D2 (intégrée)', '2'], ...pinChoice(DIGITAL_PINS, 'all').call(undefined as any).filter((p) => p[1] !== '2')] : [['13 (intégrée)', '13'], ...DIGITAL_PINS.filter((p) => p[0] !== '13')];
+  const own = board.led === undefined ? null : pinName(board.led);
+  const base: [string, string][] = onEsp() ? [...(own ? [[`${own} (intégrée)`, own.slice(1)] as [string, string]] : []), ...pinChoice(DIGITAL_PINS, 'all').call(undefined as any).filter((p) => p[0] !== own)] : [['13 (intégrée)', '13'], ...DIGITAL_PINS.filter((p) => p[0] !== '13')];
   return base.map(([label, value]) => {
     const led = leds.find((l) => l.pin !== null && pinNameOf(l.pin) === value);
     const part = led && state.circuit.parts.find((p) => p.id === led.id);
     return part ? [`${label} · ${state.label(part)}`, value] : [label, value];
   });
 }
-const pinNameOf = (n: number) => (onEsp() ? pinName(n).slice(1) : n >= 100 ? 'A' + (n - 100) : String(n));
+const pinNameOf = (n: number) => (onEsp() ? pinName(n).replace(/^D/, '') : n >= 100 ? 'A' + (n - 100) : String(n));
 for (let i = 2; i <= 13; i++) DIGITAL_PINS.push([String(i), String(i)]);
 for (let i = 0; i <= 5; i++) DIGITAL_PINS.push(['A' + i, 'A' + i]);
 const ANALOG_PINS: [string, string][] = [0, 1, 2, 3, 4, 5].map((i) => ['A' + i, 'A' + i]);
@@ -34,7 +35,7 @@ const PWM_PINS: [string, string][] = ['3', '5', '6', '9', '10', '11'].map((p) =>
 /** The pins offered by the blocks: those of the board. A pin of another board stays readable. */
 const pinChoice = (uno: [string, string][], kind: 'all' | 'analog') => function (this: Blockly.FieldDropdown): [string, string][] {
   if (!onEsp()) return uno;
-  const list = boardPins().filter((n) => (kind === 'analog' ? n >= 100 : !board.analogOnly.includes(n))).map((n): [string, string] => [pinName(n), pinName(n).slice(1)]).sort((a, b) => Number(a[1]) - Number(b[1]));
+  const list = boardPins().filter((n) => (kind === 'analog' ? n >= 100 : !board.analogOnly.includes(n))).map((n): [string, string] => [pinName(n), pinNameOf(n)]).sort((a, b) => Number(a[1]) - Number(b[1]));
   const cur = this?.getValue?.();
   return cur && !list.some(([, v]) => v === cur) ? [...list, [cur + ' ⚠', cur]] : list;
 };
@@ -377,8 +378,8 @@ export const toolbox = translateBlockJson({
       ],
     },
     {
-      kind: 'category', name: 'Wi-Fi (ESP32)', colour: HUES.comp, contents: [
-        { kind: 'label', text: 'Pour la carte ESP32 (Carte › Modèle de carte)' },
+      kind: 'category', name: 'Wi-Fi (ESP32, ESP8266)', colour: HUES.comp, contents: [
+        { kind: 'label', text: 'Pour une carte ESP32 ou ESP8266 (Carte › Modèle de carte)' },
         { kind: 'block', type: 'wifi_portal' }, { kind: 'block', type: 'wifi_connect' }, { kind: 'block', type: 'wifi_create' }, { kind: 'block', type: 'wifi_ok' }, { kind: 'block', type: 'wifi_ip' }, { kind: 'block', type: 'ota_start' },
         { kind: 'label', text: 'Page web' },
         { kind: 'button', text: '🎨 Éditeur de page web', callbackKey: 'webEditor' },
@@ -387,7 +388,7 @@ export const toolbox = translateBlockJson({
         { kind: 'label', text: 'Internet' },
         { kind: 'block', type: 'wifi_time' }, { kind: 'block', type: 'net_weather' }, { kind: 'block', type: 'net_get' },
         { kind: 'block', type: 'net_notify', inputs: { TEXT: { shadow: { type: 'text', fields: { TEXT: 'Il y a quelqu’un !' } } } } },
-        { kind: 'label', text: 'Entre deux ESP32 (sans box)' },
+        { kind: 'label', text: 'Entre deux cartes ESP (sans box)' },
         { kind: 'block', type: 'now_start' }, { kind: 'block', type: 'now_send', inputs: { VALUE: num(1) } }, { kind: 'block', type: 'now_on' },
         { kind: 'block', type: 'now_value' }, { kind: 'block', type: 'now_text' }, { kind: 'block', type: 'now_age' },
         { kind: 'label', text: 'Bluetooth' },
@@ -738,6 +739,9 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_rtc', msg: '%2 de %1', part: ['rtc'], output: 'Number', args: [{ type: 'field_dropdown', name: 'WHAT', options: [['heures', '2'], ['minutes', '1'], ['secondes', '0'], ['jour', '4'], ['mois', '5'], ['année', '6']] }] },
   { type: 'comp_rtc_text', msg: 'heure de %1 en texte', part: ['rtc'], output: null as any, tooltip: 'Par exemple « 14:05:09 ».' },
   { type: 'comp_rtc_set', msg: 'régler %1 à %2 h %3 min %4 s', part: ['rtc'], args: [{ type: 'input_value', name: 'H', check: 'Number' }, { type: 'input_value', name: 'M', check: 'Number' }, { type: 'input_value', name: 'S', check: 'Number' }] },
+  { type: 'comp_pca_servo', msg: 'servo n° %2 de %1 à %3 °', part: ['pca9685'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'input_value', name: 'ANGLE', check: 'Number' }], tooltip: 'Tourne le servo branché sur la sortie choisie (0 à 15), de 0 à 180 degrés.' },
+  { type: 'comp_pca_level', msg: 'sortie n° %2 de %1 à %3 %', part: ['pca9685'], args: [{ type: 'input_value', name: 'N', check: 'Number' }, { type: 'input_value', name: 'VALUE', check: 'Number' }], tooltip: 'Règle une sortie (0 à 15) de 0 à 100 % : la lumière d’une LED, la vitesse d’un moteur avec son pilote.' },
+  { type: 'comp_pca_off', msg: 'couper toutes les sorties de %1', part: ['pca9685'], tooltip: 'Les LED s’éteignent, les servos ne forcent plus.' },
   { type: 'comp_relay', msg: '%2 %1', part: ['relay'], args: [{ type: 'field_dropdown', name: 'STATE', options: [['allumer', 'HIGH'], ['éteindre', 'LOW']] }] },
   { type: 'comp_lcd_anim', msg: 'animation %2 sur %1', part: ['lcd'], args: [{ type: 'field_dropdown', name: 'DRAWING', options: lcdAnimOptions }], tooltip: 'Affiche les images de l’animation créée avec « 🔤 Animations LCD », l’une après l’autre.' },
   { type: 'comp_lcd_scroll', msg: 'faire défiler %2 sur %1 ligne %3 (%4 ms par pas) vers %5', part: ['lcd'], args: [{ type: 'input_value', name: 'TEXT' }, { type: 'input_value', name: 'ROW', check: 'Number' }, { type: 'input_value', name: 'MS', check: 'Number' }, { type: 'field_dropdown', name: 'SENS', options: [['← gauche', 'gauche'], ['→ droite', 'droite'], ['↓ bas', 'bas'], ['↑ haut', 'haut']] }], tooltip: 'Fait défiler un texte dans le sens choisi. Vers le haut ou le bas, le texte passe d’une ligne à l’autre.' },
@@ -793,7 +797,7 @@ const COMP_BLOCKS: CompDef[] = [
   { type: 'comp_tft_pattern', msg: 'remplir un %2 sur %1 x %3 y %4 largeur %5 hauteur %6 avec %7 %8 densité %9 % couleur %10 fond %11', part: ['tft'], args: [{ type: 'field_dropdown', name: 'SHAPE', options: [['rectangle', 'rect'], ['cercle', 'circle']] }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'W', check: 'Number' }, { type: 'input_value', name: 'H', check: 'Number' }, { type: 'field_dropdown', name: 'PAT', options: [['trame fine', 'bayer'], ['points', 'dots'], ['points au hasard', 'random'], ['damier', 'checker'], ['lignes', 'hlines'], ['colonnes', 'vlines'], ['hachures', 'hatch'], ['quadrillage', 'cross'], ['briques', 'bricks']] }, { type: 'field_dropdown', name: 'GRAD', options: [['uniforme', 'none'], ['dégradé →', 'h'], ['dégradé ↓', 'v'], ['dégradé ↘', 'd'], ['dégradé rond', 'radial']] }, { type: 'input_value', name: 'DENS', check: 'Number' }, { type: 'input_value', name: 'COLOR', check: 'Number' }, { type: 'input_value', name: 'BG', check: 'Number' }], tooltip: 'Une zone pleine de points, de hachures… en deux couleurs.' },
   { type: 'comp_tft_gradient', msg: 'dégradé %2 sur %1 x %3 y %4 largeur %5 hauteur %6 sens %7 de %8 à %9', part: ['tft'], args: [{ type: 'field_dropdown', name: 'SHAPE', options: [['rectangle', 'rect'], ['cercle', 'circle']] }, { type: 'input_value', name: 'X', check: 'Number' }, { type: 'input_value', name: 'Y', check: 'Number' }, { type: 'input_value', name: 'W', check: 'Number' }, { type: 'input_value', name: 'H', check: 'Number' }, { type: 'field_dropdown', name: 'GRAD', options: [['→', 'h'], ['↓', 'v'], ['↘', 'd'], ['rond', 'radial']] }, { type: 'input_value', name: 'COLOR', check: 'Number' }, { type: 'input_value', name: 'BG', check: 'Number' }], tooltip: 'Un vrai dégradé de couleurs, d’une couleur à l’autre (→ et ↓ sont rapides, ↘ et rond se dessinent point par point).' },
   { type: 'comp_scr_bgfx', msg: 'fond animé %2 sur %1 pendant %3 ms', part: ['oled', 'tft'], args: [{ type: 'field_dropdown', name: 'FX', options: [['étoiles qui défilent', '0'], ['pluie', '1'], ['neige', '2'], ['scintillement', '3']] }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Un fond qui bouge (le programme attend la fin).' },
-  { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier de -999 à 9999 sur l’afficheur 4 chiffres.' },
+  { type: 'comp_tm_number', msg: 'afficher le nombre %2 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'NUM', check: 'Number' }], tooltip: 'Affiche un nombre entier : de -999 à 9999 sur 4 chiffres, de -99999 à 999999 sur 6.' },
   { type: 'comp_tm_clock', msg: 'afficher l’heure %2 : %3 sur %1', part: ['tm1637'], args: [{ type: 'input_value', name: 'A', check: 'Number' }, { type: 'input_value', name: 'B', check: 'Number' }], tooltip: 'Affiche deux nombres de 0 à 99 séparés par les deux-points, comme une horloge (12:05).' },
   { type: 'comp_tm_bright', msg: 'luminosité de %1 : %2 (0 à 7)', part: ['tm1637', 'ht16k33', 'max7219'], args: [{ type: 'input_value', name: 'LEVEL', check: 'Number' }], tooltip: 'Règle la luminosité de l’afficheur, de 0 (faible) à 7 (fort).' },
   { type: 'comp_seg_text', msg: 'écrire %2 sur %1 %3 (trop long : défile, %4 ms par lettre)', part: SEG, args: [{ type: 'input_value', name: 'TEXT' }, { type: 'field_dropdown', name: 'ALIGN', options: [['à gauche', '0'], ['à droite', '1']] }, { type: 'input_value', name: 'MS', check: 'Number' }], tooltip: 'Écrit des lettres avec les 7 segments : HELP, Err, On, 21°C… Un texte trop long défile tout seul : le programme continue pendant ce temps.' },
@@ -842,7 +846,7 @@ for (const d of COMP_BLOCKS) {
 }
 
 const NUM_DEFAULTS: Record<string, Record<string, number>> = {
-  comp_led_pwm: { VALUE: 50 }, comp_tone: { FREQ: 440, DURATION: 300 }, comp_servo: { ANGLE: 90 },
+  comp_led_pwm: { VALUE: 50 }, comp_tone: { FREQ: 440, DURATION: 300 }, comp_servo: { ANGLE: 90 }, comp_pca_servo: { N: 0, ANGLE: 90 }, comp_pca_level: { N: 0, VALUE: 50 },
   comp_rgb_mix: { R: 255, G: 0, B: 128 }, comp_display: { NUM: 42 }, comp_lcd_print: { ROW: 1, COL: 1 },
   comp_oled_print: { ROW: 1, COL: 1 }, comp_oled_draw: { FRAME: 1 }, comp_oled_anim: { MS: 150 },
   comp_motor: { SPEED: 50 }, comp_stepper: { DEG: 90 }, comp_strip_pixel: { N: 1 }, comp_strip_rgb: { N: 1, R: 0, G: 100, B: 255 },
@@ -924,6 +928,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
         if (d.type === 'comp_tft_gauge') { Object.assign(inputs, { VALUE: num(50), MIN: num(0), MAX: num(100), X: num(120), Y: num(160), R: num(70) }); inputs.COLOR = col('0xF800'); }
         if (d.type === 'comp_tft_graph') Object.assign(inputs, { VALUE: num(50), MIN: num(0), MAX: num(100), X: num(10), Y: num(200), W: num(220), H: num(100) });
         if (d.type === 'comp_tft_button') { Object.assign(inputs, { X: num(20), Y: num(20), W: num(200), H: num(40), TEXT: { shadow: { type: 'text', fields: { TEXT: 'Jouer' } } } }); inputs.COLOR = col('0x07FF'); }
+        if (part.tftChip === 'st7735') for (const n of ['X', 'Y', 'W', 'H', 'R', 'X1', 'Y1', 'X2', 'Y2', 'SIZE']) if (inputs[n]) inputs[n] = num(inputs[n].shadow.fields.NUM >> 1); // half the size of the others
       }
       const txt = (s: string) => ({ shadow: { type: 'text', fields: { TEXT: s } } });
       const TX: Record<string, Record<string, string>> = { comp_seg_text: { TEXT: 'HELP' }, comp_scr_message: { TEXT: 'Enregistré !' }, comp_scr_ask: { LABEL: 'Ton prénom ?' }, comp_scr_ask_keys: { LABEL: 'Code secret :' }, comp_scr_log: { TEXT: 'Démarré' }, comp_scr_qr: { TEXT: 'https://arduino.cc', TITLE: 'Scanne-moi' }, comp_scr_read: { TEXT: 'Ceci est un texte trop long pour l’écran : on le lit ligne par ligne avec les boutons.' }, comp_scr_splash: { TITLE: 'Mon projet', SUB: 'v1.0' }, sprite_number: { TEXT: '12:45' }, comp_scr_text: { TEXT: '*' }, comp_scr_title: { TEXT: 'Mon projet' }, comp_scr_react: { LABEL: 'Temp', UNIT: '°C' }, comp_sd_append: { TEXT: 'Bonjour', FILE: 'NOTES.TXT' }, comp_rfid_is: { TEXT: 'A1 B2 C3 D4' }, comp_sd_csv: { FILE: 'MESURES.CSV' }, comp_sd_delete: { FILE: 'NOTES.TXT' }, comp_sd_exists: { FILE: 'NOTES.TXT' }, comp_scr_anim: { TEXT: 'Chargement' }, comp_mx_char: { TEXT: 'A' }, comp_mx_scroll: { TEXT: 'Bonjour ! ' }, comp_scr_align: { TEXT: 'Bienvenue' }, comp_scr_value: { LABEL: 'Temp', UNIT: '°C' }, comp_scr_chart: { TITLE: 'Température', UNIT: '°C' }, comp_scr_font: { TEXT: 'Bonjour' }, comp_bt_send: { TEXT: 'Bonjour !' }, comp_bt_is: { TEXT: 'on' }, comp_scr_blink: { TEXT: 'ALERTE !' }, comp_scr_marquee: { TEXT: 'Un texte trop long pour tenir sur une ligne' }, comp_scr_setting: { LABEL: 'Réglage' } };
@@ -1035,7 +1040,7 @@ export function registerCircuitCategory(ws: Blockly.WorkspaceSvg, openDrawings: 
     }
     if (state.sprites.length >= 1) items.push({ kind: 'block', type: 'sprite_touch', fields: { A: state.sprites[0].id, B: state.sprites[0].id }, inputs: { X1: num(0), Y1: num(0), X2: num(10), Y2: num(0) } });
     if (types.has('tft')) items.push({ kind: 'block', type: 'tft_color', fields: { COLOR: '0xF800' } }, { kind: 'block', type: 'tft_rgb', inputs: { R: num(255), G: num(128), B: num(0) } });
-    if (types.has('oled') || types.has('tft')) items.push({ kind: 'block', type: 'qr_wifi' }, ...(state.circuit.board === 'esp32' ? [{ kind: 'block', type: 'qr_page' }] : []));
+    if (types.has('oled') || types.has('tft')) items.push({ kind: 'block', type: 'qr_wifi' }, ...(onEsp() ? [{ kind: 'block', type: 'qr_page' }] : []));
     if (left) items.push({ kind: 'button', text: '⋯ ' + t('Tous les blocs (interface complète)'), callbackKey: 'FULLUI' });
     if (!items.length) items.push({ kind: 'label', text: t('Ajoute des composants dans le montage : leurs blocs apparaîtront ici.') });
     // one group for each part, under its name

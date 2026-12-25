@@ -1,5 +1,5 @@
 /* « Grand écran »: during the simulation, a screen of the circuit in big, sharp pixels, with its buttons under it. */
-import type { CPart } from './circuit';
+import { type CPart, tftDim } from './circuit';
 import { segSvg } from './segedit';
 import { dragWindow } from './phone';
 
@@ -21,7 +21,7 @@ export const closeBigScreen = () => win?.close();
 const sizeOf = (p: CPart): [number, number] => {
   if (p.type === 'lcd') return p.rows === 4 ? [20 * 6 + 3, 4 * 9 + 3] : [16 * 6 + 3, 2 * 9 + 3];
   if (p.type === 'oled') return [128, p.oledRows ?? 64];
-  return [240, 320];
+  return tftDim(p);
 };
 
 export function openBigScreen(host: BigHost) {

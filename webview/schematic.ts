@@ -126,7 +126,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'servo': return 'Servomoteur SG90';
       case 'ultrasonic': return 'Capteur ultrason HC-SR04';
       case 'lcd': return p.lcdBus === 'parallele' ? `Écran LCD ${p.rows === 4 ? '20×4' : '16×2'} à 16 broches (sans module I2C) + potentiomètre 10 kΩ pour le contraste` : `Écran LCD ${p.rows === 4 ? '20×4' : '16×2'} avec module I2C (PCF8574)`;
-      case 'oled': return p.oledChip === 'sh1106' ? 'Écran OLED 1,3" 128×64 I2C (SH1106)' : p.oledRows === 32 ? 'Écran OLED 0,91" 128×32 I2C (SSD1306)' : 'Écran OLED 0,96" 128×64 I2C (SSD1306)';
+      case 'oled': return p.oledChip === 'st7567' ? 'Écran LCD graphique 128×64 I2C GM12864-59N (ST7567)' : p.oledChip === 'sh1106' ? 'Écran OLED 1,3" 128×64 I2C (SH1106)' : p.oledRows === 32 ? 'Écran OLED 0,91" 128×32 I2C (SSD1306)' : 'Écran OLED 0,96" 128×64 I2C (SSD1306)';
       case 'rgb': return 'LED RGB 5 mm à cathode commune';
       case 'light': return 'Module capteur de lumière (photorésistance)';
       case 'temp': return 'Module thermistance NTC 10 kΩ';
@@ -143,7 +143,7 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'sd': return 'Module carte micro SD (SPI) + carte formatée en FAT16 ou FAT32';
       case 'dfplayer': return 'Lecteur MP3 DFPlayer Mini (+ carte micro SD, haut-parleur 3 W)';
       case 'ir': return 'Récepteur infrarouge VS1838B et télécommande NEC';
-      case 'tft': return 'Écran couleur TFT 2,8" ILI9341 (SPI)';
+      case 'tft': return p.tftChip === 'st7735' ? 'Écran couleur TFT 1,8" 128×160 ST7735 (SPI)' : p.tftChip ? 'Écran couleur TFT 2,0" 240×320 ST7789, GMT020-02-7P (SPI)' : 'Écran couleur TFT 2,8" ILI9341 (SPI)';
       case 'touch': return 'Contrôleur tactile XPT2046 (sur l’écran TFT tactile)';
       case 'sound': return 'Module capteur de son';
       case 'gas': return 'Module capteur de gaz MQ';
@@ -160,7 +160,9 @@ export function billOfMaterials(c: Circuit): [string, number][] {
       case 'encoder': return 'Encodeur rotatif KY-040 (avec bouton)';
       case 'ht16k33': return 'Afficheur 4 chiffres I2C HT16K33 (sac à dos, 0,56 pouce)';
       case 'max7219': return 'Afficheur 8 chiffres MAX7219 (barrette, 5 fils)';
-      case 'tm1637': return 'Afficheur 4 chiffres TM1637 (avec deux-points)';
+      case 'tm1637': return p.digits === 6 ? 'Afficheur 6 chiffres TM1637' : 'Afficheur 4 chiffres TM1637 (avec deux-points)';
+      case 'pca9685': return 'Carte PCA9685 : 16 sorties PWM 12 bits (I2C)';
+      case 'alim': return 'Alimentation de plaque d’essai Power MB V2 (5 V et 3,3 V) + adaptateur 7 à 12 V';
       case 'custom': return p.custom?.label ?? 'Module';
     }
   };

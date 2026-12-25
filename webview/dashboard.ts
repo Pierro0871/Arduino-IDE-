@@ -1,6 +1,6 @@
 /* Dashboard for the colour screen: texts, values, dials, bars, curves and touch buttons placed with the mouse,
  * then the blocks are written (drawn once at start, updated in the loop). */
-import type { Circuit, CPart } from './circuit';
+import { type Circuit, type CPart, tftDim } from './circuit';
 
 export type WKind = 'text' | 'value' | 'gauge' | 'bar' | 'graph' | 'button';
 export interface Widget { id: string; kind: WKind; x: number; y: number; w: number; h: number; text: string; src: string; min: number; max: number; unit: string; color: string }
@@ -89,7 +89,13 @@ export function openDashboard(d: Dashboard, c: Circuit, vars: string[], label: (
   document.getElementById('dash-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'dash-dlg';
-  const K = 1.5; // the screen is drawn 1.5 times bigger
+  const [SW, SH] = tftDim(c.parts.find((p) => p.type === 'tft')), small = SW < 240;
+  const K = small ? 3 : 1.5; // the screen is drawn bigger
+  for (const w of d.widgets) { // made for a larger screen
+    if (w.x + w.w <= SW && w.y + w.h <= SH) continue;
+    if (small) d.widgets.forEach((v) => (v.x >>= 1, v.y >>= 1, v.w = Math.max(20, v.w >> 1), v.h = Math.max(10, v.h >> 1)));
+    break;
+  }
   let sel: string | null = d.widgets[0]?.id ?? null;
   const sources = () => [
     ...c.parts.filter((p) => SENSOR_BLOCK[p.type]).map((p): [string, string] => ['part:' + p.id, label(p)]),
@@ -112,7 +118,7 @@ export function openDashboard(d: Dashboard, c: Circuit, vars: string[], label: (
     const srcSel = (v: string) => `<select data-k="src"><option value="">— choisir —</option>${sources().map(([k, l]) => `<option value="${esc(k)}"${k === v ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
     box.innerHTML = `<div class="dr-panel db-panel"><div class="dr-head"><b>📊 Tableau de bord (écran couleur)</b><span class="dr-hint">Place les éléments à la souris ; le coin en bas à droite change la taille.</span><button data-a="close">Fermer</button></div>
       <div class="insp-row"><b>Ajouter</b>${([['text', 'Texte'], ['value', 'Valeur'], ['gauge', 'Cadran'], ['bar', 'Barre'], ['graph', 'Courbe'], ['button', 'Bouton tactile']] as const).map(([k, l]) => `<button data-add="${k}">+ ${l}</button>`).join('')}</div>
-      <div class="db-body"><div class="db-screen" style="width:${240 * K}px;height:${320 * K}px">${d.widgets.map(preview).join('')}</div>
+      <div class="db-body"><div class="db-screen" style="width:${SW * K}px;height:${SH * K}px">${d.widgets.map(preview).join('')}</div>
       <div class="db-side">${W ? `<div class="section-head">${({ text: 'Texte', value: 'Valeur', gauge: 'Cadran', bar: 'Barre', graph: 'Courbe', button: 'Bouton tactile' } as const)[W.kind]}</div>
         ${W.kind === 'text' || W.kind === 'value' || W.kind === 'button' ? `<label>${W.kind === 'value' ? 'Nom' : 'Texte'} <input data-k="text" value="${esc(W.text)}" maxlength="20"></label>` : ''}
         ${W.kind !== 'text' ? `<label>${W.kind === 'button' ? 'Variable (0 / 1)' : 'Mesure'} ${W.kind === 'button' ? `<input data-k="srcvar" value="${esc(W.src.startsWith('var:') ? W.src.slice(4) : '')}" placeholder="bouton_${esc(W.text.toLowerCase())}">` : srcSel(W.src)}</label>` : ''}
@@ -147,11 +153,11 @@ export function openDashboard(d: Dashboard, c: Circuit, vars: string[], label: (
     const dx = Math.round((e.clientX - drag.sx) / K), dy = Math.round((e.clientY - drag.sy) / K);
     const w = drag.w;
     if (drag.mode === 'move') {
-      w.x = Math.max(0, Math.min(240 - w.w, drag.ox + dx));
-      w.y = Math.max(0, Math.min(320 - w.h, drag.oy + dy));
+      w.x = Math.max(0, Math.min(SW - w.w, drag.ox + dx));
+      w.y = Math.max(0, Math.min(SH - w.h, drag.oy + dy));
     } else {
-      w.w = Math.max(20, Math.min(240 - w.x, drag.ow + dx));
-      w.h = Math.max(10, Math.min(320 - w.y, drag.oh + dy));
+      w.w = Math.max(20, Math.min(SW - w.x, drag.ow + dx));
+      w.h = Math.max(10, Math.min(SH - w.y, drag.oh + dy));
     }
     render();
   });
@@ -167,10 +173,11 @@ export function openDashboard(d: Dashboard, c: Circuit, vars: string[], label: (
     const colv = el.closest<HTMLElement>('[data-col]')?.dataset.col;
     const W = d.widgets.find((x) => x.id === sel);
     if (add) {
-      const y = Math.min(300, d.widgets.reduce((m, w) => Math.max(m, w.y + w.h + 8), 8));
+      const y = Math.min(SH - 20, d.widgets.reduce((m, w) => Math.max(m, w.y + w.h + 8), 8));
       const w: Widget = { id: 'w' + Date.now().toString(36), kind: add, x: 10, y, src: sources()[0]?.[0] ?? '', min: 0, max: 100, unit: '', text: '', color: '0xFFFF', w: 100, h: 20, ...DEF[add] } as Widget;
       if (add === 'button') w.src = '';
-      w.y = Math.min(w.y, 320 - w.h);
+      if (small) (w.x = 4), (w.w >>= 1), (w.h = Math.max(10, w.h >> 1));
+      w.y = Math.min(w.y, SH - w.h);
       d.widgets.push(w);
       sel = w.id;
     } else if (colv && W) W.color = colv;

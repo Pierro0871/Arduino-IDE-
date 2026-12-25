@@ -4,11 +4,11 @@ import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { CPart } from './circuit';
 import { pinName } from './circuit';
-import { espCode } from './boards';
+import { code8266, espCode } from './boards';
 
 export const SEG_TYPES = ['tm1637', 'ht16k33', 'max7219', 'seg4', 'display', 'seg7'] as const;
 export const isSeg = (p?: { type: string }) => !!p && (SEG_TYPES as readonly string[]).includes(p.type);
-export const segSize = (p: { type: string }) => (p.type === 'seg7' ? 1 : p.type === 'display' ? 2 : p.type === 'max7219' ? 8 : 4);
+export const segSize = (p: { type: string; digits?: number }) => (p.type === 'seg7' ? 1 : p.type === 'display' ? 2 : p.type === 'max7219' ? 8 : p.type === 'tm1637' && p.digits === 6 ? 6 : 4);
 
 /** The shape of each character, from the space (32) to z (122). */
 const SHAPES: Record<string, number> = {
@@ -55,12 +55,12 @@ export function fourCode(): string {
   const n = list.length;
   const row = (keys: string[]) => list.map((x) => `{${keys.map((k) => x.pins[k]).join(', ')}}`).join(', ');
   const anode = list.map((x) => (x.p.anode ? 'true' : 'false')).join(', ');
-  return `${espCode() ? '#include <esp_timer.h>\n' : ''}// Afficheur 4 chiffres sans module : les chiffres s'allument l'un après l'autre, 250 fois par seconde
+  return `${code8266() ? '#include <Ticker.h>\nTicker quatreMinuterie;\n' : espCode() ? '#include <esp_timer.h>\n' : ''}// Afficheur 4 chiffres sans module : les chiffres s'allument l'un après l'autre, 250 fois par seconde
 const uint8_t QUATRE_SEG[${n}][8] = {${row(SEGS)}};  // A B C D E F G et le point
 const uint8_t QUATRE_CHIFFRE[${n}][4] = {${row(DIGS)}};    // le commun de chaque chiffre
 const bool QUATRE_ANODE[${n}] = {${anode}};                // anode commune : tout est à l'envers
 volatile uint8_t quatreCases[${n}][4];
-void ${espCode() ? 'quatreBalayer(void *)' : 'quatreBalayer()'} {
+void ${espCode() && !code8266() ? 'quatreBalayer(void *)' : 'quatreBalayer()'} {
   static uint8_t c = 0;
   uint8_t avant = c;
   c = (c + 1) & 3;
@@ -75,7 +75,7 @@ ${espCode() ? '' : 'ISR(TIMER0_COMPA_vect) { quatreBalayer(); }  // toutes les m
     for (uint8_t i = 0; i < 4; i++) { pinMode(QUATRE_CHIFFRE[a][i], OUTPUT); digitalWrite(QUATRE_CHIFFRE[a][i], !QUATRE_ANODE[a]); }
     for (uint8_t i = 0; i < 8; i++) pinMode(QUATRE_SEG[a][i], OUTPUT);
   }
-${espCode() ? `  esp_timer_create_args_t reglage = {};
+${code8266() ? '  quatreMinuterie.attach_ms(1, quatreBalayer);' : espCode() ? `  esp_timer_create_args_t reglage = {};
   reglage.callback = quatreBalayer;
   reglage.name = "afficheur";
   static esp_timer_handle_t minuterie;
@@ -171,7 +171,7 @@ export function segCode(needs: Set<SegNeed>, frames: string[]): string {
     const k = (count[x.p.type] = (count[x.p.type] ?? -1) + 1);
     const t = x.p.type;
     const body =
-      t === 'tm1637' ? `${many ? `tmChoisir(${k}); ` : ''}memcpy(tmSeg, c, 4); tmEnvoyer();` :
+      t === 'tm1637' ? `${many ? `tmChoisir(${k}); ` : ''}memcpy(tmSeg, c, ${segSize(x.p)}); tmEnvoyer();` :
       t === 'ht16k33' ? `htEnvoyer(${k}, c);` :
       t === 'max7219' ? `mxEnvoyer(${k}, c);` :
       t === 'seg4' ? `for (uint8_t i = 0; i < 4; i++) quatreCases[${k}][i] = c[i];` :
@@ -245,7 +245,7 @@ void segTexte(uint8_t a, const String &s, bool droite, unsigned int pas) {
   segDernier[a] = millis();
   segEnvoyer(a, c);
 }`);
-  if (has('nombre')) parts.push(`const bool SEG_DEUXPOINTS[${n}] = {${list.map((x) => (x.p.type === 'tm1637' && !x.p.points ? 'true' : 'false')).join(', ')}};  // la virgule ne peut être qu'au milieu
+  if (has('nombre')) parts.push(`const bool SEG_DEUXPOINTS[${n}] = {${list.map((x) => (x.p.type === 'tm1637' && !x.p.points && x.p.digits !== 6 ? 'true' : 'false')).join(', ')}};  // la virgule ne peut être qu'au milieu
 void segNombre(uint8_t a, float v, uint8_t dec, bool zeros, const char *unite, uint8_t trop) {
   uint8_t t = SEG_TAILLE[a], c[12], u[4], o[${large}] = ${zeros};
   uint8_t nu = segEnCases(unite, u, 2);
@@ -288,7 +288,7 @@ void segPaire(uint8_t a, int g, int d, bool points) {
     c[1] = SEG_CHIFFRES[v % 10];
     if (gauche && points) c[t - 1] |= 0x80;
   } else {
-    ${big ? 'uint8_t *m = c + (t - 4) / 2;  // sur 8 chiffres : au milieu\n    ' : ''}${big ? 'm' : 'c'}[0] = SEG_CHIFFRES[g / 10];
+    ${big ? 'uint8_t *m = c + (t - 4) / 2;  // sur 6 ou 8 chiffres : au milieu\n    ' : ''}${big ? 'm' : 'c'}[0] = SEG_CHIFFRES[g / 10];
     ${big ? 'm' : 'c'}[1] = SEG_CHIFFRES[g % 10] | (points ? 0x80 : 0);
     ${big ? 'm' : 'c'}[2] = SEG_CHIFFRES[d / 10];
     ${big ? 'm' : 'c'}[3] = SEG_CHIFFRES[d % 10];
@@ -301,13 +301,15 @@ void segPaire(uint8_t a, int g, int d, bool points) {
     segMontrer(a, c);
     return;
   }
-  ${big ? `if (SEG_TAILLE[a] == 8) {  // 4 chiffres par joueur : l'un à gauche, l'autre à droite
-    uint8_t c[8] = ${zeros};
-    char b[6];
-    dtostrf(constrain(g, 0, 9999), 1, 0, b);
+  ${big ? `if (SEG_TAILLE[a] > 4) {  // la moitié des chiffres pour chaque joueur : l'un à gauche, l'autre à droite
+    const uint8_t moitie = SEG_TAILLE[a] / 2;
+    const int maxi = moitie == 4 ? 9999 : 999;
+    uint8_t c[${large}] = ${zeros};
+    char b[8];
+    dtostrf(constrain(g, 0, maxi), 1, 0, b);
     for (uint8_t i = 0; b[i]; i++) c[i] = SEG_CHIFFRES[b[i] - '0'];
-    dtostrf(constrain(d, 0, 9999), 4, 0, b);
-    for (uint8_t i = 0; b[i]; i++) if (b[i] != ' ') c[4 + i] = SEG_CHIFFRES[b[i] - '0'];
+    dtostrf(constrain(d, 0, maxi), moitie, 0, b);
+    for (uint8_t i = 0; b[i]; i++) if (b[i] != ' ') c[moitie + i] = SEG_CHIFFRES[b[i] - '0'];
     segMontrer(a, c);
     return;
   }
@@ -364,7 +366,7 @@ long segSecondes(uint8_t a) {
 }`);
   if (has('dessin')) parts.push(`void segDessin(uint8_t a, const uint8_t *image) {
   uint8_t c[${large}];
-  memcpy_P(c, image, ${big ? 'SEG_TAILLE[a] > 4 ? 8 : 4' : '4'});
+  memcpy_P(c, image, ${big ? 'max((uint8_t)4, SEG_TAILLE[a])' : '4'});
   segMontrer(a, c);
 }`);
   if (has('anim')) parts.push(`const uint8_t *segImages[${n}];
@@ -380,7 +382,7 @@ void segAnimer(uint8_t a, const uint8_t *images, uint8_t nombre, unsigned int pa
   segMode[a] = 2;
   segDernier[a] = millis();
   uint8_t c[${large}];
-  memcpy_P(c, images, ${big ? 'SEG_TAILLE[a] > 4 ? 8 : 4' : '4'});
+  memcpy_P(c, images, ${big ? 'max((uint8_t)4, SEG_TAILLE[a])' : '4'});
   segEnvoyer(a, c);
 }`);
   if (frames.length) parts.push(frames.join('\n'));
@@ -399,6 +401,11 @@ ${big ? `      else if (SEG_TAILLE[a] == 8) {  // heures - minutes - secondes
         const uint8_t v[3] = {(uint8_t)min(99L, s / 3600), (uint8_t)(s / 60 % 60), (uint8_t)(s % 60)};
         uint8_t c[8];
         for (uint8_t i = 0; i < 3; i++) { c[3 * i] = SEG_CHIFFRES[v[i] / 10]; c[3 * i + 1] = SEG_CHIFFRES[v[i] % 10]; if (i < 2) c[3 * i + 2] = 0x40; }
+        segEnvoyer(a, c);
+      } else if (SEG_TAILLE[a] == 6) {  // heures . minutes . secondes
+        const uint8_t v[3] = {(uint8_t)min(99L, s / 3600), (uint8_t)(s / 60 % 60), (uint8_t)(s % 60)};
+        uint8_t c[8];
+        for (uint8_t i = 0; i < 3; i++) { c[2 * i] = SEG_CHIFFRES[v[i] / 10]; c[2 * i + 1] = SEG_CHIFFRES[v[i] % 10] | (i < 2 ? 0x80 : 0); }
         segEnvoyer(a, c);
       }
 ` : ''}      else if (SEG_TAILLE[a] < 4 && s < (SEG_TAILLE[a] == 2 ? 100 : 10)) {
@@ -420,7 +427,7 @@ ${big ? `      else if (SEG_TAILLE[a] == 8) {  // heures - minutes - secondes
         segImage[a] = 0;
         if (!segBoucle[a]) { segMode[a] = 0; continue; }  // finie : la dernière image reste
       }
-${big ? '      uint8_t c[8], pas = SEG_TAILLE[a] > 4 ? 8 : 4;\n      memcpy_P(c, segImages[a] + segImage[a] * pas, pas);' : '      uint8_t c[4];\n      memcpy_P(c, segImages[a] + segImage[a] * 4, 4);'}
+${big ? '      uint8_t c[8], pas = max((uint8_t)4, SEG_TAILLE[a]);\n      memcpy_P(c, segImages[a] + segImage[a] * pas, pas);' : '      uint8_t c[4];\n      memcpy_P(c, segImages[a] + segImage[a] * 4, 4);'}
       segEnvoyer(a, c);
     }`);
     parts.push(`// Les textes, les animations et le temps avancent tout seuls, sans bloquer le programme

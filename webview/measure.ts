@@ -16,6 +16,7 @@ export function i2cOf(p: CPart): number | null {
   if (p.type === 'lcd') return p.lcdBus === 'parallele' ? null : p.i2cAddr ?? 0x27;
   if (p.type === 'oled') return p.i2cAddr ?? 0x3c;
   if (p.type === 'ht16k33') return p.i2cAddr ?? 0x70;
+  if (p.type === 'pca9685') return p.i2cAddr ?? 0x40;
   if (p.type === 'rtc' || p.type === 'mpu') return 0x68;
   return null;
 }
