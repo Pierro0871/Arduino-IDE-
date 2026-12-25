@@ -32,7 +32,7 @@ import { newRun, paintRun, played, Run, tested, whyBlock, whyDialog, worth } fro
 import { extractDialog } from './extractfn';
 import { setupMultiSelect } from './multiselect';
 import { lookDialog } from './screenlook';
-import { ICONS_OR_NOT, TITLE_COLORS } from './blocks';
+import { ICONS_OR_NOT, TFT_COLORS, TITLE_COLORS } from './blocks';
 import { replaceDialog } from './replace';
 import { readDialog, sentence } from './readprog';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
@@ -1044,7 +1044,7 @@ function restore(json: string) {
 type Act = { k: 'blocs' | 'montage' | 'dessins'; at: number; group?: string; was?: string; now?: string };
 const acts: Act[] = [], undone: Act[] = [];
 let artNow = '';
-const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'fonts', 'lcdGlyphs'] as const;
+const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'fonts', 'lcdGlyphs', 'swatches', 'layers'] as const;
 const artJson = () => JSON.stringify(ART.map((k) => state[k]));
 const artOpen = () => !!document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #web-dlg, #seg-dlg');
 function note(a: Act) {
@@ -1679,6 +1679,9 @@ function writeOnScreen(p: CPart, select?: string) {
     ws, part: p, label: partLabel(ed.circuit, p), t,
     values: valueChoices, select,
     conds: () => ed.circuit.parts.filter((x) => x.type === 'button').map((x) => ({ label: `${partLabel(ed.circuit, x)} ${t('appuyé')}`, json: { type: 'comp_button', fields: { PART: x.id } } })),
+    colours: TFT_COLORS,
+    blocks: () => curStep !== 'programmer' && goStep('programmer'),
+    changed: () => (noteArt(), scheduleSave()),
     tools: [], // the other editors are in the bar of the studio
     look: (done) => lookDialog(ws, p, t, { icons: ICONS_OR_NOT, colors: TITLE_COLORS }, (text, ok) => (setStatus(text, ok ? 'ok' : 'err'), done())),
   });
@@ -2869,6 +2872,8 @@ function loadProject(p: Project | undefined | null) {
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
+  state.swatches = Array.isArray(project.swatches) ? project.swatches.filter((s) => /^0x[0-9A-F]{4}$/.test(s?.c)) : [];
+  state.layers = project.layers && typeof project.layers === 'object' ? project.layers : {};
   state.light = !!project.light;
   machine = project.machine && Array.isArray(project.machine.states) ? project.machine : null;
   dashboard = project.dashboard && Array.isArray(project.dashboard.widgets) ? project.dashboard : null;
@@ -5807,7 +5812,7 @@ $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {

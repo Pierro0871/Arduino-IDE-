@@ -20,6 +20,8 @@ export interface Project {
   dashboard?: any; // the dashboard of the colour screen
   wiredRef?: { k: string; a: string; b: string }[]; // the wiring of the real board, as the user last confirmed it
   scenarios?: Scenario[]; // actions recorded in the simulation
+  swatches?: { n: string; c: string }[];
+  layers?: Record<string, { n?: string; l?: 1 }>;
   light?: boolean; // « Alléger le programme »
   breakpoints?: string[]; // ids of the blocks where the simulation stops
   tuned?: string[]; // ids of the numbers changed live on the real board

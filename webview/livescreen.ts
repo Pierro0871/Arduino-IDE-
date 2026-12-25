@@ -6,6 +6,7 @@ import { state } from './state';
 import type { CPart } from './circuit';
 import { glyphBits } from './lcdpix';
 import { ECR_ICONES } from './generator';
+import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 type B = Blockly.Block;
@@ -19,12 +20,15 @@ export interface LiveHost {
   t: (s: string) => string;
   tools: [string, () => void][]; // other windows: drawings, animations…
   closed?: () => void;
+  blocks?: () => void; // shows the blocks beside the small window
+  changed?: () => void; // something outside the blocks: the name of a layer, a colour
+  colours?: [string, string][]; // the ready-made colours: [name, 0xRRRR]
   look?: (done: () => void) => void; // the same style on every page
   select?: string; // a block to show first
   conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
-interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number }
-interface View { name: string; items: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View }
+interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number; off?: boolean }
+interface View { name: string; items: Item[]; all: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View }
 interface Pen { px: (x: number, y: number, w?: number, h?: number, c?: string) => void; text: (s: string, x: number, y: number, size: number, c?: string) => void; wipe: (x: number, y: number, w: number, h: number) => void }
 
 export const screenKind = (p: CPart): Kind | null => (p.type === 'lcd' || p.type === 'oled' || p.type === 'tft' ? p.type : null);
@@ -42,7 +46,13 @@ const constant = (b: B, n: string): number | null => {
   const x = input(b, n);
   return x?.type === 'math_number' ? Number(x.getFieldValue('NUM')) : null;
 };
-const at = (b: B, n: string, def: number) => constant(b, n) ?? def;
+/** « Essai »: the values tried in the editor, by name. */
+const tries = new Map<string, string>();
+const tried = (x: B | null) => (x && tries.size ? tries.get(nameOf(x)) : undefined);
+const at = (b: B, n: string, def: number) => {
+  const c = constant(b, n), v = c === null ? Number(tried(input(b, n)) ?? NaN) : c;
+  return Number.isNaN(v) ? def : v;
+};
 /** The names shown for the values: those of the menu of values. */
 let choicesNow: ValueChoice[] = [];
 const shortOf = (c: ValueChoice) => c.short ?? c.label.slice(0, 10);
@@ -55,6 +65,8 @@ export function markup(x: B | null, sample = false): string {
   if (x.type === 'math_number') return String(x.getFieldValue('NUM')).replace('.', ',');
   if (x.type === 'text_join') return x.inputList.filter((i) => i.connection).map((i) => markup(i.connection!.targetBlock(), sample)).join('');
   if (!sample) return `{${nameOf(x)}}`;
+  const v = tried(x);
+  if (v !== undefined) return v;
   return x.outputConnection?.getCheck()?.includes('String') ? 'texte' : x.outputConnection?.getCheck()?.includes('Boolean') ? 'oui' : '12';
 }
 const values = (x: B | null, out = new Map<string, any>()): Map<string, any> => {
@@ -264,14 +276,18 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
   const g = screenGrid(part);
   const out: View[] = [];
   margin = 0;
-  const open = (name: string, into: Blockly.Connection | null): View => (out.push({ name, items: [], other: [], blocks: [], after: null, into }), out.at(-1)!);
+  const open = (name: string, into: Blockly.Connection | null): View => (out.push({ name, items: [], all: [], other: [], blocks: [], after: null, into }), out.at(-1)!);
   const walk = (first: B | null, v: View): View => {
     let n = 1;
     for (let b = first; b; b = b.getNextBlock()) {
-      if (!b.isEnabled()) continue;
+      if (!b.isEnabled()) { // hidden in the layers: still in the list
+        const s = b.getFieldValue('PART') === part.id && SHAPES[b.type]?.(b, g);
+        if (s) v.all.push({ b, ...s, off: true });
+        continue;
+      }
       const mine = b.getFieldValue('PART') === part.id;
       if ((b.type === 'comp_screen_clear' || b.type === 'comp_tft_clear') && mine) {
-        if (v.items.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
+        if (v.all.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
         v.after = b;
         v.blocks.push(b);
         margin = 0;
@@ -281,6 +297,7 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
       const shape = mine && SHAPES[b.type]?.(b, g);
       if (shape) {
         v.items.push({ b, ...shape });
+        v.all.push(v.items.at(-1)!);
         v.blocks.push(b);
         if (b.getSurroundParent() === (v.after ?? first)!.getSurroundParent() || !v.after) v.after = b;
         continue;
@@ -335,6 +352,8 @@ export function paintView(cv: HTMLCanvasElement, part: CPart, v: View, k: number
     c.globalAlpha = a;
   };
   wipe(0, 0, g.w, g.h);
+  const clear = v.blocks.find((b) => b.type === 'comp_tft_clear');
+  if (clear) (c.fillStyle = hexColor(clear, 'COLOR', ink.bg)), c.fillRect(0, 0, cv.width, cv.height);
   const dot = ink.cell && k > 2 ? 1 : 0; // the little gap between the dots of an LCD
   const pen: Pen = {
     wipe,
@@ -395,6 +414,7 @@ const ARRANGE: [string, string, string][] = [
   ['t', 'En haut', bars(false, 1.5, [4, 10], [4, 6])], ['m', 'Au milieu', bars(false, 8, [3, 10], [5, 6])], ['b', 'En bas', bars(false, 14.5, [2, 10], [6, 6])],
   ['gh', 'Même écart entre eux, de gauche à droite', AL('M1.5 1v14M14.5 1v14M6 4h4v8H6z')], ['gv', 'Même écart entre eux, de haut en bas', AL('M1 1.5h14M1 14.5h14M4 6h8v4H4z')],
 ];
+const remember = (k: string, v?: string) => { try { if (v === undefined) return localStorage.getItem('blocs-studio-' + k) ?? ''; localStorage.setItem('blocs-studio-' + k, v); } catch { /* not kept */ } return v ?? ''; };
 let box: HTMLElement | null = null;
 export function closeLiveScreen() {
   box?.dispatchEvent(new Event('live-close'));
@@ -407,25 +427,35 @@ export function openLiveScreen(host: LiveHost) {
   const el = (box = document.createElement('div'));
   el.id = 'live-scr';
   el.setAttribute('role', 'dialog');
-  const K = kind === 'tft' ? 1 : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
-  el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select><button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
-    <div class="lv-tools"><button data-add="text">T ${esc(t('Texte'))}</button><button data-add="value"># ${esc(t('Valeur'))}</button><button data-add="icon">☺ ${esc(t('Icône'))}</button><button data-add="bar">▬ ${esc(t('Barre'))}</button>${kind === 'lcd' ? '' : `<button data-add="rect">▭ ${esc(t('Rectangle'))}</button>`}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">⎚ ${esc(t('Nouvelle page'))}</button>
-      <button data-l="look">🎨 ${esc(t('Style des pages'))}</button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
-    <div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas></canvas><div class="lv-more"></div><div class="lv-sel" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div>
-    <div class="lv-prop"></div>`;
+  const K0 = kind === 'tft' ? 1 : kind === 'oled' ? 4 : g.cols === 20 ? 4 : 5;
+  let K = K0, zoom = 0; // dots of the picture, and pixels of the page, for one dot of the screen (0: as wide as the window)
+  const shape = (id: string, ic: string, label: string) => (kind === 'lcd' ? '' : `<button data-add="${id}" title="${esc(t(label))}">${lineIcon(ic)}<span>${esc(t(label))}</span></button>`);
+  const tabBtn = (id: string, ic: string, label: string) => `<button role="tab" data-tab="${id}">${lineIcon(ic, 15)} ${esc(t(label))}</button>`;
+  el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select>
+      <span class="lv-only"><button data-z="-" title="${esc(t('Dézoomer'))} (Ctrl+molette)">${lineIcon('zoomout')}</button><button data-z="0" class="lv-pc" title="${esc(t('Adapter à la fenêtre'))}"></button><button data-z="+" title="${esc(t('Zoomer'))} (Ctrl+molette)">${lineIcon('zoom')}</button><button data-l="grid" title="${esc(t('Grille'))}">${lineIcon('grid')}</button></span>
+      <button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
+    <div class="lv-tools"><button data-l="arrow" class="lv-only" title="${esc(t('Choisir et déplacer'))}">${lineIcon('select')}<span>${esc(t('Choisir'))}</span></button><button data-add="text" title="${esc(t('Texte'))}">${lineIcon('text')}<span>${esc(t('Texte'))}</span></button><button data-add="value" title="${esc(t('Valeur'))}">${lineIcon('hash')}<span>${esc(t('Valeur'))}</span></button><button data-add="icon" title="${esc(t('Icône'))}">${lineIcon('smile')}<span>${esc(t('Icône'))}</span></button><button data-add="bar" title="${esc(t('Barre'))}">${lineIcon('bar')}<span>${esc(t('Barre'))}</span></button>${shape('rect', 'rect', 'Rectangle')}${shape('circle', 'circle', 'Cercle')}${shape('line', 'line', 'Ligne')}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">${lineIcon('page')}<span>${esc(t('Nouvelle page'))}</span></button>
+      <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
+    <div class="lv-main"><div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas class="lv-cv"></canvas><div class="lv-grid" hidden></div><div class="lv-more"></div><div class="lv-sel lv-one" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div><canvas class="lv-rx"></canvas><canvas class="lv-ry"></canvas></div>
+    <div class="lv-pages" aria-label="${esc(t('Pages'))}"></div>
+    <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('try', 'press', 'Essai')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
   document.body.appendChild(el);
   const $ = <E extends HTMLElement>(s: string) => el.querySelector<E>(s)!;
-  const cv = $<HTMLCanvasElement>('canvas'), selBox = $('.lv-sel'), field = $<HTMLInputElement>('.lv-in'), prop = $('.lv-prop');
+  const cv = $<HTMLCanvasElement>('.lv-cv'), selBox = $('.lv-one'), field = $<HTMLInputElement>('.lv-in'), prop = $('.lv-prop');
   let views: View[] = [], cur = 0, sel: string | null = null, moving: { dx: number; dy: number } | null = null, group = '';
   const more = new Set<string>(); // the other chosen elements, besides `sel`
   let guides: { v?: number; h?: number }[] = [], frameNow: { x: number; y: number; w: number; h: number } | null = null;
+  let tool: 'sel' | 'rect' | 'circle' | 'line' | 'bar' | 'pipette' = 'sel', tab = remember('tab') || 'layers', grid = remember('grid') === '1', shown = { rows: '', pages: '' };
+  let full = remember('mini') !== '1' && innerWidth > 700;
+  const stage = $('.lv-stage'), panel = $('.lv-panel'), strip = $('.lv-pages');
+  const locked = (b: B) => !!layerInfo(b.id).l;
   const view = () => views[cur];
-  const picked = () => view()?.items.filter((i) => i.b.id === sel || more.has(i.b.id)) ?? [];
+  const picked = () => view()?.all.filter((i) => i.b.id === sel || more.has(i.b.id)) ?? [];
   const around = (l: Item[]) => {
     const x = Math.min(...l.map((i) => i.x)), y = Math.min(...l.map((i) => i.y));
     return { x, y, w: Math.max(...l.map((i) => i.x + i.w)) - x, h: Math.max(...l.map((i) => i.y + i.h)) - y };
   };
-  const item = () => view()?.items.find((i) => i.b.id === sel) ?? null;
+  const item = () => view()?.all.find((i) => i.b.id === sel) ?? null;
   const scale = () => cv.getBoundingClientRect().width / g.w || K;
   const step = (f: () => void, id?: string) => {
     const old = Blockly.Events.getGroup();
@@ -440,9 +470,266 @@ export function openLiveScreen(host: LiveHost) {
     $('.lv-more').innerHTML = picked().filter((x) => x !== i).map((x) => `<div class="lv-sel" style="${css(x)}"></div>`).join('')
       + guides.map((l) => (l.v !== undefined ? `<i style="left:${l.v * k}px;top:0;bottom:0;width:1px"></i>` : `<i style="top:${l.h! * k}px;left:0;right:0;height:1px"></i>`)).join('')
       + (frameNow ? `<b style="left:${frameNow.x * k}px;top:${frameNow.y * k}px;width:${frameNow.w * k}px;height:${frameNow.h * k}px"></b>` : '');
+    rulers();
     if (!i) return;
     selBox.style.cssText = css(i);
     selBox.classList.toggle('over', i.over > 0);
+    selBox.classList.toggle('ghost', !!i.off);
+    selBox.innerHTML = moving ? '' : handles(i).map((h) => `<i data-h="${h}" style="${spot(i, h, k)}"></i>`).join('');
+  };
+  /* ---- Space: zoom, rulers, grid ---- */
+  const fit = () => {
+    const m = $('.lv-main'), z = Math.min((m.clientWidth - 64) / g.w, (m.clientHeight - 64) / g.h, 10);
+    return z >= 2 ? Math.floor(z) : z >= 1 ? Math.floor(z * 2) / 2 : Math.max(0.2, z);
+  };
+  const size = () => {
+    el.classList.toggle('full', full);
+    const z = zoom || (full ? fit() : 0);
+    K = z ? Math.max(1, Math.ceil(z)) : K0;
+    cv.style.width = z ? g.w * z + 'px' : '';
+    $('.lv-pc').textContent = Math.round((z || K0) * 100) + ' %';
+    const b = $('[data-l=mini]');
+    b.innerHTML = lineIcon(full ? 'split' : 'fit') + `<span>${esc(t(full ? 'Voir les blocs' : 'Plein espace'))}</span>`;
+    b.title = t(full ? 'Petite fenêtre, à côté des blocs' : 'L’écran au centre, les outils autour');
+    const gr = $('.lv-grid');
+    gr.hidden = !grid;
+    if (z) gr.style.backgroundSize = `${g.cw * z}px ${g.ch * z}px`;
+    $('[data-l=grid]').classList.toggle('on', grid);
+  };
+  const setFull = (on: boolean) => {
+    full = on;
+    if (!on) (zoom = 0), host.blocks?.();
+    remember('mini', on ? '0' : '1');
+    el.style.left = el.style.top = el.style.right = '';
+    refresh();
+  };
+  const zoomTo = (z: number) => {
+    const now = zoom || fit();
+    zoom = z ? Math.max(0.5, Math.min(24, z > 0 ? (now < 2 ? now + 0.5 : now + 1) : now <= 2 ? now - 0.5 : now - 1)) : 0;
+    refresh(false);
+  };
+  /** The graduated edges, in dots of the screen. */
+  function rulers() {
+    if (!full) return;
+    const at0 = cv.getBoundingClientRect(), k = scale(), dpr = devicePixelRatio || 1, every = [5, 10, 20, 50, 100].find((s) => s * k >= 34) ?? 100;
+    const style = getComputedStyle(el), i = picked().length ? around(picked()) : null;
+    for (const [cls, across] of [['.lv-rx', true], ['.lv-ry', false]] as const) {
+      const r = $<HTMLCanvasElement>(cls), b = r.getBoundingClientRect(), long = across ? b.width : b.height, o = across ? at0.left - b.left : at0.top - b.top, max = across ? g.w : g.h;
+      r.width = b.width * dpr;
+      r.height = b.height * dpr;
+      const c = r.getContext('2d')!;
+      c.scale(dpr, dpr);
+      if (i) {
+        c.fillStyle = 'rgba(59,142,255,.35)';
+        const a = o + (across ? i.x + (moving?.dx ?? 0) : i.y + (moving?.dy ?? 0)) * k, l = (across ? i.w : i.h) * k;
+        across ? c.fillRect(a, 0, l, 18) : c.fillRect(0, a, 18, l);
+      }
+      c.strokeStyle = c.fillStyle = style.color;
+      c.globalAlpha = 0.7;
+      c.font = '9px system-ui';
+      c.beginPath();
+      for (let n = 0; n <= max; n += every / 5) {
+        const q = Math.round(o + n * k) + 0.5, big = n % every === 0;
+        if (q < 0 || q > long) continue;
+        across ? (c.moveTo(q, 18), c.lineTo(q, big ? 6 : 14)) : (c.moveTo(18, q), c.lineTo(big ? 6 : 14, q));
+        if (!big) continue;
+        if (across) c.fillText(String(n), q + 2, 9);
+        else { c.save(); c.translate(8, q - 2); c.rotate(-Math.PI / 2); c.fillText(String(n), 0, 0); c.restore(); }
+      }
+      c.stroke();
+    }
+  }
+  /* ---- Handles ---- */
+  const isLine = (b: B) => !!b.getInput('X1');
+  const handles = (i: Item): string[] => {
+    const b = i.b, has = (n: string) => !!b.getInput(n) && constant(b, n) !== null;
+    if (locked(b) || i.off || more.size) return [];
+    if (isLine(b)) return ['X1', 'Y1', 'X2', 'Y2'].every(has) ? ['p1', 'p2'] : [];
+    if (has('R')) return ['nw', 'ne', 'se', 'sw'];
+    const w = has('W') && has('X'), h = has('H') && has('Y');
+    if (w || h) return [...(w && h ? ['nw', 'ne', 'se', 'sw'] : []), ...(h ? ['n', 's'] : []), ...(w ? ['e', 'w'] : [])];
+    const f = b.getField('SIZE'), big = f instanceof Blockly.FieldDropdown || has('SIZE');
+    return big && textInput(b) === 'TEXT' ? ['se'] : [];
+  };
+  const spot = (i: Item, h: string, k: number) => {
+    const [x, y] = h[0] === 'p' ? [at(i.b, 'X' + h[1], 0) - i.x + 0.5, at(i.b, 'Y' + h[1], 0) - i.y + 0.5] : [h.includes('w') ? 0 : h.includes('e') ? Math.min(i.w, g.w - i.x + 1) : i.w / 2, h.includes('n') ? 0 : h.includes('s') ? i.h : i.h / 2];
+    return `left:${x * k}px;top:${y * k}px;cursor:${h[0] === 'p' ? 'crosshair' : (h.length === 2 ? h : h) + '-resize'}`;
+  };
+  const setNum = (b: B, n: string, v: number) => { if (constant(b, n) !== null && constant(b, n) !== v) input(b, n)!.setFieldValue(v, 'NUM'); };
+  /** Pulls a handle to a point of the screen. */
+  const resize = (b: B, h: string, box0: { x: number; y: number; w: number; h: number }, p: { x: number; y: number }, keep: boolean, id: string) => {
+    const x = Math.round(Math.max(0, Math.min(g.w, p.x))), y = Math.round(Math.max(0, Math.min(g.h, p.y)));
+    step(() => {
+      if (h[0] === 'p') {
+        const o = h[1] === '1' ? '2' : '1', ox = at(b, 'X' + o, 0), oy = at(b, 'Y' + o, 0);
+        const flat = keep && Math.abs(x - ox) >= Math.abs(y - oy);
+        setNum(b, 'X' + h[1], Math.min(g.w - 1, keep && !flat ? ox : x));
+        setNum(b, 'Y' + h[1], Math.min(g.h - 1, flat ? oy : y));
+      } else if (b.getInput('R')) setNum(b, 'R', Math.max(1, Math.round(Math.max(Math.abs(p.x - at(b, 'X', 0)), Math.abs(p.y - at(b, 'Y', 0))))));
+      else if (b.getInput('W') || b.getInput('H')) {
+        let l = box0.x, r = box0.x + box0.w, u = box0.y, d = box0.y + box0.h;
+        if (h.includes('w')) l = Math.min(x, r - 1);
+        if (h.includes('e')) r = Math.max(x, l + 1);
+        if (h.includes('n')) u = Math.min(y, d - 1);
+        if (h.includes('s')) d = Math.max(y, u + 1);
+        if (keep && h.length === 2) { // the same proportions
+          const q = Math.max((r - l) / box0.w, (d - u) / box0.h), w = Math.round(box0.w * q), hh = Math.round(box0.h * q);
+          h.includes('w') ? (l = r - w) : (r = l + w);
+          h.includes('n') ? (u = d - hh) : (d = u + hh);
+        }
+        if (h.includes('w')) setNum(b, 'X', l);
+        if (h.includes('n')) setNum(b, 'Y', u);
+        setNum(b, 'W', r - l);
+        setNum(b, 'H', d - u);
+      } else {
+        const f = b.getField('SIZE'), now = Number(b.getInput('SIZE') ? at(b, 'SIZE', 1) : f?.getValue()) || 1, want = Math.max(1, Math.round((p.y - box0.y) / (box0.h / Number(startSize))));
+        if (f instanceof Blockly.FieldDropdown) {
+          const all = f.getOptions(false).map((o) => (Array.isArray(o) ? Number(o[1]) : NaN)).filter((n) => n), best = all.sort((m, n) => Math.abs(m - want) - Math.abs(n - want))[0];
+          if (best && best !== now) f.setValue(String(best)), keepPlace(b, now);
+        } else setNum(b, 'SIZE', Math.min(12, want));
+      }
+    }, id);
+  };
+  let startSize = 1;
+  /** The text stays where it is when its letters change size. */
+  const keepPlace = (b: B, z: number) => {
+    const now = sizeOf(b);
+    if (z !== now && b.getInput('ROW')) for (const [n, max] of [['ROW', g.rows], ['COL', g.cols]] as const) {
+      const v = constant(b, n);
+      if (v !== null) input(b, n)!.setFieldValue(Math.max(1, Math.min(Math.floor(max / now), Math.floor(((v - 1) * z) / now) + 1)), 'NUM');
+    }
+  };
+  /* ---- Tools that draw ---- */
+  const HELP: Record<string, string> = { rect: 'Glisse sur l’écran pour tracer le rectangle. Maj : carré.', circle: 'Clique au centre du cercle et glisse.', line: 'Glisse d’un bout à l’autre de la ligne. Maj : bien droite.', bar: 'Glisse sur l’écran pour placer la barre.', pipette: 'Clique sur une couleur de l’écran.' };
+  const setTool = (x: typeof tool) => {
+    tool = x;
+    el.querySelectorAll<HTMLElement>('.lv-tools [data-add], .lv-tools [data-l=arrow]').forEach((b) => b.classList.toggle('on', (b.dataset.add ?? 'sel') === x));
+    wrap.style.cursor = x === 'sel' ? '' : 'crosshair';
+    if (x !== 'sel') prop.innerHTML = `<p class="hint">${esc(t(HELP[x]))}</p>`;
+    else props();
+  };
+  const WHITE = { type: 'tft_color', fields: { COLOR: '0xFFFF' } };
+  const shapeJson = (kind_: string, p: { x: number; y: number }, q: { x: number; y: number } | null, keep = false) => {
+    const lim = (v: number, m: number) => Math.max(0, Math.min(m - 1, Math.round(v))), col = kind === 'tft' ? { COLOR: sh(kind_ === 'bar' ? { type: 'tft_color', fields: { COLOR: '0x07E0' } } : WHITE) } : {};
+    const x = lim(p.x, g.w), y = lim(p.y, g.h), un = kind === 'tft' ? 2 : 1;
+    let x2 = q ? lim(q.x, g.w) : lim(p.x + 40 * un, g.w), y2 = q ? lim(q.y, g.h) : lim(p.y + 20 * un, g.h);
+    if (keep && kind_ === 'line') Math.abs(x2 - x) >= Math.abs(y2 - y) ? (y2 = y) : (x2 = x);
+    if (keep && kind_ === 'rect') { const s = Math.max(Math.abs(x2 - x), Math.abs(y2 - y)); x2 = lim(x + s * (x2 < x ? -1 : 1), g.w); y2 = lim(y + s * (y2 < y ? -1 : 1), g.h); }
+    const nums = (o: Record<string, number>) => Object.fromEntries(Object.entries(o).map(([n, v]) => [n, sh(N(v))]));
+    const b0 = { X: Math.min(x, x2), Y: Math.min(y, y2), W: Math.max(2, Math.abs(x2 - x) + 1), H: Math.max(2, Math.abs(y2 - y) + 1) };
+    if (kind_ === 'line') return { type: `comp_${kind}_line`, fields: { PART: part.id }, inputs: { ...nums({ X1: x, Y1: y, X2: x2, Y2: y2 }), ...col } };
+    if (kind_ === 'circle') return { type: `comp_${kind}_circle`, fields: { PART: part.id, MODE: '0' }, inputs: { ...nums({ X: x, Y: y, R: q ? Math.max(1, Math.round(Math.hypot(q.x - p.x, q.y - p.y))) : 10 * un }), ...col } };
+    if (kind_ === 'bar') return { type: `comp_${kind}_bar`, fields: { PART: part.id }, inputs: { VALUE: { shadow: N(50), ...(host.values().length ? { block: host.values()[0].json } : {}) }, ...nums({ ...b0, W: Math.max(6, b0.W), H: Math.max(6, b0.H) }), ...col } };
+    return { type: `comp_${kind}_rect`, fields: { PART: part.id, MODE: '0' }, inputs: { ...nums(b0), ...col } };
+  };
+  /* ---- Colours ---- */
+  const colourOf = (b: B | undefined) => (kind !== 'tft' || !b ? null : b.type === 'comp_scr_title' ? String(b.getFieldValue('COLOR')) : b.getInput('COLOR') ? String(input(b, 'COLOR')?.getFieldValue('COLOR') ?? '') : null);
+  const giveColour = (c: string) => step(() => picked().forEach(({ b }) => {
+    if (colourOf(b) === null) return;
+    const x = b.type === 'comp_scr_title' ? b : input(b, 'COLOR');
+    if (x?.getField('COLOR')) x.setFieldValue(c, 'COLOR');
+    else plug(b, 'COLOR', { type: 'tft_color', fields: { COLOR: c } });
+  }));
+  const names = new Map((host.colours ?? []).map(([n, c]) => [c, t(n)]));
+  const swatch = (c: string, n?: string) => {
+    const s = state.swatches.find((x) => x.c === c);
+    if (s) n && (s.n = n);
+    else state.swatches.push({ c, n: n ?? names.get(c) ?? t('Couleur') + ' ' + (state.swatches.length + 1) });
+  };
+  /** The same colour everywhere: every block that has it follows. */
+  const recolour = (from: string, to: string) => {
+    if (from === to) return;
+    const list = colourBlocks(ws).filter((b) => b.getFieldValue('COLOR') === from), s = state.swatches.find((x) => x.c === from), other = state.swatches.find((x) => x.c === to);
+    if (s && other) state.swatches.splice(state.swatches.indexOf(s), 1);
+    else if (s) s.c = to;
+    else if (!other) state.swatches.push({ c: to, n: t('Couleur') + ' ' + (state.swatches.length + 1) });
+    host.changed?.();
+    step(() => list.forEach((b) => b.setFieldValue(to, 'COLOR')));
+  };
+  /* ---- Panels ---- */
+  const autoName = (b: B) => {
+    const tx = textInput(b), s = tx ? markup(input(b, tx)).trim() : '', v = b.getInput('VALUE') ? markup(input(b, 'VALUE')) : '';
+    return s && v ? `${s} : ${v}` : s || v || t({ rect: 'Rectangle', circle: 'Cercle', line: 'Ligne', bar: 'Barre', icon: 'Icône', pixel: 'Point', draw: 'Dessin', qr: 'QR code' }[b.type.match(/rect|circle|line|bar|icon|pixel|draw|qr/)?.[0] ?? ''] ?? 'Élément');
+  };
+  const tryRows = (): TryRow[] => {
+    const seen = new Map<string, any>();
+    for (const { b } of view()?.items ?? []) for (const inp of b.inputList) {
+      const x = inp.connection?.targetBlock();
+      if (x && x.outputConnection && !/^tft_|^logic_/.test(x.type)) values(x, seen);
+    }
+    const over = (name: string, v: string) => {
+      const old = tries.get(name);
+      tries.set(name, v);
+      const bad = screenViews(ws, part, t)[cur]?.items.some((i) => i.over > 0 && i.b.inputList.some((n) => values(n.connection?.targetBlock() ?? null).has(name)));
+      old === undefined ? tries.delete(name) : tries.set(name, old);
+      return bad;
+    };
+    return [...seen].map(([name, json]) => {
+      const x = Object.assign({}, json), text = /texte|text|time|uid|city/i.test(x.type) || (x.type === 'net_weather' && x.fields?.WHAT === '4');
+      const [min, max] = ({ comp_temp: [-20, 60], comp_dht: x.fields?.WHAT === 'H' ? [0, 100] : [-20, 60], comp_light: [0, 100], comp_soil: [0, 100], comp_sound: [0, 100], comp_gas: [0, 100], comp_distance: [0, 400], comp_hx711: [0, 5000], comp_pot: [0, 1023], web_read: [0, 100], net_weather: [-20, 60] } as Record<string, [number, number]>)[x.type] ?? [-999, 9999];
+      const big = text ? over(name, 'un texte assez long') : over(name, String(max)), small = !text && over(name, String(min));
+      const fits = text ? (big ? `⚠ ${t('Un texte long déborde')}` : `✓ ${t('Un texte long tient')}`) : big || small ? `⚠ ${t('Déborde avec')} ${[...(small ? [min] : []), ...(big ? [max] : [])].join(` ${t('et')} `)}` : `✓ ${t('Tient de')} ${min} ${t('à')} ${max}`;
+      return { name, text, min, max, now: tries.get(name) ?? (text ? 'texte' : '12'), fits };
+    });
+  };
+  const panels = () => {
+    if (!full || !view()) return;
+    el.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+    if (panel.contains(document.activeElement) && document.activeElement?.matches('input')) return void (tab === 'try' && tryFits());
+    const on = new Set(picked().map((i) => i.b.id)), one = item();
+    const html = tab === 'try' ? tryHtml(tryRows(), t) : tab === 'colours' && kind === 'tft' ? coloursHtml(ws, names, one ? colourOf(one.b) : null, t)
+      : layersHtml([...view().all].reverse().map((i) => ({ id: i.b.id, auto: autoName(i.b), kind: kindOf(i.b.type), off: !!i.off, on: on.has(i.b.id) })), t);
+    if (html !== shown.rows) panel.innerHTML = shown.rows = html;
+  };
+  const tryFits = () => tryRows().forEach((r) => {
+    const s = Array.from(panel.querySelectorAll<HTMLElement>('.tr')).find((x) => x.dataset.n === r.name)?.querySelector('small');
+    if (s) (s.textContent = r.fits), s.classList.toggle('bad', r.fits.startsWith('⚠'));
+  });
+  /* ---- Pages ---- */
+  const pageOf = (v: View | undefined): Stretch | null => {
+    if (!v) return null;
+    const p = v.into?.getSourceBlock();
+    if (p?.type === 'comp_scr_page') return { first: p, last: p, page: true };
+    const c = v.blocks.find(isClear);
+    return c ? stretchOf(c, part.id) : null;
+  };
+  const chain = (b: B) => { while (b.getPreviousBlock()?.getNextBlock() === b) b = b.getPreviousBlock()!; return b; };
+  const pages = () => {
+    if (!full) return;
+    const sig = views.map((v) => v.name).join('|') + g.w;
+    if (sig !== shown.pages) {
+      shown.pages = sig;
+      const k = kind === 'tft' ? 1 : 2;
+      strip.innerHTML = views.map((v, i) => `<div class="pg" data-id="${i}" title="${esc(v.name)}"><canvas></canvas><span>${esc(v.name)}</span><i><button data-pg="dup" title="${esc(t('Dupliquer la page'))}">${lineIcon('copy', 13)}</button><button data-pg="del" title="${esc(t('Supprimer la page'))}">${lineIcon('trash', 13)}</button></i></div>`).join('') + `<button data-add="clear" class="pg-new" title="${esc(t('Nouvelle page'))}">${lineIcon('plus')}</button>`;
+      strip.dataset.k = String(k);
+    }
+    strip.querySelectorAll<HTMLElement>('.pg').forEach((d, i) => {
+      paintView(d.querySelector('canvas')!, part, views[i], Number(strip.dataset.k));
+      d.classList.toggle('on', i === cur);
+      d.classList.toggle('fixed', !pageOf(views[i]));
+      d.querySelector<HTMLElement>('[data-pg=dup]')!.hidden = !views[i].all.length;
+      d.querySelector<HTMLElement>('[data-pg=del]')!.hidden = !pageOf(views[i]);
+    });
+  };
+  const showPageOf = (id: string) => {
+    const k = views.findIndex((v) => pageOf(v)?.first.id === id);
+    if (k >= 0) cur = k;
+    pick(null);
+  };
+  const dupPage = (i: number) => {
+    const s = pageOf(views[i]);
+    if (s) {
+      let id = '';
+      step(() => ((id = copyStretch(s)), s.page || keepSeen(s.first, part.id)));
+      return showPageOf(id);
+    }
+    const grp = Blockly.utils.idGenerator.genUid(), old = clip;
+    cur = i;
+    pick(null);
+    pick(view().items.at(-1)?.b.id ?? null, view().items.map((x) => x.b.id));
+    copy();
+    step(() => (newPage(), pick(null), paste()), grp);
+    clip = old;
   };
   const num = (n: string, label: string, min: number, max: number) => {
     const b = item()!.b;
@@ -595,6 +882,7 @@ export function openLiveScreen(host: LiveHost) {
   const arrangeRow = (n: number) => `<div class="lv-row lv-al">${ARRANGE.filter(([k]) => k.length === 1 || n > 2).map(([k, l, svg]) => `<button data-al="${k}" title="${esc(t(l))}${n > 1 || k.length > 1 ? '' : ' ' + esc(t('de l’écran'))}">${svg}</button>`).join('')}${n > 1 ? `<button data-al="s">${esc(t('Centrer sur l’écran'))}</button>` : ''}<button data-l="dup">${esc(t('Dupliquer'))}</button></div>`;
   const props = () => {
     const i = item(), n = picked().length;
+    if (tool !== 'sel') return;
     if (n > 1) return void (prop.innerHTML = `<div class="lv-row"><b>${n} ${esc(t('éléments choisis'))}</b><button data-l="del" class="danger">${esc(t('Supprimer'))}</button></div>${arrangeRow(n)}<p class="hint">${esc(t('Glisse-les ensemble, ou avec les flèches. Ctrl+C puis Ctrl+V : les mettre aussi sur une autre page.'))}</p>`);
     if (!i) {
       const o = view()?.other ?? [];
@@ -622,8 +910,11 @@ export function openLiveScreen(host: LiveHost) {
     const s = $<HTMLSelectElement>('[data-l=view]');
     s.innerHTML = views.map((v, i) => `<option value="${i}"${i === cur ? ' selected' : ''}>${esc(v.name)}${v.items.length ? '' : ' (' + esc(t('vide')) + ')'}</option>`).join('');
     if (!views.length) return close();
+    size();
     paintView(cv, part, view(), K);
     place();
+    panels();
+    pages();
     if (withProps && !prop.contains(document.activeElement)) props();
   };
   const pick = (id: string | null, others: string[] = []) => {
@@ -632,6 +923,7 @@ export function openLiveScreen(host: LiveHost) {
     others.forEach((x) => x !== id && more.add(x));
     refresh(false);
     props();
+    if (full && !el.contains(document.activeElement?.closest('input,select') ?? null)) stage.focus();
   };
   /** Adds a block to the page shown, after what it already writes. */
   const put = (json: any, dynamic = false) => {
@@ -700,7 +992,7 @@ export function openLiveScreen(host: LiveHost) {
     const r = cv.getBoundingClientRect();
     return { x: ((e.clientX - r.left) / r.width) * g.w, y: ((e.clientY - r.top) / r.height) * g.h };
   };
-  const hit = (p: { x: number; y: number }) => [...view().items].reverse().find((i) => p.x >= i.x - 1 && p.x <= i.x + i.w + 1 && p.y >= i.y - 1 && p.y <= i.y + i.h + 1);
+  const hit = (p: { x: number; y: number }) => [...view().items].reverse().find((i) => !locked(i.b) && p.x >= i.x - 1 && p.x <= i.x + i.w + 1 && p.y >= i.y - 1 && p.y <= i.y + i.h + 1);
   const wrap = $('.lv-wrap');
   /** The edges and the middle of the others, and of the screen, pull what is moved. */
   const magnet = (box0: { x: number; y: number; w: number; h: number }, dx: number, dy: number, pull: boolean) => {
@@ -718,9 +1010,54 @@ export function openLiveScreen(host: LiveHost) {
     guides = [...(v ? [{ v: v.line }] : []), ...(h ? [{ h: h.line }] : [])];
     return pull ? { dx: Math.round(dx + (v?.gap ?? 0)), dy: Math.round(dy + (h?.gap ?? 0)) } : { dx, dy };
   };
+  const drawWith = (e: PointerEvent) => {
+    const p = point(e), what = tool;
+    if (what === 'pipette') {
+      const r = cv.getBoundingClientRect(), d = cv.getContext('2d')!.getImageData(Math.min(cv.width - 1, Math.max(0, Math.floor(((e.clientX - r.left) / r.width) * cv.width))), Math.min(cv.height - 1, Math.max(0, Math.floor(((e.clientY - r.top) / r.height) * cv.height))), 1, 1).data;
+      const c = c565('#' + [d[0], d[1], d[2]].map((x) => x.toString(16).padStart(2, '0')).join(''));
+      swatch(c);
+      host.changed?.();
+      setTool('sel');
+      if (picked().some((i) => colourOf(i.b) !== null)) giveColour(c);
+      else refresh();
+      return;
+    }
+    let q: { x: number; y: number } | null = null, keep = false;
+    wrap.setPointerCapture(e.pointerId);
+    const c = cv.getContext('2d')!;
+    wrap.onpointermove = (m) => {
+      const n = point(m);
+      if (!q && Math.hypot(n.x - p.x, n.y - p.y) < 2) return;
+      (q = n), (keep = m.shiftKey);
+      paintView(cv, part, view(), K);
+      const j: any = shapeJson(what, p, q, keep), v = (n_: string) => (j.inputs[n_]?.shadow.fields.NUM ?? 0) * K;
+      c.strokeStyle = '#3b8eff';
+      c.lineWidth = Math.max(1, K * 0.6);
+      c.beginPath();
+      if (what === 'line') c.moveTo(v('X1') + K / 2, v('Y1') + K / 2), c.lineTo(v('X2') + K / 2, v('Y2') + K / 2);
+      else if (what === 'circle') c.arc(v('X') + K / 2, v('Y') + K / 2, v('R'), 0, 7);
+      else c.rect(v('X') + K / 2, v('Y') + K / 2, v('W') - K, v('H') - K);
+      c.stroke();
+    };
+    wrap.onpointerup = wrap.onpointercancel = () => {
+      wrap.onpointermove = wrap.onpointerup = wrap.onpointercancel = null;
+      setTool('sel');
+      put(shapeJson(what, p, q, keep), what === 'bar');
+    };
+  };
   wrap.onpointerdown = (e) => {
     if (e.target === field || e.button) return;
     endEdit();
+    const grip = (e.target as HTMLElement).dataset.h, own = item();
+    if (grip && own) {
+      const id = Blockly.utils.idGenerator.genUid(), box0 = { x: own.x, y: own.y, w: own.w, h: own.h };
+      startSize = Number(own.b.getInput('SIZE') ? at(own.b, 'SIZE', 1) : own.b.getFieldValue('SIZE')) || 1;
+      wrap.setPointerCapture(e.pointerId);
+      wrap.onpointermove = (m) => resize(own.b, grip, box0, point(m), m.shiftKey, id);
+      wrap.onpointerup = wrap.onpointercancel = () => ((wrap.onpointermove = wrap.onpointerup = wrap.onpointercancel = null), props());
+      return;
+    }
+    if (tool !== 'sel') return drawWith(e);
     const p = point(e), h = hit(p), add = e.shiftKey || e.ctrlKey || e.metaKey;
     const now = picked().map((i) => i.b.id);
     wrap.setPointerCapture(e.pointerId);
@@ -786,8 +1123,9 @@ export function openLiveScreen(host: LiveHost) {
       else if (b.getField('ALIGN') && Math.abs(dx) > g.w / 8) b.setFieldValue(String(Math.max(0, Math.min(2, Number(b.getFieldValue('ALIGN')) + Math.sign(dx)))), 'ALIGN');
     }
   };
+  const loose = () => picked().filter((i) => !locked(i.b));
   const move = (dx: number, dy: number) => {
-    const all = picked();
+    const all = loose();
     if (!all.length) return;
     if (all.length > 1) { // together they stop at the edge: their places do not change between them
       const a = around(all);
@@ -799,7 +1137,8 @@ export function openLiveScreen(host: LiveHost) {
   };
   /** Lines up, spreads out or centres what is chosen; one element alone is placed on the screen. */
   const arrange = (how: string) => {
-    const all = picked(), a = around(all), one = all.length < 2;
+    const all = loose(), a = around(all), one = all.length < 2;
+    if (!all.length) return;
     const to = one ? { x: 0, y: 0, w: g.w, h: g.h } : a;
     const plan: [Item, number, number][] = [];
     if (how === 's') all.forEach((i) => plan.push([i, (g.w - a.w) / 2 - a.x, (g.h - a.h) / 2 - a.y]));
@@ -872,7 +1211,7 @@ export function openLiveScreen(host: LiveHost) {
     if (k >= 0) cur = k;
   }
   const remove = () => {
-    const all = picked();
+    const all = loose();
     if (all.length) step(() => all.forEach((i) => i.b.dispose(true))), pick(null);
   };
   const go = (id: string) => {
@@ -886,6 +1225,39 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'close') return close();
     if (d.l === 'undo' || d.l === 'redo') return void (state.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
+    if (d.l === 'mini') return setFull(!full);
+    if (d.l === 'arrow') return setTool('sel');
+    if (d.l === 'grid') return (grid = !grid), remember('grid', grid ? '1' : ''), refresh(false);
+    if (d.z) return zoomTo(d.z === '0' ? 0 : d.z === '+' ? 1 : -1);
+    if (d.tab) return (tab = d.tab), remember('tab', tab), panels();
+    if (d.ly) {
+      const id = b.closest<HTMLElement>('.ly')!.dataset.id!, x = ws.getBlockById(id)!;
+      if (d.ly === 'lock') setLayer(id, { l: layerInfo(id).l ? undefined : 1 }), host.changed?.(), refresh();
+      else step(() => x.setEnabled(!x.isEnabled()));
+      return void props();
+    }
+    if (d.try !== undefined) {
+      for (const r of tryRows()) !d.try ? tries.delete(r.name) : tries.set(r.name, r.text ? (d.try === 'low' ? 'a' : 'un texte assez long') : String(d.try === 'low' ? Math.max(0, r.min) : d.try === 'high' ? r.max : r.min < 0 ? r.min : -r.max));
+      return refresh(false);
+    }
+    if (d.cl) {
+      const c = b.closest<HTMLElement>('.cl')?.dataset.c;
+      if (d.cl === 'use') return giveColour(c!);
+      if (d.cl === 'pick') return setTool('pipette');
+      if (d.cl === 'del') state.swatches = state.swatches.filter((s) => s.c !== c);
+      else {
+        const free = ['0xF9A6', '0x2D7F', '0x4D6A', '0xFBE0', '0x8C71', '0x9A9F'].find((x) => !state.swatches.some((s) => s.c === x)) ?? '0xFFFF';
+        swatch(free);
+      }
+      return host.changed?.(), refresh();
+    }
+    if (d.pg) {
+      const i = Number(b.closest<HTMLElement>('.pg')!.dataset.id), s = pageOf(views[i]);
+      if (d.pg === 'dup') return dupPage(i);
+      if (s) step(() => dropStretch(s)), (cur = Math.max(0, i - 1)), pick(null);
+      return;
+    }
+    if (d.l === 'go' || d.go) full && setFull(false);
     if (d.l === 'go') return go(sel!);
     if (d.al) return arrange(d.al);
     if (d.l === 'look') return host.look?.(refresh);
@@ -908,10 +1280,13 @@ export function openLiveScreen(host: LiveHost) {
     if (d.go) return go(d.go);
     if (d.tool) return void (close(), host.tools[Number(d.tool)][1]());
     const r = d.add ? freeRow() : 1, v0 = host.values()[0]?.json ?? N(42);
+    if (d.add && full && kind !== 'lcd' && /^(rect|circle|line|bar)$/.test(d.add)) return setTool(tool === d.add ? 'sel' : (d.add as typeof tool));
+    if (d.add) setTool('sel');
     if (d.add === 'text') put(textJson(sh(T(t('Bonjour'))), 1, r)), edit();
     else if (d.add === 'value') put({ type: 'comp_scr_value', fields: { PART: part.id }, inputs: { LABEL: sh(T(host.values()[0] ? shortOf(host.values()[0]) : t('Valeur'))), VALUE: { shadow: N(0), ...(v0 ? { block: v0 } : {}) }, UNIT: sh(T(host.values()[0]?.unit ?? '')), ROW: sh(N(r)) } }, true);
     else if (d.add === 'icon') put({ type: 'comp_scr_icon', fields: { PART: part.id, ICON: '5' }, inputs: { ROW: sh(N(r)), COL: sh(N(1)) } });
     else if (d.add === 'rect') put({ type: `comp_${kind}_rect`, fields: { PART: part.id, MODE: '0' }, inputs: { X: sh(N(10)), Y: sh(N(10)), W: sh(N(50)), H: sh(N(24)), ...(kind === 'tft' ? { COLOR: sh({ type: 'tft_color', fields: { COLOR: '0xFFFF' } }) } : {}) } });
+    else if (d.add === 'circle' || d.add === 'line') put(shapeJson(d.add, { x: g.w / 3, y: g.h / 2 }, null));
     else if (d.add === 'bar') {
       const V = { shadow: N(50), ...(host.values().length ? { block: v0 } : {}) };
       put(kind === 'lcd' ? { type: 'comp_lcd_bar', fields: { PART: part.id }, inputs: { VALUE: V, ROW: sh(N(r)) } }
@@ -928,7 +1303,13 @@ export function openLiveScreen(host: LiveHost) {
   prop.addEventListener('focusin', () => (group = ''));
   prop.addEventListener('keydown', (e) => e.stopPropagation());
   el.addEventListener('change', (e) => {
-    const f = e.target as HTMLInputElement, i = item(), d = f.dataset;
+    const f = e.target as HTMLInputElement, i = item(), d = f.dataset, cl = f.closest<HTMLElement>('.cl')?.dataset.c;
+    if (cl) {
+      if (f.type === 'color') return recolour(cl, c565(f.value));
+      swatch(cl, f.value.trim() || cl);
+      return host.changed?.(), f.blur(), refresh();
+    }
+    if ('v' in d) return;
     if (d.l === 'view') return void ((cur = Number(f.value)), pick(null));
     if (!i) return;
     if (d.show) return setShow(d.show, f.value);
@@ -945,23 +1326,74 @@ export function openLiveScreen(host: LiveHost) {
     else if (d.f) step(() => {
       const z = sizeOf(i.b);
       i.b.setFieldValue(f.value, d.f!);
-      const now = sizeOf(i.b);
-      // the text stays where it is when its letters change size
-      if (z !== now) for (const [n, max] of [['ROW', g.rows], ['COL', g.cols]] as const) {
-        const v = constant(i.b, n);
-        if (v !== null) input(i.b, n)!.setFieldValue(Math.max(1, Math.min(Math.floor(max / now), Math.floor(((v - 1) * z) / now) + 1)), 'NUM');
-      }
+      keepPlace(i.b, z);
     });
     else if (d.n && f.value !== '') step(() => plug(i.b, d.n!, N(Math.max(Number(f.min), Math.min(Number(f.max), Number(f.value))))));
     else return;
     f.blur();
     props();
   });
+  panel.addEventListener('keydown', (e) => (e.stopPropagation(), e.key === 'Enter' && (e.target as HTMLElement).blur()));
+  panel.addEventListener('input', (e) => {
+    const f = e.target as HTMLInputElement, row = f.closest<HTMLElement>('.tr');
+    if (!row || !('v' in f.dataset)) return;
+    tries.set(row.dataset.n!, f.value);
+    row.querySelectorAll<HTMLInputElement>('[data-v]').forEach((x) => x !== f && (x.value = f.value));
+    refresh(false);
+  });
+  panel.addEventListener('click', (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.ly');
+    if (!row || (e.target as HTMLElement).closest('button,input')) return;
+    const id = row.dataset.id!, add = e.shiftKey || e.ctrlKey || e.metaKey, now = picked().map((i) => i.b.id);
+    if (e.detail > 1) return;
+    if (tool !== 'sel') setTool('sel');
+    add ? pick(now.includes(id) ? now.find((x) => x !== id) ?? null : id, now.filter((x) => x !== id)) : pick(id);
+  });
+  panel.addEventListener('dblclick', (e) => {
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.ly'), n = row?.querySelector<HTMLElement>('.ly-n');
+    if (!row || !n || (e.target as HTMLElement).closest('button')) return;
+    const f = document.createElement('input');
+    f.maxLength = 30;
+    f.value = n.textContent ?? '';
+    n.replaceWith(f);
+    f.select();
+    f.onblur = () => {
+      const b = ws.getBlockById(row.dataset.id!), v = f.value.trim();
+      if (b) setLayer(b.id, { n: v === autoName(b) ? '' : v });
+      shown.rows = '';
+      host.changed?.();
+      f.remove();
+      refresh(false);
+    };
+  });
+  sortable(panel, '.ly', false, (from, to, after) => {
+    const a = ws.getBlockById(from), b = ws.getBlockById(to);
+    if (a && b) step(() => moveNextTo(a, b, !after)), pick(from); // the list goes from front to back
+  });
+  strip.addEventListener('click', (e) => {
+    const d = (e.target as HTMLElement).closest<HTMLElement>('.pg');
+    if (d && !(e.target as HTMLElement).closest('button')) (cur = Number(d.dataset.id)), pick(null);
+  });
+  sortable(strip, '.pg', true, (from, to, after) => {
+    const a = pageOf(views[Number(from)]), b = pageOf(views[Number(to)]);
+    if (!a || !b || a.page !== b.page || chain(a.first) !== chain(b.first)) return void (prop.innerHTML = `<p class="hint">⚠ ${esc(t('Ces deux pages ne sont pas au même endroit du programme : elles ne peuvent pas changer d’ordre.'))}</p>`);
+    step(() => (moveStretch(a, b, after), a.page || keepSeen(a.first, part.id)));
+    showPageOf(a.first.id);
+  });
+  $('.lv-main').addEventListener('wheel', (e) => {
+    if (!full || !(e.ctrlKey || e.metaKey)) return;
+    e.preventDefault();
+    zoomTo(e.deltaY < 0 ? 1 : -1);
+  }, { passive: false });
+  stage.addEventListener('scroll', () => rulers());
+  const resized = () => (full ? refresh(false) : place());
+  window.addEventListener('resize', resized);
   $('.lv-stage').onkeydown = (e) => {
     if (e.target === field) return;
     const i = item(), all = picked(), free = all.every((x) => isFree(x.b)), far = e.shiftKey ? 8 : 1;
     const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key], key = e.ctrlKey || e.metaKey ? e.key.toLowerCase() : '';
-    if (e.key === 'Escape') i ? pick(null) : close();
+    if (e.key === 'Escape') tool !== 'sel' ? setTool('sel') : i ? pick(null) : close();
+    else if (full && !key && /^[+=\-0]$/.test(e.key)) zoomTo(e.key === '0' ? 0 : e.key === '-' ? -1 : 1);
     else if (i && (e.key === 'Delete' || e.key === 'Backspace')) remove();
     else if (i && e.key === 'Enter') edit();
     else if (i && arrow) move(arrow[0] * (free ? far : g.cw * Math.max(...all.map((x) => sizeOf(x.b)))), arrow[1] * (free ? far : g.ch * Math.max(...all.map((x) => sizeOf(x.b)))));
@@ -978,7 +1410,7 @@ export function openLiveScreen(host: LiveHost) {
   // the window moves by its title
   const headBar = $('.lv-head');
   headBar.onpointerdown = (e) => {
-    if ((e.target as HTMLElement).closest('button,select')) return;
+    if (full || (e.target as HTMLElement).closest('button,select')) return;
     const r = el.getBoundingClientRect(), ox = e.clientX - r.left, oy = e.clientY - r.top;
     headBar.setPointerCapture(e.pointerId);
     headBar.onpointermove = (m) => {
@@ -1004,6 +1436,8 @@ export function openLiveScreen(host: LiveHost) {
   };
   const close = () => {
     ws.removeChangeListener(listen);
+    window.removeEventListener('resize', resized);
+    tries.clear();
     clearTimeout(soon);
     el.remove();
     if (box === el) box = null;
@@ -1013,9 +1447,9 @@ export function openLiveScreen(host: LiveHost) {
   ws.addChangeListener(listen);
   choicesNow = host.values();
   views = screenViews(ws, part, t);
-  const full = views.findIndex((v) => v.items.length);
+  const written = views.findIndex((v) => v.items.length);
   const loopAt = views.findIndex((v) => v.name === t('En boucle') && v.items.length);
-  cur = loopAt >= 0 ? loopAt : Math.max(0, full);
+  cur = loopAt >= 0 ? loopAt : Math.max(0, written);
   const asked = views.findIndex((v) => v.items.some((i) => i.b.id === host.select));
   if (host.select && asked >= 0) (cur = asked), pick(host.select);
   else refresh();

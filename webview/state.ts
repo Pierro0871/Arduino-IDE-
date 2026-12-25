@@ -117,6 +117,8 @@ export const state = {
   pages: [] as ScreenPage[],
   sprites: [] as Sprite[],
   fonts: [] as UserFont[],
+  swatches: [] as { n: string; c: string }[], // the colours of the project, for the colour screen
+  layers: {} as Record<string, { n?: string; l?: 1 }>, // by id of a block: its name in the layers, locked
   light: false, // « Alléger le programme »
   pageVars: (): string[] => [],
   simple: false, // « Interface simple »

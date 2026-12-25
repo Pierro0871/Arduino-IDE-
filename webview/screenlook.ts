@@ -281,7 +281,7 @@ export function lookDialog(ws: Blockly.WorkspaceSvg, part: CPart, t: (s: string)
     const page = ok[0] ?? [], all = page.flatMap((v) => v.items);
     const top = all.filter((i) => i.y < g.ch), text = top.length === 1 && top[0].b.getInputTargetBlock('TEXT')?.type === 'text' ? markup(top[0].b.getInputTargetBlock('TEXT')).trim() : t('Mon projet');
     const item = { b: null as any, ...titleShape(g, kind, text, { ...look, style: b.dataset.s!, letters: kind === 'lcd' ? '0' : look.letters }) };
-    paintView(b.querySelector('canvas')!, part, { name: '', items: [...all.filter((i) => !top.includes(i)), item], other: [], blocks: [], after: null, into: null }, kind === 'tft' ? 1 : 2);
+    paintView(b.querySelector('canvas')!, part, { name: '', items: [...all.filter((i) => !top.includes(i)), item], all: [], other: [], blocks: [], after: null, into: null }, kind === 'tft' ? 1 : 2);
   });
   paint();
   box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && box.remove());
