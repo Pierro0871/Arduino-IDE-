@@ -36,7 +36,25 @@ class Constants extends Blockly.zelos.ConstantProvider {
     this.REPLACEMENT_GLOW_COLOUR = '#ffd84a';
   }
 }
+/** Blocks wider than this go on with a second line (units of the workspace). */
+const WRAP = 600;
+class Info extends Blockly.zelos.RenderInfo {
+  private used = 0;
+  override shouldStartNewRow_(cur: Blockly.Input, last: Blockly.Input): boolean {
+    let w = 16;
+    for (const f of cur.fieldRow) if (f.isVisible()) w += f.getSize().width + 6;
+    if (cur.connection) w += 14 + ((cur.connection.targetBlock() as Blockly.BlockSvg | null)?.width ?? 24);
+    const must = super.shouldStartNewRow_(cur, last);
+    // only the blocks that pile up: a value stays on one line
+    const long = !!last && !this.block_.outputConnection && this.isInline && cur.type !== Blockly.inputs.inputTypes.STATEMENT && this.used + w > WRAP;
+    this.used = must || long ? w : this.used + w;
+    return must || long;
+  }
+}
 class Renderer extends Blockly.zelos.Renderer {
+  protected override makeRenderInfo_(block: Blockly.BlockSvg) {
+    return new Info(this, block);
+  }
   protected override makeConstants_() {
     return new Constants();
   }

@@ -1049,3 +1049,18 @@ body[data-ui=simple] :is(#step, #write, #space-sel, #sb-mem, #tabs [data-tab=cab
 .sp-quick { min-height: 20px; margin-top: 10px; font-size: 13px; opacity: .85; } .sp-quick.ok { color: #4cc38a; opacity: 1; } .sp-quick.bad { color: #ff9592; opacity: 1; } body.light .sp-quick.ok { color: #18794e; } body.light .sp-quick.bad { color: #ce2c31; }
 .sp-quick.busy::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 7px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -1px; animation: sp-turn .8s linear infinite; } @keyframes sp-turn { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: reduce) { .sp-quick.busy::before { animation: none; } }
+/* several blocks chosen */
+.ms-on > .blocklyPath { stroke: #ffd84a !important; stroke-width: 3px !important; }
+.ms-frame { position: fixed; z-index: 150; border: 1.5px solid #378ef0; background: rgba(55,142,240,.14); border-radius: 4px; pointer-events: none; }
+#blockly { position: relative; }
+#ms-bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 90; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px 8px 14px; border-radius: 10px; background: var(--panel, #2a2a2a); color: var(--fg, #eee); box-shadow: 0 6px 24px rgba(0,0,0,.35); font-size: 13px; width: max-content; max-width: 92%; }
+#ms-bar[hidden] { display: none; } #ms-bar b { margin-right: 6px; } #ms-bar button { display: inline-flex; align-items: center; gap: 5px; }
+/* find and replace */
+.rep-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; } :root body .rep-kinds .on { background: #2670d9; color: #fff; }
+.rep-row { display: flex; align-items: flex-end; gap: 12px; } .rep-row label { flex: 1; min-width: 0; font-size: 12px; } .rep-row input, .rep-row select { width: 100%; margin-top: 4px; font-size: 14px; box-sizing: border-box; } .rep-row span { padding-bottom: 8px; }
+.rep-list { max-height: 40vh; overflow: auto; margin: 14px 0; } .rep-list label { display: flex; gap: 9px; align-items: flex-start; padding: 7px 2px; border-bottom: 1px solid rgba(128,128,128,.22); font-size: 13px; } .rep-list small { display: block; opacity: .75; margin-top: 2px; } .rep-list .no { opacity: .55; }
+/* the program in sentences */
+#read-dlg { position: fixed; right: 14px; top: 92px; bottom: 44px; width: min(440px, 46vw); z-index: 95; display: flex; flex-direction: column; border-radius: 12px; background: var(--panel, #2a2a2a); color: var(--fg, #eee); box-shadow: 0 10px 40px rgba(0,0,0,.45); }
+.rd-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid rgba(128,128,128,.25); } .rd-head b { flex: 1; font-size: 15px; }
+.rd-list { overflow: auto; padding: 8px 10px 14px; } :root body #read-dlg .rd-list button { display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 6px; padding: 5px 8px 5px calc(8px + var(--d) * 18px); font-size: 13.5px; line-height: 1.45; color: inherit; cursor: pointer; white-space: normal; }
+:root body #read-dlg .rd-list button:hover { background: rgba(128,128,128,.16); } :root body #read-dlg .rd-list .on { background: rgba(55,142,240,.28); } :root body #read-dlg .rd-list .h { font-weight: 600; margin-top: 10px; font-size: 14.5px; }

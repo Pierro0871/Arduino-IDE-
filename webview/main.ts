@@ -27,6 +27,9 @@ import { setupNotes } from './notes';
 import { CAL_TYPES, Measures, UNIT, canMeasure, i2cOf, measureCode, verdict } from './measure';
 import { Change, changes } from './versions';
 import { extractDialog } from './extractfn';
+import { setupMultiSelect } from './multiselect';
+import { replaceDialog } from './replace';
+import { readDialog } from './readprog';
 import { History, bindKeys, head as edHead, panel, syncUndo, toolColumn } from './edshell';
 import { state, LcdAnim, Drawing } from './state';
 import { fontA00 } from '@wokwi/elements';
@@ -910,6 +913,20 @@ Blockly.ContextMenuRegistry.registry.register({
   callback: (scope) => scope.block && explainBlock(scope.block),
   weight: -10,
 });
+
+/* Several blocks at once, « Chercher et remplacer », « Lire mon programme » */
+const openReplace = (ids: string[] = []) => replaceDialog(ws, {
+  partName: (id) => { const p = ed.circuit.parts.find((x) => x.id === id); return p ? partLabel(ed.circuit, p) : id; },
+  done: (text) => setStatus(text, 'ok'),
+}, ids);
+const multi = setupMultiSelect(ws, $('#blockly'), { say: (text) => setStatus(text, 'ok'), replace: openReplace });
+function openReader() {
+  goStep('programmer');
+  document.body.appendChild(readDialog(ws, (id) => {
+    ws.centerOnBlock(id);
+    (ws.getBlockById(id) as Blockly.BlockSvg | null)?.select();
+  }, (text) => setStatus(text, 'ok')));
+}
 
 let saveTimer: number | undefined;
 function scheduleSave() {
@@ -2767,6 +2784,8 @@ const SHORTCUTS: [string, string][] = [
   ['Blocs : <kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd>', 'Copier, couper, coller le bloc choisi (avec ce qu’il contient).'],
   ['Blocs : <kbd>Ctrl</kbd>+<kbd>D</kbd>', 'Dupliquer le bloc choisi.'],
   ['Blocs : <kbd>Suppr</kbd>', 'Supprimer le bloc choisi.'],
+  ['Blocs : <kbd>Maj</kbd> + clic, ou <kbd>Maj</kbd> + glisser dans le vide', 'Choisir plusieurs blocs : on les déplace, copie, désactive ou supprime ensemble.'],
+  ['<kbd>Ctrl</kbd>+<kbd>H</kbd>', 'Chercher et remplacer un composant, une broche, une variable, un texte ou un nombre.'],
   ['<kbd>Ctrl</kbd>+<kbd>Maj</kbd>+<kbd>Z</kbd>', 'Refaire (comme Ctrl+Y).'],
   ['<kbd>F5</kbd> ou <kbd>Ctrl</kbd>+<kbd>Entrée</kbd>', 'Lancer ou arrêter la simulation.'],
   ['<kbd>Ctrl</kbd>+<kbd>S</kbd>', 'Écrire le code dans le sketch.'],
@@ -5889,7 +5908,7 @@ window.addEventListener('keydown', (e) => {
     ['Édition', [
       { label: 'Annuler', key: 'Ctrl+Z', run: click('b-undo') }, { label: 'Rétablir', key: 'Ctrl+Y', run: click('b-redo') }, '-',
       { label: 'Palette de commandes…', key: 'Ctrl+K', run: () => setTimeout(commandPalette, 0) },
-      { label: 'Chercher un bloc', key: 'Ctrl+F', run: () => setTimeout(focusBlockSearch, 0) }, { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: () => setTimeout(searchBlocks, 0) }, '-',
+      { label: 'Chercher un bloc', key: 'Ctrl+F', run: () => setTimeout(focusBlockSearch, 0) }, { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: () => setTimeout(searchBlocks, 0) }, { label: 'Chercher et remplacer…', key: 'Ctrl+H', run: () => setTimeout(() => openReplace(multi.ids()), 0) }, '-',
       { label: 'Préférences…', run: click('prefs') },
     ]],
     ['Montage', [
@@ -5906,6 +5925,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Blocs', [
       { label: 'Machine à états…', run: () => setTimeout(machineEditor, 0) },
+      { label: 'Lire mon programme', run: () => setTimeout(openReader, 0) }, { label: 'Chercher et remplacer…', key: 'Ctrl+H', run: () => setTimeout(() => openReplace(multi.ids()), 0) }, '-',
       { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Nouvelle fonction…', run: click('new-fn') }, '-',
       { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden },
       { label: 'Écrire en C++ (mode code)', run: click('mode-code') },
@@ -6646,7 +6666,7 @@ function drawProject() {
   ];
   const next = todo.findIndex(([ok]) => !ok);
   const list = curStep !== 'simuler';
-  const html = (!list ? '' : `<div class="pj-h">${esc(t('Ton projet'))}</div><ol class="pj">${todo.map(([ok, l, a], k) => `<li class="${ok ? 'ok' : k === next ? 'next' : ''}"><button data-go="${a}"><i>${ok ? icon('check', 12) : k + 1}</i><span>${esc(l)}</span></button></li>`).join('')}</ol>`) + `<p class="hint">${esc(t({ monter: 'Tire un fil d’une broche à une autre. Clique sur un composant ou un fil pour voir ses réglages ici.', programmer: 'Clique sur un bloc pour voir ses réglages ici.', simuler: 'Clique sur les boutons du montage pour les essayer.', envoyer: '' }[curStep]))}</p>`;
+  const html = (!list ? '' : `<div class="pj-h">${esc(t('Ton projet'))}</div><ol class="pj">${todo.map(([ok, l, a], k) => `<li class="${ok ? 'ok' : k === next ? 'next' : ''}"><button data-go="${a}"><i>${ok ? icon('check', 12) : k + 1}</i><span>${esc(l)}</span></button></li>`).join('')}</ol>`) + `<p class="hint">${esc(t({ monter: 'Tire un fil d’une broche à une autre. Clique sur un composant ou un fil pour voir ses réglages ici.', programmer: 'Clique sur un bloc pour voir ses réglages ici. Pour en choisir plusieurs : Maj + glisser autour.', simuler: 'Clique sur les boutons du montage pour les essayer.', envoyer: '' }[curStep]))}</p>`;
   if (box.innerHTML !== html) box.innerHTML = html;
 }
 $('#proj-insp').addEventListener('click', (e) => {
@@ -7012,6 +7032,7 @@ window.addEventListener(
     if (mod && key === 'u') return stop(), $('#upload').click();
     if (mod && key === 'e') return stop(), $('#split-code').click();
     if (mod && key === 'f' && !document.getElementById('drawings')) return stop(), e.shiftKey ? searchBlocks() : focusBlockSearch();
+    if (mod && key === 'h') return stop(), openReplace(multi.ids());
     if (e.key === 'F1') return stop(), toggleShortcuts();
     // the blocks: where the mouse or the selection is
     const inBlocks = target.closest('#blockly') || (target === document.body && Blockly.common.getSelected());
