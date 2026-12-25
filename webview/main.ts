@@ -3,7 +3,7 @@ import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
 import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
 import { Demo, playDemo } from './demos';
-import { askName, confirmBox, tell, keepBlock, manageLibrary } from './blocklib';
+import { ask, askName, confirmBox, tell, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
@@ -81,6 +81,7 @@ import { dragWindow, startPhone } from './phone';
 import { Rewind } from './rewind';
 import { BLOCK_STYLES, CATEGORY_STYLES, spreadBlocks } from './blocklook';
 import { currentToolbox, simpleMenu } from './simpleui';
+import { initPanels, Step } from './panels';
 import { isScreen, linesOf, ScreenTest, shows, testDialog, TestResult } from './screentest';
 import { ESP_RAM, estimateEsp, espPartition } from './espsize';
 import { espToSim, irqPins, Piece } from './espsim';
@@ -941,10 +942,167 @@ function scheduleSave() {
   if (loading) return;
   clearTimeout(saveTimer);
   saveTimer = window.setTimeout(() => {
-    noteArt();
-    const project = currentProject();
-    vscode.postMessage({ type: 'save', project });
+    keepNow();
   }, 400);
+}
+
+/* ---------------- Several projects open, one tab each ----------------
+ * The first tab is the project of the sketch (blocs.json, kept by itself). The others are kept by the extension until they are
+ * closed; a dot says that there is something to save: in the sketch for the first one, in « Mes projets » for the others. */
+interface Doc { id: string; name: string; sketch: boolean; gallery?: string; project?: Project; saved: string; dirty: boolean; view?: number[]; undo?: any }
+let docs: Doc[] = [{ id: 'd0', name: '', sketch: true, saved: '', dirty: false }];
+let doc = docs[0];
+const docName = (d: Doc) => d.name || t(d.sketch ? 'Mon sketch' : 'Sans nom');
+/** What is saved now: the tab of the sketch in its file, the others beside it. */
+function keepNow() {
+  clearTimeout(saveTimer);
+  noteArt();
+  const project = currentProject(), json = JSON.stringify(project);
+  if (!doc.saved) doc.saved = json;
+  doc.project = project;
+  doc.dirty = json !== doc.saved;
+  if (doc.sketch) vscode.postMessage({ type: 'save', project });
+  else keepDocs();
+  drawDocs();
+}
+const keepDocs = () => vscode.postMessage({ type: 'docs', items: docs.filter((d) => !d.sketch).map(({ id, name, gallery, project, dirty }) => ({ id, name, gallery, project, dirty })) });
+/** The project just loaded is as it was saved. */
+function markSaved() {
+  doc.project = currentProject();
+  doc.saved = JSON.stringify(doc.project);
+  doc.dirty = false;
+  drawDocs();
+}
+/** Leaves the tab: everything needed to come back to it as it was. */
+function parkDoc() {
+  if (runner) stopSim();
+  closeLiveScreen();
+  keepNow();
+  const u = ws as any;
+  doc.view = [ws.scale, ws.scrollX, ws.scrollY];
+  doc.undo = { acts: [...acts], undone: [...undone], u: u.undoStack_, r: u.redoStack_, past: history.past, future: history.future, now: history.now, art: artNow };
+}
+function switchDoc(id: string) {
+  const to = docs.find((d) => d.id === id);
+  if (!to || to === doc) return;
+  parkDoc();
+  doc = to;
+  const wasDirty = to.dirty;
+  choiceComing = true; // no welcome page on the way
+  loadProject(to.project);
+  setTimeout(() => (choiceComing = false), 0);
+  to.saved = wasDirty ? to.saved || '-' : JSON.stringify(currentProject());
+  const u = ws as any, k = to.undo;
+  if (k) {
+    Object.assign(u, { undoStack_: k.u, redoStack_: k.r });
+    acts.push(...k.acts);
+    undone.push(...k.undone);
+    Object.assign(history, { past: k.past, future: k.future, now: k.now });
+    artNow = k.art;
+    undoButtons();
+  }
+  if (to.view) requestAnimationFrame(() => (ws.setScale(to.view![0]), ws.scroll(to.view![1], to.view![2])));
+  went.simulated = went.sent = false;
+  drawDocs();
+  ed.fit();
+  setStatus(`${t('Projet')} : ${docName(to)}`, 'ok');
+}
+/** Opens a project in its own tab; an empty tab is used again. */
+function openDoc(project: Project | undefined | null, name: string, gallery?: string) {
+  const same = gallery && docs.find((d) => d.gallery === gallery);
+  if (same) return switchDoc(same.id);
+  if (!projectIsEmpty() || doc.dirty) {
+    parkDoc();
+    doc = { id: 'd' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: '', sketch: false, saved: '', dirty: false };
+    docs.push(doc);
+  }
+  if (!doc.sketch) (doc.name = name.slice(0, 40)), (doc.gallery = gallery);
+  loadProject(project);
+  went.simulated = went.sent = false;
+  markSaved();
+  if (doc.sketch) scheduleSave();
+  else keepDocs();
+}
+/** « Enregistrer »: the sketch, or « Mes projets ». */
+async function saveDoc() {
+  if (doc.sketch) return $('#write').click();
+  const save = async (name: string) => {
+    doc.name = name.trim().slice(0, 40) || docName(doc);
+    doc.gallery ??= Date.now().toString(36);
+    vscode.postMessage({ type: 'gallery', op: 'save', quiet: true, id: doc.gallery, name: doc.name, project: currentProject(), thumb: await thumbnail() });
+    markSaved();
+    keepDocs();
+    setStatus(`${t('Enregistré dans Mes projets')} : ${doc.name}`, 'ok');
+  };
+  if (doc.gallery) return save(doc.name);
+  askName(t('Enregistrer dans Mes projets'), doc.name, (v) => void save(v));
+}
+async function closeDoc(id: string) {
+  const d = docs.find((x) => x.id === id);
+  if (!d || d.sketch) return;
+  if (d === doc) keepNow();
+  if (d.dirty) {
+    switchDoc(id);
+    const a = await ask(`${t('Fermer')} « ${docName(d)} » ? ${t('Ses derniers changements ne sont pas dans Mes projets.')}`, ['Enregistrer', 'Fermer sans enregistrer', 'Annuler']);
+    if (a === 0) {
+      d.gallery ??= Date.now().toString(36);
+      vscode.postMessage({ type: 'gallery', op: 'save', quiet: true, id: d.gallery, name: docName(d), project: currentProject(), thumb: await thumbnail() });
+    } else if (a !== 1) return;
+    d.dirty = false;
+  }
+  const k = docs.indexOf(d);
+  if (d === doc) switchDoc((docs[k + 1] ?? docs[k - 1]).id);
+  docs = docs.filter((x) => x !== d);
+  keepDocs();
+  drawDocs();
+}
+/** Before writing in the sketch from another tab: this project becomes the one of the sketch, the old one keeps a tab. */
+async function ownSketch(): Promise<boolean> {
+  if (doc.sketch) return true;
+  const old = docs.find((d) => d.sketch)!;
+  if (!await confirmBox(`${t('Mettre ce projet dans le sketch')} « ${docName(old)} » ? ${t('Le projet qui y est maintenant garde son onglet.')}`)) return false;
+  keepNow();
+  const name = old.name;
+  Object.assign(old, { sketch: false, name: `${docName(old)} ${t('(avant)')}`, dirty: !!(old.project?.circuit as any)?.parts?.length || (old.project?.workspace?.blocks?.blocks?.length ?? 0) > 1, saved: '-' });
+  Object.assign(doc, { sketch: true, name, gallery: undefined });
+  docs = [doc, ...docs.filter((d) => d !== doc && (d !== old || old.dirty))];
+  keepNow();
+  keepDocs();
+  drawDocs();
+  return true;
+}
+function drawDocs() {
+  const bar = document.getElementById('docs');
+  if (!bar || bar.querySelector('input')) return;
+  const html = docs.map((d) => `<div class="doc${d === doc ? ' on' : ''}" role="tab" aria-selected="${d === doc}" tabindex="0" data-id="${d.id}" title="${esc(d.sketch ? t('Le projet de ce sketch. Un point : des blocs ne sont pas encore écrits dans le sketch (Ctrl+S).') : t('Un point : des changements ne sont pas encore dans Mes projets (Ctrl+S). Double-clic pour renommer.'))}">${icon(d.sketch ? 'code' : 'folder', 13)}<span>${esc(docName(d))}</span>${d.dirty ? '<i aria-label="' + esc(t('pas enregistré')) + '">●</i>' : ''}${d.sketch ? '' : `<button data-x title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${icon('close', 11)}</button>`}</div>`).join('') + `<button class="doc-new" title="${esc(t('Nouveau projet'))}" aria-label="${esc(t('Nouveau projet'))}">${icon('plus', 14)}</button>`;
+  if (bar.innerHTML !== html) bar.innerHTML = html;
+  bar.querySelector('.on')?.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+}
+function initDocs() {
+  const bar = document.createElement('div');
+  bar.id = 'docs';
+  bar.setAttribute('role', 'tablist');
+  app.insertBefore(bar, $('#main'));
+  const idOf = (e: Event) => (e.target as HTMLElement).closest<HTMLElement>('.doc')?.dataset.id;
+  bar.onclick = (e) => {
+    const el = e.target as HTMLElement, id = idOf(e);
+    if (el.closest('.doc-new')) return void newProject();
+    if (id && el.closest('[data-x]')) void closeDoc(id);
+    else if (id && !el.matches('input')) switchDoc(id);
+  };
+  bar.onauxclick = (e) => e.button === 1 && idOf(e) && void closeDoc(idOf(e)!);
+  bar.onkeydown = (e) => e.key === 'Enter' && !(e.target as HTMLElement).matches('input, button') && idOf(e) && switchDoc(idOf(e)!);
+  bar.ondblclick = (e) => {
+    const d = docs.find((x) => x.id === idOf(e));
+    if (!d || d.sketch || (e.target as HTMLElement).closest('button')) return;
+    askName(t('Nom du projet'), docName(d), (v) => {
+      d.name = v.trim().slice(0, 40) || d.name;
+      if (d.gallery) vscode.postMessage({ type: 'gallery', op: 'rename', quiet: true, id: d.gallery, name: d.name });
+      keepDocs();
+      drawDocs();
+    });
+  };
+  drawDocs();
 }
 
 // Blockly's own questions (« Créer une variable… », « Renommer »…) go through our windows
@@ -2940,8 +3098,7 @@ examples.onchange = () => {
   const ex = EXAMPLES[examples.value];
   examples.value = '';
   if (!ex) return;
-  loadProject(ex.make());
-  scheduleSave();
+  openDoc(ex.make(), t(ex.label).replace(/^[^:]*: /, ''));
 };
 
 /* ---------------- Welcome page ---------------- */
@@ -5246,7 +5403,7 @@ $('#stop').onclick = () => {
   const never = lastRun ? ws.getAllBlocks(false).filter((b) => !b.outputConnection && b.isEnabled() && lastRun!.known.has(b.id) && !lastRun!.n.get(b.id)).length : 0;
   setStatus(t('Simulation arrêtée') + (never ? ` · ${never} ${t(never > 1 ? 'blocs jamais joués' : 'bloc jamais joué')} (${t('menu Simulation')})` : ''));
 };
-$('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
+$('#write').onclick = async () => (await ownSketch()) && vscode.postMessage({ type: 'writeSketch', code: generate() });
 /* Before sending to the board: wiring checked, blocks without error, memory, power, real board up to date */
 /** « Téléverser par Wi-Fi »: the address of the board, then the programme goes without a cable. */
 let wifiUp: { state: string; text?: string; found?: { address: string; name: string }[] } | null = null, wifiUpDraw: (() => void) | null = null;
@@ -5361,7 +5518,8 @@ function doUpload() {
   vscode.postMessage(m);
 }
 /** The sketch of the IDE is written, then the IDE sends it itself. */
-function ideUpload() {
+async function ideUpload() {
+  if (!await ownSketch()) return;
   went.sent = true;
   vscode.postMessage({ type: 'upload', code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
 }
@@ -5386,7 +5544,7 @@ $('#upload').onclick = () => {
       else {
         document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
         setPanel('checks', true);
-        document.getElementById('checks')?.scrollIntoView({ behavior: 'smooth' });
+        setPanel('checks', true);
       }
     }
   };
@@ -5565,8 +5723,7 @@ function renderAide() {
     $('#guided').querySelectorAll<HTMLButtonElement>('button[data-g]').forEach((b) => (b.onclick = () => {
       const g = GUIDED[Number(b.dataset.g)];
       if (runner) stopSim();
-      loadProject(g.make());
-      scheduleSave();
+      openDoc(g.make(), g.title);
       startTutorial({ title: g.title, steps: g.steps.map((text) => ({ text })) });
     }));
     $('#gloss-search').oninput = renderGlossary;
@@ -5708,7 +5865,7 @@ $('#pn-new').onclick = () => {
   if (runner) stopSim();
   const pool = ['feu', 'simon', 'piano', 'radar', 'chrono', 'musique', 'servopot', 'meteo'];
   const ex = pool[Math.floor(Math.random() * pool.length)];
-  loadProject(EXAMPLES[ex].make());
+  openDoc(EXAMPLES[ex].make(), t('Panne à trouver'));
   const faults = faultsOf();
   const f = faults[Math.floor(Math.random() * faults.length)];
   f.apply();
@@ -5786,18 +5943,11 @@ function renderChallenges() {
 renderChallenges();
 
 /* ---------------- Width of the column on the right ---------------- */
-const dockWidth: Record<string, number> = (() => {
-  try {
-    return JSON.parse(localStorage.getItem('blocs-dock') ?? '{}');
-  } catch {
-    return {};
-  }
-})();
-function setDock(w?: number) {
-  if (w) dockWidth[curStep] = w;
+function setDock(w?: number | null) {
+  const own = curStep !== 'envoyer' ? panels.width(w) : undefined;
   const def = curStep === 'programmer' ? Math.max(innerWidth > 1000 ? 320 : 260, innerWidth * 0.27) : innerWidth > 1000 ? 304 : 264;
   const max = Math.max(260, innerWidth * 0.55);
-  document.body.style.setProperty('--dock', Math.round(Math.max(248, Math.min(max, dockWidth[curStep] ?? def))) + 'px');
+  document.body.style.setProperty('--dock', Math.round(Math.max(248, Math.min(max, own ?? def))) + 'px');
 }
 let splitDrag = false;
 $('#splitter').addEventListener('pointerdown', (e) => {
@@ -5805,18 +5955,13 @@ $('#splitter').addEventListener('pointerdown', (e) => {
   $('#splitter').setPointerCapture(e.pointerId);
 });
 $('#splitter').addEventListener('pointermove', (e) => {
-  if (splitDrag) setDock(innerWidth - e.clientX), Blockly.svgResize(ws);
+  if (splitDrag) setDock(innerWidth - e.clientX - (panels.icons() ? 44 : 0)), Blockly.svgResize(ws);
 });
 $('#splitter').addEventListener('pointerup', () => {
   splitDrag = false;
-  try {
-    localStorage.setItem('blocs-dock', JSON.stringify(dockWidth));
-  } catch {
-    /* not kept */
-  }
   ed.fit();
 });
-$('#splitter').addEventListener('dblclick', () => (delete dockWidth[curStep], setDock(), Blockly.svgResize(ws)));
+$('#splitter').addEventListener('dblclick', () => (setDock(null), Blockly.svgResize(ws)));
 $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
@@ -5911,15 +6056,21 @@ window.addEventListener('message', (event) => {
       break;
     case 'load':
       choiceComing = !!(msg.choice || msg.start);
-      loadProject(msg.project);
+      if (msg.sketch && !msg.from) (docs[0].name = msg.sketch), (sketchName = msg.sketch);
+      if (msg.docs) for (const d of msg.docs) if (d?.id && d.project && !docs.some((x) => x.id === d.id)) docs.push({ id: String(d.id), name: String(d.name ?? ''), gallery: d.gallery, project: d.project, dirty: !!d.dirty, saved: d.dirty ? '-' : '', sketch: false });
+      if (msg.from && !msg.version) openDoc(msg.project, String(msg.from).replace(/\.json$|\.blocs/g, ''), msg.gallery);
+      else loadProject(msg.project), msg.from || markSaved();
       if (msg.choice || msg.start) setTimeout(() => {
         choiceComing = false;
         if (msg.choice) startChoice(msg.choice.kind, msg.choice.arg);
         else showHome('home', msg.start.fresh ? { resume: (msg.start.resume && sketchName) || undefined } : undefined);
       }, 0);
-      if (msg.from) scheduleSave(); // opened from the gallery: it becomes the sketch's project
+      if (msg.version) scheduleSave(); // an older version of this project
       if (msg.sketch) sketchName = msg.sketch;
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
+      break;
+    case 'written': // the sketch has the program of the blocks
+      if (doc.sketch) markSaved();
       break;
     case 'gallery':
       // the home page asked for the recent projects: they go there, not in the projects window
@@ -5988,6 +6139,11 @@ vscode.postMessage({ type: 'ready' });
 
 /* ---------------- Command palette (Ctrl+K): every menu command, by typing ---------------- */
 let allMenus: [string, any[]][] = [];
+/** A menu at a point of the window. */
+let spaceItems: () => any[] = () => [], spaceName: () => void = () => {};
+let popMenu: (items: any[], x: number, y: number) => void = () => {};
+/** Draws the options bar again (what is selected has changed). */
+let drawOptions: () => void = () => {};
 function commandPalette() {
   document.getElementById('cmd-pal')?.remove();
   type Cmd = { label: string; path: string; key?: string; run: () => void };
@@ -6130,7 +6286,8 @@ window.addEventListener('keydown', (e) => {
       { label: 'Nouveau projet', run: () => newProject() }, { label: 'Assistant de projet…', run: () => setTimeout(projectWizard, 0) }, { label: 'Dis-moi ce que tu veux…', run: () => setTimeout(phraseAssistant, 0) }, { label: 'Créateur de jeux…', run: () => setTimeout(gameCreator, 0) }, '-',
       { label: 'Accueil', run: click('home-open') }, { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') },
       { label: 'Versions précédentes…', run: click('history') }, '-',
-      { label: 'Écrire dans le sketch', key: 'Ctrl+S', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
+      { label: 'Enregistrer', key: 'Ctrl+S', run: () => void saveDoc() }, { label: 'Fermer l’onglet', run: () => void closeDoc(doc.id), off: () => doc.sketch }, '-',
+      { label: 'Écrire dans le sketch', run: click('write') }, { label: 'Téléverser sur la carte', key: 'Ctrl+U', run: click('upload') }, '-',
       { label: 'Partager…', run: click('share') }, { label: 'Exporter', sub: fromSelect('export') }, { label: 'Ouvrir dans Wokwi', run: click('wokwi') }, { label: 'Ouvrir dans Tinkercad', run: click('tinkercad') }, { label: 'Copier le montage pour Wokwi (diagram.json)', run: click('diagram') }, '-',
       { label: 'Présenter', run: click('present') },
     ]],
@@ -6185,6 +6342,10 @@ window.addEventListener('keydown', (e) => {
       { label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Code C++', run: tab('code') }, { label: 'Schéma', run: tab('schema') }, '-',
       { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
     ]],
+    ['Fenêtre', [
+      { label: 'Espace de travail', sub: () => spaceItems() }, '-',
+      ...(['props', 'layers', 'parts', 'checks', 'vars', 'serial', 'power'] as const).map((id) => ({ label: { props: 'Propriétés', layers: 'Calques', parts: 'Composants', checks: 'Vérification', vars: 'Variables', serial: 'Moniteur série', power: 'Consommation' }[id], check: () => panels.list().some((p) => p.id === id && p.on), run: () => panels.toggle(id), off: () => curStep === 'envoyer' })),
+    ]],
     ['Aide', [
       { label: 'Tutoriels vidéo…', run: () => setTimeout(demoPicker, 0) },
       { label: 'Aide', run: tab('aide') }, { label: 'Défis', run: tab('defis') }, { label: 'Raccourcis clavier', key: '?', run: click('kbd-help') }, '-',
@@ -6234,6 +6395,7 @@ window.addEventListener('keydown', (e) => {
     });
     return d;
   };
+  popMenu = (items, x, y) => setTimeout(() => (closeAll(), drop(items, x, y, 0)), 0);
   const openMenu = (b: HTMLElement) => {
     closeAll();
     openTop = b;
@@ -6269,9 +6431,10 @@ window.addEventListener('keydown', (e) => {
   left.append(byId('home-open')!, byId('board')!, byId('b-undo')!, byId('b-redo')!);
   const run = document.createElement('div');
   run.className = 'tb-seg';
-  run.append(byId('step')!, byId('sim-pause')!, byId('run')!, byId('stop')!);
+  run.append(byId('sim-pause')!, byId('run')!, byId('stop')!);
+  stash.append(byId('step')!, byId('sim-speed')!);
   mid.id = 'steps';
-  right.append(byId('sim-speed')!, run);
+  right.append(run);
   stash.append(byId('upload')!, byId('write')!, byId('help')!);
   bar.replaceChildren(left, mid, right);
 
@@ -6450,13 +6613,63 @@ window.addEventListener('keydown', (e) => {
   ctx.id = 'ctx-opts';
   const ctxStash = document.createElement('div');
   ctxStash.hidden = true;
-  ctxStash.append(auto, byId('wire-style')!);
+  const own = () => [auto, byId('wire-style')!, byId('see-blocks'), byId('step')!, byId('sim-speed')!].filter((x): x is HTMLElement => !!x);
+  ctxStash.append(...own());
   document.body.appendChild(ctxStash);
   cbar.insertBefore(ctx, cbar.firstChild);
+  initDocs();
+  app.insertBefore(cbar, byId('docs')); // one bar for the whole window, always at the same place
+  const go = (id: string, ic: string, text: string, tip = '') => `<button data-click="${id}"${tip ? ` title="${esc(t(tip))}"` : ''}>${icon(ic, 14)}<span>${esc(t(text))}</span></button>`;
+  /** The first settings of a panel, repeated in the bar: changing one changes the other. */
+  const mirror = (box: HTMLElement, sel: string, max: number) => {
+    let n = 0;
+    for (const f of Array.from(box.querySelectorAll<HTMLInputElement | HTMLSelectElement>(sel))) {
+      if (n >= max || f.disabled || f.closest('[hidden], details:not([open])')) continue;
+      const lab = f.closest('label'), text = Array.from(lab?.childNodes ?? []).filter((x) => x !== f && !(x as Element).matches?.('input, select')).map((x) => x.textContent).join('').replace(/\s+/g, ' ').trim();
+      if (!text || text.length > 22) continue;
+      const c = f.cloneNode(true) as typeof f, l = document.createElement('label');
+      c.removeAttribute('id');
+      c.value = f.value;
+      l.append(text + ' ', c);
+      c.onchange = () => {
+        f.value = c.value;
+        f.dispatchEvent(new Event('input', { bubbles: true }));
+        f.dispatchEvent(new Event('change', { bubbles: true }));
+        drawOptions();
+      };
+      ctx.append(l);
+      n++;
+    }
+  };
   const lbl = (txt: string) => `<span class="ctx-lbl">${esc(txt)}</span>`;
   const renderCtx = () => {
-    if (!ctx.isConnected) return;
-    ctxStash.append(auto, byId('wire-style')!);
+    if (!ctx.isConnected || (ctx.contains(document.activeElement) && document.activeElement!.matches('input[type=number], input[type=text], input:not([type])'))) return;
+    ctxStash.append(...own());
+    const head_ = (ic: string, name: string) => (ctx.innerHTML = `<span class="ctx-tool">${icon(ic, 14)}${esc(name)}</span><span class="ctx-sep"></span>`);
+    if (curStep === 'programmer' || (curStep === 'simuler' && simBlocks && shownBlock)) {
+      const b = shownBlock ? (ws.getBlockById(shownBlock) as Blockly.BlockSvg | null) : null;
+      if (b) {
+        head_('blocks', b.toString(34).replace(/\s+/g, ' ').trim());
+        ctx.querySelector<HTMLElement>('.ctx-tool .ic')!.style.color = b.getColour();
+        mirror($('#block-insp'), '[data-f]', 3);
+        ctx.insertAdjacentHTML('beforeend', `<span class="ctx-sep"></span><button data-b="copy" title="${esc(t('Dupliquer'))}">${icon('copy')}</button><button data-b="why" title="${esc(t('Expliquer'))}">${icon('help')}</button><button data-b="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
+      } else {
+        head_('blocks', t('Blocs'));
+        ctx.insertAdjacentHTML('beforeend', go('=search', 'search', 'Chercher un bloc') + go('new-fn', 'fn', 'Nouvelle fonction') + go('tidy-blocks', 'tidy', 'Ranger') + go('split-code', 'split', 'C++ à côté'));
+      }
+      return;
+    }
+    if (curStep === 'simuler') {
+      head_('play', runner ? t('Simulation en cours') : t('Simulation'));
+      ctx.append(...own().filter((x) => /^(see-blocks|step|sim-speed)$/.test(x.id)));
+      if (!runner) ctx.insertAdjacentHTML('beforeend', `<span class="ctx-hint">${esc(t('Clique sur « Lancer », puis sers-toi des boutons et des capteurs du montage'))}</span>`);
+      return;
+    }
+    if (curStep === 'envoyer') {
+      head_('upload', ($('#board') as HTMLSelectElement).selectedOptions[0]?.textContent ?? '');
+      ctx.insertAdjacentHTML('beforeend', go('board-check', 'usb', 'Chercher ma carte') + go('board-test', 'test', 'Tester ma carte') + go('board-live', 'pulse', 'Carte en direct'));
+      return;
+    }
     const sel = ed.selection;
     const mode = ed.mode;
     const toolName = { normal: t('Déplacer'), select: t('Sélection'), pencil: t('Fil au crayon') }[mode];
@@ -6469,7 +6682,10 @@ window.addEventListener('keydown', (e) => {
     } else if (sel?.part) {
       const p = ed.circuit.parts.find((x) => x.id === sel.part);
       if (!p) return;
-      ctx.insertAdjacentHTML('beforeend', `<b class="ctx-name">${esc(partLabel(ed.circuit, p))}</b><button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
+      ctx.insertAdjacentHTML('beforeend', `<b class="ctx-name">${esc(partLabel(ed.circuit, p))}</b>`);
+      if (byId('insp-write')) ctx.insertAdjacentHTML('beforeend', go('insp-write', 'pencil', 'Écrire sur l’écran'));
+      mirror($('#inspector'), 'select, input[type=number], input[type=color]', 3);
+      ctx.insertAdjacentHTML('beforeend', `<button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash')}</button>`);
     } else if (mode === 'pencil') {
       ctx.insertAdjacentHTML('beforeend', lbl(t('Forme des fils')));
       ctx.append(byId('wire-style')!);
@@ -6485,7 +6701,10 @@ window.addEventListener('keydown', (e) => {
   ctx.addEventListener('click', (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
-    const sel = ed.selection;
+    const sel = ed.selection, id = b.dataset.click;
+    if (id === '=search') return void setTimeout(focusBlockSearch, 0);
+    if (id) return document.getElementById(id)?.click();
+    if (b.dataset.b) return $('#block-insp').querySelector<HTMLElement>(`[data-a=${b.dataset.b}]`)?.click();
     if (b.dataset.c && sel?.wire) {
       const w = ed.circuit.wires.find((x) => x.id === sel.wire);
       if (w) (w.color = b.dataset.c), ed.onChange(), ed.select({ wire: w.id });
@@ -6501,7 +6720,12 @@ window.addEventListener('keydown', (e) => {
     prevMode(m);
     renderCtx();
   };
-  renderCtx();
+  let ctxSoon = 0;
+  drawOptions = () => {
+    ctxSoon ||= requestAnimationFrame(() => ((ctxSoon = 0), renderCtx()));
+  };
+  $('#inspector').addEventListener('change', () => drawOptions());
+  drawOptions();
   // the ⋯ menu no longer holds what moved to the bars
   document.querySelectorAll('#circuit-bar .tb-end .tb-menu-head').forEach((h) => {
     const next = h.nextElementSibling;
@@ -6509,42 +6733,23 @@ window.addEventListener('keydown', (e) => {
   });
 }
 
-/* ---------------- Panels on the right, stacked and foldable (like Adobe's) ---------------- */
-const panelOpen = (() => {
-  try {
-    return JSON.parse(localStorage.getItem('blocs-panels2') ?? '{}') as Record<string, boolean>;
-  } catch {
-    return {} as Record<string, boolean>;
-  }
-})();
+let blockIssues: BlockIssue[] = [];
+
+/* ---------------- Panels on the right, in tabs (panels.ts) ---------------- */
+const panels = initPanels({ dock: $('#dock'), main: $('#main'), t, menu: (items, x, y) => popMenu(items, x, y), ask: askName, changed: () => (Blockly.svgResize(ws), refreshProject(), spaceName()) });
 function setPanel(id: string, open: boolean) {
-  const sec = document.querySelector<HTMLElement>(`.pnl[data-p="${id}"]`);
-  if (!sec) return;
-  sec.classList.toggle('closed', !open);
-  panelOpen[id] = open;
-  try {
-    localStorage.setItem('blocs-panels2', JSON.stringify(panelOpen));
-  } catch {
-    /* not kept */
-  }
+  if (open) panels.show(id);
+  else panels.close(id);
 }
 {
-  const host = $('#dock');
-  const make = (id: string, title: string, ic: string, body: (Element | null)[], head: (Element | null)[] = [], def = true) => {
-    const sec = document.createElement('section');
+  const make = (id: string, title: string, ic: string, body: (Element | null)[], head: (Element | null)[] = [], badge?: () => string) => {
+    const sec = document.createElement('div');
     sec.className = 'pnl';
     sec.dataset.p = id;
-    sec.innerHTML = `<header class="pnl-h"><span class="pnl-chev">▾</span>${icon(ic, 13)}<span class="pnl-t">${esc(t(title))}</span><span class="pnl-acts"></span></header><div class="pnl-b"></div>`;
-    const acts = sec.querySelector('.pnl-acts')!, b = sec.querySelector('.pnl-b')!;
-    for (const el of head) if (el) acts.appendChild(el);
-    for (const el of body) if (el) b.appendChild(el);
-    sec.querySelector('.pnl-h')!.addEventListener('click', (e) => {
-      if ((e.target as HTMLElement).closest('.pnl-acts')) return;
-      setPanel(id, sec.classList.contains('closed'));
-    });
-    host.appendChild(sec);
-    setPanel(id, panelOpen[id] ?? def);
-    return sec;
+    sec.innerHTML = '<div class="pnl-acts"></div><div class="pnl-b"></div>';
+    sec.querySelector('.pnl-acts')!.append(...head.filter((x): x is Element => !!x));
+    sec.querySelector('.pnl-b')!.append(...body.filter((x): x is Element => !!x));
+    panels.add(id, title, ic, sec, badge);
   };
   const q = (sel: string) => document.querySelector(sel);
   const checksHead = q('#checks')?.previousElementSibling; // « Vérification du montage » title
@@ -6555,12 +6760,15 @@ function setPanel(id: string, open: boolean) {
   if (lvTable) (lvTable as HTMLElement).dataset.empty = t('Lance le programme : la valeur de chaque variable s’affiche ici.');
   make('props', 'Propriétés', 'gear', [q('#block-insp'), q('#inspector'), q('#proj-insp')]);
   make('parts', 'Composants', 'library', [q('#parts-body')]);
-  make('checks', 'Vérification', 'check', [q('#checks'), q('#block-issues')], [q('#checks-count')]);
+  make('checks', 'Vérification', 'check', [q('#checks'), q('#block-issues')], [q('#checks-count')], () => String(analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length + blockIssues.length || ''));
   make('vars', 'Variables', 'chip', [q('#stepbar'), lvTable], []);
   lv?.remove();
   const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
   make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope'), q('#bus')], serialBtns);
-  make('power', 'Consommation', 'pulse', [q('#power')], [q('#supply'), q('.weak-label')], false);
+  make('power', 'Consommation', 'pulse', [q('#power')], [q('#supply'), q('.weak-label')]);
+  const lay = document.createElement('div');
+  lay.id = 'layers';
+  make('layers', 'Calques', 'layers', [lay]);
   checksHead?.remove();
   serialHead?.remove();
   powerHead?.remove();
@@ -6587,7 +6795,6 @@ ws.registerButtonCallback('FULLUI', () => setInterface(false));
 setTimeout(applyInterface, 0);
 
 /* ---------------- The four steps (like the modules of Lightroom): each one shows in large what it needs ---------------- */
-type Step = 'monter' | 'programmer' | 'simuler' | 'envoyer';
 const STEPS: [Step, string, string, string][] = [
   ['monter', 'wire', 'Monter ', 'Choisir les composants et tirer les fils'], // the space: « Monter » alone is « Move up » in English
   ['programmer', 'blocks', 'Programmer', 'Assembler les blocs'],
@@ -6609,6 +6816,7 @@ let simBlocks = (() => {
 })();
 function setSimBlocks(on: boolean, keep = true) {
   simBlocks = on;
+  drawOptions();
   document.body.classList.toggle('sim-blocks', on);
   byIdOpt('see-blocks')?.setAttribute('aria-pressed', String(on));
   if (keep) {
@@ -6637,7 +6845,9 @@ function goStep(s: Step) {
   const tab = document.body.dataset.tab ?? 'sim';
   if (s === 'simuler' || (s === 'monter' && tab === 'code') || (s === 'programmer' && (tab === 'cablage' || tab === 'schema'))) showTab('sim');
   Blockly.hideChaff();
+  if (s !== 'envoyer') panels.setStep(s);
   setDock();
+  drawOptions();
   if (s === 'envoyer') renderSendPage();
   refreshProject();
   try {
@@ -6661,7 +6871,9 @@ function showParts() {
 function reveal(el: Element | null) {
   if (!el) return;
   const on = (sel: string) => !!el.closest(sel);
-  if (on('.palette')) goStep('monter');
+  const pan = el.closest<HTMLElement>('.pnl')?.dataset.p;
+  if (on('.palette')) goStep('monter'), setPanel('parts', true);
+  else if (pan) setPanel(pan, true);
   else if (on('#center')) (curStep === 'programmer' || (curStep === 'simuler' && simBlocks)) || goStep('programmer');
   else if (on('#send-page')) goStep('envoyer');
   else if (el.id === 'upload' || el.id === 'write') goStep('envoyer');
@@ -6710,7 +6922,7 @@ window.addEventListener('show-target', (e) => reveal((e as CustomEvent).detail))
   see.innerHTML = icon('blocks', 15) + `<span>${esc(t('Voir les blocs'))}</span>`;
   see.title = t('Montrer le programme à côté du montage : le bloc en cours s’allume');
   see.onclick = () => setSimBlocks(!simBlocks);
-  document.querySelector('.tb-right')!.prepend(see);
+  document.body.append(see);
   setSimBlocks(simBlocks, false);
 
   // in « Programmer », the small montage has one button: see it in large
@@ -6761,6 +6973,7 @@ function renderBlockInsp(id: string | null) {
   const box = $('#block-insp');
   const b = id ? (ws.getBlockById(id) as Blockly.BlockSvg | null) : null;
   shownBlock = b ? id : null;
+  drawOptions();
   box.hidden = !b;
   if (b && !$('#inspector').hidden) ed.select(null);
   refreshProject();
@@ -6880,6 +7093,7 @@ function drawProject() {
     emptyProg.innerHTML = `<b>${esc(some ? t('Glisse un bloc dans « répéter indéfiniment »') : t('Choisis d’abord tes composants'))}</b><p>${esc(some ? t('Les blocs de tes composants sont dans « Mon montage ».') : t('Chaque composant apporte ses propres blocs.'))}</p>
       <div class="iv-row"><button class="primary" data-a="${some ? 'mine' : 'parts'}">${esc(some ? t('Voir les blocs de mon montage') : t('Ajouter un composant'))}</button><button data-a="phrase">${esc(t('Dis-moi ce que tu veux'))}</button></div>`;
   }
+  drawLayers();
   const box = byIdOpt('proj-insp');
   if (!box) return;
   box.hidden = !$('#inspector').hidden || !$('#block-insp').hidden;
@@ -6913,6 +7127,94 @@ new MutationObserver(() => {
   refreshProject();
 }).observe($('#inspector'), { attributes: true, attributeFilter: ['hidden'] });
 ws.addChangeListener((e: any) => e.isUiEvent || refreshProject());
+
+/* ---------------- « Calques »: all that the project is made of, one line each ---------------- */
+function drawLayers() {
+  const box = byIdOpt('layers');
+  if (!box || box.querySelector('input')) return;
+  const parts = [...ed.circuit.parts].reverse(), tops = (ws.getTopBlocks(true) as Blockly.BlockSvg[]).filter((b) => b.type !== 'arduino_programme'), prog = ws.getBlocksByType('arduino_programme', false)[0];
+  const uses = new Map<string, number>();
+  for (const b of ws.getAllBlocks(false)) for (const i of b.inputList) for (const f of i.fieldRow) if (/^PART/.test(f.name ?? '')) uses.set(String(f.getValue()), (uses.get(String(f.getValue())) ?? 0) + 1);
+  const line = (k: string, id: string, ic: string, name: string, more: string, on: boolean) => `<li data-${k}="${esc(id)}" class="${on ? 'on' : ''}" tabindex="0">${icon(ic, 15)}<span>${esc(name)}</span><small>${esc(more)}</small></li>`;
+  const kind = (p: CPart) => (screenKind(p) ? 'screen' : p.type === 'resistor' ? 'wire' : p.type === 'breadboard' ? 'bread' : /^(led|rgb|strip)$/.test(p.type) ? 'bulb' : /^(button|keypad)$/.test(p.type) ? 'press' : 'chip');
+  const has = (n: string) => !!prog?.getInputTargetBlock(n);
+  const html = `<div class="ly-h">${esc(t('Montage'))}</div><ul class="ly-l">${parts.map((p) => line('part', p.id, kind(p), partLabel(ed.circuit, p), uses.get(p.id) ? `${uses.get(p.id)} ${t(uses.get(p.id)! > 1 ? 'blocs' : 'bloc')}` : '', ed.selection?.part === p.id)).join('')}<li class="base">${icon('board', 15)}<span>${esc(board.label)}</span><small>${ed.circuit.wires.length} ${esc(t(ed.circuit.wires.length > 1 ? 'fils' : 'fil'))}</small></li></ul>
+    <div class="ly-h">${esc(t('Programme'))}</div><ul class="ly-l">${prog ? line('block', prog.id, 'step', t('Au démarrage et en boucle'), has('SETUP') || has('LOOP') ? '' : t('vide'), shownBlock === prog.id) : ''}${tops.map((b) => line('block', b.id, /symbole/.test(b.type) ? 'symbol' : /proc|fonction/.test(b.type) ? 'fn' : 'blocks', b.toString(40).split('\n')[0], b.previousConnection || b.outputConnection ? t('pas relié') : '', shownBlock === b.id)).join('')}</ul>
+    <p class="hint">${esc(t('Clique pour choisir, double-clic pour renommer un composant.'))}</p>`;
+  if (box.innerHTML !== html) box.innerHTML = html;
+}
+{
+  const box = $('#layers');
+  const pick = (li: HTMLElement | null) => {
+    if (li?.dataset.part) {
+      if (curStep === 'programmer') { // the first block that uses it
+        const b = ws.getAllBlocks(true).find((x) => x.inputList.some((i) => i.fieldRow.some((f) => /^PART/.test(f.name ?? '') && f.getValue() === li.dataset.part)));
+        if (b) return void ws.centerOnBlock(b.id);
+        goStep('monter');
+      }
+      ed.select({ part: li.dataset.part });
+      refreshProject();
+    } else if (li?.dataset.block) ws.centerOnBlock(li.dataset.block);
+  };
+  box.onclick = (e) => pick((e.target as HTMLElement).closest('li'));
+  box.onkeydown = (e) => e.key === 'Enter' && !(e.target as HTMLElement).matches('input') && pick((e.target as HTMLElement).closest('li'));
+  box.ondblclick = (e) => {
+    const li = (e.target as HTMLElement).closest<HTMLElement>('[data-part]'), p = li && ed.circuit.parts.find((x) => x.id === li.dataset.part);
+    if (!p || runner) return;
+    const span = li.querySelector('span')!, input = document.createElement('input');
+    input.value = p.name ?? '';
+    input.maxLength = 24;
+    input.placeholder = span.textContent!;
+    span.replaceWith(input);
+    input.focus();
+    let end = false;
+    const done = (keep: boolean) => {
+      if (end) return;
+      end = true;
+      input.remove();
+      if (keep && (p.name ?? '') !== input.value.trim()) {
+        p.name = input.value.trim() || undefined;
+        ed.refresh();
+        ed.onChange();
+        ed.select({ part: p.id });
+      }
+      box.innerHTML = '';
+      drawLayers();
+    };
+    input.onblur = () => done(true);
+    input.onkeydown = (k) => (k.stopPropagation(), k.key === 'Enter' ? done(true) : k.key === 'Escape' && done(false));
+  };
+}
+
+/* ---------------- Workspaces: the choice at the top right ---------------- */
+{
+  const b = document.createElement('button');
+  b.id = 'space-open';
+  document.querySelector('.tb-right')!.prepend(b);
+  const name = () => (b.innerHTML = icon('split', 15) + `<span>${esc(t(panels.space().name))}</span> <span class="caret">▾</span>`);
+  b.title = t('Espace de travail : range les panneaux pour ce que tu fais');
+  const use = (id: string) => {
+    panels.setSpace(id);
+    name();
+    const s = panels.space();
+    if (s.step && s.step !== curStep && !runner) goStep(s.step);
+    setDock();
+    settle();
+    if (id === 'ecran') {
+      const p = ed.circuit.parts.find((x) => x.id === ed.selection?.part && screenKind(x)) ?? ed.circuit.parts.find((x) => screenKind(x));
+      if (p && !runner) writeOnScreen(p);
+      else if (!p) goStep('monter'), showParts(), setStatus(t('Ajoute un écran : l’espace « Écran » ouvre son studio'), 'ok');
+    }
+  };
+  spaceItems = () => [
+    ...panels.spaces().map((s) => ({ label: s.name, check: () => panels.space().id === s.id, run: () => use(s.id) })), '-',
+    { label: 'Enregistrer cet espace…', run: () => setTimeout(panels.saveSpace, 0) }, { label: 'Réinitialiser l’espace de travail', run: () => (panels.reset(), setDock(null)) },
+    ...(panels.space().mine ? [{ label: 'Supprimer cet espace', run: () => (panels.removeSpace(), name()) }] : []),
+  ];
+  b.onclick = () => popMenu(spaceItems(), b.getBoundingClientRect().left, b.getBoundingClientRect().bottom + 2);
+  spaceName = name;
+  name();
+}
 
 /* ---------------- « Envoyer »: everything about the real board on one page ---------------- */
 function renderSendPage() {
@@ -7184,6 +7486,7 @@ function updateStatusBar() {
   const n = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length + blockIssues.length;
   set('sb-issues', n ? icon('warn', 13) + n : icon('check', 13) + '0');
   document.getElementById('sb-issues')?.classList.toggle('bad', n > 0);
+  panels.badges();
 }
 setInterval(updateStatusBar, 400);
 
@@ -7260,7 +7563,7 @@ window.addEventListener(
     if (textField(target)) return;
     // shortcuts of the whole window
     if (e.key === 'F5' || (mod && e.key === 'Enter')) return stop(), (runner ? $('#stop') : $('#run')).click();
-    if (mod && key === 's') return stop(), $('#write').click();
+    if (mod && key === 's') return stop(), void saveDoc();
     if (mod && key === 'u') return stop(), $('#upload').click();
     if (mod && key === 'e') return stop(), $('#split-code').click();
     if (mod && key === 'f' && !document.getElementById('drawings')) return stop(), e.shiftKey ? searchBlocks() : focusBlockSearch();
@@ -7427,10 +7730,9 @@ function projectIsEmpty() {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   return ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
 }
-/** Starts from an empty project (the current one stays in « Versions précédentes »). */
-async function newProject(ask = true): Promise<boolean> {
-  if (ask && !projectIsEmpty() && !await confirmBox(t('Commencer un nouveau projet ? Le projet actuel reste dans Fichier › Versions précédentes.'))) return false;
-  loadProject(emptyProject());
+/** Starts from an empty project (the current one keeps its tab). */
+async function newProject(_ask = true): Promise<boolean> {
+  openDoc(emptyProject(), t('Sans nom'));
   return true;
 }
 function projectWizard() {
@@ -7447,7 +7749,7 @@ function projectWizard() {
       <div class="insp-row wiz-opts"><b>${esc(t('Écran'))}</b>${(['none', 'lcd', 'oled'] as const).map((v) => `<label><input type="radio" name="wiz-scr" value="${v}"${opts.screen === v ? ' checked' : ''}> ${esc(t({ none: 'aucun (courbes sur l’ordinateur)', lcd: 'LCD 16×2', oled: 'OLED' }[v]))}</label>`).join('')}
         <label><input type="checkbox" data-k="sound"${opts.sound ? ' checked' : ''}> ${esc(t('avec un buzzer'))}</label></div>
       <div class="wiz-sum">${esc(t('Composants'))} : ${parts.map(esc).join(', ')}</div>
-      <div class="insp-row"><button data-a="make" class="primary">✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+      <div class="insp-row"><button data-a="make" class="primary">✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Il s’ouvre dans un nouvel onglet.'))}</span></div></div>`;
   };
   render();
   document.body.appendChild(box);
@@ -7503,7 +7805,7 @@ function phraseAssistant() {
     <input class="phrase-in" type="text" placeholder="${esc(t('ex. : allume la LED quand il fait noir'))}">
     <div class="phrase-ex">${PHRASE_EXAMPLES.map((x) => `<button data-x="${esc(x)}">${esc(x)}</button>`).join('')}</div>
     <div class="phrase-out"></div>
-    <div class="insp-row"><button data-a="make" class="primary" disabled>✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+    <div class="insp-row"><button data-a="make" class="primary" disabled>✨ ${esc(t('Créer ce projet'))}</button><span class="hint">${esc(t('Il s’ouvre dans un nouvel onglet.'))}</span></div></div>`;
   document.body.appendChild(box);
   const inp = box.querySelector<HTMLInputElement>('.phrase-in')!;
   const out = box.querySelector<HTMLElement>('.phrase-out')!;
@@ -7547,7 +7849,7 @@ function gameCreator(first?: string) {
       <div class="insp-row wiz-opts"><label><b>${esc(t('Écran'))}</b> <select data-k="on">${TARGETS.map((x) => `<option value="${x.id}"${x.id === on ? ' selected' : ''}>${x.icon} ${esc(t(x.label))}</option>`).join('')}</select></label></div>
       <div class="insp-row wiz-opts"><b>${esc(t('Commande'))}</b>${([['buttons', '2 boutons'], ['pot', 'potentiomètre'], ['tilt', 'inclinaison (MPU6050)']] as const).map(([v, l]) => `<label><input type="radio" name="g-ctrl" value="${v}"${ctrl === v ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</div>
       <div class="insp-row wiz-opts"${kindNow().type === 'lcd' ? ' hidden' : ''}><b>${esc(t('Mes sprites'))}</b>${oledSprites().length ? (['player', 'thing'] as const).map((k) => `<label>${esc(t(k === 'player' ? 'joueur' : 'objet'))} <select data-k="${k}"><option value="">${esc(t('forme simple'))}</option>${oledSprites().map((x) => `<option value="${esc(x.id)}"${(k === 'player' ? player : thing) === x.id ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`).join('') : `<span class="hint">${esc(t('Dessine des sprites pour cet écran (Écrans › Sprites) pour remplacer le joueur et l’objet.'))}</span>`}</div>
-      <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t(kindNow().label))}, ${esc(t('2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Le projet actuel est gardé dans Fichier › Versions précédentes.'))}</span></div></div>`;
+      <div class="insp-row"><button data-a="make" class="primary">🎮 ${esc(t('Créer le jeu'))}</button><span class="hint">${esc(t(kindNow().label))}, ${esc(t('2 boutons'))}${sound ? ', ' + esc(t('un buzzer')) : ''}. ${esc(t('Il s’ouvre dans un nouvel onglet.'))}</span></div></div>`;
   };
   render();
   document.body.appendChild(box);
@@ -7606,7 +7908,6 @@ function gameCreator(first?: string) {
 }
 
 /* ---------------- Clear block errors ---------------- */
-let blockIssues: BlockIssue[] = [];
 const warned = new Set<string>();
 function runBlockLint() {
   try {

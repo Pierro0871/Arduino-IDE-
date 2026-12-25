@@ -41,7 +41,7 @@ export function libFlyout(): any[] {
 /** Our own windows instead of prompt() / confirm() / alert(): the IDE blocks those in a panel. */
 export const tell = (text: string) => void ask(text, ['OK']);
 export const confirmBox = (text: string): Promise<boolean> => ask(text, ['OK', 'Annuler']).then((i) => i === 0);
-function ask(text: string, buttons: string[]): Promise<number> {
+export function ask(text: string, buttons: string[]): Promise<number> {
   return new Promise((done) => {
     document.getElementById('ask-dlg')?.remove();
     const box = document.createElement('div');

@@ -243,6 +243,18 @@ function saveProject(context: vscode.ExtensionContext, data: unknown) {
   recordHistory(context, folder ?? 'sans-sketch', data);
 }
 
+/* The other projects open in tabs, for this sketch: kept until their tab is closed. */
+const DOCS_KEY = 'blocsArduino.docs';
+function docsOf(context: vscode.ExtensionContext): unknown[] {
+  return (context.globalState.get<Record<string, unknown[]>>(DOCS_KEY) ?? {})[sketchFolder() ?? 'sans-sketch'] ?? [];
+}
+async function setDocs(context: vscode.ExtensionContext, items: unknown[]) {
+  const all = { ...(context.globalState.get<Record<string, unknown[]>>(DOCS_KEY) ?? {}) }, key = sketchFolder() ?? 'sans-sketch';
+  if (items.length) all[key] = items;
+  else delete all[key];
+  await context.globalState.update(DOCS_KEY, all);
+}
+
 /* Automatic history: a snapshot at most every 10 minutes, kept 7 days, 80 per project. */
 const HISTORY_KEY = 'blocsArduino.history';
 const HISTORY_EVERY_MS = 10 * 60 * 1000;
@@ -961,6 +973,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
           type: 'load',
           project: loadProject(context),
           sketch: sketchFolder() ? path.basename(sketchFolder()!) : null,
+          docs: docsOf(context),
           start: mode,
           choice: pendingChoice,
         });
@@ -981,6 +994,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       case 'report':
         await reportProblem(context);
         break;
+      case 'docs':
+        if (!starting && Array.isArray(msg.items)) await setDocs(context, msg.items);
+        break;
       case 'save':
         if (!starting) saveProject(context, msg.project);
         break;
@@ -999,7 +1015,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
           if (!entry) break;
           // restoring keeps the current state too, so the restore can itself be undone
           await recordHistory(context, key, msg.current, true);
-          webview.postMessage({ type: 'load', project: entry.project, from: entry.name ? `version « ${entry.name} »` : 'version du ' + new Date(entry.t).toLocaleString('fr-FR') });
+          webview.postMessage({ type: 'load', version: true, project: entry.project, from: entry.name ? `version « ${entry.name} »` : 'version du ' + new Date(entry.t).toLocaleString('fr-FR') });
         }
         break;
       }
@@ -1012,26 +1028,27 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         }
         break;
       case 'writeSketch':
-        await writeSketch(msg.code);
+        if (await writeSketch(msg.code)) webview.postMessage({ type: 'written' });
         break;
       case 'gallery': {
         // Projects saved in the extension's storage: { id, name, date, thumb, project }
         const KEY = 'blocsArduino.gallery';
         let items: any[] = context.globalState.get(KEY) ?? [];
         const find = (id: string) => items.find((x) => x.id === id);
-        if (msg.op === 'save') {
-          items.unshift({ id: Date.now().toString(36), name: String(msg.name || 'Projet').slice(0, 60), date: Date.now(), thumb: msg.thumb, project: msg.project });
+        if (msg.op === 'save' && msg.id && find(msg.id)) Object.assign(find(msg.id), { name: String(msg.name || 'Projet').slice(0, 60), date: Date.now(), thumb: msg.thumb, project: msg.project });
+        else if (msg.op === 'save') {
+          items.unshift({ id: typeof msg.id === 'string' ? msg.id : Date.now().toString(36), name: String(msg.name || 'Projet').slice(0, 60), date: Date.now(), thumb: msg.thumb, project: msg.project });
         } else if (msg.op === 'delete') items = items.filter((x) => x.id !== msg.id);
         else if (msg.op === 'rename' && find(msg.id)) find(msg.id).name = String(msg.name).slice(0, 60);
         else if (msg.op === 'duplicate' && find(msg.id)) {
           const src = find(msg.id);
           items.unshift({ ...src, id: Date.now().toString(36), name: src.name + ' (copie)', date: Date.now() });
         } else if (msg.op === 'open' && find(msg.id)) {
-          webview.postMessage({ type: 'load', project: find(msg.id).project, sketch: sketchFolder() ? path.basename(sketchFolder()!) : null, from: find(msg.id).name });
+          webview.postMessage({ type: 'load', project: find(msg.id).project, sketch: sketchFolder() ? path.basename(sketchFolder()!) : null, from: find(msg.id).name, gallery: msg.id });
           break;
         }
         if (msg.op !== 'list') await context.globalState.update(KEY, items);
-        webview.postMessage({ type: 'gallery', items: items.map(({ project, ...rest }) => rest) });
+        if (!msg.quiet) webview.postMessage({ type: 'gallery', items: items.map(({ project, ...rest }) => rest) });
         break;
       }
       case 'saveFolder': {
