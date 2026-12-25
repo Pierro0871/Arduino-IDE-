@@ -1,3 +1,4 @@
+import { initPinout, palName } from './pinout';
 import { initWindows } from './windows';
 import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
@@ -2727,7 +2728,7 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean };
   } catch {
     return {};
   }
@@ -2759,6 +2760,8 @@ function prefsDialog() {
       <label><input type="checkbox" data-a="contrast"${prefs.contrast ? ' checked' : ''}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Aide au survol'))}</b><div class="hint">${esc(t('Le nom de l’outil, une phrase et une petite animation quand la souris s’arrête dessus.'))}</div></div>
       <label><input type="checkbox" data-a="tips"${prefs.tips === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
+    <div class="share-row"><div><b>${esc(t('Schéma des broches'))}</b><div class="hint">${esc(t('Laisse la souris 2 secondes sur la carte ou sur un composant : son schéma s’affiche, avec le rôle de chaque broche.'))}</div></div>
+      <label><input type="checkbox" data-a="pinout"${prefs.pinout === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
     <p class="hint">${esc(t('Navigation au clavier : Tab pour passer d’un bouton à l’autre, Entrée pour l’activer. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
@@ -2775,8 +2778,9 @@ function prefsDialog() {
   };
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement;
-    if (el.dataset.a === 'contrast' || el.dataset.a === 'tips') {
-      prefs[el.dataset.a === 'tips' ? 'tips' : 'contrast'] = el.checked;
+    const k = el.dataset.a;
+    if (k === 'contrast' || k === 'tips' || k === 'pinout') {
+      prefs[k] = el.checked;
       savePrefs();
     }
   };
@@ -6980,7 +6984,11 @@ function setInterface(simple: boolean) {
 }
 initTips(t, () => prefs.tips !== false, (el) => {
   const f = FICHES[el.dataset.pal as keyof typeof FICHES];
-  return f ? { name: el.textContent!.trim(), text: f.role } : null;
+  return f ? { name: palName(el), text: f.role } : null;
+});
+initPinout({
+  on: () => prefs.pinout !== false, free: () => !runner && !ed.drawing, circuit: () => ed.circuit,
+  sample: (key) => (key === 'custom' ? null : ({ id: 'pic', x: 0, y: 0, ...(PALETTE[key] ?? { type: key }) } as CPart)),
 });
 ws.registerButtonCallback('FULLUI', () => setInterface(false));
 setTimeout(applyInterface, 0);

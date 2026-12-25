@@ -882,6 +882,9 @@ const PIN_NEEDS: Partial<Record<PartType, Record<string, [Need, string?]>>> = {
 };
 const PIN_LABEL: Record<string, string> = { A: 'A (patte longue, +)', C: 'C (patte courte, −)', '1.l': 'patte 1', '2.l': 'patte 2' };
 
+/** What each pin of a part must reach. */
+export const pinNeeds = (p: CPart): Record<string, Need> =>
+  PIN_NEEDS[p.type] ? Object.fromEntries(Object.entries(PIN_NEEDS[p.type]!).map(([k, v]) => [k, v[0]])) : p.type === 'alim' ? { '5V': '5V', '3.3V': '3.3V', GND: 'GND', 'GND.2': 'GND' } : specOf(p) ?? {};
 /** For each pin of a part: where it is wired now, where it must go, and whether that is right. */
 export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; now: string; need: string; ok: boolean }[] {
   const spec: Record<string, [Need, string?]> = PIN_NEEDS[p.type] ?? Object.fromEntries(Object.entries(specOf(p) ?? {}).map(([k, v]) => [k, [v]]));
@@ -1378,6 +1381,10 @@ export class CircuitEditor {
   private els = new Map<string, { wrap: HTMLElement; el: any }>();
   private view = { x: 40, y: 40, s: 0.9 };
   private draft: { from: string; x: number; y: number } | null = null;
+  /** A wire is being drawn, or something is held. */
+  get drawing(): boolean {
+    return !!(this.draft || this.grab || this.band || this.pencil);
+  }
   private selected: { part?: string; wire?: string } | null = null;
   /** A wire end being carried by the mouse: the wire, and which end (a or b). */
   private grab: { wire: Wire; end: 'a' | 'b' } | null = null;

@@ -19,6 +19,7 @@ export const FICHES: Partial<Record<PartType, Fiche>> = {
   buzzer: { nom: 'Buzzer passif', role: 'Produit un son quand on lui envoie une fréquence.', tension: '3 à 5 V', courant: 'environ 30 mA', datasheet: 'passive buzzer 5V datasheet' },
   pot: { nom: 'Potentiomètre 10 kΩ', role: 'Une résistance réglable : donne une tension de 0 à 5 V.', tension: '5 V maximum', courant: 'quelques µA', datasheet: 'potentiometer 10k linear datasheet' },
   display: { nom: 'Afficheur 7 segments 2 chiffres', role: 'Deux chiffres, pilotés par deux registres 74HC595.', tension: '5 V', courant: 'environ 60 mA allumé', datasheet: '74HC595 datasheet' },
+  tm1637: { nom: 'Afficheur TM1637', role: 'Des chiffres commandés par deux fils : CLK et DIO.', tension: '3,3 à 5 V', courant: 'environ 80 mA tout allumé', datasheet: 'TM1637 datasheet' },
   servo: { nom: 'Servomoteur SG90', role: 'Tourne à un angle précis, de 0 à 180°.', tension: '4,8 à 6 V', courant: '100 à 250 mA en mouvement, 650 mA bloqué', datasheet: 'SG90 servo datasheet' },
   ultrasonic: { nom: 'Capteur ultrason HC-SR04', role: 'Mesure une distance de 2 à 400 cm avec un écho.', tension: '5 V', courant: 'environ 15 mA', datasheet: 'HC-SR04 datasheet' },
   lcd: { nom: 'Écran LCD 16×2 avec module I2C', role: 'Deux lignes de 16 lettres, branché sur 4 fils (SDA, SCL, VCC, GND).', tension: '5 V', courant: 'environ 20 mA avec rétroéclairage', datasheet: 'LCD1602 I2C PCF8574 datasheet' },
