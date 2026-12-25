@@ -1,7 +1,10 @@
 {
   "name": "blocs-arduino",
-  "version": "3.2.0",
-  "repository": { "type": "git", "url": "https://github.com/Pierro0871/Arduino-IDE-.git" },
+  "version": "3.3.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Pierro0871/Arduino-IDE-.git"
+  },
   "description": "Programmer l’Arduino avec des blocs puzzle, et simuler le montage directement dans l’IDE.",
   "main": "./dist/extension.js",
   "scripts": {

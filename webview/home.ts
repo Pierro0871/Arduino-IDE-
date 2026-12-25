@@ -5,14 +5,16 @@ import { t } from './i18n';
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 const GROUPS: [string, string[]][] = [
+  ['Pour la maison', ['minuteur', 'reveil', 'coffre', 'parking', 'thermostat', 'incendie', 'antivol', 'journal', 'sonnette', 'maison', 'arrosage', 'balance', 'fenetre', 'badge']],
+  ['Mini-jeux', ['duel', 'boule', 'ciseaux', 'score', 'dino', 'pommes', 'simon', 'chrono']],
+  ['Lumières et décoration', ['guirlande', 'cheminee', 'ambiance', 'vumetre', 'veilleuse', 'matrice']],
   ['Premiers pas', ['feu', 'blink', 'piano', 'de', 'servopot', 'evenements', 'compteur7', 'de7']],
-  ['Écrans et menus', ['menu', 'pages', 'horloge', 'tft', 'matrice', 'meteo', 'thermo', 'courbes']],
-  ['Mini-jeux', ['dino', 'pommes', 'simon', 'chrono']],
-  ['Capteurs et modules', ['radar', 'alarme', 'arrosage', 'balance', 'niveau', 'fenetre', 'encodeur', 'ventilo', 'veilleuse', 'joystick']],
-  ['Son et communication', ['musique', 'carillon', 'perroquet', 'maison', 'badge', 'code', 'telecommande']],
+  ['Écrans et menus', ['tactile', 'thermo7', 'menu', 'pages', 'horloge', 'tft', 'meteo', 'thermo', 'courbes']],
+  ['Capteurs et modules', ['bras', 'radar', 'alarme', 'niveau', 'encodeur', 'ventilo', 'joystick']],
+  ['Son et communication', ['musique', 'carillon', 'perroquet', 'code', 'telecommande']],
 ];
 /** The examples shown on the first page. */
-const PICKS = ['feu', 'radar', 'horloge', 'simon', 'tft', 'maison', 'alarme', 'dino', 'meteo', 'piano'];
+const PICKS = ['minuteur', 'boule', 'coffre', 'guirlande', 'tactile', 'reveil', 'feu', 'radar', 'dino', 'maison'];
 
 export interface Recent { id: string; name: string; date: number; thumb?: string }
 export type Page = 'home' | 'recent' | 'examples' | 'learn' | 'tools';

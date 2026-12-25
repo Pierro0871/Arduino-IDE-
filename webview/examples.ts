@@ -879,6 +879,316 @@ export function maisonProject(): Project {
   };
 }
 
+/* ---- Projects for the house, games and decoration ---- */
+const A2 = (op: string, a: Blk, b: Blk) => B('math_arithmetic', { OP: op }, { A: a, B: b });
+const both = (op: string, a: Blk, b: Blk) => B('logic_operation', { OP: op }, { A: a, B: b });
+const inc = (id: string, n = 1) => B('math_change', { VAR: { id } }, { DELTA: N(n) });
+const rnd = (a: number, b: number) => B('math_random_int', {}, { FROM: N(a), TO: N(b) });
+const btn = (id: string) => B('comp_button', P(id));
+const led = (id: string, on: boolean) => B('comp_led', P(id, { STATE: on ? 'HIGH' : 'LOW' }));
+const relay = (id: string, on: boolean) => B('comp_relay', P(id, { STATE: on ? 'HIGH' : 'LOW' }));
+const beep = (freq: number, ms: number) => B('comp_tone', P('bip'), { FREQ: N(freq), DURATION: N(ms) });
+const times = (n: number, body: Blk) => B('controls_repeat_ext', {}, { TIMES: N(n), DO: body });
+const until = (cond: Blk) => B('controls_whileUntil', { MODE: 'UNTIL' }, { BOOL: cond, DO: W(5) });
+const onPress = (id: string, y: number, ...body: Blk[]) => ({ ...B('event_button', P(id), { DO: seq(...body) }), x: 660, y });
+const fx = (part: string, FX: string, COLOR: string, ms: number, PX = '1', ZONE = 'tout') => B('comp_fx_run', P(part, { FX, PX, ZONE, DIR: '-', COLOR }), { MS: N(ms) });
+const texts = (id: string, values: string) => B('liste_texte_remplir', { LIST: { id }, VALUES: values });
+const textAt = (id: string, i: Blk) => B('liste_texte_get', { LIST: { id } }, { INDEX: i });
+const line = (scr: string, row: number, text: Blk) => B('comp_scr_align', P(scr, { ALIGN: '1' }), { TEXT: text, ROW: N(row) });
+const vars = (...names: string[]) => names.map((name) => ({ name, id: 'v_' + name }));
+const BIP = { id: 'bip', type: 'buzzer', name: 'Buzzer', pin: 8 }, LCD = { id: 'ecran', type: 'lcd', name: 'Écran' }, SEG = { id: 'aff', type: 'tm1637', name: 'Afficheur' };
+const button = (id: string, name: string, color: string, pin: number) => ({ id, type: 'button', name, color, pin });
+
+export function minuteurProject(): Project {
+  const show = () => B('comp_tm_clock', P('aff'), { A: get('v_minutes'), B: N(0) });
+  return {
+    version: 1,
+    workspace: ws1(
+      seq(set('v_minutes', N(3)), show()),
+      ifB(B('comp_seg_end', P('aff')), times(6, seq(beep(1500, 150), W(250)))),
+      [
+        onPress('plus', 20, inc('v_minutes'), ifB(cmp('GT', get('v_minutes'), N(15)), set('v_minutes', N(1))), show()),
+        onPress('depart', 260, beep(900, 80), B('comp_seg_timer', P('aff'), { MIN: get('v_minutes'), SEC: N(0) })),
+      ], vars('minutes'),
+    ),
+    circuit: [button('plus', '+1 minute', 'blue', 2), button('depart', 'Départ', 'green', 3), BIP, SEG],
+  };
+}
+
+export function reveilProject(): Project {
+  const now = (WHAT: string) => B('comp_rtc', P('horloge', { WHAT }));
+  const sameTime = both('AND', cmp('EQ', now('2'), get('v_heure')), cmp('EQ', now('1'), get('v_minute')));
+  const loop = seq(
+    line('ecran', 1, B('comp_rtc_text', P('horloge'))),
+    line('ecran', 2, join(T('Réveil '), get('v_heure'), T(' h '), get('v_minute'))),
+    ifB(sameTime, ifB(cmp('EQ', get('v_arrete'), N(0)), seq(beep(1200, 100), W(150), beep(1600, 100))), set('v_arrete', N(0))),
+    ifB(btn('stop'), set('v_arrete', N(1))),
+    W(150),
+  );
+  return {
+    version: 1,
+    workspace: ws1(seq(set('v_heure', N(7)), set('v_minute', N(30)), set('v_arrete', N(0))), loop, [
+      onPress('heures', 20, inc('v_heure'), ifB(cmp('GT', get('v_heure'), N(23)), set('v_heure', N(0)))),
+      onPress('minutes', 220, inc('v_minute', 5), ifB(cmp('GT', get('v_minute'), N(59)), set('v_minute', N(0)))),
+    ], vars('heure', 'minute', 'arrete')),
+    circuit: [{ id: 'horloge', type: 'rtc', name: 'Horloge' }, button('heures', 'Heure +', 'blue', 2), button('minutes', 'Minute +', 'yellow', 3), button('stop', 'Stop', 'red', 4), BIP, LCD],
+  };
+}
+
+export function coffreProject(): Project {
+  const door = (a: number) => B('comp_servo', P('porte'), { ANGLE: N(a) });
+  const open = seq(line('ecran', 1, T('Ouvert !')), line('ecran', 2, T('')), led('vert', true), beep(1200, 150), door(90), W(4000), door(0), led('vert', false));
+  const no = seq(line('ecran', 1, T('Code faux')), line('ecran', 2, T('')), led('rouge', true), beep(250, 600), W(1500), led('rouge', false));
+  const loop = seq(
+    B('comp_scr_ask_keys', P('ecran', { PAD: 'clavier', KIND: 'h', VAR: { id: 't_code' } }), { LABEL: T('Code puis #'), MAX: N(4) }),
+    ifB(cmp('EQ', B('texte_get', { VAR: { id: 't_code' } }), T('2580')), open, no),
+  );
+  return {
+    version: 1,
+    workspace: ws1(door(0), loop, [], [{ name: 'code', id: 't_code', type: 'Texte' }]),
+    circuit: [{ id: 'clavier', type: 'keypad', name: 'Clavier' }, { id: 'porte', type: 'servo', name: 'Porte' }, { id: 'vert', type: 'led', name: 'Ouvert', color: 'green' }, { id: 'rouge', type: 'led', name: 'Refusé', color: 'red' }, { ...BIP, pin: undefined }, LCD],
+  };
+}
+
+export function parkingProject(): Project {
+  const near = () => cmp('LT', B('comp_distance', P('capteur')), N(20));
+  const bar = (a: number) => B('comp_servo', P('barriere'), { ANGLE: N(a) });
+  const enter = seq(inc('v_places', -1), led('rouge', false), led('vert', true), bar(90), W(1500), until(cmp('GT', B('comp_distance', P('capteur')), N(20))), W(500), bar(0), led('vert', false), led('rouge', true));
+  const loop = seq(
+    scrV('ecran', 'Places', get('v_places'), '', 1),
+    ifB(cmp('GT', get('v_places'), N(0)), seq(scrT('ecran', 'Bienvenue', 2), ifB(near(), enter)), scrT('ecran', 'Complet', 2)),
+    W(200),
+  );
+  return {
+    version: 1,
+    workspace: ws1(seq(set('v_places', N(5)), bar(0), led('rouge', true)), loop, [onPress('sortie', 20, ifB(cmp('LT', get('v_places'), N(5)), inc('v_places')))], vars('places')),
+    circuit: [{ id: 'capteur', type: 'ultrasonic', name: 'Capteur', sensor: 80 }, { id: 'barriere', type: 'servo', name: 'Barrière', pin: 9 }, { id: 'vert', type: 'led', name: 'Passe', color: 'green', pin: 4 }, { id: 'rouge', type: 'led', name: 'Stop', color: 'red', pin: 5 }, button('sortie', 'Une voiture sort', 'blue', 2), LCD],
+  };
+}
+
+export function thermostatProject(): Project {
+  const loop = seq(
+    set('v_piece', B('math_round', { OP: 'ROUND' }, { NUM: B('comp_temp', P('thermo')) })),
+    set('v_voulu', A2('ADD', N(15), B('math_round', { OP: 'ROUND' }, { NUM: A2('DIVIDE', B('comp_pot', P('molette')), N(102)) }))),
+    scrV('ecran', 'Piece', get('v_piece'), 'C', 1),
+    scrV('ecran', 'Voulu', get('v_voulu'), 'C', 2),
+    // one degree between « on » and « off », so that the heater does not switch all the time
+    ifB(cmp('LT', get('v_piece'), get('v_voulu')), seq(relay('chauffage', true), led('voyant', true))),
+    ifB(cmp('GT', get('v_piece'), get('v_voulu')), seq(relay('chauffage', false), led('voyant', false))),
+    W(300),
+  );
+  return {
+    version: 1, workspace: ws1(null, loop, [], vars('piece', 'voulu')),
+    circuit: [{ id: 'thermo', type: 'temp', name: 'Thermomètre', sensor: 14 }, { id: 'molette', type: 'pot', name: 'Réglage' }, { id: 'chauffage', type: 'relay', name: 'Chauffage' }, { id: 'voyant', type: 'led', name: 'Voyant', color: 'orange', pin: 4 }, LCD],
+  };
+}
+
+export function incendieProject(): Project {
+  const loop = seq(
+    ifB(cmp('GT', B('comp_flame', P('flamme')), N(40)), seq(fx('ruban', 'gyrophare', '255,0,0', 90), relay('pompe', true), beep(1400, 120), W(120), beep(900, 120)), relay('pompe', false)),
+    W(120),
+  );
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'flamme', type: 'flame', name: 'Détecteur' }, { id: 'pompe', type: 'relay', name: 'Pompe' }, BIP, { id: 'ruban', type: 'strip', name: 'Gyrophare', count: 16 }] };
+}
+
+export function antivolProject(): Project {
+  const tilted = (AXIS: string) => cmp('GT', B('math_single', { OP: 'ABS' }, { NUM: B('comp_mpu_tilt', P('capteur', { AXIS })) }), N(25));
+  const loop = seq(
+    ifB(both('AND', cmp('EQ', get('v_arme'), N(1)), both('OR', tilted('P'), tilted('R'))), times(10, seq(beep(1500, 120), W(130), beep(1000, 120), W(130)))),
+    W(100),
+  );
+  return {
+    version: 1,
+    workspace: ws1(set('v_arme', N(0)), loop, [onPress('cle', 20, ifB(cmp('EQ', get('v_arme'), N(0)), seq(W(2000), set('v_arme', N(1)), led('voyant', true)), seq(set('v_arme', N(0)), led('voyant', false))))], vars('arme')),
+    circuit: [{ id: 'capteur', type: 'mpu', name: 'Capteur' }, button('cle', 'Armer', 'red', 2), { id: 'voyant', type: 'led', name: 'Armé', color: 'red', pin: 4 }, BIP],
+  };
+}
+
+export function journalProject(): Project {
+  const dht = (WHAT: string) => B('comp_dht', P('meteo', { WHAT }));
+  const loop = seq(
+    scrV('ecran', 'Temp', dht('T'), 'C', 1), scrV('ecran', 'Hum', dht('H'), '%', 2),
+    B('comp_sd_csv', P('carte'), { FILE: T('mesures.csv'), A: dht('T'), B: dht('H') }),
+    led('voyant', true), W(200), led('voyant', false), W(4800),
+  );
+  return { version: 1, workspace: ws1(null, loop), circuit: [{ id: 'meteo', type: 'dht', name: 'Météo' }, { id: 'carte', type: 'sd', name: 'Carte SD' }, { id: 'voyant', type: 'led', name: 'Enregistre', color: 'green', pin: 4 }, LCD] };
+}
+
+export function thermo7Project(): Project {
+  const n = (WHAT: string, DEC: string, UNIT: string) => B('comp_seg_number', P('aff', { DEC, PAD: '0', UNIT, BIG: '0' }), { NUM: B('comp_dht', P('meteo', { WHAT })) });
+  return { version: 1, workspace: ws1(null, seq(n('T', '0', '°C'), W(3000), n('H', '0', 'h'), W(2000))), circuit: [{ id: 'meteo', type: 'dht', name: 'Météo' }, SEG] };
+}
+
+export function chemineeProject(): Project {
+  return {
+    version: 1, workspace: ws1(null, seq(ifB(cmp('LT', B('comp_light', P('lumiere')), N(40)), fx('matrice', 'feu', '255,110,0', 90)), W(100))),
+    circuit: [{ id: 'lumiere', type: 'light', name: 'Lumière', sensor: 20 }, { id: 'matrice', type: 'strip', name: 'Feu', count: 64, cols: 8 }],
+  };
+}
+
+export function guirlandeProject(): Project {
+  const modes: [string, string, number][] = [['rayures', '255,0,0', 120], ['etoiles', '255,200,0', 130], ['vaetvient', '0,255,0', 60], ['clignote', '0,60,255', 500]];
+  return {
+    version: 1,
+    workspace: ws1(set('v_mode', N(1)), seq(...modes.map(([n, c, ms], i) => ifB(cmp('EQ', get('v_mode'), N(i + 1)), fx('ruban', n, c, ms))), W(20)), [
+      onPress('mode', 20, inc('v_mode'), ifB(cmp('GT', get('v_mode'), N(4)), set('v_mode', N(1)))),
+      onPress('chanson', 220, B('music_play', { PART: 'bip', NOTES: 'mi:8 mi:8 mi:4 mi:8 mi:8 mi:4 mi:8 sol:8 do:8 ré:8 mi:2' }, { TEMPO: N(180) })),
+    ], vars('mode')),
+    circuit: [button('mode', 'Changer', 'blue', 2), button('chanson', 'Vive le vent', 'red', 3), BIP, { id: 'ruban', type: 'strip', name: 'Guirlande', count: 16 }],
+  };
+}
+
+/** Fixed colours only: writing to the strip stops the interrupts, and an animated one would lose keys of the remote. */
+export function ambianceProject(): Project {
+  const keys: [string, string][] = [['0x68', '0,0,0'], ['0x30', '255,0,0'], ['0x18', '0,255,0'], ['0x7A', '0,0,255'], ['0x10', '255,60,0'], ['0x38', '255,0,120'], ['0x5A', '255,255,255']];
+  const fill = (COLOR: string) => B('comp_strip_fill', P('ruban', { COLOR }));
+  return {
+    version: 1,
+    workspace: ws1(fill('255,60,0'), seq(...keys.map(([KEY, c]) => ifB(B('comp_ir_key', P('recepteur', { KEY })), fill(c))), W(20))),
+    circuit: [{ id: 'recepteur', type: 'ir', name: 'Télécommande' }, { id: 'ruban', type: 'strip', name: 'Lampe', count: 16 }],
+  };
+}
+
+export function vumetreProject(): Project {
+  const color = (c: string) => B('comp_strip_pixel', P('ruban', { COLOR: c }), { N: get('v_i') });
+  const loop = seq(
+    set('v_niveau', B('math_round', { OP: 'ROUND' }, { NUM: A2('DIVIDE', B('comp_sound', P('micro')), N(6)) })),
+    forLoop('v_i', N(1), N(16), ifB(cmp('GT', get('v_i'), get('v_niveau')), color('0,0,0'), ifB(cmp('GT', get('v_i'), N(13)), color('255,0,0'), ifB(cmp('GT', get('v_i'), N(9)), color('255,60,0'), color('0,255,0'))))),
+    W(30),
+  );
+  return { version: 1, workspace: ws1(null, loop, [], vars('niveau', 'i')), circuit: [{ id: 'micro', type: 'sound', name: 'Micro', sensor: 65 }, { id: 'ruban', type: 'strip', name: 'Barre', count: 16 }] };
+}
+
+export function scoreProject(): Project {
+  const show = () => B('comp_seg_score', P('aff'), { A: get('v_rouges'), B: get('v_bleus') });
+  return {
+    version: 1,
+    workspace: ws1(seq(set('v_rouges', N(0)), set('v_bleus', N(0)), show()), null, [
+      onPress('rouge', 20, inc('v_rouges'), show(), beep(900, 80)),
+      onPress('bleu', 200, inc('v_bleus'), show(), beep(1200, 80)),
+      onPress('zero', 380, set('v_rouges', N(0)), set('v_bleus', N(0)), show(), beep(400, 300)),
+    ], vars('rouges', 'bleus')),
+    circuit: [button('rouge', 'Rouges +1', 'red', 2), button('bleu', 'Bleus +1', 'blue', 3), button('zero', 'Zéro', 'black', 4), BIP, SEG],
+  };
+}
+
+export function duelProject(): Project {
+  const show = () => B('comp_seg_score', P('aff'), { A: get('v_joueur1'), B: get('v_joueur2') });
+  const win = (v: string, name: string) => ifB(cmp('EQ', get(v), N(5)), seq(B('comp_seg_text', P('aff', { ALIGN: '0' }), { TEXT: T(name), MS: N(300) }), times(4, seq(beep(1000, 120), W(150), beep(1500, 120), W(150))), W(1500), set('v_joueur1', N(0)), set('v_joueur2', N(0)), show()));
+  const loop = seq(
+    B('arduino_delay', {}, { MS: rnd(2000, 5000) }),
+    led('signal', true), beep(1000, 60),
+    until(both('OR', btn('j1'), btn('j2'))),
+    ifB(btn('j1'), inc('v_joueur1'), inc('v_joueur2')),
+    led('signal', false), show(),
+    until(both('AND', B('logic_negate', {}, { BOOL: btn('j1') }), B('logic_negate', {}, { BOOL: btn('j2') }))),
+    win('v_joueur1', 'J1'), win('v_joueur2', 'J2'),
+  );
+  return {
+    version: 1,
+    workspace: ws1(seq(B('arduino_random_seed'), set('v_joueur1', N(0)), set('v_joueur2', N(0)), show()), loop, [], vars('joueur1', 'joueur2')),
+    circuit: [button('j1', 'Joueur 1', 'red', 2), button('j2', 'Joueur 2', 'blue', 3), { id: 'signal', type: 'led', name: 'Signal', color: 'green', pin: 4 }, BIP, SEG],
+  };
+}
+
+export function bouleProject(): Project {
+  const ask = () => seq(line('ecran', 3, T('Pose ta question')), line('ecran', 5, T('puis appuie')));
+  const clear = () => B('comp_screen_clear', P('ecran'));
+  return {
+    version: 1,
+    workspace: ws1(seq(B('arduino_random_seed'), texts('l_reponses', 'Oui !, Non, Peut-être, Bien sûr, Jamais, Demande encore'), ask()), null, [
+      onPress('bouton', 20, clear(),
+        B('comp_fx_play', P('ecran', { FX: 'spirale', PX: '4', ZONE: 'tout', DIR: '-', COLOR: '255,255,255' }), { MS: N(90), TIME: N(1500) }),
+        line('ecran', 4, textAt('l_reponses', rnd(1, 6))), W(3000), clear(), ask()),
+    ], [{ name: 'reponses', id: 'l_reponses', type: 'ListeTexte' }]),
+    circuit: [button('bouton', 'Réponse', 'blue', 2), { id: 'ecran', type: 'oled', name: 'Boule' }],
+  };
+}
+
+export function ciseauxProject(): Project {
+  const ask = () => seq(line('ecran', 1, T('Pierre, feuille')), line('ecran', 2, T('ou ciseaux ?')));
+  const result = B('math_modulo', {}, { DIVIDEND: A2('ADD', A2('MINUS', get('v_toi'), get('v_moi')), N(3)), DIVISOR: N(3) });
+  const play = seq(
+    set('v_moi', rnd(1, 3)),
+    line('ecran', 1, join(T('Toi '), textAt('l_noms', get('v_toi')))),
+    line('ecran', 2, join(T('Moi '), textAt('l_noms', get('v_moi')))),
+    W(1800),
+    set('v_resultat', result),
+    line('ecran', 1, textAt('l_fins', A2('ADD', get('v_resultat'), N(1)))),
+    ifB(cmp('EQ', get('v_resultat'), N(1)), seq(inc('v_score'), beep(1400, 200)), beep(400, 200)),
+    line('ecran', 2, join(T('Victoires : '), get('v_score'))),
+    W(1800), ask(),
+  );
+  const choose = (id: string, n: number) => ifB(btn(id), set('v_toi', N(n)));
+  return {
+    version: 1,
+    workspace: ws1(
+      seq(B('arduino_random_seed'), texts('l_noms', 'pierre, feuille, ciseaux'), texts('l_fins', 'Égalité, Tu gagnes !, Je gagne !'), set('v_score', N(0)), ask()),
+      seq(set('v_toi', N(0)), choose('pierre', 1), choose('feuille', 2), choose('ciseaux', 3), ifB(cmp('GT', get('v_toi'), N(0)), play), W(20)),
+      [], [...vars('toi', 'moi', 'resultat', 'score'), { name: 'noms', id: 'l_noms', type: 'ListeTexte' }, { name: 'fins', id: 'l_fins', type: 'ListeTexte' }],
+    ),
+    circuit: [button('pierre', 'Pierre', 'red', 2), button('feuille', 'Feuille', 'green', 3), button('ciseaux', 'Ciseaux', 'blue', 4), BIP, LCD],
+  };
+}
+
+export function brasProject(): Project {
+  const move = (v: string, AXIS: string) => set(v, B('math_constrain', {}, { VALUE: A2('ADD', get(v), B('math_round', { OP: 'ROUND' }, { NUM: A2('DIVIDE', B('comp_joy', P('manette', { AXIS })), N(20)) })), LOW: N(0), HIGH: N(180) }));
+  const loop = seq(
+    move('v_tourne', 'HORZ'), move('v_leve', 'VERT'),
+    ifB(B('comp_joy_press', P('manette')), seq(set('v_tourne', N(90)), set('v_leve', N(90)))),
+    B('comp_servo', P('base'), { ANGLE: get('v_tourne') }), B('comp_servo', P('bras'), { ANGLE: get('v_leve') }), W(20),
+  );
+  return {
+    version: 1, workspace: ws1(seq(set('v_tourne', N(90)), set('v_leve', N(90))), loop, [], vars('tourne', 'leve')),
+    circuit: [{ id: 'manette', type: 'joystick', name: 'Manette' }, { id: 'base', type: 'servo', name: 'Base', pin: 9 }, { id: 'bras', type: 'servo', name: 'Bras', pin: 10 }],
+  };
+}
+
+export function tactileProject(): Project {
+  const col = (c: string) => B('tft_color', { COLOR: c });
+  const draw = (v: string, name: string, y: number, c: string) => {
+    const one = (STATE: string) => B('comp_tft_button', P('ecran', { STATE }), { TEXT: T(name), X: N(20), Y: N(y), W: N(200), H: N(90), COLOR: col(c) });
+    return ifB(cmp('EQ', get(v), N(1)), one('1'), one('0'));
+  };
+  const touch = (v: string, y: number, on: Blk, off: Blk, again: Blk) => ifB(
+    B('comp_touch_zone', P('doigt'), { X: N(20), Y: N(y), W: N(200), H: N(90) }),
+    seq(set(v, A2('MINUS', N(1), get(v))), ifB(cmp('EQ', get(v), N(1)), on, off), again, until(B('logic_negate', {}, { BOOL: B('comp_touch_pressed', P('doigt')) })), W(50)),
+  );
+  const lamp = () => draw('v_lampe', 'Lampe', 40, '0xFFE0'), fan = () => draw('v_ventilo', 'Ventilo', 170, '0x07FF');
+  return {
+    version: 1,
+    workspace: ws1(
+      seq(set('v_lampe', N(0)), set('v_ventilo', N(0)), B('comp_tft_clear', P('ecran'), { COLOR: col('0x0000') }), lamp(), fan()),
+      seq(touch('v_lampe', 40, led('lampe', true), led('lampe', false), lamp()), touch('v_ventilo', 170, relay('ventilo', true), relay('ventilo', false), fan()), W(20)),
+      [], vars('lampe', 'ventilo'),
+    ),
+    circuit: [{ id: 'ecran', type: 'tft', name: 'Écran couleur' }, { id: 'doigt', type: 'touch', name: 'Tactile' }, { id: 'lampe', type: 'led', name: 'Lampe', color: 'yellow' }, { id: 'ventilo', type: 'relay', name: 'Ventilo' }],
+  };
+}
+
+export function sonnetteProject(): Project {
+  const w = (a: string, b: string, color: string) => ({ id: 'w' + a, a, b, color });
+  return {
+    version: 1,
+    workspace: ws1(B('wifi_connect', { SSID: 'MaBox', PASS: 'motdepasse' }), W(20), [
+      onPress('sonnette', 20, led('lampe', true), beep(1300, 200), W(250), beep(1000, 400), B('net_notify', { TOPIC: 'mon-canal-secret-4821' }, { TEXT: T('On sonne à la porte !') }), W(1000), led('lampe', false)),
+    ]),
+    circuit: {
+      version: 2, board: 'esp32',
+      parts: [
+        { id: 'sonnette', type: 'button', name: 'Sonnette', color: 'yellow', x: 260, y: 40 },
+        { id: 'lampe', type: 'led', name: 'Lampe', color: 'green', x: 358, y: 40 }, { id: 'r1', type: 'resistor', value: 220, rot: 90, x: 428, y: 40 },
+        { id: 'bip', type: 'buzzer', name: 'Buzzer', x: 470, y: 40 },
+      ],
+      wires: [
+        w('sonnette:1.l', 'uno:D13', '#2e9e4f'), w('sonnette:2.r', 'uno:GND.1', '#2b2b2b'),
+        w('lampe:A', 'r1:1', '#1e6fd9'), w('r1:2', 'uno:D14', '#e07b00'), w('lampe:C', 'uno:GND.1', '#2b2b2b'),
+        w('bip:2', 'uno:D27', '#c9a400'), w('bip:1', 'uno:GND.1', '#2b2b2b'),
+      ],
+    },
+  };
+}
+
 export const EXAMPLES: Record<string, { label: string; make: () => Project }> = {
   vide: { label: 'Nouveau projet vide', make: emptyProject },
   blink: { label: 'Exemple : clignotement', make: blinkProject },
@@ -918,4 +1228,24 @@ export const EXAMPLES: Record<string, { label: string; make: () => Project }> = 
   carillon: { label: 'Exemple : sonnette à mélodie (bouton, buzzer)', make: carillonProject },
   badge: { label: 'Exemple : porte à badge (RFID RC522, servo, LCD)', make: badgeProject },
   telecommande: { label: 'Exemple : LED pilotée par Bluetooth (HC-05)', make: telecommandeProject },
+  minuteur: { label: 'Exemple : minuteur de cuisine (afficheur 4 chiffres, buzzer)', make: minuteurProject },
+  reveil: { label: 'Exemple : réveil qui se règle (horloge, LCD, 3 boutons)', make: reveilProject },
+  coffre: { label: 'Exemple : coffre-fort à code secret (clavier, servo, LCD)', make: coffreProject },
+  parking: { label: 'Exemple : barrière de parking (ultrason, servo, LCD)', make: parkingProject },
+  thermostat: { label: 'Exemple : thermostat du chauffage (température, relais, LCD)', make: thermostatProject },
+  incendie: { label: 'Exemple : alarme incendie (flamme, pompe, gyrophare)', make: incendieProject },
+  antivol: { label: 'Exemple : antivol qui sonne si on le penche (MPU6050, buzzer)', make: antivolProject },
+  journal: { label: 'Exemple : journal de température (DHT22, carte SD, LCD)', make: journalProject },
+  thermo7: { label: 'Exemple : thermomètre à chiffres (DHT22, afficheur 4 chiffres)', make: thermo7Project },
+  sonnette: { label: 'Exemple : sonnette qui prévient ton téléphone (ESP32, Wi-Fi)', make: sonnetteProject },
+  cheminee: { label: 'Exemple : cheminée qui s’allume le soir (lumière, matrice 8×8)', make: chemineeProject },
+  guirlande: { label: 'Exemple : guirlande de Noël (ruban LED, 2 boutons, musique)', make: guirlandeProject },
+  ambiance: { label: 'Exemple : lampe de couleur à télécommande (infrarouge, ruban LED)', make: ambianceProject },
+  vumetre: { label: 'Exemple : barre qui suit la musique (micro, ruban LED)', make: vumetreProject },
+  score: { label: 'Exemple : tableau de score (afficheur 4 chiffres, 3 boutons)', make: scoreProject },
+  bras: { label: 'Exemple : bras de robot à la manette (joystick, 2 servos)', make: brasProject },
+  tactile: { label: 'Exemple : commandes tactiles (écran couleur, LED, relais)', make: tactileProject },
+  duel: { label: 'Mini-jeu : duel de réflexes à deux (2 boutons, afficheur 4 chiffres)', make: duelProject },
+  boule: { label: 'Mini-jeu : boule magique qui répond (OLED, bouton)', make: bouleProject },
+  ciseaux: { label: 'Mini-jeu : pierre, feuille, ciseaux (LCD, 3 boutons)', make: ciseauxProject },
 };

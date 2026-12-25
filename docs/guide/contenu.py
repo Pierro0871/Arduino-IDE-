@@ -1,4 +1,4 @@
-VERSION = '3.2.0'
+VERSION = '3.3.0'
 R = 'https://github.com/Pierro0871/Arduino-IDE-'
 P = (1050, 170, 1440, 860)   # the panels
 C = (0, 78, 1440, 860)
@@ -15,7 +15,7 @@ CHAPTERS = [
   pg('L’accueil', 'La première page de l’IDE : commencer, reprendre ou apprendre.', [
     ('Projet vide', 'Une carte seule. L’extension te propose ensuite un premier composant, puis un premier bloc.'),
     ('Reprendre mon dernier programme', 'Rouvre l’IDE là où tu l’avais laissé. Les autres choix ouvrent un programme neuf dans une nouvelle fenêtre.'),
-    ('37 exemples', 'Rangés par thème et cherchables : premiers pas, écrans, mini-jeux, capteurs, son et communication.'),
+    ('57 projets tout prêts', 'Montage câblé et blocs déjà écrits, rangés par thème : maison, mini-jeux, lumières, écrans, capteurs, son.'),
     ('Leçons et vidéos', 'Page « Apprendre » : 5 leçons guidées par des bulles, et 10 vidéos où un pointeur joue les gestes devant toi.'),
     ('Carte et réglages', 'Ma carte, bibliothèques Arduino, mise à jour, préférences, signaler un problème.'),
     ('Afficher l’accueil au démarrage', 'Une case, en bas à gauche, pour l’enlever ou le remettre.')],
@@ -345,7 +345,7 @@ KEYS = [(['F5'], 'Lancer ou arrêter la simulation'), (['Ctrl+S'], 'Enregistrer 
  (['V', 'S', 'P'], 'Montage : déplacer, sélection, fil au crayon'), (['M', 'A'], 'Montage : mesurer, ajouter un composant'), (['R'], 'Montage : coucher ou redresser une résistance'), (['+', '−', 'F'], 'Montage : zoomer, dézoomer, tout voir'), (['1', '…', '9'], 'Simulation : les boutons du montage'),
  (['B', 'E', 'G'], 'Dessin : crayon, gomme, remplir'), (['L', 'U', 'O', 'T'], 'Dessin : trait, rectangle, cercle, texte')]
 MENUS = [
- ('Fichier', [('Nouveau projet', 'Projet vide'), ('Assistant de projet', 'Assistant de projet'), ('Dis-moi ce que tu veux', 'Dis-moi ce que tu veux'), ('Créateur de jeux', 'Créateur de jeux'), ('Mes projets', 'Mes projets'), ('Exemples', '37 exemples'), ('Enregistrer', 'Projets en onglets'), ('Versions précédentes', 'Versions précédentes'), ('Partager', 'Partager'), ('Exporter', 'Exporter en image'), ('Wokwi, Tinkercad', 'Wokwi et Tinkercad')]),
+ ('Fichier', [('Nouveau projet', 'Projet vide'), ('Assistant de projet', 'Assistant de projet'), ('Dis-moi ce que tu veux', 'Dis-moi ce que tu veux'), ('Créateur de jeux', 'Créateur de jeux'), ('Mes projets', 'Mes projets'), ('Exemples', '57 projets tout prêts'), ('Enregistrer', 'Projets en onglets'), ('Versions précédentes', 'Versions précédentes'), ('Partager', 'Partager'), ('Exporter', 'Exporter en image'), ('Wokwi, Tinkercad', 'Wokwi et Tinkercad')]),
  ('Édition', [('Annuler, rétablir', 'Annuler et rétablir'), ('Historique', 'Historique'), ('Chercher dans mes blocs', 'Chercher dans mes blocs'), ('Chercher et remplacer', 'Chercher et remplacer'), ('Toutes les commandes', 'Toutes les commandes'), ('Interface simple ou complète', 'Interface simple ou complète'), ('Thème', 'Thème'), ('Langue', 'Langue'), ('Texte, contraste, survol', 'Taille du texte et contraste')]),
  ('Montage', [('Ajouter un composant', 'Composants'), ('Bibliothèque de composants', 'Bibliothèque de composants'), ('Ranger les composants', 'Ranger les composants'), ('Plaque d’essai', 'Monter sur une plaque d’essai'), ('Vue photo', 'Vue photo du montage'), ('Mesurer', 'Mesurer'), ('Annoter', 'Étiquettes et cadres'), ('Tout effacer', None)]),
  ('Blocs', [('Chercher un bloc', 'Chercher un bloc'), ('Nouvelle fonction', 'Fonctions et listes'), ('Machine à états', 'Machine à états'), ('Éditeur de mélodie', 'Éditeur de mélodie'), ('Ranger les blocs', 'Ranger les blocs'), ('Lire mon programme', 'Lire mon programme'), ('C++ à côté des blocs', 'C++ à côté des blocs'), ('Écrire en C++', 'Écrire en C++')]),
