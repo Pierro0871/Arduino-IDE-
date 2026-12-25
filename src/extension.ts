@@ -5,7 +5,6 @@ import * as path from 'path';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
-import { launcherHtml } from './launcher';
 import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
@@ -17,19 +16,26 @@ const SIM_SKETCH = 'blocs_sim';
 
 let panel: vscode.WebviewPanel | undefined;
 
-const LAUNCHER_KEY = 'blocsArduino.launcherAtStart';
+/** The home page is the first thing shown when the IDE starts. */
+const HOME_KEY = 'blocsArduino.homeAtStart';
+/** What was chosen on the home page: an example, a saved project, an empty project… */
+interface Choice { kind: string; arg?: string }
+/** The panel shows the home page over the last sketch: what is chosen opens in a new sketch, and the last one is not touched. */
+let starting = false;
+/** What the panel does once ready, in the window of the new sketch. */
+let pendingChoice: Choice | undefined;
 /** A tool of the blocks window to open once it is ready (libraries, board, update, preferences). */
 let pendingTool: string | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
   context.subscriptions.push(
     vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
-    vscode.commands.registerCommand('blocsArduino.launcher', () => openLauncher(context)),
+    vscode.commands.registerCommand('blocsArduino.launcher', () => openPanel(context, 'home')),
     vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
     vscode.commands.registerCommand('blocsArduino.report', () => reportProblem(context)),
   );
-  void newSketchAtStart(context).finally(() => setTimeout(announceWindow, 3000));
-  if (context.globalState.get(LAUNCHER_KEY, true)) openLauncher(context);
+  setTimeout(announceWindow, 3000);
+  void atStart(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
   item.tooltip = 'Ouvrir l’éditeur de blocs Arduino';
@@ -50,43 +56,137 @@ export function activate(context: vscode.ExtensionContext) {
 
 export function deactivate() {}
 
-/** At IDE start: open a new empty sketch instead of the last one, then close the old window.
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const setting = (name: string) => vscode.workspace.getConfiguration('blocsArduino').get(name, true);
+/** The windows of one IDE run share the same parent process. */
+const RUN_KEY = 'blocsArduino.newSketch';
+
+/** First thing in each window. When the IDE starts: the home page, then a new sketch with what was chosen there. */
+async function atStart(context: vscode.ExtensionContext) {
+  for (let i = 0; i < 20 && !sketchFolder(); i++) await wait(100); // the sketch of the window may come a little later
+  const choice = takeChoice();
+  if (choice) {
+    if (choice.kind === 'code') return showCode();
+    pendingChoice = choice;
+    return openPanel(context);
+  }
+  if (!context.globalState.get(HOME_KEY, true)) return newSketchAtStart(context);
+  const last = context.globalState.get<{ run: number; at: number }>(RUN_KEY);
+  if (last?.run !== process.ppid) {
+    await context.globalState.update(RUN_KEY, { run: process.ppid, at: Date.now() });
+    starting = true;
+    openPanel(context);
+    // the IDE opens the files of the sketch at the same time: the home page stays in front
+    setTimeout(() => starting && panel?.reveal(), 1500);
+    return;
+  }
+  // another window of the same run: its blocks, or the home page on a new sketch; code written by hand is left alone
+  if (hasBlocks() || sketchIsEmpty()) openPanel(context);
+}
+
+const hasBlocks = () => !!sketchFolder() && fs.existsSync(path.join(sketchFolder()!, PROJECT_FILE));
+/** Nothing written yet: only the empty setup and loop. */
+function sketchIsEmpty(): boolean {
+  const ino = mainInoUri();
+  if (!ino) return true;
+  try {
+    const code = fs.readFileSync(ino.fsPath, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/\s+/g, '');
+    return code.replace('voidsetup(){}', '').replace('voidloop(){}', '') === '';
+  } catch {
+    return true;
+  }
+}
+/** The code editor of the IDE in front, without the blocks. */
+async function showCode() {
+  const ino = mainInoUri();
+  if (ino) await vscode.window.showTextDocument(ino, { preview: false }).then(undefined, () => undefined);
+}
+
+/* The choice goes from one window to the next through a small file: each window has its own extension. */
+const choiceFile = () => path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-choix.json');
+function takeChoice(): Choice | undefined {
+  try {
+    const m = JSON.parse(fs.readFileSync(choiceFile(), 'utf8'));
+    if (Date.now() - m.at > 90000 || m.from === (sketchFolder() ?? null)) return undefined;
+    fs.unlinkSync(choiceFile());
+    return typeof m.choice?.kind === 'string' ? m.choice : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const newSketchCommand = async () => {
+  const commands = await vscode.commands.getCommands(true);
+  return ['arduino-new-sketch', 'arduino.newSketch'].find((c) => commands.includes(c));
+};
+
+/** Something was chosen on the home page of the start. */
+async function startWith(context: vscode.ExtensionContext, choice: Choice) {
+  if (choice.kind === 'resume' || !starting) {
+    starting = false;
+    // the last sketch was written by hand: back to its code
+    if (choice.kind === 'code' || (!hasBlocks() && !sketchIsEmpty())) {
+      panel?.dispose();
+      await showCode();
+    }
+    return;
+  }
+  const create = await newSketchCommand();
+  let ok = false;
+  try {
+    fs.mkdirSync(path.dirname(choiceFile()), { recursive: true });
+    fs.writeFileSync(choiceFile(), JSON.stringify({ at: Date.now(), from: sketchFolder() ?? null, choice }));
+    ok = !!create && (await openNewSketch(create));
+  } catch {
+    /* told below */
+  }
+  if (!ok) {
+    fs.rmSync(choiceFile(), { force: true });
+    panel?.webview.postMessage({ type: 'startFailed' });
+  }
+}
+
+/** The home page is not wanted at start: open a new empty sketch instead of the last one, then close the old window.
  *  Only once per IDE run: every window starts the extension again. */
 async function newSketchAtStart(context: vscode.ExtensionContext) {
-  if (!vscode.workspace.getConfiguration('blocsArduino').get('newSketchAtStart', true)) return;
-  // the windows of one IDE run share the same parent process; a time guard in case they do not
+  if (!setting('newSketchAtStart')) return;
+  // a time guard too, in case the windows do not share their parent process
   const run = process.ppid;
-  const last = context.globalState.get<{ run: number; at: number }>('blocsArduino.newSketch');
+  const last = context.globalState.get<{ run: number; at: number }>(RUN_KEY);
   if (last && (last.run === run || Date.now() - last.at < 120000)) return;
-  await context.globalState.update('blocsArduino.newSketch', { run, at: Date.now() });
+  await context.globalState.update(RUN_KEY, { run, at: Date.now() });
+  const create = await newSketchCommand();
+  if (create) await openNewSketch(create);
+}
+
+/** Opens a new sketch in its own window, then closes this one. False: the new window never came. */
+async function openNewSketch(create: string): Promise<boolean> {
   const commands = await vscode.commands.getCommands(true);
-  const create = ['arduino-new-sketch', 'arduino.newSketch'].find((c) => commands.includes(c));
   // The Arduino IDE removes Theia's « close.window »: its own « arduino-close » (Ctrl+W) closes the open tabs one by one,
   // then the window. The other names are for other IDEs built on the same base.
   const close = ['arduino-close', 'close.window', 'workbench.action.closeWindow'].find((c) => commands.includes(c));
-  if (!create) return;
   const started = Date.now();
   const mine = sketchFolder();
   await vscode.commands.executeCommand(create);
-  // The new sketch opens in its own window. This one (the old sketch) is closed only once that window has
-  // announced itself in a file: never close the last window of the IDE on a guess.
-  if (!close || !mine) return;
-  for (let i = 0; i < 40; i++) {
-    await new Promise((r) => setTimeout(r, 500));
+  // This window (the old sketch) is closed only once the new one has announced itself in a file:
+  // never close the last window of the IDE on a guess.
+  for (let i = 0; i < 80; i++) {
+    await wait(500);
     try {
       const m = JSON.parse(fs.readFileSync(windowMarker(), 'utf8'));
       if (m.at > started && m.folder && m.folder !== mine) {
+        if (!close || !mine) return true;
         // each call closes one tab (blocks, other files…), the last one closes the window: this extension stops with it
         for (let k = 0; k < 20; k++) {
           await Promise.resolve(vscode.commands.executeCommand(close)).catch(() => undefined);
-          await new Promise((r) => setTimeout(r, 300));
+          await wait(300);
         }
-        return;
+        return true;
       }
     } catch {
       /* not there yet */
     }
   }
+  return false;
 }
 const windowMarker = () => path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-window.json');
 /** Every window says « I am here, on this sketch »: the old window waits for that before it closes. */
@@ -738,22 +838,6 @@ function compile(code: string, fqbn = 'arduino:avr:uno', header?: string): Promi
 /* Webview                                                             */
 /* ------------------------------------------------------------------ */
 
-/** The start window: each choice opens the right place. */
-function openLauncher(context: vscode.ExtensionContext) {
-  const view = vscode.window.createWebviewPanel('blocsArduinoLauncher', 'Accueil Blocs Arduino', vscode.ViewColumn.Active, { enableScripts: true });
-  const nonce = Math.random().toString(36).slice(2) + Date.now().toString(36);
-  view.webview.html = launcherHtml(nonce, view.webview.cspSource, context.globalState.get(LAUNCHER_KEY, true));
-  view.webview.onDidReceiveMessage((msg) => {
-    if (msg?.type === 'atStart') return void context.globalState.update(LAUNCHER_KEY, !!msg.on);
-    if (msg?.type !== 'go') return;
-    view.dispose();
-    if (msg.to === 'settings') void vscode.commands.executeCommand('workbench.action.openSettings', 'blocsArduino');
-    else if (msg.to === 'libs') openLibsPage(context);
-    else if (msg.to === 'report') void reportProblem(context);
-    else if (msg.to !== 'code') openPanel(context, ['board', 'update', 'prefs'].includes(msg.to) ? msg.to : undefined);
-  });
-}
-
 function openPanel(context: vscode.ExtensionContext, tool?: string) {
   if (panel) {
     panel.reveal();
@@ -781,17 +865,35 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
 
   webview.onDidReceiveMessage(async (msg) => {
     switch (msg.type) {
-      case 'ready':
+      case 'ready': {
+        const mode = starting ? { fresh: setting('newSketchAtStart') && !!(await newSketchCommand()), resume: hasBlocks() || !sketchIsEmpty() } : undefined;
+        if (mode && !mode.fresh) starting = false; // no new sketch: the choice goes in this one, as with the « home » button
         webview.postMessage({
           type: 'load',
           project: loadProject(context),
           sketch: sketchFolder() ? path.basename(sketchFolder()!) : null,
+          start: mode,
+          choice: pendingChoice,
         });
+        pendingChoice = undefined;
         if (pendingTool) webview.postMessage({ type: 'openTool', tool: pendingTool });
         pendingTool = undefined;
         break;
+      }
+      case 'atStart':
+        await context.globalState.update(HOME_KEY, !!msg.on);
+        break;
+      case 'startChoice':
+        await startWith(context, msg.choice);
+        break;
+      case 'openSettings':
+        await vscode.commands.executeCommand('workbench.action.openSettings', 'blocsArduino');
+        break;
+      case 'report':
+        await reportProblem(context);
+        break;
       case 'save':
-        saveProject(context, msg.project);
+        if (!starting) saveProject(context, msg.project);
         break;
       case 'history': {
         const key = sketchFolder() ?? 'sans-sketch';
@@ -951,5 +1053,5 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
     }
   });
-  panel.onDidDispose(() => ((panel = undefined), stopProbe()));
+  panel.onDidDispose(() => ((panel = undefined), (starting = false), stopProbe()));
 }

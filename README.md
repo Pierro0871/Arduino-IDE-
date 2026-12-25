@@ -180,7 +180,7 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 ## Fenêtre d'accueil
 
-Au démarrage de l'Arduino IDE, une fenêtre propose : **Code** (l'éditeur C++ de l'IDE), **Code puzzle** (blocs, montage, simulation), **Gestion** (ma carte, bibliothèques, mise à jour) et **Paramètres** (affichage, réglages de l'extension). Décoche « Afficher cette fenêtre au démarrage » pour ne plus la voir ; elle reste accessible par la commande « Blocs Arduino : fenêtre d’accueil » (Ctrl+Maj+P).
+Au démarrage de l'Arduino IDE, l'accueil s'affiche en premier : projet vide, assistant, jeux, exemples en images, mes projets, leçons, « Écrire en C++ », et « Carte et réglages » (ma carte, bibliothèques, mise à jour, préférences). Ton choix ouvre un **nouveau programme** dans une nouvelle fenêtre, puis l'ancienne se ferme ; « Reprendre mon dernier programme » garde celui d'avant. Décoche « Afficher l'accueil au démarrage » pour ne plus le voir ; il reste accessible par 🏠 ou par la commande « Blocs Arduino : accueil » (Ctrl+Maj+P).
 
 ## Adresse I2C, rétroéclairage, luminosité
 
@@ -352,3 +352,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Blocs redessinés : formes arrondies, valeurs dans des cases blanches, une couleur calme par famille, une icône par catégorie. Dans « Mon montage », les blocs sont rangés par composant. Les anciens projets s'ouvrent sans blocs qui se chevauchent (2.1.0)
 - Nouvel accueil : nouveau projet, mes projets, les 37 exemples en images (avec recherche) et une page « Apprendre ». Un projet vide invite à ajouter un premier composant, puis à glisser un premier bloc (2.2.0)
 - Toutes les fenêtres se ressemblent : titre simple, croix en haut à droite, bouton principal en bas à droite, Échap pour fermer. Les éditeurs d'écran prennent toute la place, avec de vraies icônes d'outils et « Ajouter au programme » en haut à droite (2.3.0)
+- Au démarrage de l'IDE, le nouvel accueil s'affiche en premier ; ton choix ouvre un nouveau programme dans une nouvelle fenêtre. « Reprendre mon dernier programme », « Écrire en C++ » et la page « Carte et réglages » remplacent l'ancienne fenêtre de démarrage. Correction : « Projet vide » ne rouvre plus l'accueil (2.4.0)

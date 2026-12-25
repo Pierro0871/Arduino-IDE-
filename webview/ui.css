@@ -235,7 +235,7 @@
 :root body #home .hm-close:hover { background: var(--btn) !important; color: var(--fg) !important; }
 :root body #home .hm-more { margin-left: auto; background: transparent; border: 0; color: var(--accent-text, var(--primary)); font-weight: 500; font-size: 13px; padding: 4px 8px; border-radius: 6px; }
 :root body #home .hm-more:hover { background: color-mix(in srgb, var(--fg) 8%, transparent); }
-.hm-starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.hm-starts { display: grid; grid-template-columns: repeat(auto-fit, minmax(182px, 1fr)); gap: 12px; }
 :root body #home .hm-start { display: grid; grid-template-columns: auto 1fr; column-gap: 14px; align-items: center; text-align: left; min-height: 84px; padding: 14px 16px; border-radius: 10px; border: 1px solid transparent; background: var(--panel); color: var(--fg); }
 :root body #home .hm-start:hover { background: var(--panel-2, var(--btn)); border-color: var(--border); }
 .hm-start i { grid-row: span 2; width: 44px; height: 44px; border-radius: 9px; display: flex; align-items: center; justify-content: center; background: var(--btn); color: var(--btn-fg); }
@@ -329,3 +329,13 @@
 :root body #sm-dlg [data-a=link].on { background: var(--primary); color: var(--primary-fg); }
 
 @media (max-width: 760px) { :root body > .win-full .ps3 { grid-template-columns: auto minmax(0, 1fr) 215px; } :root body > .win-full .ps3-side { grid-column: auto; border-left: 1px solid var(--border); border-top: 0; } :root body > .win-full > .dr-panel > .dr-head > .dr-hint { display: none; } }
+
+/* Home page when the IDE starts */
+:root body #home .hm-resume { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 0 0 14px; padding: 0 16px; border: 1px solid var(--border); border-radius: 10px; background: transparent; color: var(--fg); font-size: 13px; }
+:root body #home .hm-resume:hover { background: var(--panel); } :root body #home .hm-resume span { color: var(--muted); }
+.hm-wait { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: color-mix(in srgb, var(--bg) 82%, transparent); }
+.hm-wait p { display: flex; align-items: center; gap: 14px; font-size: 16px; font-weight: 600; }
+.hm-spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--border); border-top-color: var(--primary); animation: hm-turn .8s linear infinite; }
+@keyframes hm-turn { to { transform: rotate(1turn); } }
+.hm-fail { margin: 0 60px 16px 0; padding: 10px 14px; border-radius: 8px; border: 1px solid var(--bad); }
+body:has(> #home) #board-dlg { z-index: 195; }

@@ -1,6 +1,6 @@
 {
   "name": "blocs-arduino",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Programmer l’Arduino avec des blocs puzzle, et simuler le montage directement dans l’IDE.",
   "main": "./dist/extension.js",
   "scripts": {
@@ -37,7 +37,7 @@
       },
       {
         "command": "blocsArduino.launcher",
-        "title": "Blocs Arduino : fenêtre d’accueil"
+        "title": "Blocs Arduino : accueil"
       },
       {
         "command": "blocsArduino.checkUpdate",
@@ -58,7 +58,7 @@
         "blocsArduino.newSketchAtStart": {
           "type": "boolean",
           "default": true,
-          "description": "Au démarrage de l’IDE, ouvrir un nouveau programme vide au lieu du dernier."
+          "description": "Ce que tu choisis dans l’accueil au démarrage s’ouvre dans un nouveau programme (sinon : dans le dernier programme ouvert)."
         },
         "blocsArduino.autoUpdate": {
           "type": "boolean",

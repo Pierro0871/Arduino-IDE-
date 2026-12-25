@@ -2269,4 +2269,13 @@ export const EN_MORE: Record<string, string> = {
   'Contour': 'Outline',
   'Ombre': 'Shadow',
   'trame fine (gris)': 'fine pattern (grey)',
+  'Écrire en C++': 'Write in C++',
+  'L’éditeur de code de l’Arduino IDE, sans les blocs': 'The code editor of the Arduino IDE, without the blocks',
+  'Reprendre mon dernier programme': 'Go on with my last sketch',
+  'Carte et réglages': 'Board and settings',
+  'Réglages de l’extension': 'Settings of the extension',
+  'Signaler un problème': 'Report a problem',
+  'Ouverture d’un nouveau projet…': 'Opening a new project…',
+  'Le nouveau projet ne s’est pas ouvert. Réessaie, ou fais Fichier › Nouveau dans l’Arduino IDE.': 'The new project did not open. Try again, or use File › New in the Arduino IDE.',
+  'Voir tous les exemples': 'See all the examples',
 };

@@ -15,23 +15,22 @@ const GROUPS: [string, string[]][] = [
 const PICKS = ['feu', 'radar', 'horloge', 'simon', 'tft', 'maison', 'alarme', 'dino', 'meteo', 'piano'];
 
 export interface Recent { id: string; name: string; date: number; thumb?: string }
-type Page = 'home' | 'recent' | 'examples' | 'learn';
+export type Page = 'home' | 'recent' | 'examples' | 'learn' | 'tools';
 export interface HomeHost {
-  example: (id: string) => void;
-  blank: () => void;
-  projects: () => void;
-  lessons: () => [string, () => void][];
+  /** Something to create or open was chosen: an example, a saved project, « blank », « wizard »… */
+  choose: (kind: string, arg?: string) => void;
+  /** Settings of the board and of the software: they open over the home page. */
+  tool: (name: string) => void;
+  /** The IDE has just started: the last sketch can be taken up again, and a choice takes a moment (a new window opens). */
+  start?: { resume?: string; back: () => void };
+  lessons: string[];
   showAtStart: boolean;
   setShowAtStart: (on: boolean) => void;
   /** Address of a picture of the extension. */
   pic: (name: string) => string;
   /** Asks for the saved projects; setRecent is called when they arrive. */
   askRecent?: () => void;
-  wizard?: () => void;
-  phrase?: () => void;
-  games?: () => void;
-  demos?: () => [string, () => void][];
-  openRecent?: (id: string) => void;
+  demos: string[];
 }
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -42,13 +41,12 @@ function split(label: string): [string, string] {
   return [m[1].charAt(0).toUpperCase() + m[1].slice(1), (m[2] ?? '').replace(/^./, (c) => c.toUpperCase())];
 }
 
-export function openHome(host: HomeHost, labels: Record<string, string>, first: Page = 'home'): { setRecent: (items: Recent[]) => void } {
+export function openHome(host: HomeHost, labels: Record<string, string>, first: Page = 'home'): { failed: () => void; setRecent: (items: Recent[]) => void } {
   document.getElementById('home')?.remove();
   const box = document.createElement('div');
   box.id = 'home';
   box.className = 'home-adobe';
-  const lessons = host.lessons();
-  const demos = host.demos?.() ?? [];
+  const { lessons, demos } = host;
   const known = (ids: string[]) => ids.filter((id) => labels[id]);
   const card = (id: string) => {
     const [name, made] = split(labels[id]);
@@ -62,22 +60,24 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
     <div class="hm-brand">${icon('chip', 22)}<b>Blocs Arduino</b></div>
     <button class="hm-new primary" data-a="blank">${esc(t('Nouveau projet'))}</button>
     <button class="hm-open" data-a="projects">${esc(t('Ouvrir…'))}</button>
-    <div class="hm-links">${link('home', 'home', 'Accueil')}${link('recent', 'folder', 'Mes projets')}${link('examples', 'blocks', 'Exemples')}${link('learn', 'book', 'Apprendre')}</div>
+    <div class="hm-links">${link('home', 'home', 'Accueil')}${link('recent', 'folder', 'Mes projets')}${link('examples', 'blocks', 'Exemples')}${link('learn', 'book', 'Apprendre')}${link('tools', 'gear', 'Carte et réglages')}</div>
     <label class="hm-foot"><input type="checkbox" data-a="atstart"${host.showAtStart ? ' checked' : ''}> ${esc(t('Afficher l’accueil au démarrage'))}</label>
   </nav>
   <main class="hm-main">
     <button class="hm-close" data-a="close" title="${esc(t('Fermer (Échap)'))}" aria-label="${esc(t('Fermer (Échap)'))}">${icon('close')}</button>
     <section data-in="home">
       <h1>${esc(t('Que veux-tu créer ?'))}</h1>
+      ${host.start?.resume ? `<button class="hm-resume" data-a="close">${icon('clock', 20)}<span>${esc(t('Reprendre mon dernier programme'))}</span><b>${esc(host.start.resume)}</b></button>` : ''}
       <div class="hm-starts">
         ${start('blank', 'plus', 'Projet vide', 'Choisis tes composants, puis assemble les blocs', true)}
-        ${host.phrase ? start('phrase', 'bulb', 'Dis-moi ce que tu veux', '« Allume la LED quand il fait noir »') : ''}
-        ${host.wizard ? start('wizard', 'gear', 'Assistant de projet', 'Station météo, alarme… montage et blocs prêts') : ''}
-        ${host.games ? start('games', 'sprite', 'Créer un jeu', 'Course, serpent, casse-briques sur écran OLED') : ''}
+        ${start('phrase', 'bulb', 'Dis-moi ce que tu veux', '« Allume la LED quand il fait noir »')}
+        ${start('wizard', 'gear', 'Assistant de projet', 'Station météo, alarme… montage et blocs prêts')}
+        ${start('games', 'sprite', 'Créer un jeu', 'Course, serpent, casse-briques sur écran OLED')}
+        ${start('code', 'code', 'Écrire en C++', 'L’éditeur de code de l’Arduino IDE, sans les blocs')}
       </div>
     </section>
     <section data-in="home recent"><h2>${esc(t('Mes projets'))}</h2><div class="hm-recent"><p class="hm-empty">${esc(t('Chargement…'))}</p></div></section>
-    <section data-in="home"><h2>${esc(t('Partir d’un exemple'))} <button class="hm-more" data-page="examples">${esc(t('Tout voir'))}</button></h2><div class="hm-cards">${known(PICKS).map(card).join('')}</div></section>
+    <section data-in="home"><h2>${esc(t('Partir d’un exemple'))} <button class="hm-more" data-page="examples">${esc(t('Voir tous les exemples'))}</button></h2><div class="hm-cards">${known(PICKS).map(card).join('')}</div></section>
     <section data-in="examples">
       <h1>${esc(t('Exemples'))}</h1>
       <input type="search" class="hm-find" placeholder="${esc(t('Chercher : écran, moteur, jeu…'))}">
@@ -86,15 +86,20 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
     </section>
     <section data-in="learn">
       <h1>${esc(t('Apprendre'))}</h1>
-      ${lessons.length ? `<h2>${esc(t('Leçons pas à pas'))}</h2><p class="hm-sub">${esc(t('Des bulles te guident, et tu fais chaque geste.'))}</p><div class="hm-rows">${lessons.map(([n], i) => row(`data-lesson="${i}"`, 'book', n)).join('')}</div>` : ''}
-      ${demos.length ? `<h2>${esc(t('Tutoriels vidéo'))}</h2><p class="hm-sub">${esc(t('Regarde le logiciel faire, en une demi-minute.'))}</p><div class="hm-rows">${demos.map(([n], i) => row(`data-demo="${i}"`, 'play', n)).join('')}</div>` : ''}
+      ${lessons.length ? `<h2>${esc(t('Leçons pas à pas'))}</h2><p class="hm-sub">${esc(t('Des bulles te guident, et tu fais chaque geste.'))}</p><div class="hm-rows">${lessons.map((n, i) => row(`data-lesson="${i}"`, 'book', n)).join('')}</div>` : ''}
+      ${demos.length ? `<h2>${esc(t('Tutoriels vidéo'))}</h2><p class="hm-sub">${esc(t('Regarde le logiciel faire, en une demi-minute.'))}</p><div class="hm-rows">${demos.map((n, i) => row(`data-demo="${i}"`, 'play', n)).join('')}</div>` : ''}
+    </section>
+    <section data-in="tools">
+      <h1>${esc(t('Carte et réglages'))}</h1>
+      <div class="hm-rows">${row('data-tool="board"', 'usb', 'Ma carte')}${row('data-tool="libs"', 'library', 'Bibliothèques Arduino')}${row('data-tool="update"', 'sync', 'Mise à jour')}${row('data-tool="prefs"', 'gear', 'Préférences')}${row('data-tool="settings"', 'tools', 'Réglages de l’extension')}${row('data-tool="report"', 'warn', 'Signaler un problème')}</div>
     </section>
   </main>`;
   const close = () => {
     box.remove();
     document.removeEventListener('keydown', onKey);
   };
-  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && close();
+  const leave = () => (close(), host.start?.back());
+  const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('body > * > .dr-panel:not(#shortcuts > *)') && !box.classList.contains('busy') && leave();
   document.addEventListener('keydown', onKey);
   const main = box.querySelector<HTMLElement>('.hm-main')!;
   const show = (p: Page) => {
@@ -109,11 +114,16 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
     if (!el) return;
     const d = el.dataset;
     if (d.page) return show(d.page as Page);
-    const run: (() => void) | undefined = d.ex ? () => host.example(d.ex!) : d.recent ? () => host.openRecent?.(d.recent!) : d.demo ? demos[Number(d.demo)][1] : d.lesson ? lessons[Number(d.lesson)][1]
-      : ({ close: () => {}, blank: host.blank, projects: host.projects, wizard: host.wizard, phrase: host.phrase, games: host.games } as Record<string, (() => void) | undefined>)[d.a ?? ''];
-    if (!run) return;
-    close();
-    run();
+    if (d.tool) return host.tool(d.tool);
+    if (d.a === 'close') return leave();
+    const pick: [string, string?] | null = d.ex ? ['example', d.ex] : d.recent ? ['recent', d.recent] : d.demo ? ['demo', d.demo] : d.lesson ? ['lesson', d.lesson] : d.a ? [d.a] : null;
+    if (!pick) return;
+    if (host.start) {
+      // the new window takes a few seconds: the page stays, and says so
+      box.classList.add('busy');
+      box.insertAdjacentHTML('beforeend', `<div class="hm-wait"><p><i class="hm-spin"></i>${esc(t('Ouverture d’un nouveau projet…'))}</p></div>`);
+    } else close();
+    host.choose(...pick);
   });
   box.addEventListener('change', (e) => {
     const el = e.target as HTMLInputElement;
@@ -145,5 +155,11 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
   };
   if (host.askRecent) host.askRecent();
   else setRecent([]);
-  return { setRecent };
+  const failed = () => {
+    box.classList.remove('busy');
+    box.querySelector('.hm-wait')?.remove();
+    main.querySelector('.hm-fail')?.remove();
+    main.insertAdjacentHTML('afterbegin', `<p class="hm-fail">${esc(t('Le nouveau projet ne s’est pas ouvert. Réessaie, ou fais Fichier › Nouveau dans l’Arduino IDE.'))}</p>`);
+  };
+  return { setRecent, failed };
 }

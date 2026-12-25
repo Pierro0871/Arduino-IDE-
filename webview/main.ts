@@ -37,7 +37,7 @@ import type { ScreenModel } from './screenmodels';
 import { asScreenModel, forgetModel, keepModel, myModels } from './mymodels';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
-import { openHome } from './home';
+import { openHome, type Page as HomePage } from './home';
 import { openSpriteEditor } from './sprites';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
@@ -2880,26 +2880,49 @@ const homeOn = () => {
   }
 };
 let homeRecent: ((items: any[]) => void) | null = null;
+let choiceComing = false; // chosen on the home page of the previous window: no second home page here
 let demoRunning = false; // a video tutorial is playing: no home page, no bubbles over it
-function showHome(page?: 'examples') {
+let homeFailed: () => void = () => {};
+/** What the home page can start. */
+function startChoice(kind: string, arg = '') {
+  if (kind === 'example') {
+    examples.value = arg;
+    examples.dispatchEvent(new Event('change'));
+  } else if (kind === 'recent') vscode.postMessage({ type: 'gallery', op: 'open', id: arg });
+  else if (kind === 'lesson') TUTORIALS[Number(arg)] && startTutorial(TUTORIALS[Number(arg)]);
+  else if (kind === 'demo') DEMOS[Number(arg)] && startDemo(DEMOS[Number(arg)]);
+  else if (kind === 'blank') {
+    choiceComing = true; // an empty project was asked for: the home page does not come back on it
+    void newProject().then((ok) => {
+      if (ok) goStep('monter');
+      setTimeout(() => (choiceComing = false), 50);
+    });
+  }
+  else if (kind === 'projects') $('#gallery-open').click();
+  else if (kind === 'phrase') phraseAssistant();
+  else if (kind === 'wizard') projectWizard();
+  else if (kind === 'games') gameCreator();
+  else if (kind === 'code') vscode.postMessage({ type: 'startChoice', choice: { kind } }); // the IDE's own editor
+}
+/** start: the IDE has just started, a choice opens a new sketch (the extension does it, then the choice is played there). */
+function showHome(page?: HomePage, start?: { resume?: string }) {
+  const send = (kind: string, arg?: string) => vscode.postMessage({ type: 'startChoice', choice: { kind, arg } });
   const h = openHome(
     {
-      example: (id) => {
-        examples.value = id;
-        examples.dispatchEvent(new Event('change'));
+      choose: start ? send : startChoice,
+      start: start && { resume: start.resume, back: () => send('resume') },
+      tool: (name) => {
+        const id = ({ board: '#board-check', update: '#update-check', prefs: '#prefs' } as Record<string, string>)[name];
+        if (id) $(id).click();
+        else vscode.postMessage({ type: ({ libs: 'openLibs', settings: 'openSettings', report: 'report' } as Record<string, string>)[name] });
       },
-      blank: () => void newProject().then((ok) => ok && goStep('monter')),
       pic: (name) => MEDIA + name,
-      phrase: () => phraseAssistant(),
-      projects: () => $('#gallery-open').click(),
       askRecent: () => vscode.postMessage({ type: 'gallery', op: 'list' }),
-      wizard: () => projectWizard(),
-      games: () => gameCreator(),
-      demos: () => DEMOS.map((d): [string, () => void] => [d.title, () => startDemo(d)]),
-      openRecent: (id) => vscode.postMessage({ type: 'gallery', op: 'open', id }),
-      lessons: () => TUTORIALS.map((tu): [string, () => void] => [tu.title, () => startTutorial(tu)]),
-      showAtStart: homeOn(),
+      lessons: TUTORIALS.map((x) => x.title),
+      demos: DEMOS.map((x) => x.title),
+      showAtStart: !!start || homeOn(),
       setShowAtStart: (on) => {
+        vscode.postMessage({ type: 'atStart', on });
         try {
           localStorage.setItem('blocs-accueil', on ? 'on' : 'off');
         } catch {
@@ -2911,12 +2934,13 @@ function showHome(page?: 'examples') {
     page,
   );
   homeRecent = h.setRecent;
+  homeFailed = h.failed;
 }
 /** An empty project (no parts, nothing in the program): the welcome page is shown, if wanted. */
 function maybeHome() {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   const empty = ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
-  if (empty && homeOn() && !demoRunning) showHome();
+  if (empty && homeOn() && !demoRunning && !choiceComing && !document.getElementById('home')) showHome();
 }
 
 /** A random error on a sensor reading, in fraction (e.g. ±0.1 for 10 %). */
@@ -5524,7 +5548,14 @@ $('#home-open').onclick = () => showHome();
 window.addEventListener('message', (event) => {
   const msg = event.data;
   switch (msg?.type) {
+    case 'startFailed':
+      homeFailed();
+      break;
     case 'openTool': {
+      if (msg.tool === 'home') {
+        showHome();
+        break;
+      }
       // asked from the start window: the same as clicking the button
       const id = ({ libs: '#libs-open', board: '#board-check', update: '#update-check', prefs: '#prefs' } as Record<string, string>)[msg.tool];
       if (id) $(id).click();
@@ -5534,7 +5565,13 @@ window.addEventListener('message', (event) => {
       showBoards(msg);
       break;
     case 'load':
+      choiceComing = !!(msg.choice || msg.start);
       loadProject(msg.project);
+      if (msg.choice || msg.start) setTimeout(() => {
+        choiceComing = false;
+        if (msg.choice) startChoice(msg.choice.kind, msg.choice.arg);
+        else showHome('home', msg.start.fresh ? { resume: (msg.start.resume && sketchName) || undefined } : undefined);
+      }, 0);
       if (msg.from) scheduleSave(); // opened from the gallery: it becomes the sketch's project
       if (msg.sketch) sketchName = msg.sketch;
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
