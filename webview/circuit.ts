@@ -19,6 +19,7 @@ export interface CPart {
   value?: number; // resistor, in ohms
   want?: number; // pin chosen when the part was added (for « Câbler pour moi »)
   name?: string; // name chosen by the user
+  fast?: boolean; // écran I2C : bus rapide, et n'envoyer que les morceaux qui changent
   i2cAddr?: number; // LCD ou OLED en I2C : adresse du module (0x27 ou 0x3F pour un LCD, 0x3C ou 0x3D pour un OLED)
   anode?: true; // 7 segments (1 ou 4 chiffres) : anode commune (COM au +)
   points?: true; // TM1637 : modèle avec un point par chiffre au lieu des deux-points
@@ -1898,6 +1899,13 @@ export class CircuitEditor {
     return { el, w, h };
   }
 
+  /** The drawing of this very part (its model, its size), to show it somewhere else. */
+  static pictureOf(p: CPart): any {
+    const el = CircuitEditor.drawingOf(p);
+    if (p.type === 'tm1637' && p.points) el.setAttribute('points', '');
+    return el;
+  }
+
   private static drawingOf(p: CPart): any {
     const tag: Record<PartType, string> = {
       led: 'wokwi-led', resistor: 'wokwi-resistor', button: 'wokwi-pushbutton', buzzer: 'wokwi-buzzer', pot: 'wokwi-potentiometer', display: 'ba-afficheur',
@@ -2642,7 +2650,7 @@ export function migrateCircuit(raw: any, ed: CircuitEditor): Circuit {
         ed.rewire(part, old.data, { clock: old.clock, latch: old.latch });
       } else {
         const opts: Partial<CPart> = {};
-        for (const k of ['id', 'color', 'rows', 'name', 'sensor', 'count', 'cols', 'zigzag', 'toggle', 'lcdBus', 'oledRows', 'oledChip', 'i2cAddr', 'anode', 'points'] as const) if ((old as any)[k] !== undefined) (opts as any)[k] = (old as any)[k];
+        for (const k of ['id', 'color', 'rows', 'name', 'sensor', 'count', 'cols', 'zigzag', 'toggle', 'lcdBus', 'oledRows', 'oledChip', 'i2cAddr', 'fast', 'anode', 'points'] as const) if ((old as any)[k] !== undefined) (opts as any)[k] = (old as any)[k];
         const part = ed.addPart(old.type, opts);
         if (old.type !== 'resistor') ed.rewire(part, old.pin);
       }

@@ -116,6 +116,8 @@ export class AVRRunner {
   readonly twi: AVRTWI;
   readonly spi: AVRSPI;
   readonly i2c = new Map<number, I2CDevice>();
+  /** Time spent on the I2C bus since the start, in cycles. */
+  busCycles = 0;
   private listeners = new Map<number, PinListener[]>();
   private stopped = false;
   /** Step-by-step: the program wrote to GPIOR0 (cmd) with a 16-bit value in GPIOR2:GPIOR1. */
@@ -172,29 +174,37 @@ export class AVRRunner {
     this.twi = new AVRTWI(this.cpu, megaChip() ? { ...twiConfig, twiInterrupt: 0x4e } : twiConfig, CPU_HZ);
     let current: I2CDevice | null = null;
     const twi = this.twi;
+    // a real bus takes its time: 9 bits per byte, at the speed that the program chose
+    const after = (bits: number, f: () => void) => {
+      const c = Math.round((bits * CPU_HZ) / twi.sclFrequency);
+      this.busCycles += c;
+      this.cpu.addClockEvent(f, c);
+    };
     twi.eventHandler = {
-      start: () => twi.completeStart(),
+      start: () => after(1, () => twi.completeStart()),
       stop: () => {
         current?.stop?.();
         current = null;
         this.tap?.i2cEnd(this.cpu.cycles);
-        twi.completeStop();
+        after(1, () => twi.completeStop());
       },
       connectToSlave: (addr: number, write: boolean) => {
         current = this.i2c.get(addr) ?? null;
         current?.begin();
         this.tap?.i2cAddr(this.cpu.cycles, addr, write, !!current);
-        twi.completeConnect(!!current);
+        const ok = !!current;
+        after(9, () => twi.completeConnect(ok));
       },
       writeByte: (v: number) => {
         current?.write(v);
         this.tap?.i2cByte(this.cpu.cycles, v, 'w');
-        twi.completeWrite(!!current);
+        const ok = !!current;
+        after(9, () => twi.completeWrite(ok));
       },
       readByte: () => {
         const v = current?.read?.() ?? 0xff;
         this.tap?.i2cByte(this.cpu.cycles, v, 'r');
-        twi.completeRead(v);
+        after(9, () => twi.completeRead(v));
       },
     };
   }
@@ -776,6 +786,8 @@ export class Oled implements I2CDevice {
   offset = 0;
   /** Contrast set by the program (command 0x81), 0 to 255. */
   contrast = 0xcf;
+  /** Panel lit or asleep (0xAF / 0xAE): the picture stays in memory. */
+  on = true;
   /** Rows of the screen: the program sets it with the multiplex command (0xA8): 64, or 32 for a 128×32 screen. */
   rows = 64;
   begin() {
@@ -822,7 +834,8 @@ export class Oled implements I2CDevice {
     if (argc[v]) {
       this.args = [v];
       this.pending = argc[v];
-    } else if (v >= 0xb0 && v <= 0xb7) this.page = v & 7;
+    } else if (v === 0xae || v === 0xaf) (this.on = v === 0xaf), (this.dirty = true);
+    else if (v >= 0xb0 && v <= 0xb7) this.page = v & 7;
     else if (v <= 0x0f) this.col = (this.col & 0xf0) | v;
     else if (v >= 0x10 && v <= 0x1f) this.col = ((v & 0x0f) << 4) | (this.col & 0x0f);
   }

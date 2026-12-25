@@ -439,7 +439,7 @@ async function runProbe(webview: vscode.Webview, msg: any) {
   if (msg.op === 'restore') return tell({ state: 'restored' });
   tell({ state: 'listen' });
   // stdin stays open: the monitor stops when it closes
-  const p = (probe = spawn(cli, ['monitor', '-p', pick.label, '--config', 'baudrate=9600', '--quiet', ...cliConfig()]));
+  const p = (probe = spawn(cli, ['monitor', '-p', pick.label, '--config', `baudrate=${msg.baud === 115200 ? 115200 : 9600}`, '--quiet', ...cliConfig()]));
   let err = '';
   p.stdout!.on('data', (d: Buffer) => tell({ data: d.toString() }));
   p.stderr!.on('data', (d: Buffer) => (err += d));

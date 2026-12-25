@@ -185,6 +185,12 @@ export function segCode(needs: Set<SegNeed>, frames: string[]): string {
     const body = t === 'tm1637' ? `${many ? `tmChoisir(${k}); ` : ''}tmLuminosite(niveau);` : t === 'ht16k33' ? `htLuminosite(${k}, niveau);` : t === 'max7219' ? `mxLuminosite(${k}, niveau);` : '';
     return body && `  if (a == ${i}) ${body}`;
   }).filter(Boolean);
+  const nth: Record<string, number> = {};
+  const switches = list.map((x, i) => {
+    const t = x.p.type, k = (nth[t] = (nth[t] ?? -1) + 1);
+    const body = t === 'tm1637' ? `${many ? `tmChoisir(${k}); ` : ''}tmAllumes[${k}] = oui; tmEnvoyer();` : t === 'ht16k33' ? `htOrdre(${k}, oui ? 0x81 : 0x80);` : t === 'max7219' ? `mxOrdre(${k}, 0x0C, oui);` : '';
+    return body && `  if (a == ${i}) { ${body} }`;
+  }).filter(Boolean);
   const table = Array.from({ length: 91 }, (_, i) => hex(SHAPES[String.fromCharCode(32 + i)] ?? 0));
   const parts: string[] = [`// Afficheurs 7 segments : une case = un octet (bit 0 = segment A … bit 6 = G, bit 7 = le point)
 const uint8_t SEG_TAILLE[${n}] = {${list.map((x) => segSize(x.p)).join(', ')}};  // nombre de chiffres
@@ -317,6 +323,9 @@ void segPaire(uint8_t a, int g, int d, bool points) {
 }`);
   if (has('lum')) parts.push(`void segLuminosite(uint8_t a, int niveau) {  // de 0 à 7
 ${lights.join('\n')}
+}
+void segAllumer(uint8_t a, bool oui) {  // éteindre ou rallumer l'afficheur : il garde ses chiffres
+${switches.join('\n')}
 }`);
   if (has('heure')) parts.push(`uint8_t segH[${n}], segM[${n}];
 bool segClignote[${n}];

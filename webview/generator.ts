@@ -1,5 +1,7 @@
 import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed, chipCode, setCode, segSize } from './segments';
+import { i2cOf } from './measure';
+import { autoCode, AutoScreen } from './autolight';
 import { GAME_FN, gameCode, gameCommon, gameHooks, gameCommonFor, gameFor, gameHooksTft } from './games';
 import { lighten, pack } from './lighten';
 import { ASK_BUTTONS, ASK_COMMON, ASK_KEYS, CUT, journalCode, messageCode, qrCode, qrOled, qrTft, readCode, wifiText } from './screenplus';
@@ -77,6 +79,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.segFrames.clear();
     this.sequences = 0;
     this.lcdReserve = 0;
+    this.autoScreens.clear();
     this.ecrKinds = new Map();
     this.pageEnds = new Map();
     this.letterRows = new Map();
@@ -143,8 +146,15 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     // the texts read line by line and the messages: written once all the screens of the program are known
     if (this.definitions.has('ecrlire')) this.definitions.set('ecrlire', readCode(this.count('comp_scr_read'), new Set(this.ecrKinds.keys())));
     if (this.definitions.has('ecrmessage')) messageCode(this.definitions, new Set(this.list('comp_scr_message').map((b) => partOf(String(b.getFieldValue('PART')))?.type as 'lcd')), screenIndex(this).length > 1);
+    fastScreens(this);
+    if (this.definitions.get('ecrauto') === '') autoLight(this);
+    const tm = this.definitions.get('tm1637');
+    if (tm && [...this.definitions.values()].some((v) => v.includes('tmAllumes['))) {
+      const many = tm.includes('tmNum'), nb = segList().filter((x) => x.p.type === 'tm1637').length;
+      this.definitions.set('tm1637', `bool tmAllumes[${nb}] = {${Array(nb).fill('true').join(', ')}};  // faux : l'afficheur est éteint, il garde ses chiffres\n` + tm.replace('tmOctet(0x88 | ', `tmOctet((tmAllumes[${many ? 'tmNum' : 0}] ? 0x88 : 0x80) | `));
+    }
     // the screen menus use the screen helpers: they come after them
-    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
+    for (const pass of [(k: string) => ['ecrcoupe', 'saisiecommun', 'saisie', 'saisieclavier', 'ecrlire', 'journal', 'qr', 'qroled', 'qrtft', 'segregler', 'ecrauto', 'ecrmessage', 'ecrmontre', 'ecrlettres', 'ecrdefile', 'ecranim', 'jeuhooks', 'jeu_course', 'jeu_attrape', 'jeu_serpent', 'jeu_casse', 'ecrgraph', 'ecrgraphLcd', 'ecrgraphOled', 'ecrgraphTft', 'transoled', 'transtft', 'translcd', 'sprites', 'sprtexte', 'sprites_lcd', 'sprites_mx', 'sprites16', 'sprgris'].includes(k), (k: string) => k.startsWith('menu_')])
       for (const k of [...this.definitions.keys()])
         if (pass(k)) {
           const v = this.definitions.get(k)!;
@@ -226,6 +236,8 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   /** 7-segment displays: what the program does with them, and its drawings. */
   segNeeds = new Set<SegNeed>();
   segFrames = new Map<string, string>();
+  /** « Luminosité automatique »: the rules of each screen. */
+  autoScreens = new Map<string, Partial<AutoScreen>>();
   /** Custom characters of the LCD that the program loads while it runs: not for the accents. */
   lcdReserve = 0;
   /** Last block of a page redrawn without flicker → the line that ends it. */
@@ -2628,8 +2640,66 @@ f['comp_rtc_set'] = (b, g) => {
   return `horlogeRegler(${g.value(b, 'H', Order.NONE, '12')}, ${g.value(b, 'M', Order.NONE, '0')}, ${g.value(b, 'S', Order.NONE, '0')});\n`;
 };
 
+/** « Écran rapide »: a faster I2C bus, and only the pieces of 32 columns that changed are sent. */
+function fastScreens(g: Gen) {
+  const i2c = state.circuit.parts.filter((p) => i2cOf(p) !== null);
+  if (!i2c.some((p) => p.fast && !p.officialLib)) return;
+  const c = g.definitions.get('oled');
+  const whole = [...g.definitions.values(), ...g.setups.values()].join('\n');
+  if (!whole.includes('Wire.begin()')) return;
+  const speed = i2c.every((p) => p.type === 'oled') ? 800000 : 400000;
+  g.setups.set('i2crapide', `Wire.setClock(${speed});  // écran rapide : ${speed / 1000} kHz`);
+  const from = c?.indexOf('void oledMontrer() {\n  if (oledCache) return;') ?? -1;
+  if (!c || from < 0) return;
+  const end = c.indexOf('\n}\n', from) + 3, old = c.slice(from, end);
+  const octet = /somme >> 11\) \+ (.*);/.exec(old)![1], send = /k\+\+\) Wire\.write\((.*)\);/.exec(old)![1];
+  g.definitions.set('oled', c.slice(0, from) + `void oledMontrer() {
+  if (oledCache) return;
+  for (uint8_t p = 0; p < OLED_PAGES; p++) {
+    uint16_t avant[4];
+    bool suite = false;  // le morceau d'avant vient d'être envoyé : l'écran est déjà au bon endroit
+    memcpy(avant, oledSommes[oledN][p], sizeof(avant));
+    for (uint8_t m = 0; m < 4; m++) {  // quatre morceaux de 32 colonnes
+      uint16_t somme = 7;
+      for (uint8_t i = m * 32; i < m * 32 + 32; i++) somme = (somme << 5) + (somme >> 11) + ${octet};
+      if (!somme) somme = 1;
+      if (somme == avant[m]) { suite = false; continue; }  // ce morceau n'a pas changé
+      avant[m] = somme;
+      if (!suite) oledZone(m * 32, 127, p, p);
+      suite = true;
+      for (int i = p * 128 + m * 32; i < p * 128 + m * 32 + 32; i += 16) {
+        Wire.beginTransmission(OLED_ADRESSE);
+        Wire.write(0x40);
+        for (uint8_t k = 0; k < 16; k++) Wire.write(${send});
+        Wire.endTransmission();
+      }
+    }
+    memcpy(oledSommes[oledN][p], avant, sizeof(avant));
+  }
+}
+` + c.slice(end));
+  for (const [k, v] of g.definitions)
+    if (v.includes('oledSommes')) g.definitions.set(k, v.replace('uint16_t oledSommes[OLED_NB][8];  // un résumé de chaque bande de l\'écran : une bande qui', 'uint16_t oledSommes[OLED_NB][8][4];  // un résumé de chaque morceau de l\'écran : un morceau qui').replace(/oledSommes\[oledN\]\[p\] = 0;/g, 'memset(oledSommes[oledN][p], 0, 8);'));
+}
+
 /* ---- Relais ---- */
 /** TM1637 : the display is driven with two wires, no library. */
+/** Written at the end: all the blocks are known, and so are the drivers of the screens. */
+function autoLight(g: Gen) {
+  const list: AutoScreen[] = [...g.autoScreens].map(([id, rules]) => {
+    const p = partOf(id)!;
+    const pick = (kind: 'lcd' | 'oled', body: string) => {
+      const all = kind === 'lcd' ? lcdList(g).length : oledList(g).length, k = screenIndex(g).find((x) => x.id === id)?.n ?? 0;
+      return all > 1 ? `uint8_t autre = ${kind}N;\n${kind}N = ${k};\n${body}\n${kind}N = autre;` : body;
+    };
+    const pin = p.type === 'lcd' ? state.sim?.lcds.find((x) => x.id === id)?.pins?.A : undefined;
+    const set = p.type === 'oled' ? pick('oled', 'if (avant == 0 || pc == 0) oledCmd(pc ? 0xAF : 0xAE);  // allumer ou éteindre : l\'image reste en mémoire\nif (pc) oledLuminosite(pc);')
+      : p.type === 'lcd' ? (pin !== undefined ? `analogWrite(${pinName(pin)}, pc * 255L / 100);` : pick('lcd', 'if (avant <= 0 || pc < 3 || pc > 8) lcdRetroeclairage(pc > 2);  // module I2C : seulement allumé ou éteint'))
+      : `const uint8_t niveau = pc * 7L / 100;\nif (pc && (avant < 0 || niveau != avant * 7L / 100)) segLuminosite(${segIndex(id)}, niveau);\nif (avant == 0 || pc == 0) segAllumer(${segIndex(id)}, pc > 0);`;
+    return { name: partLabel(state.circuit, p).replace(/[\r\n]/g, ' '), set, ...rules };
+  });
+  g.definitions.set('ecrauto', autoCode(list));
+}
 function useTm(g: Gen) {
   const all = segList().filter((x) => x.p.type === 'tm1637'), many = all.length > 1, m = all[0].pins;
   const lum = many ? 'tmLums[tmNum]' : 'tmLum';
@@ -3959,6 +4029,33 @@ f['comp_scr_icon'] = (b, g) => {
   return `ecrIcone(${i}, ${g.value(b, 'COL', Order.NONE, '1')}, ${g.value(b, 'ROW', Order.NONE, '1')});\n`;
 };
 f['comp_scr_sleep'] = (b, g) => (ecrOf(b, g) ? `ecrVeille(${g.value(b, 'SECS', Order.NONE, '30')}, ${g.value(b, 'ACTIVE', Order.NONE, 'true')});\n` : notWired(b));
+/** « Luminosité automatique »: one function for all the screens that these blocks name. */
+const AUTO = ['comp_scr_auto_light', 'comp_scr_night', 'comp_scr_sleep'];
+const oldSleep = f['comp_scr_sleep'];
+for (const type of AUTO)
+  f[type] = (b, g) => {
+    const p = partOf(String(b.getFieldValue('PART')));
+    if (!p) return notWired(b);
+    // the sleep alone, on a screen with letters, keeps its own code; with an automatic light, only one of them decides
+    if (type === AUTO[2] && ['lcd', 'oled', 'tft'].includes(p.type) && !AUTO.slice(0, 2).some((x) => g.list(x).some((y) => y.getFieldValue('PART') === p.id))) return oldSleep(b, g);
+    if (p.type === 'lcd' ? !comp(b, 'lcds') : p.type === 'oled' ? !comp(b, 'oleds') : segIndex(p.id) < 0) return notWired(b);
+    if (p.type === 'lcd') {
+      const c = comp(b, 'lcds')!;
+      if (c.pins && c.pins.A === undefined) return '// ⚠ pour régler la lumière, coche « lumière réglable » sur l’écran : la broche A ira sur une broche ~\n';
+      useLcd(g, p.rows === 4 ? 4 : 2);
+      if (c.pins?.A !== undefined) g.setups.set('pin' + pinName(c.pins.A), `pinMode(${pinName(c.pins.A)}, OUTPUT);`);
+    } else if (p.type === 'oled') useOled(g, oledRowsOf(b));
+    else useSeg(g, 'lum');
+    if (!g.definitions.has('ecrauto')) g.definitions.set('ecrauto', '');
+    event(g, 'autoTour();');
+    const val = (name: string, d: string) => g.value(b, name, Order.NONE, d);
+    const s = g.autoScreens.get(p.id) ?? {};
+    if (type === AUTO[0]) s.sensor = { read: val('VALUE', '100'), low: val('LOW', '5'), high: val('HIGH', '100') };
+    else if (type === AUTO[1]) s.night = { hour: val('H', '12'), from: val('FROM', '22'), to: val('TO', '7'), level: val('LEVEL', '5') };
+    else s.sleep = { seconds: val('SECS', '30'), active: val('ACTIVE', 'false') };
+    g.autoScreens.set(p.id, s);
+    return '';
+  };
 f['comp_scr_big'] = (b, g) => {
   if (!comp(b, 'lcds')) return notWired(b);
   ecrOf(b, g);

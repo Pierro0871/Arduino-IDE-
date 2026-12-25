@@ -78,6 +78,7 @@ import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
+import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './mirror';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
 import { initStudio, openStudio, studioOn } from './studio';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
@@ -106,6 +107,8 @@ app.innerHTML = `
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
  <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
+ <button id="board-mirror" title="Voir en direct ce que montrent les écrans de la vraie carte, à côté de la simulation">📺 Voir le vrai écran</button>
+ <button id="screen-speed" title="Mesurer les images par seconde, trouver le bloc qui ralentit et accélérer l’envoi à l’écran">⚡ Écran plus fluide</button>
  <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
  <button id="screen-fix" title="L’écran reste vide sur la vraie carte ? Trouve son adresse, vérifie les fils et règle le projet">🩺 Dépanneur d’écran I2C</button>
  <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
@@ -1727,6 +1730,8 @@ ed.onSelect = (sel) => {
   }
   if ((p.type === 'lcd' && p.lcdBus !== 'parallele') || (p.type === 'oled' && p.oledChip !== 'sh1106'))
     html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
+  if (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib)
+    html += `<label title="${esc(t('Bus I2C rapide, et seuls les morceaux d’image qui changent sont envoyés. À décocher si le vrai écran affiche n’importe quoi.'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (p.type === 'oled' || ['tm1637', 'ht16k33', 'max7219'].includes(p.type)) {
     const max = p.type === 'oled' ? 100 : 7;
     const v = p.bright ?? max;
@@ -1872,6 +1877,11 @@ ed.onSelect = (sel) => {
     ed.onChange();
     refreshCode();
     ed.select({ part: p.id });
+  });
+  document.getElementById('insp-fast')?.addEventListener('change', (e) => {
+    p.fast = (e.target as HTMLInputElement).checked || undefined;
+    ed.onChange();
+    refreshCode();
   });
   document.getElementById('insp-official')?.addEventListener('change', (e) => {
     p.officialLib = (e.target as HTMLInputElement).checked || undefined;
@@ -3311,12 +3321,35 @@ function showStepbar() {
   setPanel('vars', true);
   requestAnimationFrame(() => $('#stepbar').scrollIntoView({ block: 'nearest' })); // once the variables are in
 }
+/* Where the time goes: each block says when it starts, the time until the next one is its own. */
+let speed: { t0: number; bus0: number; last: number; id: string; self: Map<string, number>; turns: number; pictures: number; busAt: number; first: string; on: boolean } | null = null;
+function speedStart(r: AVRRunner) {
+  const first = ws.getBlocksByType('arduino_programme', false)[0]?.getInputTargetBlock('LOOP')?.id ?? '';
+  speed = { t0: r.cpu.cycles, bus0: r.busCycles, last: r.cpu.cycles, id: '', self: new Map(), turns: 0, pictures: 0, busAt: r.busCycles, first, on: false };
+}
+function speedMark(r: AVRRunner, id: string) {
+  if (!speed) return;
+  const now = r.cpu.cycles;
+  // the measure begins with the first turn of the loop: the start of the program does not count
+  if (id === speed.first) {
+    if (!speed.on) Object.assign(speed, { on: true, t0: now, bus0: r.busCycles, busAt: r.busCycles, last: now });
+    else {
+      speed.turns++;
+      if (r.busCycles - speed.busAt > 0) speed.pictures++;
+      speed.busAt = r.busCycles;
+    }
+  }
+  if (speed.on && speed.id) speed.self.set(speed.id, (speed.self.get(speed.id) ?? 0) + now - speed.last);
+  speed.last = now;
+  speed.id = id;
+}
 function stepTo(r: AVRRunner, n: number) {
   const id = step.ids[n];
   if (id && id !== lastLit) {
     lastLit = id;
     ws.highlightBlock(id);
   }
+  if (id) speedMark(r, id);
   if (varWrites.length) flushWrites();
   const hit = !!id && breakpoints.has(id);
   if (hit) {
@@ -4150,7 +4183,7 @@ function startSim(hex: string) {
     updaters.push(() => {
       if (!oled.dirty) return;
       el.show(oled.vram, oled.rows);
-      if (el.canvas) el.canvas.style.opacity = String(0.35 + (0.65 * oled.contrast) / 255); // luminosité réglée par le programme
+      if (el.canvas) el.canvas.style.opacity = String(oled.on ? 0.35 + (0.65 * oled.contrast) / 255 : 0); // luminosité réglée par le programme
       oled.dirty = false;
     });
   }
@@ -4683,6 +4716,8 @@ function startSim(hex: string) {
   });
   if (step.on) showStepbar();
   else $('#stepbar').hidden = true;
+  if (speedWanted) speedStart(r);
+  else speed = null;
   // Live: the running block is highlighted and the variables are shown, in every run
   step.addr.clear();
   varWrites = [];
@@ -5769,7 +5804,7 @@ window.addEventListener('keydown', (e) => {
   const stash = document.createElement('div');
   stash.id = 'cmd-stash';
   stash.hidden = true;
-  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'board-mirror', 'screen-speed', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
     const el = byId(id);
     if (el) stash.appendChild(el);
   }
@@ -5829,6 +5864,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, '-',
       { label: 'Vitesse', sub: fromSelect('sim-speed') },
       { label: 'Grand écran (double-clic sur un écran)', run: () => setTimeout(() => bigScreen(), 0), off: () => !runner }, '-',
+      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') },
       { label: 'Vérifier l’écran tout seul…', run: () => setTimeout(testsOpen, 0) },
       { label: 'Scénarios (enregistrer, rejouer)…', run: () => setTimeout(scenarios_, 0) },
       { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',
@@ -5836,7 +5872,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Carte', [
       { label: 'Modèle de carte', sub: fromSelect('board') }, '-',
-      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: () => setTimeout(wifiUploadDialog, 0) }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: () => setTimeout(wifiUploadDialog, 0) }, { label: 'Tester ma carte…', run: click('board-test') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Affichage', [
@@ -6596,6 +6632,8 @@ function renderSendPage() {
       ${tool('board-check', 'usb', 'Chercher ma carte', 'Trouve la carte branchée et les problèmes de connexion')}
       ${tool('board-test', 'test', 'Tester ma carte', 'Essaie chaque composant un par un')}
       ${tool('screen-fix', 'screen', 'Mon écran reste vide', 'Cherche son adresse et vérifie ses fils')}
+      ${tool('board-mirror', 'screen', 'Voir le vrai écran', 'En direct, à côté de la simulation')}
+      ${tool('screen-speed', 'play', 'Écran plus fluide', 'Images par seconde, et envoi plus rapide')}
       ${tool('calibrate', 'gear', 'Régler les capteurs', 'Mesure les vrais capteurs et corrige les blocs')}
       ${tool('board-compare', 'split', 'Comparer avec la simulation', 'Trouve un fil mal branché')}
       ${tool('update-check', 'sync', 'Chercher une mise à jour', 'De l’extension Blocs Arduino')}
@@ -7634,7 +7672,7 @@ $('#board-test').onclick = () => boardTest();
 /* ---------------- Reading the real board: calibrate the sensors, compare with the simulation ---------------- */
 let probeMsg: ((m: any) => void) | null = null;
 /** The top of both windows: send the measuring program, follow the board, give the program back. */
-function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: () => void, own?: { code: () => string; start: string; hint: string; live: string }) {
+function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: () => void, own?: { code: () => string; start: string; hint: string; live: string; baud?: number; raw?: (data: string) => boolean }) {
   state.circuit = ed.circuit;
   state.sim = analyze(ed.circuit, null).sim;
   const light = state.light;
@@ -7668,7 +7706,7 @@ function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: (
       onRestart();
       sent = true;
       say(t('Préparation…'), 'busy');
-      vscode.postMessage({ type: 'probe', op: 'start', code: made(), fqbn: board.fqbn });
+      vscode.postMessage({ type: 'probe', op: 'start', code: made(), fqbn: board.fqbn, baud: own?.baud });
     } else if (a === 'restore') {
       say(t('Envoi de ton programme…'), 'busy');
       vscode.postMessage({ type: 'probe', op: 'restore', code: generate(), fqbn: board.fqbn });
@@ -7679,6 +7717,10 @@ function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: (
     const btn = host.querySelector<HTMLButtonElement>('[data-l=start]')!, back = host.querySelector<HTMLButtonElement>('[data-l=restore]')!;
     if (msg.data) {
       clearTimeout(silent);
+      if (own?.raw) {
+        if (own.raw(String(msg.data))) say('🟢 ' + own.live, 'ok');
+        return;
+      }
       m.feed(String(msg.data));
       if (m.turns) say('🟢 ' + (own?.live ?? t('La carte répond : valeurs en direct')), 'ok');
       onData(m);
@@ -7839,6 +7881,184 @@ function compareDialog() {
   };
 }
 $('#board-compare').onclick = compareDialog;
+
+/** « Écran plus fluide »: pictures per second, the slow blocks, and a faster way to send */
+let speedWanted = false;
+function speedDialog() {
+  document.getElementById('spd-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'spd-dlg';
+  box.className = 'modal-dlg';
+  const screens = () => ed.circuit.parts.filter((p) => ['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib);
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>⚡ ${esc(t('Écran plus fluide'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <p class="hint">${esc(t('La simulation joue ton programme 4 secondes et mesure le temps de chaque bloc. Le bus I2C y va à sa vraie vitesse.'))}</p>
+    <div class="insp-row"><button data-a="go" class="primary">${esc(t('Mesurer'))}</button></div><div class="spd-out"></div></div>`;
+  document.body.appendChild(box);
+  const out = box.querySelector<HTMLElement>('.spd-out')!;
+  let timer = 0, before: number | null = null;
+  const fr = (v: number, d = 1) => v.toLocaleString('fr-FR', { maximumFractionDigits: v < 10 ? d : 0 });
+  const WAIT = ['arduino_delay'];
+  const ADVICE: Record<string, string> = {
+    comp_dht: 'Ce capteur est lent : lis-le toutes les 2 secondes (bloc « toutes les … »), pas à chaque tour.',
+    comp_distance: 'Le capteur attend l’écho : jusqu’à 30 ms par mesure. Mesure moins souvent.',
+    comp_scr_qr: 'Le code QR se calcule une fois : mets-le hors de la boucle s’il ne change pas.',
+    comp_tone: 'La note bloque le programme pendant sa durée.',
+  };
+  const show = () => {
+    const r = runner!, sp = speed!;
+    speedMark(r, sp.id || sp.first);
+    const total = r.cpu.cycles - sp.t0, sec = total / 16e6, turns = Math.max(1, sp.turns);
+    const type = (id: string) => ws.getBlockById(id)?.type ?? '';
+    const wait = [...sp.self].filter(([id]) => WAIT.includes(type(id))).reduce((a, [, c]) => a + c, 0);
+    const bus = Math.min(total - wait, r.busCycles - sp.bus0), calc = Math.max(0, total - wait - bus);
+    const hasBus = screens().length > 0;
+    const rate = hasBus && sp.pictures ? sp.pictures / sec : sp.turns / sec;
+    const still = hasBus && sp.pictures <= 1 && sp.turns > 20; // the first turn draws, then nothing changes
+    const pc = (v: number) => Math.round((100 * v) / total);
+    const rows = [...sp.self].sort((a, b) => b[1] - a[1]).filter(([, c]) => c / total > 0.02).slice(0, 5);
+    const slow = screens().filter((p) => !p.fast);
+    const verdict = still ? t('L’image ne change pas : rien n’est renvoyé, c’est parfait.') : rate >= 20 ? t('C’est fluide.') : rate >= 8 ? t('C’est correct, un peu saccadé pour une animation.') : t('C’est lent : regarde le premier bloc de la liste.');
+    out.innerHTML = `<div class="spd-big"><b>${still ? '—' : fr(rate)}</b> ${esc(still ? '' : t(hasBus ? 'images par seconde' : 'tours de boucle par seconde'))}${before !== null && !still ? ` <span class="spd-was">(${esc(t('avant'))} : ${fr(before)})</span>` : ''}<div>${esc(verdict)}</div></div>
+      <div class="spd-bar"><i class="w" style="flex:${pc(wait)}"></i><i class="b" style="flex:${pc(bus)}"></i><i class="c" style="flex:${pc(calc)}"></i></div>
+      <div class="spd-key"><span class="w">${esc(t('attente'))} ${pc(wait)} %</span><span class="b">${esc(t('envoi à l’écran (I2C)'))} ${pc(bus)} %</span><span class="c">${esc(t('calculs et dessin'))} ${pc(calc)} %</span></div>
+      <table class="cmp-table"><tbody>${rows.map(([id, c]) => {
+        const b = ws.getBlockById(id), ms = c / 16000 / turns, w = WAIT.includes(type(id)), n = w ? Number(b?.getInputTargetBlock('MS')?.getFieldValue('NUM')) : 0;
+        const tip = w ? (n > 20 ? 'Pendant cette attente, l’écran ne bouge pas.' : '') : ADVICE[type(id)] ?? '';
+        const text = b?.toString() ?? '';
+        return `<tr><td><a data-b="${esc(id)}">${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</a>${tip ? `<div class="hint">${esc(t(tip))}</div>` : ''}</td><td><b>${fr(ms)} ms</b></td><td>${pc(c)} %</td><td>${w && n > 20 ? `<button data-w="${esc(id)}">${esc(t('Mettre 20 ms'))}</button>` : ''}</td></tr>`;
+      }).join('')}</tbody></table>
+      ${onEsp() ? `<p class="hint">${esc(t('La simulation joue l’ESP32 sur une puce plus lente : sur la vraie carte, les calculs et le dessin iront bien plus vite.'))}</p>` : ''}
+      ${slow.length ? `<div class="insp-row"><button data-a="fast" class="primary">⚡ ${esc(t('Accélérer l’envoi'))}</button></div><p class="hint">${esc(t('I2C rapide, et sur un OLED seuls les morceaux d’image qui changent sont envoyés. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.'))}</p>` : hasBus ? `<p class="hint">✔ ${esc(t('L’envoi rapide est déjà activé.'))}</p>` : ''}`;
+    if (!still) before = rate;
+  };
+  const go = () => {
+    clearInterval(timer);
+    out.innerHTML = `<p class="hint">${esc(t('Compilation…'))}</p>`;
+    speedWanted = true;
+    if (runner) stopSim();
+    $('#run').click();
+    const t0 = Date.now();
+    timer = window.setInterval(() => {
+      if (!runner || !speed) {
+        if (Date.now() - t0 > 3000 && !$<HTMLButtonElement>('#run').disabled) clearInterval(timer), (speedWanted = false), (out.innerHTML = `<p>⚠ ${esc(t('Le programme ne démarre pas : regarde le message d’erreur.'))}</p>`);
+        return;
+      }
+      const s = (runner.cpu.cycles - speed.t0) / 16e6;
+      out.innerHTML = `<p class="hint">${esc(t('Mesure en cours'))}… ${Math.max(0, Math.ceil(4 - s))} s</p>`;
+      if (s < 4) return;
+      clearInterval(timer);
+      speedWanted = false;
+      if (speed.on) show();
+      else out.innerHTML = `<p>⚠ ${esc(t('La boucle « répéter indéfiniment » est vide, ou le programme n’y arrive jamais : rien à mesurer.'))}</p>`;
+      speed = null;
+      stopSim();
+    }, 200);
+  };
+  const close = () => (clearInterval(timer), (speedWanted = false), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button, a');
+    if (e.target === box || el?.dataset.a === 'close') return close();
+    if (el?.dataset.a === 'go') before = null, go();
+    else if (el?.dataset.a === 'fast') {
+      if (runner) stopSim();
+      for (const p of screens()) p.fast = true;
+      ed.onChange();
+      refreshCode();
+      go();
+    } else if (el?.dataset.w) {
+      if (runner) stopSim();
+      ws.getBlockById(el.dataset.w)?.getInputTargetBlock('MS')?.setFieldValue(20, 'NUM');
+      go();
+    } else if (el?.dataset.b) {
+      close();
+      if (runner) stopSim();
+      goStep('programmer');
+      ws.centerOnBlock(el.dataset.b);
+      (ws.getBlockById(el.dataset.b) as Blockly.BlockSvg | null)?.select();
+    }
+  };
+}
+$('#screen-speed').onclick = speedDialog;
+
+/** « Voir le vrai écran »: what the real board shows, live, beside the simulation */
+function mirrorDialog() {
+  const parts = ed.circuit.parts.filter(canMirror);
+  document.getElementById('mir-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'mir-dlg';
+  box.className = 'modal-dlg';
+  const tft = ed.circuit.parts.some((p) => p.type === 'tft');
+  box.innerHTML = `<div class="dr-panel cal-panel cmp-panel"><div class="dr-head"><b>📺 ${esc(t('Voir le vrai écran'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${parts.length ? `<div class="bl-host"></div><div class="mir-head"><span>${esc(t('Vraie carte'))}</span><span>${esc(t('Simulation'))} <button data-a="sim"></button></span></div>
+    ${parts.map((p) => `<div class="mir-row" data-id="${esc(p.id)}"><div class="mir-name"><b>${esc(partLabel(ed.circuit, p))}</b><span class="mir-say"></span></div><div class="mir-real"></div><div class="mir-sim"></div></div>`).join('')}
+    <details class="mir-text" hidden><summary>${esc(t('Ce que le programme écrit'))}</summary><pre></pre></details>` : `<p>${esc(t(tft ? 'L’écran TFT ne peut pas être montré ici : ses images sont trop grosses pour le câble USB. LCD, OLED et 7 segments fonctionnent.' : 'Ajoute un écran LCD, OLED ou un afficheur 7 segments au montage.'))}</p>`}</div>`;
+  document.body.appendChild(box);
+  let mir = new Mirror(parts), said = '', timer = 0;
+  const fit = (el: HTMLElement, host: HTMLElement, p: CPart) => {
+    const [w, h] = sizeOf(p), k = Math.min(1.6, 340 / w);
+    host.replaceChildren(el);
+    Object.assign(el.style, { transform: `scale(${k})`, transformOrigin: '0 0', display: 'block', width: w + 'px' });
+    host.style.height = h * k + 'px';
+  };
+  const row = (p: CPart) => box.querySelector<HTMLElement>(`.mir-row[data-id="${CSS.escape(p.id)}"]`)!;
+  const sims = new Map(parts.map((p) => [p.id, CircuitEditor.pictureOf(p)]));
+  const place = () => parts.forEach((p) => fit(mir.els.get(p.id), row(p).querySelector('.mir-real')!, p));
+  place();
+  parts.forEach((p) => fit(sims.get(p.id)!, row(p).querySelector('.mir-sim')!, p));
+  const link = parts.length ? boardLink(box, () => {}, () => {
+    mir = new Mirror(parts);
+    said = '';
+    place();
+  }, {
+    baud: MIRROR_BAUD,
+    code: () => {
+      // the ready-made libraries talk to the screen by themselves: our own driver takes their place
+      const c = state.circuit;
+      state.circuit = { ...c, parts: c.parts.map((p) => (p.officialLib ? { ...p, officialLib: false } : p)) };
+      try {
+        return mirrorCode(generate(), parts);
+      } finally {
+        state.circuit = c;
+      }
+    },
+    raw: (d) => {
+      said = (said + mir.feed(d)).slice(-3000);
+      if (mir.frames && !mir.started) box.querySelector('.bl-state')!.textContent = t('Appuie sur le bouton RESET de la carte : je n’ai pas vu le début du programme.');
+      return mir.started;
+    },
+    start: t('Voir ma vraie carte en direct'), live: t('En direct : ce que la carte envoie à ses écrans'),
+    hint: t('Branche la carte en USB. Ton programme est envoyé avec une petite copie de l’écran vers l’ordinateur : il va un peu moins vite. « Remettre mon programme » enlève cette copie.'),
+  }) : null;
+  const tick = () => {
+    mir.draw();
+    const simB = box.querySelector('[data-a=sim]');
+    if (simB) simB.textContent = runner ? '■ ' + t('Arrêter') : '▶ ' + t('Lancer');
+    for (const p of parts) {
+      const real = mir.els.get(p.id), sim = sims.get(p.id)!, from = ed.elementFor(p.id);
+      if (from) copyLook(p, from, sim);
+      const ok = mir.ok.get(p.id), same = lookOf(p, real) === lookOf(p, sim);
+      const say = row(p).querySelector<HTMLElement>('.mir-say')!;
+      say.className = 'mir-say ' + (ok === false ? 'bad' : ok && runner && same ? 'ok' : '');
+      say.textContent = ok === false ? `⚠ ${t('L’écran ne répond pas : vérifie ses fils et son adresse.')}` : ok === undefined ? (mir.started ? t('Rien d’envoyé à cet écran') : '') : !runner ? t('Lance la simulation pour comparer') : same ? '✔ ' + t('pareil que la simulation') : t('différent en ce moment');
+    }
+    const pre = box.querySelector<HTMLElement>('.mir-text');
+    if (pre && said.trim()) {
+      pre.hidden = false;
+      const x = pre.querySelector('pre')!;
+      if (x.textContent !== said) (x.textContent = said), (x.scrollTop = x.scrollHeight);
+    }
+  };
+  if (parts.length) (timer = window.setInterval(tick, 150)), tick();
+  const close = () => (clearInterval(timer), link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.a;
+    if (e.target === box || a === 'close') close();
+    else if (a === 'sim') runner ? stopSim() : $('#run').click();
+  };
+}
+$('#board-mirror').onclick = mirrorDialog;
 
 /** « Dépanneur d’écran I2C » */
 function screenFixDialog() {
