@@ -114,6 +114,16 @@ const { QuickUpload } = await load('src/quick.ts');
   assert(r.ok && r.port === 'COM9');
 }
 
+// « Mon écran reste vide » (SPI): the exchanged wires are named, and put back on the right pins
+const { tftTries, tftAdvice, tftTestCode } = await load('webview/tftfix.ts');
+{
+  const w = { SCK: '4', MOSI: '6', CS: '20', 'D/C': '10', RST: '7' }, tries = tftTries(w, { sda: '8', scl: '9' });
+  assert(tries.length === 7 && tries[2].wires.SCK === '6' && tries[2].wires.MOSI === '4' && tries[6].wires.SCK === '9');
+  assert(tftTries(w, { sda: '7', scl: '9' }).length === 6); // SDA already has a wire of the screen
+  assert(tftAdvice(tries[3], (k) => k, w).includes('D/C sur 10 et RST sur 7'));
+  assert(tftTestCode(tries, { w: 240, h: 320, madctl: '0x00', inv: '0x21', clock: '' }).includes('{4, 6, 20, 10, 7, 0x07E0},'));
+}
+
 // Upload progress: what each tool prints, and a percentage that only goes up
 const { sentPart, Track } = await load('src/progress.ts');
 {

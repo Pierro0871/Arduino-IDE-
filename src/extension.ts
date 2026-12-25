@@ -316,7 +316,7 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
 }
 
 /** The boards of the extension: the same list as webview/boards.ts. */
-const OUR_BOARDS = /^(arduino:avr:(uno|nano|mega)|esp32:esp32:(esp32|esp32s3(:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB)?|esp32c3:CDCOnBoot=cdc)|esp8266:esp8266:nodemcuv2)$/;
+const OUR_BOARDS = /^(arduino:avr:(uno|nano|mega)|esp32:esp32:(esp32|esp32s3(:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB)?|esp32c3:CDCOnBoot=cdc,FlashMode=dio)|esp8266:esp8266:nodemcuv2)$/;
 /** Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory. The ESP8266 and the 16 MB board have no such choice to make. */
 const withRoom = (fqbn: string, code: string, big: boolean, ota = code.includes('ArduinoOTA.h')) =>
   fqbn.startsWith('esp32:') && !fqbn.includes('PartitionScheme') && (big || code.includes('BluetoothSerial.h')) ? fqbn + (fqbn.split(':').length > 3 ? ',' : ':') + 'PartitionScheme=' + (ota ? 'min_spiffs' : 'huge_app') : fqbn;

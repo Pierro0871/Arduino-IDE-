@@ -75,6 +75,8 @@ import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
 import { fedApart, oledShift, tftDim, screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
+import { tftPinNames } from './newparts';
+import { TRY_COLORS, type TftWires, tftAdvice, tftTestCode, tftTries } from './tftfix';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
@@ -99,7 +101,7 @@ import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps,
 import { initTips } from './hovertips';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
-import { megaChip, blockPin, chip, espName, family, onEsp, pinNumber, planTwin, setTwin, simFqbn, GPIO_8266, A, BOARDS, BoardId, board, boardPins } from './boards';
+import { megaChip, blockPin, chip, espName, family, onEsp, pinNumber, pinCode, planTwin, setTwin, simFqbn, GPIO_8266, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
@@ -127,7 +129,7 @@ app.innerHTML = `
  <button id="board-mirror" title="Voir en direct ce que montrent les écrans de la vraie carte, à côté de la simulation">📺 Voir le vrai écran</button>
  <button id="screen-speed" title="Mesurer les images par seconde, trouver le bloc qui ralentit et accélérer l’envoi à l’écran">⚡ Écran plus fluide</button>
  <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
- <button id="screen-fix" title="L’écran reste vide sur la vraie carte ? Trouve son adresse, vérifie les fils et règle le projet">🩺 Dépanneur d’écran I2C</button>
+ <button id="screen-fix" title="L’écran reste vide sur la vraie carte ? Trouve son adresse, vérifie les fils et règle le projet">🩺 Mon écran reste vide</button>
  <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
   <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
   <button id="step" title="Lancer la simulation bloc par bloc : le bloc en cours s’allume et on voit les variables">👣 Pas à pas</button>
@@ -2010,9 +2012,10 @@ ed.onSelect = (sel) => {
     html += `<label title="${esc(t('Le code utilise la bibliothèque que tout le monde utilise (LiquidCrystal I2C ou Adafruit SSD1306) au lieu du pilote intégré. Il faut l’installer dans le gestionnaire de bibliothèques.'))}"><input type="checkbox" id="insp-official"${p.officialLib ? ' checked' : ''}> ${esc(t('code avec la bibliothèque officielle'))}</label>`;
   if (p.type === 'tft') {
     html += `<label>${esc(t('Modèle'))} ${select([['', 'ILI9341 240×320'], ['st7735', '1,8" 128×160 (ST7735)'], ['st7789', '2,0" 240×320 (ST7789, GMT020-02)']], p.tftChip ?? '', 'insp-tft-chip')}</label>`;
-    const fix: [string, keyof CPart, string][] = [['swap', 'tftSwap', 'le rouge et le bleu sont échangés'], ['neg', 'tftNeg', 'les couleurs sont en négatif'], ...(p.tftChip === 'st7735' ? [['shift', 'tftShift', 'l’image est décalée, avec un bord brouillé'] as [string, keyof CPart, string]] : [])];
+    const fix: [string, keyof CPart, string][] = [['swap', 'tftSwap', 'le rouge et le bleu sont échangés'], ['neg', 'tftNeg', 'les couleurs sont en négatif'], ['slow', 'tftSlow', 'des points ou des morceaux d’image faux (fils longs) : envoi plus lent'], ...(p.tftChip === 'st7735' ? [['shift', 'tftShift', 'l’image est décalée, avec un bord brouillé'] as [string, keyof CPart, string]] : [])];
     html += `<details class="fiche"${fix.some(([, k]) => p[k]) ? ' open' : ''}><summary>${esc(t('Sur le vrai écran, l’image est bizarre ?'))}</summary><div class="hint">${esc(t('Ces écrans existent en plusieurs versions. Coche ce que tu vois, puis téléverse de nouveau.'))}</div>${fix.map(([, k, l]) => `<label><input type="checkbox" data-tftfix="${k}"${p[k] ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</details>`;
   }
+  if (p.type === 'tft') html += `<button id="insp-fix">🩺 ${esc(t('Rien ne s’affiche sur la vraie carte ?'))}</button>`;
   if (p.type === 'tft') html += `<label title="${esc(t('La carte retient ce qui est affiché et ne redessine que ce qui change : plus de clignotement. Prend un peu de mémoire (environ 550 octets sur une Uno).'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib)
     html += `<label title="${esc(t('Bus I2C rapide, et seuls les morceaux d’image qui changent sont envoyés. À décocher si le vrai écran affiche n’importe quoi.'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
@@ -2108,7 +2111,7 @@ ed.onSelect = (sel) => {
   });
   document.getElementById('insp-tft-chip')?.addEventListener('change', (e) => {
     const chip = ((e.target as HTMLSelectElement).value || undefined) as CPart['tftChip'];
-    ed.patchPart(p, { tftChip: chip, tftSwap: undefined, tftNeg: undefined, tftShift: undefined });
+    ed.patchPart(p, { tftChip: chip, tftSwap: undefined, tftNeg: undefined, tftShift: undefined, tftSlow: undefined });
     ed.rewire(p); // not the same pins on every model
     ed.select({ part: p.id });
   });
@@ -2201,7 +2204,7 @@ ed.onSelect = (sel) => {
   });
   document.getElementById('insp-write')?.addEventListener('click', () => writeOnScreen(p));
   document.getElementById('insp-swap')?.addEventListener('click', () => swapDialog(p));
-  document.getElementById('insp-fix')?.addEventListener('click', screenFixDialog);
+  document.getElementById('insp-fix')?.addEventListener('click', () => (p.type === 'tft' ? tftFixDialog(p) : screenFixDialog()));
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
     ed.onChange();
@@ -6536,7 +6539,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pages et menus', sub: () => [{ label: 'Éditeur de page', run: later('open-pages') }, { label: 'Éditeur de menus', run: later('open-menus') }, { label: 'Tableau de bord (écran couleur)…', run: soon(dashboardEditor) }] },
       { label: 'Dessiner', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) },
       { label: 'Éditeur de page web (ESP32)…', run: soon(webEditor) }, '-',
-      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Dépanneur d’écran I2C…', run: click('screen-fix') },
+      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Mon écran reste vide…', run: click('screen-fix') },
     ]],
     ['Simulation', [
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
@@ -8595,7 +8598,7 @@ function boardLink(box: HTMLElement, onData: (m: Measures) => void, onRestart: (
     else if (msg.state === 'listen') {
       back.hidden = false;
       say(t('Programme envoyé, j’attends les mesures…'), 'busy');
-      silent = window.setTimeout(() => say(t('La carte n’envoie rien : ferme le moniteur série de l’IDE s’il est ouvert, puis recommence.'), 'bad'), 8000);
+      silent = window.setTimeout(() => say(t('La carte n’envoie rien : appuie sur son bouton RESET (RST). Si rien ne change, ferme le moniteur série de l’IDE, puis recommence.'), 'bad'), 8000);
     } else if (msg.state === 'restored') (sent = false), (back.hidden = true), say('✔ ' + t('Ton programme est de nouveau sur la carte'), 'ok');
     else if (msg.state === 'error') (back.hidden = !sent), say('⚠ ' + String(msg.text ?? ''), 'bad');
   };
@@ -9170,7 +9173,7 @@ function screenFixDialog() {
   box.id = 'scrfix-dlg';
   box.className = 'modal-dlg';
   const hex = (n: number) => '0x' + n.toString(16).toUpperCase();
-  const code = () => screenTestCode(pinName(board.sda).replace(/^D/, ''), pinName(board.scl).replace(/^D/, ''));
+  const code = () => screenTestCode(pinCode(board.sda), pinCode(board.scl));
   const wants = ed.circuit.parts.filter((p) => (p.type === 'lcd' && p.lcdBus !== 'parallele') || p.type === 'oled');
   box.innerHTML = `<div class="dr-panel cal-panel sf-panel"><div class="dr-head"><b>🩺 ${esc(t('Dépanneur d’écran I2C'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div class="bl-host"></div><div class="sf-out"></div>
@@ -9235,7 +9238,65 @@ function screenFixDialog() {
     say.className = 'sf-say' + (good ? ' ok' : '');
   };
 }
-$('#screen-fix').onclick = screenFixDialog;
+/** The same for a colour screen (SPI): the wirings are tried one after the other. */
+function tftFixDialog(p: CPart) {
+  document.getElementById('scrfix-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'scrfix-dlg';
+  box.className = 'modal-dlg';
+  const chipNow = onEsp() ? chip() : '', pins = analyze(ed.circuit, null).sim.mods.find((m) => m.id === p.id)?.pins, KEYS = ['SCK', 'MOSI', 'CS', 'D/C', 'RST'] as const;
+  const printed: Record<string, string> = p.tftChip ? tftPinNames(p.tftChip) : { RST: 'RESET', 'D/C': 'DC/RS' };
+  const label = (k: string) => printed[k] ?? k;
+  const at = { ...pins, SCK: pins?.SCK ?? board.sck, MOSI: pins?.MOSI ?? board.mosi } as Record<string, number>;
+  const ready = !!pins && KEYS.every((k) => at[k] !== undefined);
+  const by = (f: (n: number) => string) => Object.fromEntries(KEYS.map((k) => [k, f(at[k])])) as unknown as TftWires;
+  // the board's I2C pins are tried too, unless the project uses them
+  const used = ed.circuit.wires.some((w) => [w.a, w.b].some((x) => [pinName(board.sda), pinName(board.scl), board.sdaPin, board.sclPin].some((n) => x === 'board:' + n)));
+  const tries = ready ? tftTries(by(pinCode), used ? undefined : { sda: pinCode(board.sda), scl: pinCode(board.scl) }) : [];
+  const names = ready ? by(/^(c3|s3)$/.test(chipNow) ? pinCode : pinName) : null;
+  const [w, h] = tftDim(p), model = p.tftChip;
+  const code = () => tftTestCode(tries, { w, h, madctl: model === 'st7735' ? '0xC0' : model ? '0x00' : '0x48', inv: (model === 'st7789') !== !!p.tftNeg ? '0x21' : '0x20', clock: p.tftSlow ? 'SPI.setClockDivider(SPI_CLOCK_DIV8);' : p.fast && onEsp() ? `SPI.setFrequency(${model === 'st7735' ? 20000000 : 40000000});` : 'SPI.setClockDivider(SPI_CLOCK_DIV2);' });
+  const power = !model || model === 'st7735' ? t('Vérifie VCC, GND et LED (la lumière de l’écran).') : t('Vérifie VCC et GND.');
+  box.innerHTML = `<div class="dr-panel cal-panel sf-panel"><div class="dr-head"><b>🩺 ${esc(t('Mon écran couleur reste vide'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${names ? `<div class="bl-host"></div>
+    <div class="cal-part"><b>${esc(t('1. Compare avec tes vrais fils'))}</b><p class="hint">${esc(t('À gauche, ce qui est écrit sur l’écran. À droite, ce qui est écrit sur la carte. Les broches de l’écran et de la carte doivent être soudées : juste posées, elles ne font pas contact.'))}</p>
+      <div class="sf-wires">${[['GND', 'GND'], ['VCC', model || onEsp() ? '3.3V' : '5V'], ...KEYS.map((k) => [k, names[k]])].map(([k, v]) => `<span><b>${esc(label(k))}</b> → ${esc(v)}</span>`).join('')}</div></div>
+    <div class="cal-part"><b>${esc(t('2. Lance le test et regarde le vrai écran'))}</b><p class="hint sf-now">${esc(t('Des numéros passent l’un après l’autre, environ 4 secondes chacun. Clique sur le premier qui apparaît sur l’écran.'))}</p>
+      <div class="sf-sights">${tries.map((_, i) => `<button class="sf-num" data-try="${i}" style="background:${TRY_COLORS[i][1]}">${i + 1}</button>`).join('')}</div>
+      <div class="sf-sights"><button data-no="light">${esc(t('De la lumière, mais jamais de numéro'))}</button><button data-no="dark">${esc(t('Tout noir, aucune lumière'))}</button></div><div class="sf-say"></div></div>`
+    : `<div class="cal-part sf-bad">⚠ ${esc(t('Cet écran n’est pas branché dans ton montage : branche-le d’abord (bouton « Câbler »).'))}</div>`}</div>`;
+  document.body.appendChild(box);
+  let tail = '';
+  const link = names ? boardLink(box, () => {}, () => {}, {
+    code, start: t('Tester l’écran sur la vraie carte'), live: t('La carte répond : regarde ton écran'),
+    hint: t('Branche la carte en USB. Un petit programme de test remplace le tien. Ton sketch n’est pas modifié.'),
+    raw: (data) => {
+      tail = (tail + data).slice(-200);
+      const n = [...tail.matchAll(/@essai (\d)[\r\n]/g)].pop()?.[1];
+      if (n) box.querySelectorAll<HTMLElement>('[data-try]').forEach((b) => b.classList.toggle('sf-live', b.dataset.try === String(Number(n) - 1)));
+      return !!n;
+    },
+  }) : null;
+  const close = () => (link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (e.target === box || el?.dataset.a === 'close') return close();
+    if (!el || !(el.dataset.try || el.dataset.no)) return;
+    box.querySelectorAll('.sf-sights button').forEach((b) => b.classList.toggle('on', b === el));
+    const say = box.querySelector<HTMLElement>('.sf-say')!, one = el.dataset.try ? tries[Number(el.dataset.try)] : null;
+    if (one?.id === 'slow' && ed.circuit.parts.includes(p)) ed.patchPart(p, { tftSlow: true }), refreshCode();
+    say.textContent = one ? '✔ ' + tftAdvice(one, label as (k: keyof TftWires) => string, names!)
+      : el.dataset.no === 'dark' ? `${t('L’écran n’a pas de courant.')} ${power} ${t('Si tout est bon, essaie un autre fil, puis regarde les soudures.')}`
+        : t('L’écran a du courant, mais ne reçoit rien. Vérifie un par un les 5 fils ci-dessus (un fil peut être coupé), puis les soudures des broches, sur l’écran et sur la carte.');
+    say.className = 'sf-say' + (one ? ' ok' : '');
+  };
+}
+$('#screen-fix').onclick = () => {
+  const p = ed.circuit.parts.find((x) => x.type === 'tft');
+  if (p && !ed.circuit.parts.some((x) => (x.type === 'lcd' && x.lcdBus !== 'parallele') || x.type === 'oled')) tftFixDialog(p);
+  else screenFixDialog();
+};
 $('#open-dash').onclick = () => dashboardEditor();
 /* « Vue photo » : the montage drawn like a photo of the table (only the look changes) */
 function setPhotoView(on: boolean) {

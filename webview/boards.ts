@@ -123,9 +123,9 @@ const S3 = espBoard({
   },
 });
 const S3N16: Board = { ...S3, id: 's3n16r8', label: 'ESP32-S3 N16R8', tag: 'ba-s3n16r8', fqbn: 'esp32:esp32:esp32s3:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB' };
-/* ESP32-C3 SuperMini. 20 and 21 are free: the serial monitor goes through the USB of the chip. */
+/* ESP32-C3 SuperMini. DIO: some of these boards never start in QIO, the usual choice of the ESP32 core, and DIO works on all. 20 and 21 are free: the serial monitor goes through the USB of the chip. */
 const C3 = espBoard({
-  id: 'esp32c3', label: 'ESP32-C3 SuperMini', tag: 'ba-esp32c3', fqbn: 'esp32:esp32:esp32c3:CDCOnBoot=cdc', w: 170, h: 120, led: 8,
+  id: 'esp32c3', label: 'ESP32-C3 SuperMini', tag: 'ba-esp32c3', fqbn: 'esp32:esp32:esp32c3:CDCOnBoot=cdc,FlashMode=dio', w: 170, h: 120, led: 8,
   gnd: ['GND.1'], v5: ['5V'], sda: 8, scl: 9, mosi: 6, miso: 5, sck: 4, sdaPin: 'D8', sclPin: 'D9', hide: /^$/,
   esp: {
     chip: 'c3', name: 'ESP32-C3', analog: [0, 1, 2, 3], boot: [A + 2, 8, 9],
@@ -185,6 +185,8 @@ export const simFqbn = () => (onEsp() ? MEGA.fqbn : board.fqbn);
 export const megaCode = () => isMega() || (onEsp() && twin);
 
 export const pinName = (n: number) => (onEsp() && chip() !== '8266' ? 'D' + (n >= A ? ESP_ANALOG[n - A] : n) : n >= A ? 'A' + (n - A) : onEsp() ? 'D' + n : String(n));
+/** The pin as a program of ours writes it: D8 is GPIO 8 on an ESP32, but D2 is GPIO 4 on the ESP8266, so its name stays. */
+export const pinCode = (n: number) => (onEsp() && chip() !== '8266' ? pinName(n).slice(1) : pinName(n));
 /** The pin of the board's picture for a name used here. */
 export const silk = (name: string) => board.esp?.silk[name] ?? name;
 export const pinNumber = (s: string): number | null => {

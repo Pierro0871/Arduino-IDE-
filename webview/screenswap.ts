@@ -44,7 +44,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
   const from = screenKind(part)!, to = target.type, gf = screenGrid(part);
   // the part keeps its id, its name and its place; its wiring is made again when the kind of screen changes
   const lcdIn = part.oledChip === 'st7567' || target.set.oledChip === 'st7567';
-  for (const k of ['rows', 'oledRows', 'tftChip', 'tftSwap', 'tftNeg', 'tftShift', ...(lcdIn ? ['oledChip', 'i2cAddr', 'officialLib'] : []), ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
+  for (const k of ['rows', 'oledRows', 'tftChip', 'tftSwap', 'tftNeg', 'tftShift', 'tftSlow', ...(lcdIn ? ['oledChip', 'i2cAddr', 'officialLib'] : []), ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
   Object.assign(part, { type: to }, target.set);
   const gt = screenGrid(part);
   // a sleeping block keeps the id of its screen in its data: its own menu may not list that screen any more

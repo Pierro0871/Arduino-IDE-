@@ -29,6 +29,7 @@ export interface CPart {
   tftChip?: 'st7735' | 'st7789'; // écran couleur 1,8" 128×160 ou 2,0" 240×320, au lieu de l'ILI9341
   tftSwap?: boolean; // écran couleur : le rouge et le bleu sont échangés sur le vrai écran
   tftNeg?: boolean; // écran couleur : les couleurs sont en négatif sur le vrai écran
+  tftSlow?: boolean; // écran couleur : envoi plus lent, pour des fils longs
   tftShift?: boolean; // ST7735 : image décalée de 2 et 1 points (certains modèles)
   digits?: 6; // TM1637 : modèle à 6 chiffres
   lcdDim?: boolean; // 16-pin LCD: backlight (A) on a PWM pin, dimmable

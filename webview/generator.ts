@@ -2313,7 +2313,7 @@ void tftInit() {
   pinMode(TFT_CS, OUTPUT); pinMode(TFT_DC, OUTPUT); pinMode(TFT_RST, OUTPUT);
   digitalWrite(TFT_CS, HIGH);
   SPI.begin();
-  SPI.setClockDivider(SPI_CLOCK_DIV2);
+  SPI.setClockDivider(${p?.tftSlow ? 'SPI_CLOCK_DIV8' : 'SPI_CLOCK_DIV2'});
   digitalWrite(TFT_RST, HIGH); delay(5); digitalWrite(TFT_RST, LOW); delay(20); digitalWrite(TFT_RST, HIGH); delay(150);
   tftCmd(0x01); delay(150);
 ${chip ? '  tftCmd(0x11); delay(150);\n' : ''}  for (const uint8_t *p = TFT_INIT; pgm_read_byte(p); ) {
