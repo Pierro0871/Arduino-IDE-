@@ -32,6 +32,12 @@ export class Rewind {
   get length() { return this.frames.length; }
   get on() { return !!this.shown; }
   time(i: number) { return this.frames[i]?.at ?? 0; }
+  /** The last picture at this moment, or the first one. */
+  indexAt(at: number) { let i = 0; while (i + 1 < this.frames.length && this.frames[i + 1].at <= at) i++; return i; }
+  /** From now on the pictures are drawn on other elements (a copy of the circuit). */
+  on_(parts: () => [string, HTMLElement][]) { this.parts = parts; }
+  /** What changed, picture by picture; the first one has everything. */
+  each(f: (at: number, d: Map<string, Val>) => void) { this.frames.forEach((x, i) => f(x.at, i ? x.d : new Map([...this.base, ...x.d]))); }
 
   /** One look at everything: `see` gets each key and its value. */
   private look(see: (key: string, v: Val, put: (v: Val) => void) => void) {

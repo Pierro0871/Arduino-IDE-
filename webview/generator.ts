@@ -132,7 +132,11 @@ void attendre(unsigned long ms) {
     }
     if (this.stepping) {
       this.definitions.set('pas', `// Mode pas à pas (seulement pour la simulation) : les registres GPIOR ne servent à rien d'autre
-void blocsPas(uint16_t n) { GPIOR1 = n & 0xFF; GPIOR2 = n >> 8; GPIOR0 = 1; }
+void blocsPas(uint16_t n) { GPIOR1 = n & 0xFF; GPIOR2 = n >> 8; GPIOR0 = 2; }
+bool blocsVrai(uint16_t n, bool v) { GPIOR1 = n & 0xFF; GPIOR2 = (n >> 8) | (v ? 0x80 : 0); GPIOR0 = 3; return v; }
+void blocsVaut(uint16_t n, float v) { volatile float m = v; GPIOR1 = n & 0xFF; GPIOR2 = n >> 8; GPIOR0 = 4; GPIOR1 = (uint16_t)&m & 0xFF; GPIOR2 = (uint16_t)&m >> 8; GPIOR0 = 5; }
+void blocsVaut(uint16_t, const String &) {}
+template <class T> T blocsNombre(uint16_t n, T v) { blocsVaut(n, v); return v; }
 void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0xFF; GPIOR2 = a >> 8; GPIOR0 = 0x80 | i; }`);
       const regs = this.stepVars.map((v, i) => `${this.INDENT}blocsAdresse(${i}, &${v.name});`).join('\n');
       if (this.stepVars.some((v) => v.type === TEXT_TYPE || v.type === TEXT_LIST_TYPE)) {
@@ -279,6 +283,12 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       }
       code = `\u0001${block.id}\u0002${code.slice(0, -1)}\u0003${block.id}\u0002\n`;
     }
+    // the simulation also says what the conditions are worth
+    const kind = this.stepping && block.outputConnection && !thisOnly && code ? watched(block) : null;
+    if (kind) {
+      this.stepIds.push(block.id);
+      return `${kind === 'test' ? 'blocsVrai' : 'blocsNombre'}(${this.stepIds.length - 1}, ${code})`;
+    }
     const next = block.nextConnection?.targetBlock();
     if (next && !thisOnly) return code + this.blockToCode(next);
     return code;
@@ -290,6 +300,20 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
 
   value(block: Blockly.Block, name: string, order: number, fallback = '0') {
     return this.valueToCode(block, name, order) || fallback;
+  }
+}
+
+/** A condition (or a part of one) of a « si » or a « tant que », or a number compared there. */
+function watched(b: Blockly.Block): 'test' | 'number' | null {
+  if (['logic_boolean', 'math_number', 'text'].includes(b.type)) return null;
+  let c = b.getParent();
+  const compared = c?.type === 'logic_compare';
+  if (compared) c = c!.getParent() && c;
+  for (let k: Blockly.Block = compared ? c! : b; ; k = c) {
+    c = k?.getParent() ?? null;
+    if (!c) return null;
+    if (c.type === 'controls_if' || c.type === 'controls_whileUntil') return compared ? 'number' : 'test';
+    if (c.type !== 'logic_operation' && c.type !== 'logic_negate') return null;
   }
 }
 

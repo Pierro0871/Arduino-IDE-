@@ -26,6 +26,9 @@ import { Weight, weigh } from './lighten';
 import { setupNotes } from './notes';
 import { CAL_TYPES, Measures, UNIT, canMeasure, i2cOf, measureCode, verdict } from './measure';
 import { Change, changes } from './versions';
+import { resultDialog } from './beforeafter';
+import { setupPad } from './pad';
+import { newRun, paintRun, played, Run, tested, whyBlock, whyDialog, worth } from './whyblock';
 import { extractDialog } from './extractfn';
 import { setupMultiSelect } from './multiselect';
 import { lookDialog } from './screenlook';
@@ -743,7 +746,7 @@ function generate(instrument = false): string {
   if (codeOverride !== null) return codeOverride;
   return generateBlocks(instrument);
 }
-function generateBlocks(instrument = false): string {
+function generateBlocks(instrument = false, from: Blockly.Workspace = ws): string {
   state.circuit = ed.circuit;
   state.sim = analyze(ed.circuit, null).sim; // pins of the named blocks come from the wires
   arduino.stepping = instrument;
@@ -754,7 +757,7 @@ function generateBlocks(instrument = false): string {
   }
   let code = '';
   try {
-    code = arduino.workspaceToCode(ws);
+    code = arduino.workspaceToCode(from);
   } finally {
     setTwin(false);
     arduino.stepping = false;
@@ -990,6 +993,14 @@ function toggleBreakpoint(id: string) {
 }
 const isStep = (b?: Blockly.Block | null) => !!b && !b.isInFlyout && !b.outputConnection && (!!b.previousConnection || !!b.nextConnection);
 Blockly.ContextMenuRegistry.registry.register({
+  id: 'blocs_why',
+  scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
+  displayText: () => '🤔 ' + t('Pourquoi ce bloc ne fait rien ?'),
+  preconditionFn: (scope) => (isStep(scope.block) ? 'enabled' : 'hidden'),
+  callback: (scope) => scope.block && askWhy(scope.block),
+  weight: -10,
+});
+Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_breakpoint',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
   displayText: (scope) => '🔴 ' + (breakpoints.has(scope.block!.id) ? t('Enlever le point d’arrêt') : t('Arrêter la simulation ici')),
@@ -1006,6 +1017,7 @@ ws.addChangeListener((e) => {
   queueMicrotask(() => {
     updatePending = false;
     if (breakpoints.size) paintBreakpoints();
+    if (showRun) drawRun();
     refreshCode();
     runChecks();
     scheduleSave();
@@ -2367,6 +2379,7 @@ $('#new-fn').onclick = () => askName(t('Nom de la fonction et paramètres, sépa
 });
 
 /* ---------------- Automatic history ---------------- */
+let historyDrawn: (() => void) | null = null;
 let historyItems: { id: string; t: number; size: number; name?: string }[] = [];
 const CHANGE_TITLE: Record<Change['what'], string> = { blocs: 'Blocs', composants: 'Composants', fils: 'Fils', dessins: 'Dessins et écrans' };
 function historyDialog() {
@@ -3366,6 +3379,51 @@ function speedMark(r: AVRRunner, id: string) {
   speed.last = now;
   speed.id = id;
 }
+/* What the blocks did during the last run (whyblock.ts) */
+let lastRun: Run | null = null, watchedNumber = 0, showRun = false;
+const partSet = new Map<string, string | null>();
+const OUTPUTS = ['led', 'rgb', 'servo', 'relay', 'motor', 'buzzer', 'display', 'seg7', 'seg4'];
+/** The lamp, motor… that a block sets. */
+function outputOf(id: string): string | null {
+  const b = ws.getBlockById(id), part = b?.getField('PART') ? String(b.getFieldValue('PART')) : null;
+  return part && !b!.getInput('DO') && OUTPUTS.includes(ed.circuit.parts.find((p) => p.id === part)?.type ?? '') ? part : null;
+}
+function drawRun() {
+  document.getElementById('run-bar')?.remove();
+  const { never, done } = paintRun(ws, showRun ? lastRun : null);
+  if (!showRun) return;
+  const bar = document.createElement('div');
+  bar.id = 'run-bar';
+  bar.innerHTML = `<span>${lastRun ? `<b>${done}</b> ${esc(t(done > 1 ? 'blocs joués' : 'bloc joué'))} · <b>${never}</b> ${esc(t(never > 1 ? 'jamais joués (en gris)' : 'jamais joué (en gris)'))}` : esc(t('Lance la simulation : les blocs jamais joués seront en gris.'))}</span>${never ? `<button data-a="next">${esc(t('Voir le suivant'))}</button>` : ''}<button data-a="off" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">✕</button>`;
+  bar.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'off') (showRun = false), drawRun();
+    if (a !== 'next') return;
+    const list = ws.getAllBlocks(true).filter((b) => (b as Blockly.BlockSvg).getSvgRoot().classList.contains('never')) as Blockly.BlockSvg[];
+    const cur = list.indexOf(Blockly.common.getSelected() as Blockly.BlockSvg), b = list[(cur + 1) % list.length];
+    b?.select();
+    if (b) ws.centerOnBlock(b.id);
+  };
+  $('#blockly').appendChild(bar);
+}
+function toggleRun() {
+  showRun = !showRun;
+  if (showRun && !runner) goStep('programmer');
+  drawRun();
+}
+/** « Pourquoi ce bloc ne fait rien ? » */
+function askWhy(b: Blockly.Block) {
+  if (lastRun && runner) lastRun.end = runner.cpu.cycles;
+  const w = whyBlock(ws, b, lastRun, (x) => blockIssues.filter((i) => i.block.id === x.id).map((i) => i.text));
+  whyDialog(b, w, {
+    show: (id) => {
+      ws.centerOnBlock(id);
+      (ws.getBlockById(id) as Blockly.BlockSvg | null)?.select();
+    },
+    run: runner || codeOverride !== null ? undefined : () => $('#run').click(),
+  });
+}
+Object.assign(window, { __why: askWhy, __toggleRun: toggleRun, __versus: () => versusDialog() }); // for the automatic tests
 function stepTo(r: AVRRunner, n: number) {
   const id = step.ids[n];
   if (id && id !== lastLit) {
@@ -3373,8 +3431,13 @@ function stepTo(r: AVRRunner, n: number) {
     ws.highlightBlock(id);
   }
   if (id) speedMark(r, id);
+  if (id && lastRun) {
+    let part = partSet.get(id);
+    if (part === undefined) partSet.set(id, (part = outputOf(id)));
+    played(lastRun, id, r.cpu.cycles, part);
+  }
   if (varWrites.length) flushWrites();
-  const hit = !!id && breakpoints.has(id);
+  const hit = !!id && !ba && breakpoints.has(id);
   if (hit) {
     step.on = true;
     step.mode = 'pause';
@@ -3572,9 +3635,11 @@ let cleanups: (() => void)[] = [];
 
 function stopSim() {
   endScenario();
+  if (runner && lastRun) lastRun.end = runner.cpu.cycles;
   runner?.stop();
   runner = null;
   showVarBadges(null);
+  if (showRun) drawRun();
   clearInterval(step.auto);
   ws.highlightBlock(null);
   beeper.set(0);
@@ -3733,7 +3798,115 @@ function startScenario(r: AVRRunner, sc: { play?: Scenario }, seed: number, appl
     if (changed) for (const a of appliers) a();
   };
 }
+/* ---- « Avant / après »: two versions of the program, the same presses ---- */
+let lastPast: Rewind | null = null; // the pictures of the last run
+interface Made { code: string; ids: string[]; vars: typeof step.vars }
+let ba: { made: [Made, Made]; names: [string, string]; k: number; play: Scenario; rw: Rewind[]; serial: string[]; note: string } | null = null;
+let baWant: { id: string; got: (p: Project) => void } | null = null;
+/** The program of an old version, on the circuit of today. */
+function oldProgram(old: Project): Made {
+  const keep = ART.map((k) => state[k]), was = state.circuit, w = new Blockly.Workspace();
+  try {
+    for (const k of ART) if ((old as any)[k] !== undefined) (state as any)[k] = (old as any)[k];
+    if ((old.circuit as Circuit)?.version === 2) state.circuit = old.circuit as Circuit; // the names of the parts, for the lists of the blocks
+    Blockly.serialization.workspaces.load(old.workspace as any, w);
+    const code = generateBlocks(true, w);
+    return { code, ids: step.ids, vars: step.vars };
+  } finally {
+    ART.forEach((k, i) => ((state as any)[k] = keep[i]));
+    state.circuit = was;
+    w.dispose();
+  }
+}
+function baStep() {
+  const m = ba!.made[ba!.k];
+  step.ids = m.ids;
+  step.vars = m.vars;
+  step.on = false;
+  scNext = { play: { ...ba!.play, name: `${t(ba!.k ? 'Après' : 'Avant')} (${ba!.k + 1}/2)` } };
+  lastCompiledCode = m.code;
+  setStatus('Compilation…', 'busy');
+  $<HTMLButtonElement>('#run').disabled = true;
+  vscode.postMessage({ type: 'compile', code: m.code, fqbn: simFqbn() });
+}
+function baEnd(serial: string) {
+  ba!.rw.push(lastPast!);
+  ba!.serial.push(serial);
+  stopSim();
+  if (++ba!.k < 2) return baStep();
+  const o = ba!;
+  ba = null;
+  if (beforeRun && curStep === 'simuler') goStep(beforeRun);
+  beforeRun = null;
+  refreshCode();
+  setStatus(t('Les deux versions ont été jouées'), 'ok');
+  void resultDialog({ names: o.names, rw: o.rw as [Rewind, Rewind], serial: o.serial as [string, string], circuit: ed.circuit, label: (p) => partLabel(ed.circuit, p), wires: $('#stage svg.wires').innerHTML, note: o.note }, versusDialog);
+}
+function versusDialog() {
+  if (codeOverride !== null) return setStatus(t('« Avant / après » compare les blocs : reviens aux blocs pour l’utiliser.'), 'busy');
+  document.getElementById('ba-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'ba-dlg';
+  box.className = 'modal-dlg';
+  const when = (h: (typeof historyItems)[number]) => (h.name ? `🔖 ${h.name}` : new Date(h.t).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' }));
+  let chosen = '';
+  const draw = () => {
+    const items = [...historyItems.filter((h) => h.name), ...historyItems.filter((h) => !h.name)];
+    if (!items.some((h) => h.id === chosen)) chosen = items[0]?.id ?? '';
+    box.innerHTML = `<div class="dr-panel" style="width:min(560px,94vw)"><div class="dr-head"><b>${esc(t('Avant / après'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <p class="hint">${esc(t('Une ancienne version du programme et celle de maintenant sont jouées l’une après l’autre avec les mêmes appuis, puis montrées côte à côte.'))}</p>
+      ${items.length ? `<div class="insp-row"><label>${esc(t('Avant'))} <select data-k="old">${items.map((h) => `<option value="${esc(h.id)}"${h.id === chosen ? ' selected' : ''}>${esc(when(h))}</option>`).join('')}</select></label></div>
+      <div class="insp-row"><label>${esc(t('Appuis'))} <select data-k="sc"><option value="">${esc(t('aucun, regarder 8 secondes'))}</option>${scenarios.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${(s.dur / 16e6).toFixed(0)} s)</option>`).join('')}</select></label><button data-a="rec">⏺ ${esc(t('Enregistrer mes appuis'))}</button></div>` : `<p>${esc(t('Garde d’abord la version de maintenant. Change ensuite ton programme, puis reviens ici.'))}</p>`}
+      <div class="insp-row"><button data-a="keep"${items.length ? '' : ' class="primary"'}>🔖 ${esc(t('Garder la version de maintenant'))}</button>${items.length ? `<button data-a="go" class="primary">${esc(t('Comparer'))}</button>` : ''}</div></div>`;
+    const sel = box.querySelector<HTMLSelectElement>('[data-k=old]');
+    if (sel) sel.onchange = () => (chosen = sel.value);
+    const sc = box.querySelector<HTMLSelectElement>('[data-k=sc]');
+    if (sc && scenarios.length) sc.value = scenarios[scenarios.length - 1].id;
+  };
+  historyDrawn = () => box.isConnected && draw();
+  draw();
+  document.body.appendChild(box);
+  vscode.postMessage({ type: 'history', op: 'list' });
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && box.remove());
+  box.onclick = (e) => {
+    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
+    if (a === 'close') box.remove();
+    if (a === 'keep') {
+      vscode.postMessage({ type: 'history', op: 'keep', name: `${t('Avant')} ${new Date().toLocaleTimeString('fr-FR', { timeStyle: 'short' })}`, current: currentProject() });
+      setStatus(t('Version gardée : change ton programme, puis reviens dans « Avant / après »'), 'ok');
+    }
+    if (a === 'rec') {
+      box.remove();
+      scNext = {};
+      $('#run').click();
+    }
+    if (a !== 'go') return;
+    const item = historyItems.find((h) => h.id === chosen)!, sc = scenarios.find((s) => s.id === box.querySelector<HTMLSelectElement>('[data-k=sc]')!.value);
+    box.remove();
+    setStatus(t('Je prépare les deux versions…'), 'busy');
+    baWant = { id: chosen, got: (old) => {
+      if (runner) $('#stop').click();
+      try {
+        const A = oldProgram(old);
+        generate(true);
+        const B: Made = { code: generate(true), ids: step.ids, vars: step.vars };
+        if (A.code === B.code) return refreshCode(), setStatus(t('Ces deux versions ont le même programme : rien à comparer'), 'ok');
+        const init = allReadings(), long = sc && sc.dur > 28 * 16e6;
+        const moved = JSON.stringify((old.circuit as Circuit)?.wires) !== JSON.stringify(ed.circuit.wires);
+        ba = { made: [A, B], names: [when(item), t('maintenant')], k: 0, rw: [], serial: [], play: sc ? { ...sc, dur: Math.min(sc.dur, 28 * 16e6) } : { id: 'ba', name: '', dur: 8 * 16e6, seed: 7, init, ev: [], serial: '' },
+          note: [moved ? t('Le montage a changé entre les deux : les deux programmes sont joués sur le montage de maintenant.') : '', long ? t('Seules les 28 premières secondes sont comparées.') : ''].filter(Boolean).join(' ') };
+        baStep();
+      } catch (err) {
+        ba = null;
+        refreshCode();
+        setStatus(`${t('Cette version ne peut pas être jouée')} : ${(err as Error).message}`, 'err');
+      }
+    } };
+    vscode.postMessage({ type: 'history', op: 'get', id: chosen });
+  };
+}
 function endReplay(run: NonNullable<typeof scRun>) {
+  if (ba) return baEnd(run.serial);
   const d = firstDiff(run.rec.serial, run.serial);
   scResults.set(run.rec.id, diffHtml(d, !!run.rec.serial.trim()));
   stopSim();
@@ -3905,6 +4078,7 @@ function startRewind(r: AVRRunner) {
     else if (a === 'now') present();
   };
   rewound = present;
+  lastPast = rw;
   cleanups.push(() => (rw.back(), $('#stage-wrap').classList.remove('rewinding'), bar.remove(), (rewound = null)));
   text();
   (window as any).__rewind = rw;
@@ -3936,6 +4110,7 @@ function startSim(hex: string) {
   }
   const seed = sc?.play?.seed ?? Math.floor(Math.random() * 2 ** 31);
   const r = new AVRRunner(hex, sc ? seeded(seed) : undefined);
+  setTimeout(() => ba && runner === r && (r.speed = 2), 0);
   const appliers: (() => void)[] = []; // put the readings of the sensors on the pins
   (window as any).__runner = r; // for the tests and the console
   r.speed = simSpeed;
@@ -4056,6 +4231,12 @@ function startSim(hex: string) {
     });
     keyButtons.push((down) => el.dispatchEvent(new CustomEvent(down ? 'button-press' : 'button-release')));
   }
+
+  // arrows, space bar and gamepad
+  pad = setupPad({ parts: ed.circuit.parts, el: (id) => ed.elementFor(id), label: (p) => partLabel(ed.circuit, p), free: () => scRun?.mode !== 'play' && !r.paused, said: (text) => setStatus(text, 'ok') });
+  $('#lock-note').innerHTML = `${esc(t('Simulation en cours : clique sur les boutons du montage. Arrête-la pour modifier les fils.'))}${pad ? `<br>⌨ ${esc(pad.legend())}` : ''}`;
+  if (pad) updaters.push(pad.tick);
+  cleanups.push(() => (pad = null));
 
   const tones: ToneMeter[] = [];
   for (const bz of sim.buzzers) {
@@ -4745,17 +4926,24 @@ function startSim(hex: string) {
   if (speedWanted) speedStart(r);
   else speed = null;
   // Live: the running block is highlighted and the variables are shown, in every run
+  lastRun = codeOverride === null ? newRun(step.ids) : null;
+  partSet.clear();
   step.addr.clear();
   varWrites = [];
   r.onDebug = (cmd, value) => {
     if (cmd & 0x80) step.addr.set(cmd & 0x7f, value);
-    else if (cmd === 1) stepTo(r, value);
+    else if (cmd === 2) stepTo(r, value);
+    else if (lastRun && cmd === 3) tested(lastRun, step.ids[value & 0x7fff], value > 0x7fff);
+    else if (cmd === 4) watchedNumber = value;
+    else if (lastRun && cmd === 5) worth(lastRun, step.ids[watchedNumber], r.readFloat(value));
   };
   let varTick = 0;
   updaters.push(() => {
     if (varTick++ % 10 === 0) {
       showVars(r, '#lv-table');
       showVarBadges(r);
+      if (lastRun) lastRun.end = r.cpu.cycles;
+      if (showRun && varTick % 30 === 1) drawRun();
       if (step.on && step.mode === 'run') showVars(r, '#st-vars');
     }
   });
@@ -4820,6 +5008,7 @@ function startSim(hex: string) {
 
 // Number keys 1-9 press the virtual buttons; Delete removes the selected wire or part.
 const keyDown = new Set<string>();
+let pad: ReturnType<typeof setupPad> = null;
 let clip: CPart | null = null;
 /** No argument: toggle. true: show. false: hide. */
 function toggleShortcuts(show?: boolean) {
@@ -4898,13 +5087,17 @@ window.addEventListener('keydown', (e) => {
     if (e.key === '-' && !mod) ed.zoom(1 / 1.2);
   }
   if (!runner) return;
+  // a button of the page reached with Tab keeps its space bar; a part of the circuit has its own keys
+  if (pad && !target.tagName.startsWith('WOKWI-') && !((e.key === ' ' || e.key === 'Enter') && target.matches?.('button:focus-visible, a:focus-visible')) && pad.key(e, true)) return e.preventDefault();
   const i = Number(e.key) - 1;
   if (i >= 0 && i < keyButtons.length && !keyDown.has(e.key) && scRun?.mode !== 'play') {
     keyDown.add(e.key);
     keyButtons[i](true);
   }
 });
+window.addEventListener('blur', () => pad?.release());
 window.addEventListener('keyup', (e) => {
+  if (runner && pad?.key(e, false)) e.preventDefault();
   const i = Number(e.key) - 1;
   if (keyDown.delete(e.key) && keyButtons[i]) keyButtons[i](false);
 });
@@ -5026,11 +5219,13 @@ $('#run').onclick = () => {
   vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
 };
 $('#stop').onclick = () => {
+  ba = null;
   testStop();
   stopSim();
   if (beforeRun && curStep === 'simuler') goStep(beforeRun);
   beforeRun = null;
-  setStatus('Simulation arrêtée');
+  const never = lastRun ? ws.getAllBlocks(false).filter((b) => !b.outputConnection && b.isEnabled() && lastRun!.known.has(b.id) && !lastRun!.n.get(b.id)).length : 0;
+  setStatus(t('Simulation arrêtée') + (never ? ` · ${never} ${t(never > 1 ? 'blocs jamais joués' : 'bloc jamais joué')} (${t('menu Simulation')})` : ''));
 };
 $('#write').onclick = () => vscode.postMessage({ type: 'writeSketch', code: generate() });
 /* Before sending to the board: wiring checked, blocks without error, memory, power, real board up to date */
@@ -5717,6 +5912,7 @@ window.addEventListener('message', (event) => {
     case 'history':
       historyItems = msg.items ?? [];
       renderHistory();
+      historyDrawn?.();
       break;
     case 'compiled':
       $<HTMLButtonElement>('#run').disabled = false;
@@ -5725,6 +5921,12 @@ window.addEventListener('message', (event) => {
       startSim(msg.hex);
       break;
     case 'historyItem':
+      if (baWant?.id === msg.id) {
+        const w = baWant!;
+        baWant = null;
+        w.got(msg.project);
+        break;
+      }
       showChanges(msg.id, msg.project);
       break;
     case 'realSize':
@@ -5749,6 +5951,7 @@ window.addEventListener('message', (event) => {
       probeMsg?.(msg);
       break;
     case 'compileError':
+      ba = null;
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
       scNext = null;
@@ -5944,6 +6147,8 @@ window.addEventListener('keydown', (e) => {
       { label: 'Vitesse', sub: fromSelect('sim-speed') },
       { label: 'Grand écran (double-clic sur un écran)', run: () => setTimeout(() => bigScreen(), 0), off: () => !runner }, '-',
       { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') },
+      { label: 'Avant / après (comparer deux versions)…', run: () => setTimeout(versusDialog, 0) },
+      { label: 'Blocs jamais joués', run: () => setTimeout(toggleRun, 0), check: () => showRun },
       { label: 'Vérifier l’écran tout seul…', run: () => setTimeout(testsOpen, 0) },
       { label: 'Scénarios (enregistrer, rejouer)…', run: () => setTimeout(scenarios_, 0) },
       { label: 'Enlever tous les points d’arrêt', run: () => (breakpoints.clear(), paintBreakpoints(), scheduleSave()), off: () => !breakpoints.size }, '-',

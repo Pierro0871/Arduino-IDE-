@@ -1069,3 +1069,26 @@ body[data-ui=simple] :is(#step, #write, #space-sel, #sb-mem, #tabs [data-tab=cab
 .lv-al button { padding: 4px 7px; display: inline-flex; align-items: center; min-height: 28px; }
 .look-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; } :root body .look-row button { height: auto; display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 8px; border: 2px solid transparent; } :root body .look-row .on { border-color: #378ef0; } .look-row canvas { width: 100%; max-height: 200px; object-fit: contain; border-radius: 4px; image-rendering: pixelated; } .look-go { justify-content: flex-end; margin-top: 14px; }
 .look-full { color: var(--bad, #f5a623); font-size: 13px; }
+/* what the blocks did during the last run */
+.never > :not(.blocklyDraggable) { opacity: .3; filter: grayscale(1); }
+.run-n { pointer-events: none; }
+.run-n rect { fill: #1f6feb; }
+.run-n text { fill: #fff; font: 600 11px system-ui, sans-serif; }
+#run-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 14px; border-radius: 20px; background: var(--panel, #2a2a2a); color: var(--fg); border: 1px solid var(--border, #444); font-size: 13px; white-space: nowrap; }
+.why-head { font-size: 16px; font-weight: 600; margin: 10px 0 6px; }
+.why-list { margin: 0 0 14px; padding-left: 18px; line-height: 1.6; }
+/* « Avant / après » */
+.ba-panel { width: min(1180px, 96vw); max-height: 94vh; overflow: auto; }
+.ba-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.ba-two pre { max-height: 140px; overflow: auto; font-size: 12px; }
+.ba-view { position: relative; height: min(46vh, 430px); overflow: hidden; margin-top: 6px; border: 1px solid var(--border); border-radius: 8px; pointer-events: none; }
+.ba-view .cpart { position: absolute; }
+.ba-view svg.wires { position: absolute; left: 0; top: 0; overflow: visible; }
+.ba-not { outline: 3px solid #f5a623; outline-offset: 4px; border-radius: 6px; }
+.ba-bar { display: flex; align-items: center; gap: 10px; margin: 12px 0 8px; }
+.ba-line { position: relative; flex: 1; }
+.ba-line input { width: 100%; margin: 0; }
+.ba-marks { position: relative; height: 6px; }
+.ba-marks i { position: absolute; top: 0; height: 5px; border-radius: 3px; background: #f5a623; }
+.ba-at { min-width: 52px; text-align: right; }
+.ba-diffs { display: flex; flex-wrap: wrap; gap: 6px; max-height: 96px; overflow: auto; }

@@ -81,6 +81,13 @@ function step(b: Blockly.Block, depth: number, out: Line[]) {
 function run(b: Blockly.Block | null, depth: number, out: Line[]) {
   for (; b; b = b.getNextBlock()) if (b.isEnabled()) step(b, depth, out);
 }
+/** One block in a few words, without what it holds. */
+export function sentence(b: Blockly.Block): string {
+  if (b.outputConnection) return say(b);
+  const out: Line[] = [];
+  step(b, 0, out);
+  return (out[0]?.text ?? b.toString()).replace(/\s*[.:]$/, '');
+}
 export function readProgram(ws: Blockly.Workspace): Line[] {
   const out: Line[] = [];
   const tops = ws.getTopBlocks(true);
