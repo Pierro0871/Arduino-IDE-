@@ -10,7 +10,7 @@ const noIds = (j: any): any => JSON.parse(JSON.stringify(j, function (this: any,
   return k === 'id' && typeof v === 'string' && typeof this.type === 'string' && !('name' in this) ? undefined : v;
 }));
 
-export function setupMultiSelect(ws: Blockly.WorkspaceSvg, host: HTMLElement, tools: { say: (text: string) => void; replace: (ids: string[]) => void }) {
+export function setupMultiSelect(ws: Blockly.WorkspaceSvg, host: HTMLElement, tools: { say: (text: string) => void; replace: (ids: string[]) => void; pack: (blocks: Blockly.BlockSvg[]) => void }) {
   const picked = new Set<string>();
   let clip: any = null;
   const bar = document.createElement('div');
@@ -34,7 +34,7 @@ export function setupMultiSelect(ws: Blockly.WorkspaceSvg, host: HTMLElement, to
     bar.hidden = !n;
     if (!n) return;
     const off = list().every((b) => !b.isEnabled());
-    const html = `<b>${n} ${n > 1 ? t('blocs choisis') : t('bloc choisi')}</b><button data-m="dup">${icon('plus', 14)}${t('Dupliquer')}</button><button data-m="copy">${t('Copier')}</button><button data-m="off">${off ? t('Activer') : t('Désactiver')}</button><button data-m="rep">${t('Remplacer…')}</button><button data-m="del">${icon('trash', 14)}${t('Supprimer')}</button><button data-m="none" title="${t('Ne plus choisir')} (Esc)" aria-label="${t('Ne plus choisir')}">✕</button>`;
+    const html = `<b>${n} ${n > 1 ? t('blocs choisis') : t('bloc choisi')}</b><button data-m="dup">${icon('plus', 14)}${t('Dupliquer')}</button><button data-m="copy">${t('Copier')}</button><button data-m="off">${off ? t('Activer') : t('Désactiver')}</button><button data-m="pack">${t('Grouper…')}</button><button data-m="rep">${t('Remplacer…')}</button><button data-m="del">${icon('trash', 14)}${t('Supprimer')}</button><button data-m="none" title="${t('Ne plus choisir')} (Esc)" aria-label="${t('Ne plus choisir')}">✕</button>`;
     if (bar.innerHTML !== html) bar.innerHTML = html;
   };
   const clear = () => (picked.clear(), paint());
@@ -72,6 +72,7 @@ export function setupMultiSelect(ws: Blockly.WorkspaceSvg, host: HTMLElement, to
       clip = asStack();
       tools.say(t('Blocs copiés : Ctrl+V pour les coller'));
     } else if (a === 'dup') paste(asStack(), bs[bs.length - 1]);
+    else if (a === 'pack') tools.pack(bs);
     else if (a === 'rep') tools.replace([...picked]);
     else if (a === 'off') {
       const on = bs.every((b) => !b.isEnabled());

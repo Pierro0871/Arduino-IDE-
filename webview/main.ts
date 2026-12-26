@@ -24,7 +24,8 @@ import * as En from 'blockly/msg/en';
 import { lang, setLang, t, translateDom, translateLater } from './i18n';
 import '@wokwi/elements';
 import { LIST_TYPE, TEXT_TYPE, toolbox, registerListCategory, registerCircuitCategory } from './blocks';
-import { curveAt, curveDialog, diffHtml, firstDiff, scenarioDialog, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
+import { EVENT_WORDS, compareSeen, glimpse, note as noteLook, sayLook, stagesOf, moveStage, type Seen } from './scencheck';
+import { curveAt, curveDialog, firstDiff, scenarioDialog, type ScResult, seeded, SC_EVENTS, type Scenario, type ScEvent } from './simtools';
 import { Weight, weigh } from './lighten';
 import { setupNotes } from './notes';
 import { CAL_TYPES, Measures, UNIT, canMeasure, i2cOf, measureCode, verdict } from './measure';
@@ -33,6 +34,8 @@ import { resultDialog } from './beforeafter';
 import { setupPad } from './pad';
 import { newRun, paintRun, played, Run, tested, whyBlock, whyDialog, worth } from './whyblock';
 import { extractDialog } from './extractfn';
+import { GROUP, foldAll, groupDialog, planHtml, runOf, setupMap, unwrapGroup } from './groups';
+import { defOf, installFn, isCall, isDef, keepFn, keptFn, packFn, syncTints } from './myblocks';
 import { setupMultiSelect } from './multiselect';
 import { lookDialog } from './screenlook';
 import { filmOf, onFilmField } from './film';
@@ -973,6 +976,47 @@ Blockly.ContextMenuRegistry.registry.register({
   },
   weight: -9,
 });
+function groupMade(g: Blockly.BlockSvg) {
+  multi.clear?.();
+  Blockly.common.setSelected(g);
+  setStatus(`${t('Groupe créé')} : « ${g.getFieldValue('NAME')} ». ${t('Double-clic pour le replier.')}`, 'ok');
+}
+for (const [id, text, when, run] of [
+  ['blocs_group', () => t('Ranger dans un groupe…'), (b: Blockly.BlockSvg) => isStep(b) && !!b.previousConnection, (b: Blockly.BlockSvg) => groupDialog(ws, b, null, groupMade)],
+  ['blocs_ungroup', () => t('Défaire le groupe'), (b: Blockly.BlockSvg) => b.type === GROUP, (b: Blockly.BlockSvg) => unwrapGroup(b)],
+  ['blocs_mine', () => t('Garder dans mes blocs'), (b: Blockly.BlockSvg) => isDef(b) || (isCall(b) && !!defOf(ws, (b as any).getProcedureCall())), (b: Blockly.BlockSvg) => keepMine(isDef(b) ? b : defOf(ws, (b as any).getProcedureCall())!)],
+] as [string, () => string, (b: Blockly.BlockSvg) => boolean, (b: Blockly.BlockSvg) => void][]) Blockly.ContextMenuRegistry.registry.register({
+  id, scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK, displayText: text, weight: -13,
+  preconditionFn: (scope) => (scope.block && !scope.block.isInFlyout && when(scope.block) ? 'enabled' : 'hidden'),
+  callback: (scope) => scope.block && run(scope.block),
+});
+$('#blockly').addEventListener('dblclick', (e) => {
+  const el = (e.target as Element).closest?.('.blocklyDraggable'), b = el && ws.getBlockById(el.getAttribute('data-id') ?? '');
+  if (b?.type === GROUP && !(e.target as Element).closest('.blocklyEditableText, .blocklyEditableField')) b.setCollapsed(!b.isCollapsed());
+});
+function keepMine(def: Blockly.Block) {
+  const how = keepFn(packFn(ws, def, ed.circuit.parts as any));
+  ws.refreshToolboxSelection();
+  setStatus(`« ${def.getFieldValue('NAME')} » ${t(how === 'same' ? 'est mis à jour dans « Ma bibliothèque ».' : 'est dans « Ma bibliothèque », pour tous tes projets.')}`, 'ok');
+}
+/** One of my blocks arrives in a project that does not know it: what it does comes too, before Blockly writes an empty function. */
+ws.addChangeListener((e: any) => {
+  if (e.type !== Blockly.Events.BLOCK_CREATE || !e.recordUndo || !/procedures_call/.test(JSON.stringify(e.json ?? ''))) return;
+  for (const id of e.ids ?? []) {
+    const b = ws.getBlockById(id), name = b && isCall(b) ? String((b as any).getProcedureCall()) : '';
+    const pack = name && !defOf(ws, name) ? keptFn(name) : undefined;
+    if (!pack) continue;
+    const old = Blockly.Events.getGroup(), had = ed.circuit.parts.length;
+    Blockly.Events.setGroup(e.group || true);
+    try {
+      installFn(ws, pack, (p, taken) => (ed.circuit.parts.find((x) => x.type === p.type && !taken.has(x.id)) ?? ed.addFunction(p.type as PartType, undefined, undefined, ed.autoWire, Object.fromEntries(Object.entries(p.set).filter(([k]) => !/^(want|rot|i2cAddr)$/.test(k))))).id);
+    } finally {
+      Blockly.Events.setGroup(old);
+    }
+    const more = ed.circuit.parts.length - had;
+    setStatus(`« ${name} » ${t('est prêt : ses blocs sont à droite du programme.')}${more ? ` ${t('Composants ajoutés au montage')} : ${more}.` : ''}`, 'ok');
+  }
+});
 const chooseLibrary = () => pickLibrary({
   ask: (lib) => vscode.postMessage(lib ? { type: 'libApi', name: lib } : { type: 'libApiList', fqbn: board.fqbn }),
   done: (p, isNew) => {
@@ -1009,7 +1053,11 @@ const openReplace = (ids: string[] = []) => replaceDialog(ws, {
   partName: (id) => { const p = ed.circuit.parts.find((x) => x.id === id); return p ? partLabel(ed.circuit, p) : id; },
   done: (text) => setStatus(text, 'ok'),
 }, ids);
-const multi = setupMultiSelect(ws, $('#blockly'), { say: (text) => setStatus(text, 'ok'), replace: openReplace });
+const multi = setupMultiSelect(ws, $('#blockly'), { say: (text) => setStatus(text, 'ok'), replace: openReplace, pack: (bs) => {
+  const run = runOf(bs);
+  if (!run && bs.length > 1) return setStatus(t('Pour un groupe, choisis des blocs qui se suivent.'), 'err');
+  groupDialog(ws, bs[0], run ?? [bs[0]], groupMade);
+} });
 function openReader() {
   goStep('programmer');
   panels.show('read');
@@ -1206,12 +1254,13 @@ Blockly.dialog.setAlert((message, done) => (tell(message), done?.()));
 Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_extract',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
-  displayText: () => 'ƒ ' + t('Transformer en fonction…'),
+  displayText: () => t('Transformer en un seul bloc…'),
   preconditionFn: (scope) => (isStep(scope.block) && !!scope.block!.previousConnection ? 'enabled' : 'hidden'),
-  callback: (scope) => scope.block && extractDialog(ws, scope.block, (def, runs) => {
+  callback: (scope) => scope.block && extractDialog(ws, scope.block, (def, runs, keep) => {
+    if (keep) keepFn(packFn(ws, def, ed.circuit.parts as any));
     ws.refreshToolboxSelection();
     Blockly.common.setSelected(def);
-    setStatus(`${t('Fonction créée')} : « ${def.getFieldValue('NAME')} »${runs > 1 ? ` (${runs} ${t('endroits remplacés')})` : ''}. ${t('Ctrl+Z pour annuler')}`, 'ok');
+    setStatus(`${t('Bloc créé')} : « ${def.getFieldValue('NAME')} »${runs > 1 ? ` (${runs} ${t('endroits remplacés')})` : ''}. ${t('Ctrl+Z pour annuler')}`, 'ok');
   }),
   weight: -13,
 });
@@ -1299,6 +1348,7 @@ ws.addChangeListener((e) => {
   updatePending = true;
   queueMicrotask(() => {
     updatePending = false;
+    syncTints(ws);
     if (breakpoints.size) paintBreakpoints();
     if (showRun) drawRun();
     refreshCode();
@@ -4395,9 +4445,10 @@ function followCurves(r: AVRRunner, appliers: (() => void)[]) {
 
 /* ---------------- Scenarios: what the user does, recorded then replayed ---------------- */
 let scenarios: Scenario[] = [];
-const scResults = new Map<string, string>(); // shown in the window, not kept
+const scResults = new Map<string, ScResult>(); // shown in the window, not kept
+let scQueue: Scenario[] = [], scFast = false;
 let scNext: { play?: Scenario } | null = null; // for the next start of the simulation
-let scRun: { mode: 'rec' | 'play'; serial: string; rec: Scenario; r: AVRRunner; done?: boolean } | null = null;
+let scRun: { mode: 'rec' | 'play'; serial: string; rec: Scenario; r: AVRRunner; seen: Seen; done?: boolean } | null = null;
 const scRaw = new Map<string, (d: any) => void>(); // inputs that are neither an event nor a value (touch screen)
 const scNote = (e: Omit<ScEvent, 'c'>) => scRun?.mode === 'rec' && scRun.rec.ev.push({ c: scRun.r.cpu.cycles, ...JSON.parse(JSON.stringify(e)) });
 function scenarios_() {
@@ -4408,16 +4459,34 @@ function scenarios_() {
       scNext = { play };
     $('#run').click();
   };
-  scenarioDialog({ list: scenarios, results: scResults, notes, record: () => go(), play: go, changed: scheduleSave });
+  const label = (id: string) => { const p = ed.circuit.parts.find((x) => x.id === id); return p ? partLabel(ed.circuit, p) : t('composant enlevé'); };
+  for (const x of scResults.values()) x.old = x.code !== lastCode;
+  scenarioDialog({
+    list: scenarios, results: scResults, notes, record: () => go(), changed: scheduleSave, fast: scFast,
+    play: (l, fast) => ((scFast = fast), (scQueue = l.slice(1)), go(l[0])),
+    stages: (s) => stagesOf(s, label, t), move: moveStage,
+    diffText: (d) => { const type = ed.circuit.parts.find((x) => x.id === d.id)?.type ?? '', a = sayLook(type, d.want, t), b = sayLook(type, d.got, t); return `${label(d.id)}, ${t('à')} ${(d.at / 16e6).toFixed(1).replace('.', ',')} s : ${a !== b && a && b ? `${b} (${t('avant')} : ${a})` : t('n’affiche pas la même chose')}`; },
+    accept: (s, x) => ((s.serial = x.serial), (s.see = x.seen), scResults.delete(s.id), scheduleSave()),
+  });
 }
 function startScenario(r: AVRRunner, sc: { play?: Scenario }, seed: number, appliers: (() => void)[], updaters: (() => void)[]) {
   const rec: Scenario = sc.play ?? { id: 's' + Date.now().toString(36), name: `${t('Scénario')} ${scenarios.length + 1}`, dur: 0, seed, init: allReadings(), ev: [], serial: '' };
-  const run = (scRun = { mode: sc.play ? 'play' : 'rec', serial: '', rec, r } as NonNullable<typeof scRun>);
+  const run = (scRun = { mode: sc.play ? 'play' : 'rec', serial: '', rec, r, seen: {} } as NonNullable<typeof scRun>);
+  // what the parts show, ten times per second of the program
+  const shows = ed.circuit.parts.filter((p) => !reading(p) && !['button', 'keypad', 'resistor', 'breadboard', 'rtc'].includes(p.type));
+  let look = 0;
+  updaters.push(() => {
+    if (r.cpu.cycles < look) return;
+    look = r.cpu.cycles + 1.6e6;
+    for (const p of shows) { const el = ed.elementFor(p.id); if (el) noteLook(run.seen, p.id, r.cpu.cycles, glimpse(el)); }
+  });
+  if (sc.play && scFast && !ba) setTimeout(() => runner === r && (r.speed = 4), 0);
   const bar = document.createElement('div');
   bar.id = 'sc-bar';
   bar.className = run.mode;
   bar.innerHTML = `<b></b><button>${esc(sc.play ? t('Arrêter') : t('Terminer'))}</button>`;
   bar.querySelector('button')!.onclick = () => {
+    scQueue = [];
     if (runner === r) $('#stop').click();
   };
   $('#stage-wrap').after(bar);
@@ -4573,10 +4642,18 @@ function versusDialog() {
 }
 function endReplay(run: NonNullable<typeof scRun>) {
   if (ba) return baEnd(run.serial);
-  const d = firstDiff(run.rec.serial, run.serial);
-  scResults.set(run.rec.id, diffHtml(d, !!run.rec.serial.trim()));
+  const d = firstDiff(run.rec.serial, run.serial), parts = run.rec.see ? compareSeen(run.rec.see, run.seen, run.rec.dur) : [], bad = !!d || parts.length > 0;
+  scResults.set(run.rec.id, { line: d, parts, serial: run.serial, seen: run.seen, code: lastCode, checked: !!run.rec.see || !!run.rec.serial.trim() });
+  // a scenario of an older version, or whose steps were changed: this result is now the one to compare with
+  if (!run.rec.see && !d) (run.rec.see = run.seen), (run.rec.serial ||= run.serial), scheduleSave();
   stopSim();
-  setStatus(!run.rec.serial.trim() ? t('Scénario rejoué') : d ? `${t('Scénario rejoué : le moniteur série change à la ligne')} ${d.line}` : t('Scénario rejoué : même résultat que l’enregistrement'), d ? 'busy' : 'ok');
+  const next = scQueue.shift();
+  if (next) {
+    scNext = { play: next };
+    $('#run').click();
+    return;
+  }
+  setStatus(t(bad ? 'Scénario rejoué : quelque chose a changé' : 'Scénario rejoué : même résultat que l’enregistrement'), bad ? 'busy' : 'ok');
   scenarios_();
 }
 /** The simulation stops: a recording is kept. */
@@ -4587,6 +4664,7 @@ function endScenario() {
   if (run?.mode !== 'rec' || run.r.cpu.cycles < 1000) return;
   run.rec.dur = run.r.cpu.cycles;
   run.rec.serial = run.serial;
+  run.rec.see = run.seen;
   scenarios.push(run.rec);
   scheduleSave();
   setTimeout(scenarios_, 0);
@@ -4698,28 +4776,106 @@ function testSuggest(r: AVRRunner, updaters: (() => void)[], press: (id: string,
   updaters.push(() => { while (plan.length && plan[0].at <= r.cpu.cycles / 16e6) plan.shift()!.run(); });
 }
 
-/** The bar under the circuit that goes back in time. */
+/** The bar under the circuit that goes back in time: what happened is drawn on it, and one value can be followed from change to change. */
 let rewound: (() => void) | null = null; // back to the present
+let serialSeen: ((c: string) => void) | null = null;
 function startRewind(r: AVRRunner) {
+  // the pins that have a wire
+  const wired = new Set(ed.circuit.wires.flatMap((w) => [w.a, w.b]).filter((x) => x.startsWith(UNO + ':')).map((x) => x.slice(UNO.length + 1)));
+  const pins = boardPins().filter((n) => wired.has(pinName(n)));
+  let line = '', lastLine = '';
   const rw = new Rewind(
     () => [UNO, ...ed.circuit.parts.map((p) => p.id)].map((id) => [id, ed.elementFor(id)] as [string, HTMLElement]).filter(([, el]) => el),
-    () => [['vars', [...varValues(r)].map(([n, v]) => `${n} = ${v}`).join('\n')]],
+    () => [
+      ['vars', [...varValues(r)].map(([n, v]) => `${n} = ${v}`).join('\n')],
+      ['pins', pins.map((n) => `${pinName(n)} = ${r.probe(n).high ? 1 : 0}`).join('\n')],
+      ['serial', lastLine],
+    ],
   );
+  type Mark = { at: number; k: 'do' | 'out' | 'say'; text: string };
+  const marks: Mark[] = [], COLOR = { do: '#4a9eff', out: '#f0a12f', say: '#35b27d' };
+  const at = () => r.cpu.cycles / 16e6;
+  const mark = (k: Mark['k'], text: string) => (marks.push({ at: at(), k, text }), marks.length > 3000 && marks.splice(0, 500));
+  const name = new Map(ed.circuit.parts.map((p) => [p.id, partLabel(ed.circuit, p)]));
+  for (const p of ed.circuit.parts) {
+    const el = ed.elementFor(p.id) as any;
+    for (const target of [el, el?.remote] as (HTMLElement | null)[]) for (const n of SC_EVENTS) {
+      if (n === 'button-release') continue;
+      const on = () => mark('do', `${t(EVENT_WORDS[n])} ${name.get(p.id)}`);
+      target?.addEventListener(n, on);
+      cleanups.push(() => target?.removeEventListener(n, on));
+    }
+  }
+  serialSeen = (c) => {
+    if (c !== '\n') return void (c !== '\r' && line.length < 200 && (line += c));
+    if (line) mark('say', (lastLine = line));
+    line = '';
+  };
+  const lamps = ed.circuit.parts.filter((p) => p.type === 'led' || p.type === 'buzzer'), was_ = new Map<string, string>();
   const bar = document.createElement('div');
   bar.id = 'rewind';
-  bar.innerHTML = `<div class="rw-line"><span title="${esc(t('Revenir en arrière'))}">⏪</span><button data-a="prev" title="${esc(t('Image d’avant'))}">◀</button><input type="range" min="0" max="0" value="0" aria-label="${esc(t('Revenir en arrière'))}"><button data-a="next" title="${esc(t('Image d’après'))}">▶</button><b></b><button data-a="now" class="primary" title="${esc(t('Revenir au présent : la simulation continue'))}" hidden>▶ ${esc(t('Présent'))}</button></div><div class="rw-vars" hidden></div>`;
+  bar.innerHTML = `<div class="rw-line"><button data-a="prev" title="${esc(t('Image d’avant'))}">◀</button><button data-a="play" title="${esc(t('Revoir à partir d’ici'))}" hidden>${icon('play', 14)}</button><button data-a="next" title="${esc(t('Image d’après'))}">▶</button><div class="rw-track"><canvas></canvas><input type="range" min="0" max="0" value="0" aria-label="${esc(t('Revenir en arrière'))}"><span class="rw-tip" hidden></span></div><b></b><select data-k="rate" title="${esc(t('Vitesse pour revoir'))}" hidden><option value="1">×1</option><option value="0.25">×¼</option><option value="0.1">×⅒</option></select><button data-a="now" class="primary" title="${esc(t('Revenir au présent : la simulation continue'))}" hidden>${esc(t('Présent'))}</button></div><div class="rw-vars" hidden></div>`;
   $('#stage-wrap').after(bar);
   const range = bar.querySelector('input')!, label = bar.querySelector('b')!, now = bar.querySelector<HTMLElement>('[data-a=now]')!, vars = bar.querySelector<HTMLElement>('.rw-vars')!;
-  let seen = -1, next = 0, gap = 50, was = false;
-  const at = () => r.cpu.cycles / 16e6;
+  const cv = bar.querySelector('canvas')!, tip = bar.querySelector<HTMLElement>('.rw-tip')!, play = bar.querySelector<HTMLElement>('[data-a=play]')!, rate = bar.querySelector('select')!;
+  let seen = -1, next = 0, gap = 50, was = false, follow = '', curve: { i: number; v: string }[] = [], playing = 0, drawn = 0;
+  /** Each change of the value that is followed. */
+  const readCurve = () => {
+    curve = [];
+    if (!follow) return;
+    const [group, key] = follow.split('\u0001');
+    let i = -1;
+    rw.each((_, d) => {
+      i++;
+      const text = d.get('=' + group);
+      if (text === undefined) return;
+      const l = String(text).split('\n').find((x) => x.startsWith(key + ' = ')), v = l === undefined ? '' : l.slice(key.length + 3);
+      if (!curve.length || curve[curve.length - 1].v !== v) curve.push({ i, v });
+    });
+  };
+  const draw = () => {
+    drawn = performance.now();
+    const W = cv.offsetWidth, H = cv.offsetHeight, dpr = devicePixelRatio || 1, g = cv.getContext('2d')!, n = rw.length;
+    if (!W) return;
+    if (cv.width !== Math.round(W * dpr)) (cv.width = Math.round(W * dpr)), (cv.height = Math.round(H * dpr));
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    if (n < 2) return;
+    const x = (i: number) => 8 + (i / (n - 1)) * (W - 16);
+    if (curve.length) {
+      const nums = curve.map((c) => Number(c.v.replace(',', '.'))), num = nums.every(Number.isFinite), lo = Math.min(...nums), hi = Math.max(...nums);
+      g.strokeStyle = '#8f7bf0';
+      g.lineWidth = 2;
+      g.beginPath();
+      curve.forEach((c, k) => {
+        const y = num && hi > lo ? H - 3 - ((nums[k] - lo) / (hi - lo)) * (H - 6) : k % 2 ? 4 : H - 4;
+        g.lineTo(x(c.i), y), g.lineTo(x(curve[k + 1]?.i ?? n - 1), y);
+      });
+      g.stroke();
+      return;
+    }
+    for (const m of marks) if (m.at >= rw.time(0)) {
+      const row = m.k === 'do' ? 0 : m.k === 'out' ? 1 : 2, h = H / 3;
+      g.fillStyle = COLOR[m.k];
+      g.fillRect(x(rw.indexAt(m.at)) - 1, row * h + 1, m.k === 'do' ? 3 : 2, h - 2);
+    }
+  };
   const text = () => {
     const i = Number(range.value), d = rw.time(rw.length - 1) - rw.time(i);
     label.textContent = rw.on ? `− ${d.toFixed(2).replace('.', ',')} s` : t('maintenant');
-    now.hidden = !rw.on;
+    now.hidden = play.hidden = rate.hidden = !rw.on;
+    play.innerHTML = icon(playing ? 'pause' : 'play', 14);
     const v = rw.on ? rw.value('vars') : '';
     if (rw.on) showVarBadges(r, v);
-    vars.hidden = !v;
-    vars.innerHTML = v.split('\n').map((x) => `<span>${esc(x)}</span>`).join('');
+    vars.hidden = !rw.on;
+    if (!rw.on) return;
+    const before = rw.valueAt('vars', i - 1).split('\n'), pinsBefore = rw.valueAt('pins', i - 1).split('\n');
+    const chip = (group: string, x: string, k: number, old: string[]) => {
+      const key = x.slice(0, x.indexOf(' = ')), id = group + '\u0001' + key, val = x.slice(key.length + 3);
+      return `<button data-f="${esc(id)}" class="${id === follow ? 'on' : ''}${i && old[k] !== x ? ' new' : ''}${group === 'pins' ? ' rw-pin' + (val === '1' ? ' hi' : '') : ''}" aria-pressed="${id === follow}" title="${esc(t('Suivre : ◀ et ▶ vont alors d’un changement à l’autre'))}">${group === 'pins' ? `<i></i>${esc(/^\d/.test(key) ? 'D' + key : key)}` : `${esc(key)} <b>${esc(val)}</b>`}</button>`;
+    };
+    const pinText = rw.value('pins'), said = rw.value('serial');
+    vars.innerHTML = [...(v ? v.split('\n').map((x, k) => chip('vars', x, k, before)) : []), ...(pinText ? pinText.split('\n').map((x, k) => chip('pins', x, k, pinsBefore)) : []), said ? `<span class="rw-say">${esc(t('Moniteur'))} : ${esc(said)}</span>` : ''].join('');
   };
   const go = (i: number) => {
     if (!rw.length) return;
@@ -4728,24 +4884,66 @@ function startRewind(r: AVRRunner) {
     rw.show(Number(range.value));
     text();
   };
+  const halt = () => (clearTimeout(playing), (playing = 0));
   const present = () => {
+    halt();
     if (!rw.on) return;
     rw.back();
     r.paused = was;
     $('#stage-wrap').classList.remove('rewinding');
     range.value = range.max;
+    (follow = ''), (curve = []);
     text();
+    draw();
   };
-  range.oninput = () => go(Number(range.value));
+  /** The past is played again, at its own pace. */
+  const roll = () => {
+    const i = Number(range.value);
+    if (i >= rw.length - 1) return halt(), text();
+    playing = window.setTimeout(() => (go(i + 1), roll()), Math.min(1500, ((rw.time(i + 1) - rw.time(i)) * 1000) / Number(rate.value)));
+  };
+  const jump = (dir: 1 | -1) => {
+    const i = Number(range.value);
+    halt();
+    if (!follow) return dir < 0 || rw.on ? go(i + dir) : undefined;
+    const stops = curve.slice(1).map((c) => c.i), to = dir < 0 ? stops.filter((x) => x < i).pop() : stops.find((x) => x > i);
+    if (to === undefined) return setStatus(t(dir < 0 ? 'Pas de changement avant' : 'Pas de changement après'));
+    go(to);
+  };
+  range.oninput = () => (halt(), go(Number(range.value)));
+  range.onkeydown = (e) => {
+    if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+    e.preventDefault(), e.stopPropagation();
+    jump(e.key === 'ArrowLeft' ? -1 : 1);
+  };
+  const track = bar.querySelector<HTMLElement>('.rw-track')!;
+  track.onpointermove = (e) => {
+    const b = cv.getBoundingClientRect(), n = rw.length, near = (m: Mark) => Math.abs(b.left + 8 + (rw.indexAt(m.at) / Math.max(1, n - 1)) * (b.width - 16) - e.clientX);
+    const l = marks.filter((m) => m.at >= rw.time(0) && near(m) < 5).slice(-3);
+    tip.hidden = !l.length;
+    if (!l.length) return;
+    tip.innerHTML = l.map((m) => `<span><i style="background:${COLOR[m.k]}"></i>${esc(m.text.slice(0, 60))}</span>`).join('');
+    tip.style.left = Math.max(80, Math.min(b.width - 80, e.clientX - b.left)) + 'px';
+  };
+  track.onpointerleave = () => (tip.hidden = true);
   bar.onclick = (e) => {
-    const a = (e.target as HTMLElement).closest<HTMLElement>('[data-a]')?.dataset.a;
-    if (a === 'prev') go(Number(range.value) - 1);
-    else if (a === 'next') rw.on && go(Number(range.value) + 1);
+    const el = e.target as HTMLElement, a = el.closest<HTMLElement>('[data-a]')?.dataset.a, f = el.closest<HTMLElement>('[data-f]')?.dataset.f;
+    if (f) (follow = follow === f ? '' : f), readCurve(), text(), draw();
+    else if (a === 'prev') jump(-1);
+    else if (a === 'next') jump(1);
     else if (a === 'now') present();
+    else if (a === 'play') {
+      if (playing) halt();
+      else {
+        if (Number(range.value) >= rw.length - 1) go(0);
+        roll();
+      }
+      text();
+    }
   };
   rewound = present;
   lastPast = rw;
-  cleanups.push(() => (rw.back(), $('#stage-wrap').classList.remove('rewinding'), bar.remove(), (rewound = null)));
+  cleanups.push(() => (halt(), (serialSeen = null), rw.back(), $('#stage-wrap').classList.remove('rewinding'), bar.remove(), (rewound = null)));
   text();
   (window as any).__rewind = rw;
   return {
@@ -4754,8 +4952,14 @@ function startRewind(r: AVRRunner) {
       const t0 = performance.now();
       if (t0 < next || at() === seen) return;
       seen = at();
+      for (const p of lamps) {
+        const w = sayLook(p.type, glimpse(ed.elementFor(p.id)!), t);
+        if (was_.has(p.id) && was_.get(p.id) !== w) mark('out', `${name.get(p.id)} : ${w}`);
+        was_.set(p.id, w);
+      }
       rw.record(seen);
       range.max = range.value = String(rw.length - 1);
+      if (t0 - drawn > 300) draw();
       // a big circuit is looked at less often: never more than a tenth of the time
       gap = Math.max(50, gap * 0.8 + (performance.now() - t0) * 10 * 0.2);
       next = t0 + gap;
@@ -4824,6 +5028,7 @@ function startSim(hex: string) {
   updaters.push(() => busTick++ % 8 === 0 && busFrame());
   r.usart.onByteTransmit = (b) => {
     if (otherSide()) sendWire(b);
+    serialSeen?.(String.fromCharCode(b));
     if (scRun && scRun.serial.length < 100000) scRun.serial += String.fromCharCode(b);
     busLog?.uartByte(r.cpu.cycles, b);
     const ch = utf8.decode(new Uint8Array([b]), { stream: true });
@@ -7201,7 +7406,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Édition', [
       { label: 'Annuler', key: 'Ctrl+Z', run: click('b-undo') }, { label: 'Rétablir', key: 'Ctrl+Y', run: click('b-redo') }, { label: 'Historique', run: () => panels.show('history'), off: () => curStep === 'envoyer' }, '-',
-      { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: soon(searchBlocks) }, { label: 'Chercher et remplacer…', key: 'Ctrl+H', run: soon(() => openReplace(multi.ids())) },
+      { label: 'Ranger dans un groupe…', run: soon(() => { const b = Blockly.common.getSelected() as Blockly.BlockSvg | null; if (b && isStep(b) && b.previousConnection) groupDialog(ws, b, null, groupMade); else setStatus(t('Clique d’abord sur le premier bloc à ranger.'), 'err'); }) }, { label: 'Replier tous les groupes', run: () => foldAll(ws, true), off: () => !ws.getBlocksByType(GROUP, false).length }, { label: 'Déplier tous les groupes', run: () => foldAll(ws, false), off: () => !ws.getBlocksByType(GROUP, false).length }, '-', { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: soon(searchBlocks) }, { label: 'Chercher et remplacer…', key: 'Ctrl+H', run: soon(() => openReplace(multi.ids())) },
       { label: 'Rechercher partout…', key: 'Ctrl+K', run: soon(commandPalette) }, '-',
       { label: 'Préférences', sub: () => [
         { label: 'Interface simple', check: () => state.simple, run: () => setInterface(true) }, { label: 'Interface complète', check: () => !state.simple, run: () => setInterface(false) }, '-',
@@ -8071,19 +8276,22 @@ ws.addChangeListener((e: any) => {
 });
 
 /* ---------------- « Calques »: all that the project is made of, one line each ---------------- */
+let layersDrawn = '';
+let planMap: ReturnType<typeof setupMap> | null = null;
 function drawLayers() {
   const box = byIdOpt('layers');
   if (!box || box.querySelector('input')) return;
-  const parts = [...ed.circuit.parts].reverse(), tops = (ws.getTopBlocks(true) as Blockly.BlockSvg[]).filter((b) => b.type !== 'arduino_programme'), prog = ws.getBlocksByType('arduino_programme', false)[0];
+  const parts = [...ed.circuit.parts].reverse();
   const uses = new Map<string, number>();
   for (const b of ws.getAllBlocks(false)) for (const i of b.inputList) for (const f of i.fieldRow) if (/^PART/.test(f.name ?? '')) uses.set(String(f.getValue()), (uses.get(String(f.getValue())) ?? 0) + 1);
   const line = (k: string, id: string, ic: string, name: string, more: string, on: boolean) => `<li data-${k}="${esc(id)}" class="${on ? 'on' : ''}" tabindex="0">${icon(ic, 15)}<span>${esc(name)}</span><small>${esc(more)}</small></li>`;
   const kind = (p: CPart) => (screenKind(p) ? 'screen' : p.type === 'resistor' ? 'wire' : p.type === 'breadboard' ? 'bread' : /^(led|rgb|strip)$/.test(p.type) ? 'bulb' : /^(button|keypad)$/.test(p.type) ? 'press' : 'chip');
-  const has = (n: string) => !!prog?.getInputTargetBlock(n);
   const html = `<div class="ly-h">${esc(t('Montage'))}</div><ul class="ly-l">${parts.map((p) => line('part', p.id, kind(p), partLabel(ed.circuit, p), uses.get(p.id) ? `${uses.get(p.id)} ${t(uses.get(p.id)! > 1 ? 'blocs' : 'bloc')}` : '', ed.selection?.part === p.id)).join('')}<li class="base">${icon('board', 15)}<span>${esc(board.label)}</span><small>${ed.circuit.wires.length} ${esc(t(ed.circuit.wires.length > 1 ? 'fils' : 'fil'))}</small></li></ul>
-    <div class="ly-h">${esc(t('Programme'))}</div><ul class="ly-l">${prog ? line('block', prog.id, 'step', t('Au démarrage et en boucle'), has('SETUP') || has('LOOP') ? '' : t('vide'), shownBlock === prog.id) : ''}${tops.map((b) => line('block', b.id, /symbole/.test(b.type) ? 'symbol' : /proc|fonction/.test(b.type) ? 'fn' : 'blocks', b.toString(40).split('\n')[0], b.previousConnection || b.outputConnection ? t('pas relié') : '', shownBlock === b.id)).join('')}</ul>
-    <p class="hint">${esc(t('Clique pour choisir, double-clic pour renommer un composant.'))}</p>`;
-  if (box.innerHTML !== html) box.innerHTML = html;
+`, plan = `<div class="ly-h">${esc(t('Programme'))}</div>${planHtml(ws, shownBlock)}`;
+  const whole = curStep === 'programmer' ? plan + '<div class="ly-gap"></div>' + html : html + '<div class="ly-gap"></div>' + plan;
+  if (layersDrawn !== whole) (box.innerHTML = whole), (layersDrawn = whole);
+  planMap ??= setupMap(ws, box);
+  planMap.refresh();
 }
 {
   const box = $('#layers');
@@ -8096,12 +8304,33 @@ function drawLayers() {
       }
       ed.select({ part: li.dataset.part });
       refreshProject();
-    } else if (li?.dataset.block) ws.centerOnBlock(li.dataset.block);
+    } else if (li?.dataset.block) {
+      if (curStep !== 'programmer' && !runner) goStep('programmer');
+      const b = ws.getBlockById(li.dataset.block), first = li.dataset.slot ? b?.getInputTargetBlock(li.dataset.slot) : b;
+      for (let p = first?.getSurroundParent(); p; p = p.getSurroundParent()) if (p.isCollapsed()) p.setCollapsed(false); // a group inside a folded one
+      if (first ?? b) showInPlan((first ?? b) as Blockly.BlockSvg);
+    }
   };
+  /** Its top left corner comes near the top left of the view: a long block is read from its start. */
+  const showInPlan = (b: Blockly.BlockSvg) => {
+    Blockly.common.setSelected(b);
+    const at = b.getRelativeToSurfaceXY();
+    ws.scroll(-at.x * ws.scale + 40, -at.y * ws.scale + 60);
+  };
+  box.addEventListener('click', (e) => {
+    const f = (e.target as HTMLElement).closest<HTMLElement>('[data-fold], [data-foldall]');
+    if (!f) return;
+    e.stopImmediatePropagation();
+    if (f.dataset.foldall) return foldAll(ws, f.dataset.foldall === '1');
+    const b = ws.getBlockById(f.closest<HTMLElement>('li')!.dataset.block!);
+    b?.setCollapsed(!b.isCollapsed());
+  }, true);
   box.onclick = (e) => pick((e.target as HTMLElement).closest('li'));
   box.onkeydown = (e) => e.key === 'Enter' && !(e.target as HTMLElement).matches('input') && pick((e.target as HTMLElement).closest('li'));
   box.ondblclick = (e) => {
     const li = (e.target as HTMLElement).closest<HTMLElement>('[data-part]'), p = li && ed.circuit.parts.find((x) => x.id === li.dataset.part);
+    const g = (e.target as HTMLElement).closest<HTMLElement>('[data-group]'), gb = g && ws.getBlockById(g.dataset.block!);
+    if (gb && !(e.target as HTMLElement).closest('button')) return askName(t('Nom du groupe'), gb.getFieldValue('NAME'), (v) => v.trim() && gb.setFieldValue(v.trim(), 'NAME'));
     if (!p || runner) return;
     const span = li.querySelector('span')!, input = document.createElement('input');
     input.value = p.name ?? '';
@@ -8120,7 +8349,7 @@ function drawLayers() {
         ed.onChange();
         ed.select({ part: p.id });
       }
-      box.innerHTML = '';
+      layersDrawn = '';
       drawLayers();
     };
     input.onblur = () => done(true);

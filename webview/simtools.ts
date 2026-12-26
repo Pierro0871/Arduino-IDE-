@@ -1,6 +1,8 @@
 /* Two helpers of the simulator: sensors that follow a curve, and scenarios (what the user did, replayed at the same instants). */
 import { t } from './i18n';
 import type { CPart } from './circuit';
+import type { PartDiff, Seen, Stage } from './scencheck';
+import { icon } from './icons';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -152,7 +154,9 @@ export interface Scenario {
   init: Record<string, Record<string, any>>;
   ev: ScEvent[];
   serial: string;
+  see?: Seen; // what the parts showed
 }
+export interface ScResult { line: ReturnType<typeof firstDiff>; parts: PartDiff[]; serial: string; seen: Seen; code: string; checked: boolean; old?: boolean }
 export const SC_EVENTS = ['button-press', 'button-release', 'rotate-cw', 'rotate-ccw', 'mpu-shake', 'bt-send', 'rfid-badge'];
 
 /** Always the same « random » numbers for a given seed. */
@@ -180,42 +184,65 @@ export function firstDiff(before: string, now: string): { line: number; before: 
 
 export function scenarioDialog(o: {
   list: Scenario[];
-  results: Map<string, string>;
+  results: Map<string, ScResult>;
   notes: string[];
+  fast: boolean;
   record(): void;
-  play(s: Scenario): void;
+  play(l: Scenario[], fast: boolean): void;
   changed(): void;
+  stages(s: Scenario): Stage[];
+  move(s: Scenario, st: Stage, at: number | null): void;
+  diffText(d: PartDiff): string;
+  accept(s: Scenario, r: ScResult): void;
 }) {
   document.getElementById('scn-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'scn-dlg';
   box.className = 'modal-dlg';
   document.body.appendChild(box);
-  const secs = (c: number) => (c / 16e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' s';
+  let fast = o.fast;
+  const open = new Set<string>(), secs = (c: number) => (c / 16e6).toLocaleString('fr-FR', { maximumFractionDigits: 1 }) + ' s';
+  const isBad = (r: ScResult) => !!r.line || r.parts.length > 0;
+  const result = (r?: ScResult) => !r ? '' : r.old ? `<p class="sc-old">${esc(t('Le programme a changé depuis : à rejouer.'))}</p>`
+    : !r.checked ? `<p>${esc(t('Rejoué jusqu’au bout.'))}</p>`
+    : !isBad(r) ? `<p class="sc-ok">${icon('check', 14)}${esc(t('Même résultat que pendant l’enregistrement.'))}</p>`
+    : `<ul class="sc-diff">${r.parts.slice(0, 6).map((d) => `<li>${esc(o.diffText(d))}</li>`).join('')}${r.line ? `<li>${esc(t('Moniteur série, ligne'))} ${r.line.line} : <s>${esc(r.line.before || '—')}</s> → <b>${esc(r.line.now || '—')}</b></li>` : ''}</ul><button data-a="accept">${esc(t('C’est voulu : garder ce nouveau résultat'))}</button>`;
   const render = () => {
-    box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>⏺ ${esc(t('Scénarios'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
-      <p class="hint">${esc(t('Enregistre tes appuis et tes réglages de capteurs pendant une simulation. Rejoue-les ensuite, exactement aux mêmes instants, même après avoir changé le programme.'))}</p>
-      <div class="insp-row"><button data-a="rec" class="primary">⏺ ${esc(t('Enregistrer un scénario'))}</button></div>
+    const done = o.list.map((s) => o.results.get(s.id)).filter((r): r is ScResult => !!r && !r.old), bad = done.filter(isBad).length;
+    box.innerHTML = `<div class="dr-panel share-panel sc-panel"><div class="dr-head"><b>${esc(t('Scénarios d’essai'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <p class="hint">${esc(t('Enregistre tes appuis et tes réglages pendant une simulation. Rejoue-les après un changement : l’appli compare les LED, les écrans, les moteurs et le moniteur série.'))}</p>
+      <div class="insp-row"><button data-a="rec" class="${o.list.length ? '' : 'primary'}">⏺ ${esc(t('Enregistrer un scénario'))}</button>${o.list.length ? `<button data-a="all" class="primary">${icon('play', 14)} ${esc(t(o.list.length > 1 ? 'Tout rejouer' : 'Rejouer'))}</button><label><input type="checkbox" data-a="fast"${fast ? ' checked' : ''}> ${esc(t('4 fois plus vite'))}</label>` : ''}
+      ${done.length > 1 ? `<b class="sc-sum ${bad ? 'bad' : 'ok'}">${bad ? `${bad} ${t('sur')} ${done.length} : ${t('à regarder')}` : `${done.length} ${t('sur')} ${done.length} : ${t('tout va bien')}`}</b>` : ''}</div>
       ${o.notes.map((n) => `<p class="hint">⚠ ${esc(n)}</p>`).join('')}
-      ${o.list.map((s) => `<div class="sc-item" data-id="${esc(s.id)}"><input data-a="name" value="${esc(s.name)}" maxlength="40" aria-label="${esc(t('Nom'))}"><span class="hint">${secs(s.dur)} · ${s.ev.length} ${esc(t('actions'))}</span><button data-a="play" class="primary">▶ ${esc(t('Rejouer'))}</button><button data-a="del" title="${esc(t('Supprimer'))}">🗑</button>${o.results.has(s.id) ? `<div class="sc-res">${o.results.get(s.id)}</div>` : ''}</div>`).join('') || `<p>${esc(t('Pas encore de scénario.'))}</p>`}</div>`;
+      ${o.list.map((s) => { const r = o.results.get(s.id); return `<div class="sc-item${r && !r.old && r.checked ? (isBad(r) ? ' bad' : ' ok') : ''}" data-id="${esc(s.id)}"><input data-a="name" value="${esc(s.name)}" maxlength="40" aria-label="${esc(t('Nom'))}"><span class="hint">${secs(s.dur)}</span><button data-a="steps" aria-expanded="${open.has(s.id)}">${o.stages(s).length} ${esc(t('étapes'))} ▾</button><button data-a="play">${icon('play', 14)} ${esc(t('Rejouer'))}</button><button data-a="dup" title="${esc(t('Dupliquer'))}">${icon('copy', 14)}</button><button data-a="del" title="${esc(t('Supprimer'))}">${icon('trash', 14)}</button><div class="sc-res">${result(r)}</div>
+        ${open.has(s.id) ? `<ol class="sc-steps">${o.stages(s).map((x, i) => `<li><label><input type="number" min="0" step="0.1" value="${(x.at / 16e6).toFixed(1)}" data-st="${i}" aria-label="${esc(t('Moment, en secondes'))}"> s</label><span>${esc(x.text)}</span><button data-a="cut" data-i="${i}" title="${esc(t('Enlever cette étape'))}">✕</button></li>`).join('') || `<li>${esc(t('Aucune action : le programme tourne seul.'))}</li>`}</ol>` : ''}</div>`; }).join('') || `<p>${esc(t('Pas encore de scénario.'))}</p>`}</div>`;
   };
   render();
+  const of = (el: HTMLElement) => o.list.find((x) => x.id === el.closest<HTMLElement>('.sc-item')?.dataset.id);
+  /** The steps are not the same any more: what was seen cannot be compared. */
+  const edited = (s: Scenario) => ((s.serial = ''), delete s.see, o.results.delete(s.id), o.changed(), render());
   box.oninput = (e) => {
-    const el = e.target as HTMLInputElement;
-    const s = o.list.find((x) => x.id === el.closest<HTMLElement>('.sc-item')?.dataset.id);
-    if (s && el.value.trim()) (s.name = el.value.trim()), o.changed();
+    const el = e.target as HTMLInputElement, s = of(el);
+    if (el.dataset.a === 'fast') fast = el.checked;
+    else if (s && el.dataset.a === 'name' && el.value.trim()) (s.name = el.value.trim()), o.changed();
   };
+  box.onchange = (e) => {
+    const el = e.target as HTMLInputElement, s = of(el);
+    if (s && el.dataset.st) o.move(s, o.stages(s)[Number(el.dataset.st)], Math.max(0, Number(el.value) || 0) * 16e6), edited(s);
+  };
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && box.remove());
   box.onclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
     if (!el) return;
-    const s = o.list.find((x) => x.id === el.closest<HTMLElement>('.sc-item')?.dataset.id);
-    if (el.dataset.a === 'del' && s) return o.list.splice(o.list.indexOf(s), 1), o.changed(), render();
+    const s = of(el), a = el.dataset.a;
+    if (s && a === 'del') return o.list.splice(o.list.indexOf(s), 1), o.results.delete(s.id), o.changed(), render();
+    if (s && a === 'dup') return o.list.splice(o.list.indexOf(s) + 1, 0, { ...JSON.parse(JSON.stringify(s)), id: 's' + Date.now().toString(36), name: `${s.name} (2)`.slice(0, 40) }), o.changed(), render();
+    if (s && a === 'steps') return open.has(s.id) ? open.delete(s.id) : open.add(s.id), render();
+    if (s && a === 'cut') return o.move(s, o.stages(s)[Number(el.dataset.i)], null), edited(s);
+    if (s && a === 'accept') return o.accept(s, o.results.get(s.id)!), render();
     box.remove();
-    if (el.dataset.a === 'rec') o.record();
-    else if (el.dataset.a === 'play' && s) o.play(s);
+    if (a === 'rec') o.record();
+    else if (a === 'all') o.play([...o.list], fast);
+    else if (a === 'play' && s) o.play([s], fast);
   };
 }
-export const diffHtml = (d: ReturnType<typeof firstDiff>, had: boolean) =>
-  !had ? esc(t('Rejoué jusqu’au bout.'))
-  : !d ? '✅ ' + esc(t('Le moniteur série affiche la même chose que pendant l’enregistrement.'))
-  : `⚠ ${esc(t('Le moniteur série change à la ligne'))} ${d.line} : <s>${esc(d.before || '—')}</s> → <b>${esc(d.now || '—')}</b>`;

@@ -1,13 +1,13 @@
 /* « Ranger un grand programme »: blocks put in a group that has a name and a colour, folds into one line, and shows in a clickable plan. */
 import * as Blockly from 'blockly/core';
-import { chain } from './extractfn';
+import { BLOCK_TINTS, chain } from './extractfn';
 import { t } from './i18n';
 import { icon } from './icons';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 type B = Blockly.BlockSvg;
 export const GROUP = 'groupe_blocs';
-export const TINTS: [string, string][] = [['#3f7fd6', 'bleu'], ['#2a9d74', 'vert'], ['#c98a1b', 'jaune'], ['#d4603a', 'orange'], ['#c9446a', 'rose'], ['#8659c9', 'violet'], ['#2b93a8', 'turquoise'], ['#66717f', 'gris']];
+export const TINTS = BLOCK_TINTS;
 const swatch = (c: string) => 'data:image/svg+xml,' + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18"><circle cx="9" cy="9" r="7" fill="${c}" stroke="#fff" stroke-width="1.6"/></svg>`);
 const inner = (b: Blockly.Block) => {
   const first = b.getInputTargetBlock('DO');
@@ -25,9 +25,8 @@ export function defineGroup() {
       this.setNextStatement(true);
       this.setColour(TINTS[0][0]);
       this.setTooltip(t('Range des blocs sous un nom. Le programme fait la même chose : c’est pour s’y retrouver. Double-clic pour replier ou déplier.'));
-      const usual = this.toString.bind(this);
       // folded: its name, and how many blocks are inside
-      this.toString = (max?: number, empty?: string) => (this.isCollapsed() || max ? `▸ ${this.getFieldValue('NAME')} · ${many(inner(this))}` : usual(max, empty));
+      this.toString = () => `${this.isCollapsed() ? '▸ ' : ''}${this.getFieldValue('NAME')} · ${many(inner(this))}`;
     },
   };
 }

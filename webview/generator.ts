@@ -426,6 +426,10 @@ f['arduino_programme'] = (b, g) => {
   g.mainLoop = g.statementToCode(b, 'LOOP');
   return '';
 };
+f['groupe_blocs'] = (b, g) => {
+  const inside = g.statementToCode(b, 'DO'), pad = new RegExp('^' + g.INDENT, 'gm');
+  return inside.trim() ? `// ── ${String(b.getFieldValue('NAME')).replace(/\\+$/, '')} ──\n${inside.replace(pad, '')}` : '';
+};
 f['arduino_led'] = (b, g) => {
   const pin = rawPin(b, 'PIN');
   outputPin(g, pin);

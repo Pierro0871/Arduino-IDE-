@@ -1,8 +1,8 @@
-/* « Revenir en arrière »: the last 30 seconds of the simulation, picture by picture. Only what changed is kept: the
+/* « Revenir en arrière »: the last 2 minutes of the simulation, picture by picture. Only what changed is kept: the
  * properties of the Wokwi parts, the attributes of our drawings, the rows of the screens, the variables. */
 type Val = string | number | boolean | null | undefined | ArrayLike<number>;
 interface Frame { at: number; d: Map<string, Val>; size: number }
-const SPAN = 30, MAX_BYTES = 40e6, BAND = 8;
+const SPAN = 120, MAX_BYTES = 40e6, BAND = 8;
 const same = (a: Val, b: Val): boolean => {
   if (a === b) return true;
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || a.length !== b.length) return false;
@@ -33,7 +33,7 @@ export class Rewind {
   get on() { return !!this.shown; }
   time(i: number) { return this.frames[i]?.at ?? 0; }
   /** The last picture at this moment, or the first one. */
-  indexAt(at: number) { let i = 0; while (i + 1 < this.frames.length && this.frames[i + 1].at <= at) i++; return i; }
+  indexAt(at: number) { let a = 0, b = this.frames.length - 1; while (a < b) { const m = (a + b + 1) >> 1; if (this.frames[m].at <= at) a = m; else b = m - 1; } return Math.max(0, a); }
   /** From now on the pictures are drawn on other elements (a copy of the circuit). */
   on_(parts: () => [string, HTMLElement][]) { this.parts = parts; }
   /** What changed, picture by picture; the first one has everything. */
@@ -103,6 +103,11 @@ export class Rewind {
     });
     for (const f of todo) f();
     this.shown = s;
+  }
+  /** One of the `texts`, at any picture. */
+  valueAt(name: string, i: number) {
+    for (let k = Math.min(i, this.frames.length - 1); k >= 0; k--) if (this.frames[k].d.has('=' + name)) return String(this.frames[k].d.get('=' + name));
+    return String(this.base.get('=' + name) ?? '');
   }
   value(name: string) { return String(this.shown?.get('=' + name) ?? ''); }
   /** Everything as it was before looking back. */

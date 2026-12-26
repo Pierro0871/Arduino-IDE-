@@ -309,4 +309,23 @@ for (const p of [{ type: 'oled' }, { type: 'oled', oledRows: 32 }, { type: 'tft'
   assert(L.lettersIn('x = "é"; Serial.read()').length < 40 && L.lettersIn('x = "Ω"').some((l) => l.ch === 'Ω'));
 }
 
+/* scenarios: what the parts showed */
+{
+  const S = await load('webview/scencheck.ts'), s = (x) => x * 16e6, on = { value: true, brightness: 1 }, off = { value: false, brightness: 0 };
+  const rec = { led: [[0, off], [s(1), on], [s(2), off]] };
+  assert.equal(S.compareSeen(rec, { led: [[0, off], [s(1.2), on], [s(2.3), off]] }, s(5)).length, 0); // a little later: the same
+  assert.equal(S.compareSeen(rec, { led: [[0, off], [s(1), on], [s(1.05), off], [s(1.1), on], [s(2), off]] }, s(5)).length, 0); // too short to be seen
+  const d = S.compareSeen(rec, { led: [[0, off]] }, s(5));
+  assert.equal(d[0].at, s(1)), assert.equal(S.sayLook('led', d[0].got, (x) => x), 'éteinte');
+  assert.equal(S.compareSeen(rec, { led: [[0, off], [s(1), on], [s(2), off], [s(4), on]] }, s(5))[0].at, s(4)); // one more flash
+  assert.equal(S.compareSeen(rec, {}, s(5)).length, 0);
+  const sc = { dur: s(4), ev: [{ c: s(1), p: 'b', k: 'ev', n: 'button-press' }, { c: s(1.5), p: 'b', k: 'ev', n: 'button-release' }, { c: s(2), p: 'p', k: 'set', d: { value: 5 } }, { c: s(2.1), p: 'p', k: 'set', d: { value: 9 } }] };
+  const st = S.stagesOf(sc, (x) => x, (x) => x);
+  assert.equal(st.length, 2), assert(st[0].text.includes('0,5') && st[1].text.includes('9'));
+  S.moveStage(sc, st[0], s(3));
+  assert.deepEqual(sc.ev.map((e) => e.c / 16e6), [2, 2.1, 3, 3.5]), assert.equal(sc.dur, s(4.5));
+  S.moveStage(sc, S.stagesOf(sc, (x) => x, (x) => x)[0], null);
+  assert.equal(sc.ev.length, 2);
+}
+
 console.log('selfcheck OK');

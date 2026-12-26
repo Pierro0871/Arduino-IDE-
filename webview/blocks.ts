@@ -1,4 +1,6 @@
 import { libFlyout } from './blocklib';
+import { defineGroup } from './groups';
+import { tintProcedures } from './myblocks';
 import { FX_COLORS, FX_DIRS, FX_NAMES, FX_PARTS, FX_SIZES, FX_ZONES } from './fx';
 import { recipeItems } from './recipes';
 import * as Blockly from 'blockly/core';
@@ -432,6 +434,7 @@ export const toolbox = translateBlockJson({
     },
     { kind: 'category', name: 'Variables', categorystyle: 'variable_category', custom: 'VARIABLE' },
     { kind: 'category', name: 'Listes', colour: C_LIST, custom: 'LISTES' },
+    { kind: 'category', name: 'Groupes', colour: '#66717f', contents: [{ kind: 'block', type: 'groupe_blocs' }] },
     { kind: 'category', name: 'Fonctions', categorystyle: 'procedure_category', custom: 'PROCEDURE' },
     { kind: 'category', name: 'Tests', colour: HUES.test, contents: [
       { kind: 'button', text: '✅ Vérifier l’écran tout seul', callbackKey: 'screenTests' },
@@ -873,6 +876,8 @@ for (const [type, msg, field, opts, tip] of [
     },
   };
 }
+defineGroup();
+tintProcedures();
 Blockly.Blocks['sprite_touch'] = {
   init(this: Blockly.Block) {
     this.jsonInit(translateBlockJson({ message0: '%1 à x %2 y %3 touche %4 à x %5 y %6 ?', args0: [{ type: 'field_dropdown', name: 'A', options: () => spriteOptions() }, { type: 'input_value', name: 'X1', check: 'Number' }, { type: 'input_value', name: 'Y1', check: 'Number' }, { type: 'field_dropdown', name: 'B', options: () => spriteOptions() }, { type: 'input_value', name: 'X2', check: 'Number' }, { type: 'input_value', name: 'Y2', check: 'Number' }], inputsInline: true, output: 'Boolean', colour: HUES.comp, tooltip: 'Vrai si les deux sprites se chevauchent (pour les jeux : collisions).' }));

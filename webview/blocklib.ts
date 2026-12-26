@@ -33,7 +33,11 @@ export function libFlyout(): any[] {
   const list = libEntries();
   const items: any[] = [{ kind: 'button', text: '⭐ Gérer ma bibliothèque…', callbackKey: 'BIBLIO' }];
   if (!list.length) items.push({ kind: 'label', text: 'Vide : clic droit sur un bloc › « Garder dans ma bibliothèque ».' });
-  for (const e of list) items.push({ kind: 'label', text: '▸ ' + e.name }, { kind: 'block', ...e.block });
+  const own = list.filter((e) => e.fn), kept = list.filter((e) => !e.fn);
+  if (own.length) items.push({ kind: 'label', text: 'Mes blocs' });
+  for (const e of own) items.push({ kind: 'block', ...e.block });
+  if (own.length && kept.length) items.push({ kind: 'label', text: 'Groupes gardés' });
+  for (const e of kept) items.push({ kind: 'label', text: '▸ ' + e.name }, { kind: 'block', ...e.block });
   return items;
 }
 
@@ -94,7 +98,7 @@ export function manageLibrary(changed: () => void, download: (name: string, text
   const render = () => {
     const list = libEntries();
     box.innerHTML = `<div class="dr-panel" style="width:min(560px,94vw)"><div class="dr-head"><b>⭐ Ma bibliothèque de blocs</b><span class="dr-hint">Gardés sur cet ordinateur, pour tous tes projets.</span><button data-a="close">Fermer</button></div>
-      ${list.length ? `<table class="blib">${list.map((e) => `<tr data-id="${e.id}"><td><input data-k="name" value="${esc(e.name)}" maxlength="40"></td><td class="hint">${new Date(e.date).toLocaleDateString('fr-FR')}</td><td><button data-a="del" title="Supprimer">🗑</button></td></tr>`).join('')}</table>` : '<p>Vide : clic droit sur un bloc › « ⭐ Garder dans ma bibliothèque ».</p>'}
+      ${list.length ? `<table class="blib">${list.map((e) => `<tr data-id="${e.id}"><td>${e.fn ? `<b class="bl-own" style="--c:${esc(e.fn.color ?? '#995ba5')}">${esc(e.name)}</b>` : `<input data-k="name" value="${esc(e.name)}" maxlength="40">`}</td><td class="hint">${new Date(e.date).toLocaleDateString('fr-FR')}</td><td><button data-a="del" title="Supprimer">🗑</button></td></tr>`).join('')}</table>` : '<p>Vide : clic droit sur un bloc › « ⭐ Garder dans ma bibliothèque ».</p>'}
       <div class="insp-row"><button data-a="export"${list.length ? '' : ' disabled'}>⇩ Exporter (fichier)</button><label class="btn-like">⇧ Importer… <input type="file" accept=".json" hidden data-k="import"></label></div></div>`;
   };
   render();

@@ -68,6 +68,7 @@ function step(b: Blockly.Block, depth: number, out: Line[]) {
     case 'variables_set': case 'texte_set': return one(fill('mettre %1 dans « %2 »', say(at('VALUE') ?? at('TEXT')), b.getField('VAR')!.getText()));
     case 'math_change': return one(number(at('DELTA')) < 0 ? fill('enlever %1 à « %2 »', String(-number(at('DELTA'))).replace('.', ','), b.getField('VAR')!.getText()) : fill('ajouter %1 à « %2 »', say(at('DELTA')), b.getField('VAR')!.getText()));
     case 'controls_repeat_ext': return open(fill('répéter %1 fois', say(at('TIMES'))), at('DO'));
+    case 'groupe_blocs': return open(`« ${b.getFieldValue('NAME')} »`, at('DO'));
     case 'controls_if': {
       for (let i = 0; b.getInput('IF' + i); i++) open(fill(i ? 'sinon, si %1' : 'si %1', say(at('IF' + i))), at('DO' + i));
       if (b.getInput('ELSE')) open(t('sinon'), at('ELSE'));

@@ -2,6 +2,8 @@
 import * as Blockly from 'blockly/core';
 import { t } from './i18n';
 
+export const BLOCK_TINTS: [string, string][] = [['#3f7fd6', 'bleu'], ['#2a9d74', 'vert'], ['#c98a1b', 'jaune'], ['#d4603a', 'orange'], ['#c9446a', 'rose'], ['#8659c9', 'violet'], ['#2b93a8', 'turquoise'], ['#66717f', 'gris']];
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 type Json = any;
 interface Const { path: string; json: Json; text: string; parent: string }
@@ -70,7 +72,7 @@ function inInputs(g: Blockly.Block, b: Blockly.Block): boolean {
   return false;
 }
 
-export interface Plan { name: string; count: number; params: { paths: string[]; name: string }[]; everywhere: boolean }
+export interface Plan { color?: string; keep?: boolean; name: string; count: number; params: { paths: string[]; name: string }[]; everywhere: boolean }
 
 /** Other places with the same run. */
 export function occurrences(first: Blockly.Block, count: number, params: string[]): Blockly.Block[][] {
@@ -122,7 +124,7 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
     const def = Blockly.serialization.blocks.append({
       type: 'procedures_defnoreturn', x: box.right + 60, y: at.y,
       fields: { NAME: plan.name },
-      ...(all.length ? { extraState: { params: all.map((v) => ({ name: v.name, id: v.getId() })) } } : {}),
+      extraState: { ...(all.length ? { params: all.map((v) => ({ name: v.name, id: v.getId() })) } : {}), ...(plan.color ? { color: plan.color } : {}) },
       inputs: { STACK: { block: body[0] } },
     } as any, ws, { recordUndo: true }) as Blockly.BlockSvg;
     const name = def.getFieldValue('NAME');
@@ -137,7 +139,7 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
       below?.previousConnection?.disconnect();
       if (above) run[0].previousConnection!.disconnect();
       run[0].dispose(false);
-      const call = Blockly.serialization.blocks.append({ type: 'procedures_callnoreturn', x: pos.x, y: pos.y, extraState: { name, params: all.map((v) => v.name) }, inputs } as any, ws, { recordUndo: true });
+      const call = Blockly.serialization.blocks.append({ type: 'procedures_callnoreturn', x: pos.x, y: pos.y, extraState: { name, params: all.map((v) => v.name), ...(plan.color ? { color: plan.color } : {}) }, inputs } as any, ws, { recordUndo: true });
       above?.connect(call.previousConnection!);
       if (below) call.nextConnection!.connect(below.previousConnection!);
     }
@@ -148,12 +150,12 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
 }
 
 /** The window: where the group ends, its name, the values that become settings. */
-export function extractDialog(ws: Blockly.WorkspaceSvg, first: Blockly.BlockSvg, done: (def: Blockly.BlockSvg, runs: number) => void) {
+export function extractDialog(ws: Blockly.WorkspaceSvg, first: Blockly.BlockSvg, done: (def: Blockly.BlockSvg, runs: number, keep: boolean) => void) {
   document.getElementById('fn-dlg')?.remove();
   const all = chain(first);
   let count = all.length;
   const picked = new Map<string, string>(); // path → name of the parameter
-  let name = '', everywhere = true;
+  let name = '', everywhere = true, keep = true, tint = BLOCK_TINTS[5][0];
   const box = document.createElement('div');
   box.id = 'fn-dlg';
   box.className = 'modal-dlg';
@@ -174,14 +176,16 @@ export function extractDialog(ws: Blockly.WorkspaceSvg, first: Blockly.BlockSvg,
     for (const p of picked.keys()) if (!consts.some((c) => c.path === p)) picked.delete(p);
     const why = cannotExtract(group);
     const n = why ? 1 : occurrences(first, count, [...picked.keys()]).length;
-    box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>ƒ ${esc(t('Transformer en fonction'))}</b><button data-a="close">${esc(t('Annuler'))}</button></div>
-      <div class="insp-row"><label style="flex:1">${esc(t('Nom de la fonction'))} <input id="fn-name" maxlength="30" value="${esc(name)}" placeholder="${esc(t('clignoter'))}"></label></div>
+    box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Créer mon bloc'))}</b><button data-a="close">${esc(t('Annuler'))}</button></div>
+      <div class="insp-row"><label style="flex:1">${esc(t('Nom du bloc'))} <input id="fn-name" maxlength="30" value="${esc(name)}" placeholder="${esc(t('clignoter'))}"></label></div>
+      <div class="gp-tints" role="radiogroup" aria-label="${esc(t('Couleur'))}">${BLOCK_TINTS.map(([c, n]) => `<button role="radio" data-tint="${c}" aria-checked="${c === tint}" style="--c:${c}" title="${esc(t(n))}" aria-label="${esc(t(n))}"></button>`).join('')}</div>
       <div class="section-head">${esc(t('Blocs du groupe'))}</div><p class="hint">${esc(t('Clique sur le dernier bloc à prendre.'))}</p>
       <ol class="fn-list">${all.map((b, i) => `<li><button data-end="${i + 1}" class="${i < count ? 'in' : ''}">${esc(short(b))}</button></li>`).join('')}</ol>
       ${consts.length ? `<div class="section-head">${esc(t('Valeurs à régler à chaque appel (facultatif)'))}</div><div class="fn-consts">${consts.slice(0, 12).map((c) => `<div><label><input type="checkbox" data-c="${esc(c.path)}"${picked.has(c.path) ? ' checked' : ''}> ${esc(c.text)}</label>${picked.has(c.path) ? ` <input data-n="${esc(c.path)}" maxlength="20" value="${esc(picked.get(c.path)!)}" aria-label="${esc(t('Nom du réglage'))}">` : ''}</div>`).join('')}</div>` : ''}
       ${n > 1 ? `<label><input type="checkbox" id="fn-all"${everywhere ? ' checked' : ''}> ${esc(t('Remplacer aussi les autres groupes identiques'))} (${n - 1})</label>` : ''}
+      <label><input type="checkbox" id="fn-keep"${keep ? ' checked' : ''}> ${esc(t('Le garder pour mes autres projets (Ma bibliothèque)'))}</label>
       <p class="hint" id="fn-msg">${why ? '⚠ ' + esc(why) : ''}</p>
-      <div class="insp-row"><button data-a="ok" class="primary"${why ? ' disabled' : ''}>${esc(t('Créer la fonction'))}</button></div></div>`;
+      <div class="insp-row"><button data-a="ok" class="primary"${why ? ' disabled' : ''}>${esc(t('Créer le bloc'))}</button></div></div>`;
   };
   render();
   box.querySelector<HTMLInputElement>('#fn-name')!.focus();
@@ -201,15 +205,16 @@ export function extractDialog(ws: Blockly.WorkspaceSvg, first: Blockly.BlockSvg,
       if (bad) return msg(`« ${bad.name} » : ${t('ces valeurs ne sont pas toujours égales, donne-leur deux noms.')}`);
     }
     if (names.some((v) => ws.getVariable(v, ''))) return msg(t('Un réglage porte le nom d’une variable du programme : choisis un autre nom.'));
-    const plan = { name: clean, count, everywhere, params };
+    const plan = { name: clean, count, everywhere, params, color: tint };
     const runs = places.length;
     box.remove();
-    done(extract(ws, first, plan), runs);
+    done(extract(ws, first, plan), runs, keep);
   };
   box.oninput = (e) => {
     const el = e.target as HTMLInputElement;
     if (el.id === 'fn-name') name = el.value;
     else if (el.id === 'fn-all') everywhere = el.checked;
+    else if (el.id === 'fn-keep') keep = el.checked;
     else if (el.dataset.n) picked.set(el.dataset.n, el.value);
     else if (el.dataset.c) {
       if (el.checked) {
@@ -229,7 +234,8 @@ export function extractDialog(ws: Blockly.WorkspaceSvg, first: Blockly.BlockSvg,
   box.onclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!el) return;
-    if (el.dataset.end) (count = Number(el.dataset.end)), render();
+    if (el.dataset.tint) (tint = el.dataset.tint), render();
+    else if (el.dataset.end) (count = Number(el.dataset.end)), render();
     else if (el.dataset.a === 'close') box.remove();
     else if (el.dataset.a === 'ok') ok();
   };

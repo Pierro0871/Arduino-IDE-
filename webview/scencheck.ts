@@ -73,7 +73,7 @@ export function sayLook(type: string, l: Look, t: (s: string) => string): string
 
 /* ---------- the steps of a scenario, one line each ---------- */
 export interface Stage { at: number; text: string; ids: number[] }
-const EV: Record<string, string> = { 'button-press': 'appuie sur', 'button-release': 'relâche', 'rotate-cw': 'tourne à droite', 'rotate-ccw': 'tourne à gauche', 'mpu-shake': 'secoue', 'bt-send': 'envoie par Bluetooth à', 'rfid-badge': 'passe le badge devant' };
+export const EVENT_WORDS: Record<string, string> = { 'button-press': 'appuie sur', 'button-release': 'relâche', 'rotate-cw': 'tourne à droite', 'rotate-ccw': 'tourne à gauche', 'mpu-shake': 'secoue', 'bt-send': 'envoie par Bluetooth à', 'rfid-badge': 'passe le badge devant' };
 const valueText = (d: any) => Object.entries(d ?? {}).map(([, v]) => (typeof v === 'number' ? String(Math.round(v * 10) / 10).replace('.', ',') : typeof v === 'boolean' ? (v ? '✓' : '✗') : String(v))).slice(0, 3).join(' · ');
 /** A press and its release make one line; so does a slider that is dragged. */
 export function stagesOf(s: Scenario, label: (id: string) => string, t: (s: string) => string): Stage[] {
@@ -82,7 +82,7 @@ export function stagesOf(s: Scenario, label: (id: string) => string, t: (s: stri
     const last = [...out].reverse().find((x) => x.p === e.p);
     if (last && e.n === 'button-release' && last.n === 'button-press' && last.ids.length === 1) return void (last.ids.push(i), (last.text += ` (${((e.c - last.at) / HZ).toFixed(1).replace('.', ',')} s)`));
     if (last && last === out[out.length - 1] && last.k === e.k && e.k !== 'ev' && e.p !== 'serial' && e.c - last.until < 0.6 * HZ) return void (last.ids.push(i), (last.until = e.c), e.k === 'set' && (last.text = `${label(e.p)} → ${valueText(e.d)}`));
-    const text = e.p === 'serial' ? `${t('écris dans le moniteur')} « ${String(e.d).trim()} »` : e.k === 'ev' ? `${t(EV[e.n!] ?? e.n!)} ${label(e.p)}` : e.k === 'raw' ? `${t('touche')} ${label(e.p)}` : `${label(e.p)} → ${valueText(e.d)}`;
+    const text = e.p === 'serial' ? `${t('écris dans le moniteur')} « ${String(e.d).trim()} »` : e.k === 'ev' ? `${t(EVENT_WORDS[e.n!] ?? e.n!)} ${label(e.p)}` : e.k === 'raw' ? `${t('touche')} ${label(e.p)}` : `${label(e.p)} → ${valueText(e.d)}`;
     out.push({ at: e.c, until: e.c, text, ids: [i], p: e.p, k: e.k, n: e.n });
   });
   return out.map(({ at, text, ids }) => ({ at, text, ids }));
