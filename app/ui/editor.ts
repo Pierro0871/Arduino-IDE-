@@ -6,7 +6,6 @@ import { Decoration, GutterMarker, gutter, hoverTooltip, keymap, showTooltip, ty
 import { indentWithTab } from '@codemirror/commands';
 import { cpp } from '@codemirror/lang-cpp';
 import { getIndentation, indentUnit } from '@codemirror/language';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { acceptCompletion, completionStatus, snippetCompletion, startCompletion, type Completion, type CompletionContext, autocompletion } from '@codemirror/autocomplete';
 import { forEachDiagnostic, lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { API, MEANS, MEMBERS, PARAMS, PIECES, TYPES, WORDS } from './api';
@@ -17,13 +16,15 @@ import { pasted, spaces, tidy } from './format';
 import { addInclude, callAt, compared, headerOf, HEADERS, hasInclude, pinChoices, values } from './smart';
 import { endStops, nextStop, stops } from './stops';
 import { highlightUses } from './live';
+import { dress, type Style } from './looks';
+import { ease, type Ease, slideTo } from './smooth';
 import { shape } from './outline';
 import { messages, selectionBar, type Changer } from './say';
 import { tuner, type Tuner } from './tune';
 
 let syms: Sym[] = [], others: () => string = () => '';
 /** What the window does for the editor. */
-export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown; fileOf(v: EditorView): string; cursor?(): void; tune?: Tuner; changer?: Changer }
+export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown; fileOf(v: EditorView): string; cursor?(): void; tune?: Tuner; changer?: Changer; ease?: Ease }
 let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '', set: () => false, fileOf: () => '' };
 export const setHooks = (h: Hooks) => (hooks = h);
 export const symbols = () => syms;
@@ -286,10 +287,8 @@ const twin = Annotation.define<boolean>();
 export const isTwin = (u: ViewUpdate) => u.transactions.some((t) => t.annotation(twin));
 export const mirror = (to: EditorView, changes: ChangeSet) => to.dispatch({ changes, annotations: [twin.of(true), Transaction.addToHistory.of(false)] });
 
-const look = new Compartment(), size = new Compartment();
-const light = EditorView.theme({ '&': { backgroundColor: '#fff' } });
-const sized = (px: number) => EditorView.theme({ '&': { fontSize: px + 'px', height: '100%' }, '.cm-scroller': { fontFamily: "'Cascadia Code', Consolas, 'DejaVu Sans Mono', monospace", lineHeight: '1.55' } });
-export function newState(text: string, o: { dark: boolean; size: number; changed: (u: ViewUpdate) => void; base?: string | null }) {
+const look = new Compartment();
+export function newState(text: string, o: { dark: boolean; style: Style; changed: (u: ViewUpdate) => void; base?: string | null }) {
   const s = EditorState.create({
     doc: text,
     extensions: [
@@ -302,12 +301,12 @@ export function newState(text: string, o: { dark: boolean; size: number; changed
       ])),
       Prec.high(keymap.of([{ key: 'F12', run: (v) => jump(v, v.state.selection.main.head) }, { key: 'F2', run: () => (hooks.rename(), true) }, { key: 'F9', run: (v) => (toggleBreak(v, v.state.selection.main.head), true) }])),
       basicSetup, sinceGutter, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 40 }), Prec.low(keymap.of([indentWithTab])),
-      look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => { if (u.docChanged) o.changed(u); else if (u.selectionSet) hooks.cursor?.(); }),
+      look.of(dress(o.style, o.dark)), hooks.ease ? ease(hooks.ease) : [], EditorView.updateListener.of((u) => { if (u.docChanged) o.changed(u); else if (u.selectionSet) hooks.cursor?.(); }),
     ],
   });
   return o.base === undefined || o.base === null ? s : s.update({ effects: setBase.of(o.base) }).state;
 }
-export const restyle = (v: EditorView, dark: boolean, px: number) => v.dispatch({ effects: [look.reconfigure(dark ? oneDark : light), size.reconfigure(sized(px))] });
+export const restyle = (v: EditorView, dark: boolean, style: Style) => v.dispatch({ effects: look.reconfigure(dress(style, dark)) });
 export interface Mark { line: number; column: number; error: boolean; text: string; fix?: { label: string; run: () => void } }
 type Told = Diagnostic & { row?: string };
 function asked(v: EditorView, marks: Mark[], source?: string): Told[] {
@@ -333,7 +332,8 @@ export function quickMarks(v: EditorView, marks: Mark[]) {
 }
 export function goTo(v: EditorView, line: number, column = 1) {
   const l = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, line)));
-  v.dispatch({ selection: { anchor: Math.min(l.to, l.from + column - 1) }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) });
+  v.dispatch({ selection: { anchor: Math.min(l.to, l.from + column - 1) } });
+  slideTo(v, l.from, !!hooks.ease?.glide());
   v.focus();
 }
 export { EditorView };

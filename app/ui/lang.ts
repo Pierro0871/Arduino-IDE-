@@ -4,7 +4,7 @@ import type { SyntaxNode, Tree } from '@lezer/common';
 
 export type Files = Record<string, string>;
 export interface Place { file: string; from: number; to: number }
-interface Decl { name: string; from: number; to: number; scope: [number, number] | null; member?: string; node: SyntaxNode }
+export interface Decl { name: string; from: number; to: number; scope: [number, number] | null; member?: string; node: SyntaxNode }
 interface Seen { tree: Tree; decls: Decl[]; uses: { name: string; from: number; to: number; field: boolean; of?: string }[] }
 
 const NAME = /^(Identifier|FieldIdentifier|TypeIdentifier|NamespaceIdentifier|DestructorName)$/, WRAP = /^(PointerDeclarator|ReferenceDeclarator|ArrayDeclarator|FunctionDeclarator|InitDeclarator|ParenthesizedDeclarator|AbstractPointerDeclarator)$/;

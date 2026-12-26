@@ -143,6 +143,9 @@ export class AVRRunner {
       if (po && !this.ports.has(po[0])) this.ports.set(po[0], new AVRIOPort(this.cpu, PORT_CONFIGS[po[0]]));
     }
     this.usart = new AVRUSART(this.cpu, mega ? { ...usart0Config, rxCompleteInterrupt: 0x32, dataRegisterEmptyInterrupt: 0x34, txCompleteInterrupt: 0x36 } : usart0Config, CPU_HZ);
+    // the bits that only the chip may change stay: a second Serial.begin() stopped the program for ever
+    const own = this.cpu.writeHooks[0xc0], flags = (v: number, old: number) => (v & 0x03) | (old & 0xbc) | (old & ~v & 0x40);
+    this.cpu.writeHooks[0xc0] = (v, old, at, mask) => (own?.(v, old, at, mask), (this.cpu.data[0xc0] = flags(v, old)), true);
     if (onEsp()) this.phone = new AVRUSART(this.cpu, { ...usart0Config, rxCompleteInterrupt: 0x6c, dataRegisterEmptyInterrupt: 0x6e, txCompleteInterrupt: 0x70, UCSRA: 0x130, UCSRB: 0x131, UCSRC: 0x132, UBRRL: 0x134, UBRRH: 0x135, UDR: 0x136 }, CPU_HZ);
     this.adc = new AVRADC(this.cpu, mega ? { ...adcConfig, adcInterrupt: 0x3a } : adcConfig);
     // Unconnected analog inputs float: give them random noise so randomSeed() varies.

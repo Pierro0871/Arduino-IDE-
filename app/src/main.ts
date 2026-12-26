@@ -40,7 +40,7 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, fontSize: 14, cliPath: '', projects: '' };
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, codeDark: 'verre', codeLight: 'verre-clair', codeFont: '', codeLine: 1.55, codeJoined: false, glide: true, braces: true, guides: true, zenDim: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
@@ -548,6 +548,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     fs.writeFileSync(p, String(text));
     if (/\.(ino|h|hpp|c|cpp)$/i.test(n)) try { versions().keep(folder!, n, was, String(text)); } catch { /* full disk: the program itself is written */ }
   },
+  fullScreen: (on: boolean) => void win.setFullScreen(!!on),
   pastList: (n: string) => versions().list(folder!, n),
   pastRead: (n: string, at: number) => versions().read(folder!, n, Number(at)),
   create: (n: string) => {

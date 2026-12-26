@@ -8,6 +8,11 @@ import { counted, drawSide, onTips, setupSide, showSide, sideCursor } from './si
 import { check } from './check';
 import { doOption, optionsAt, type Changer } from './say';
 import { showPast } from './past';
+import { dress as looksOf, FONTS, LOOKS, styleOf, tint, type Style } from './looks';
+import { ease, everywhere } from './smooth';
+import { outcomes, timeText, trial, type Trial } from './try';
+import { cpp } from '@codemirror/lang-cpp';
+import { lineNumbers } from '@codemirror/view';
 import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
@@ -23,7 +28,7 @@ import { examples, meetIde, setShell, tool, TOOLS, unpack, zip } from './tools';
 import { Curves, readLine } from './plot';
 import { CRASH, CRASH_END } from '../src/crash';
 import type { Card } from '../src/cards';
-import type { EditorState } from '@codemirror/state';
+import { EditorState } from '@codemirror/state';
 import type { ViewUpdate } from '@codemirror/view';
 
 import { outButton, outOf, outs, takeOut, where } from './outs';
@@ -169,7 +174,7 @@ async function menu(what: string) {
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
-  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-tips" title="Ce qui peut être mieux dans ce programme, avec la correction">${icon('check', 15)}Conseils<i hidden></i></button><button id="c-past" title="Toutes les versions de ce fichier (Ctrl+Maj+H)" aria-label="Historique du fichier">${icon('clock', 15)}</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
+  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-tips" title="Ce qui peut être mieux dans ce programme, avec la correction">${icon('check', 15)}Conseils<i hidden></i></button><button id="c-past" title="Toutes les versions de ce fichier (Ctrl+Maj+H)" aria-label="Historique du fichier">${icon('clock', 15)}</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-zen" title="Mode concentration : le code seul, en plein écran (F11)" aria-label="Mode concentration">${icon('focus', 15)}</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><section id="c-try" hidden aria-label="Essayer"></section><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
@@ -217,7 +222,7 @@ async function saveFile(f: string) {
   await call('write', f, t);
   saved.set(f, t as string);
 }
-let quickTimer = 0;
+let zen = false, quickTimer = 0;
 const allowed = new Set<string>(); // the compiler accepts these lines: nothing to say of them
 const namesOf = (files: Files) => new Set([...Object.values(files).flatMap((t) => look(t).decls.map((d) => d.name)), ...API.map((a) => a[0]), ...WORDS, ...TYPES, 'boolean', ...Object.keys(MEMBERS), ...symbols().map((x) => x.name)]);
 const quickErrors = (files: Files, f: string) => check(files[f], new Set([...namesOf(files), ...Object.keys(HEADERS)]), symbols().length > 0 || !/^\s*#\s*include\s*[<"](?!Arduino)/m.test(Object.values(files).join('\n')));
@@ -260,12 +265,12 @@ async function openFile(f: string) {
   if (cur && ed) states.set(cur, ed.state);
   const text: string = await call('read', f), known = states.get(f);
   // changed on the disk since (by the blocks): the new text
-  const st = f !== cur2 && known && saved.get(f) === text.replace(/\r\n/g, '\n') ? known : newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) });
+  const st = f !== cur2 && known && saved.get(f) === text.replace(/\r\n/g, '\n') ? known : newState(text, { dark: dark(), style: styleOf(S.settings, dark()), changed, base: baseOfFile(f) });
   cur = f;
   saved.set(f, st.doc.toString());
   if (ed) ed.setState(st);
   else ed = new EditorView({ state: st, parent: $('#c-ed'), root: $('#c-ed').ownerDocument });
-  restyle(ed, dark(), S.settings.fontSize);
+  restyle(ed, dark(), styleOf(S.settings, dark()));
   showMarks(ed, marks.get(f) ?? []);
   if (stopLine && stopLine.file === f) stopAt(ed, stopLine.line);
   setSince(ed, baseOfFile(f)), drawSince();
@@ -281,8 +286,8 @@ async function split() {
     const f = S.files.find((x) => x !== cur && CPP.test(x)) ?? cur, text = textOf(f) ?? (await call('read', f)).replace(/\r\n/g, '\n');
     cur2 = f;
     if (!saved.has(f)) saved.set(f, text);
-    ed2 = new EditorView({ state: (f !== cur && states.get(f)) || newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) }), parent: $('#c-ed2'), root: $('#c-ed2').ownerDocument });
-    restyle(ed2, dark(), S.settings.fontSize), showMarks(ed2, marks.get(f) ?? []), setSince(ed2, baseOfFile(f));
+    ed2 = new EditorView({ state: (f !== cur && states.get(f)) || newState(text, { dark: dark(), style: styleOf(S.settings, dark()), changed, base: baseOfFile(f) }), parent: $('#c-ed2'), root: $('#c-ed2').ownerDocument });
+    restyle(ed2, dark(), styleOf(S.settings, dark())), showMarks(ed2, marks.get(f) ?? []), setSince(ed2, baseOfFile(f));
   }
   halves();
 }
@@ -480,6 +485,8 @@ function showResult(r: any, quiet: boolean, files: Files) {
   $('#c-out').className = r.ok ? 'good' : 'bad';
   if (!quiet) $('#c-text').textContent = (r.text ?? '').trim();
   if (!quiet && (!r.ok || rows.length)) $('#p-code').classList.remove('folded');
+  $('#p-code').classList.toggle('quiet', r.ok || quiet);
+  if (zen && r.ok && !quiet) setTimeout(() => toast('info', $('#c-sum').textContent || 'Aucune erreur'), 60);
 }
 /** A header is missing: its library, one click away. */
 const libsOf = new Map<string, { name: string; by: string; text: string }[]>();
@@ -727,22 +734,29 @@ const tune = {
   board: () => new Promise<any>((ok) => { gotPic = ok; sendTo('blocsArduino', { type: 'askBoard' }); setTimeout(() => ok(null), 1500); }),
 };
 let simOf: { at(line: number): { file: string; line: number }; text: string } | undefined, simOn = '';
-async function simulate() {
-  if (beside && simOn === 'on' && simOf?.text === oneText(filesNow(), S.name + '.ino').text) return sendTo('blocsArduino', { type: 'simText', off: true });
-  await saveNow(), await readAll();
-  const one = oneText(filesNow(), S.name + '.ino'), fresh = !frames.has('blocsArduino');
-  if (!/\bloop\s*\(/.test(one.text)) return toast('warn', 'Il faut un programme avec setup() et loop().');
-  (simOf = one), (beside = true), (simOn = 'build'), drawSim();
+/** Plays a text on the assembly, beside the program. */
+async function play(code: string, live?: string) {
+  const fresh = !frames.has('blocsArduino');
+  (beside = true), (simOn = 'build'), drawSim();
   if (fresh) void call('command', 'blocsArduino.open'), await new Promise<void>((ok) => { let n = 0; const t = setInterval(() => { if (frames.get('blocsArduino')?.contentDocument?.querySelector('#stage-wrap') || ++n > 60) clearInterval(t), setTimeout(ok, 1200); }, 150); });
   await go('code');
   if (outs.has('code')) await go('blocs'), $('#pages').classList.add('closing');
+  sendTo('blocsArduino', { type: 'simText', code, live, fqbn: board() });
+}
+async function simulate() {
+  if (!$('#c-try').hidden) ($('#c-try').hidden = true), clearTimeout(tryTimer), trying && ((trying = false), (simOn = ''));
+  if (beside && simOn === 'on' && simOf?.text === oneText(filesNow(), S.name + '.ino').text) return sendTo('blocsArduino', { type: 'simText', off: true });
+  await saveNow(), await readAll();
+  const one = oneText(filesNow(), S.name + '.ino');
+  if (!/\bloop\s*\(/.test(one.text)) return toast('warn', 'Il faut un programme avec setup() et loop().');
+  simOf = one;
   traced = S.settings.liveVals || S.settings.tuner ? trace(one.text, { knobs: !!S.settings.tuner }) : { code: '', watches: [], knobs: [] };
   heard.clear(), (hereNow = 0);
-  sendTo('blocsArduino', { type: 'simText', code: one.text, live: traced.watches.length + traced.knobs.length ? traced.code : undefined, fqbn: board() });
+  await play(one.text, traced.watches.length + traced.knobs.length ? traced.code : undefined);
 }
 function closeSim() {
   if (!beside) return;
-  beside = false, simOn = '', drawLive();
+  beside = false, trying = false, simOn = '', drawLive();
   sendTo('blocsArduino', { type: 'simText', close: true });
   $('#pages').classList.remove('beside', 'closing'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
 }
@@ -757,7 +771,9 @@ function simSaid(m: any) {
   if (!beside) return;
   if (m.state === 'live') { hereNow = m.line; for (const [k, x] of m.vals) heard.set(k, x); return drawLive(); }
   if (m.state === 'plain') return void ((traced = { code: '', watches: [], knobs: [] }), heard.clear());
+  if (m.state === 'serial' && trying) return tryHeard(m.text);
   if (m.state === 'serial') { const p = $('#c-text'), low = p.scrollHeight - p.scrollTop - p.clientHeight < 30; p.textContent = (p.textContent + m.text).slice(-20000); if (low) p.scrollTop = p.scrollHeight; return; }
+  if (trying && tryState(m)) return;
   if (m.state === 'on') marks.clear(), ed && showMarks(ed, []), ed2 && showMarks(ed2, []), drawTabs(), ($('#c-list').textContent = $('#c-text').textContent = ''), ($('#c-sum').textContent = 'Moniteur série de la simulation'), ($('#c-out').className = ''), $('#p-code').classList.remove('folded');
   $('#c-say').classList.toggle('on', m.state === 'on');
   simOn = m.state === 'on' || m.state === 'build' ? m.state : '';
@@ -768,6 +784,52 @@ function simSaid(m: any) {
   showResult({ ok: false, diags, text: m.text, why: diags.length ? '' : String(m.text).split('\n').find((l) => l.trim())?.slice(0, 300) }, false, files);
 }
 $('#c-sim').onclick = () => void simulate();
+
+/* ---------- « Essayer »: a function or some lines, alone ---------- */
+let tried: Trial | undefined, trying = false, tryRaw = '', tryTimer = 0;
+/** The place in the single text that the simulation plays. */
+function inOne(one: ReturnType<typeof oneText>, file: string, text: string, pos: number): number {
+  const row = text.slice(0, pos).split('\n').length, lines = one.text.split('\n');
+  for (let i = 0, p = 0; i < lines.length; p += lines[i++].length + 1) { const a = one.at(i + 1); if (a.file === file && a.line === row) return p + pos - (text.lastIndexOf('\n', pos - 1) + 1); }
+  return -1;
+}
+async function tryOpen(v: EditorView) {
+  await readAll();
+  const file = v === ed2 ? cur2 : cur, one = oneText(filesNow(), S.name + '.ino'), m = v.state.selection.main, text = v.state.doc.toString(), a = inOne(one, file, text, m.from), b = inOne(one, file, text, m.to), t = a < 0 || b < 0 ? 'Ce fichier ne fait pas partie du programme joué.' : trial(one.text, a, b);
+  if (typeof t === 'string') return toast('info', t);
+  tried = t, simOf = one;
+  const box = $('#c-try'), old = $<HTMLInputElement>('#y-before', box);
+  box.hidden = false;
+  box.innerHTML = `<form><b>Essayer</b><code>${esc(t.title.length > 60 ? t.title.slice(0, 60) + '…' : t.title)}</code>${t.inputs.map((x, i) => `<label title="${esc(x.type)}">${esc(x.name)} <input data-i="${i}" value="${esc(x.value)}" size="${Math.max(4, Math.min(16, x.value.length + 1))}" spellcheck="false" autocomplete="off"></label>`).join('')}<span class="fill"></span><label title="Combien de fois de suite"><input id="y-n" type="number" min="1" max="50" value="1"> fois</label><label><input id="y-before" type="checkbox"${old && !old.checked ? '' : ' checked'}> après setup()</label><button class="main" id="y-go">${icon('play', 14)}Essayer</button><button type="button" id="y-x" title="Fermer" aria-label="Fermer">×</button></form><div id="y-out" aria-live="polite"></div>`;
+  $('form', box).onsubmit = (e) => { e.preventDefault(), void tryRun(); };
+  $('#y-x', box).onclick = tryClose;
+  box.onkeydown = (e) => { if (e.key === 'Escape') tryClose(), v.focus(); };
+  if (t.inputs.length) $<HTMLInputElement>('[data-i]', box).focus(), $<HTMLInputElement>('[data-i]', box).select(); else void tryRun();
+}
+function tryClose() { $('#c-try').hidden = true, clearTimeout(tryTimer); if (trying) (trying = false), closeSim(); }
+async function tryRun() {
+  if (!tried || simOn === 'build') return;
+  const box = $('#c-try'), n = Number($<HTMLInputElement>('#y-n', box).value) || 1, code = tried.code([...box.querySelectorAll<HTMLInputElement>('[data-i]')].map((i) => i.value), n, $<HTMLInputElement>('#y-before', box).checked);
+  (tryRaw = ''), (trying = true), clearTimeout(tryTimer), ($('#y-out').innerHTML = '<p class="hint"><span class="spin"></span> Préparation…</p>');
+  await play(code);
+}
+function tryHeard(t: string) { tryRaw = (tryRaw + t).slice(-60000), tryDraw(); }
+function tryDraw(late = false) {
+  const l = outcomes(tryRaw), pins = !/^esp/.test(board()), row = (k: string, v: string) => `<dt>${k}</dt><dd>${v}</dd>`;
+  $('#y-out').innerHTML = l.map((o, i) => `<dl${o.done ? '' : ' class="run"'}>${l.length > 1 ? `<h3>Tour ${i + 1}</h3>` : ''}${o.value !== undefined ? row('Résultat', `<b>${esc(o.value === '' ? '(texte vide)' : o.value)}</b>`) : ''}${o.time !== undefined ? row('Durée', timeText(o.time)) : ''}${o.said.trim() ? row('Écrit', `<pre>${esc(o.said.trim())}</pre>`) : ''}${o.changed.length ? row('Changé', o.changed.map((c) => `<span><code>${esc(c.name)}</code> ${esc(c.was)} → <b>${esc(c.now)}</b></span>`).join('')) : ''}${pins && o.pins.length ? row('Broches', o.pins.map((p) => `<span>${esc(p.pin)} : <b>${p.out ? (p.high ? 'allumée' : 'éteinte') : 'entrée'}</b></span>`).join('')) : ''}${o.done && o.value === undefined && !o.said.trim() && !o.changed.length && !(pins && o.pins.length) ? row('Résultat', 'Fini, sans rien rendre ni rien changer.') : ''}${o.done ? '' : row('', late ? 'Toujours en cours : ces lignes attendent quelque chose, ou tournent sans fin.' : '<span class="spin"></span> En cours…')}</dl>`).join('') || `<p class="hint"><span class="spin"></span> ${late ? 'setup() n’est pas encore fini.' : 'En cours…'}</p>`;
+  if (l.length && l[l.length - 1].done) clearTimeout(tryTimer);
+}
+/** What the simulation says while one tries: true, it is for the box. */
+function tryState(m: any): boolean {
+  if (!/^(on|off|build|error)$/.test(m.state)) return false;
+  simOn = m.state === 'on' || m.state === 'build' ? m.state : '', drawSim();
+  if (m.state === 'on') tryDraw(), (tryTimer = window.setTimeout(() => tryDraw(true), 6000));
+  if (m.state !== 'error') return true;
+  trying = false;
+  const e = /\.ino:(\d+):(\d+): (?:fatal )?error: (.*)/.exec(String(m.text)), own = !!e && Number(e[1]) <= tried!.lines;
+  $('#y-out').innerHTML = `<p class="bad">${own ? 'Il y a une erreur dans le programme.' : 'Ça ne peut pas s’essayer avec ces valeurs.'}${e ? ' ' + esc(said({ severity: 'ERROR', message: e[3], file: '', here: true, line: 1, column: 1 })) : ''}</p>`;
+  return !own;
+}
 $('#c-say').onsubmit = (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#c-say input'); sendTo('blocsArduino', { type: 'simText', say: i.value }), (i.value = ''); };
 $('#pages').insertAdjacentHTML('beforeend', `<button id="c-simx" title="Fermer le montage" aria-label="Fermer le montage">${icon('close', 14)}</button>`);
 $('#c-simx').onclick = closeSim;
@@ -817,15 +879,16 @@ $('#c-opt').onclick = () => tool('options');
 /* ---------- debugger ---------- */
 let stopLine: { file: string; line: number } | null = null;
 const allBreaks = () => S.files.flatMap((f) => { const st = stateOf(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
-const changer: Changer = { on: () => !!S.settings.selBar, ino: (v) => /\.ino$/i.test(v === ed2 ? cur2 : cur), explain: () => showSide('why'), toast: (t) => toast('info', t) };
+const changer: Changer = { tryIt: (v) => void tryOpen(v), on: () => !!S.settings.selBar, ino: (v) => /\.ino$/i.test(v === ed2 ? cur2 : cur), explain: () => showSide('why'), toast: (t) => toast('info', t) };
 /** Right click, or Alt+Entrée: what can be done here. */
 function codeMenu(v: EditorView, x: number, y: number) {
   $('#menu')?.remove();
   const m = document.createElement('div'), sel = v.state.selection.main, text = v.state.sliceDoc(sel.from, sel.to), word = v.state.wordAt(sel.head), l = optionsAt(v, changer), own = word && CPP.test(cur) && target(filesNow(), cur, word.from);
   const items: [string, string, string, () => void][] = [
     ...l.map((o): [string, string, string, () => void] => ['wand', o.label, o.hint ?? '', () => doOption(v, o, changer)]),
+    ['play', sel.empty ? 'Essayer cette fonction' : 'Essayer ces lignes', 'Ctrl+Entrée', () => void tryOpen(v)],
     ['bulb', sel.empty ? 'Expliquer cette fonction' : 'Expliquer ces lignes', 'Ctrl+Maj+E', () => showSide('why')],
-    ...(own ? [['fork', 'Aller où c’est créé', 'F12', () => void jumpTo(own.file, own.decl.from)], ['pencil', `Renommer « ${own.decl.name} »`, 'F2', () => void rename(word!.from)]] as [string, string, string, () => void][] : []),
+    ...(own ? [['fork', 'Aller où c’est créé', 'F12', () => void jumpTo(own.file, own.decl.from)], ['pencil', `Renommer « ${own.decl.name} »`, 'F2', () => void rename(word!.from)], ['text', `Un curseur à chaque « ${own.decl.name} »`, 'Ctrl+Maj+L', () => everywhere(v)]] as [string, string, string, () => void][] : []),
     ...(sel.empty ? [] : [['copy', 'Copier', 'Ctrl+C', () => void navigator.clipboard.writeText(text)], ['trash', 'Couper', 'Ctrl+X', () => { void navigator.clipboard.writeText(text); v.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: 'delete.cut' }); }]] as [string, string, string, () => void][]),
     ['tidy', 'Ranger tout le fichier', 'Ctrl+T', tidyNow],
   ];
@@ -846,7 +909,8 @@ for (const id of ['#c-ed', '#c-ed2']) $(id).addEventListener('contextmenu', (e) 
   if (p < m.from || p > m.to || m.empty) v.dispatch({ selection: { anchor: p } });
   codeMenu(v, e.clientX, e.clientY);
 });
-setHooks({ tune, changer, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
+const easy = { glide: () => !!S.settings.glide, braces: () => !!S.settings.braces, guides: () => !!S.settings.guides, focus: () => zen && !!S.settings.zenDim };
+setHooks({ tune, changer, ease: easy, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
   can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
@@ -1185,23 +1249,65 @@ function drawSettings() {
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
     ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('lineErrors', '<b>Écrire les erreurs au bout de la ligne</b> Avec le bouton « Réparer » quand c’est possible.')}${box('quickCheck', '<b>Chercher les erreurs évidentes sans compiler</b> Point-virgule oublié, parenthèse, faute de frappe : une demi-seconde après la dernière touche, sur toutes les cartes.')}${box('selBar', '<b>Proposer des transformations quand je choisis des lignes</b> Aussi avec un clic droit ou Alt+Entrée.')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
-    <label class="line">Taille du texte <input type="number" data-s="fontSize" min="10" max="28" value="${s.fontSize}"></label>
+    <h2>Allure du code</h2><div id="g-look"><div id="g-cards" role="radiogroup" aria-label="Couleurs">${LOOKS.filter((l) => l.dark === dark()).map((l) => `<button data-look="${l.id}" role="radio" aria-checked="${l.id === styleOf(s, dark()).look}" style="${l.bg ? `background:${l.bg};` : ''}color:${l.fg}"><span><i style="color:${l.key}">if</i> (<i style="color:${l.fn}">lu</i> &gt; <i style="color:${l.num}">9</i>) <i style="color:${l.str}">"ok"</i></span><b>${l.name}</b></button>`).join('')}</div><div id="g-show"></div></div>
+    <p class="hint">Ces couleurs vont avec le thème ${dark() ? 'sombre' : 'clair'} de l’appli ; l’autre a les siennes.</p>
+    <label class="line">Police <select data-s="codeFont">${FONTS.map(([id, n]) => `<option value="${id}"${id === (s.codeFont ?? '') ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <label class="line">Taille du texte <input type="range" data-s="fontSize" min="10" max="28" value="${s.fontSize}"><output>${s.fontSize}</output></label>
+    <label class="line">Espace entre les lignes <input type="range" data-s="codeLine" min="1.2" max="2.2" step="0.05" value="${s.codeLine}"><output>${String(s.codeLine).replace('.', ',')}</output></label>
+    ${box('codeJoined', '<b>Lier les signes</b> « != », « >= » et « -> » deviennent un seul dessin, avec JetBrains Mono, Fira Code et Cascadia Code.')}
+    <h2>Écriture</h2>${box('glide', '<b>Curseur et défilement doux</b> Le curseur glisse d’une place à l’autre.')}${box('braces', '<b>Accolades et parenthèses en couleur</b> Une couleur par niveau.')}${box('guides', '<b>Repères de décalage</b> Un trait fin par niveau.')}${box('zenDim', '<b>Mode concentration : mettre en avant la fonction en cours</b> Le reste du programme s’estompe (F11).')}
+    <p class="hint">Plusieurs curseurs : Alt+clic en ajoute un, Alt+glisser choisit une colonne, Ctrl+D prend le même mot plus loin, Ctrl+Maj+L les prend tous, Échap revient à un seul.</p>
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
     <h2>Cartes</h2><label class="col">Adresses des autres cartes, une par ligne<textarea data-s="urls" rows="4" spellcheck="false">${esc(s.urls.join('\n'))}</textarea></label>
     <h2>Appli</h2>${box('autoUpdate', '<b>Chercher une nouvelle version au démarrage</b>')}
     <p>Version ${esc(S.version)} <button id="g-up">Chercher une mise à jour</button> <button id="g-rep">Signaler un problème</button> <button id="g-lic">Projet sur GitHub</button></p>
     <p class="hint">La compilation et l’envoi utilisent arduino-cli, un programme libre d’Arduino (licence GPL 3), livré à côté de l’appli. Ses cartes et ses bibliothèques sont partagées avec l’Arduino IDE.</p></div>`;
+  sample(styleOf(s, dark()));
   $('#g-up').onclick = () => void call('update');
   $('#g-rep').onclick = () => tool('report');
   $('#g-lic').onclick = () => void call('link', 'https://github.com/Pierro0871/Arduino-IDE-');
   $('#g-dir').onclick = async () => { const d = await call('pickFolder'); if (d) set('projects', d), drawSettings(); };
 }
-function set(k: string, v: unknown) { S.settings[k] = v; void call('set', k, v); if (k === 'fontSize' && ed) restyle(ed, dark(), v as number); if (k === 'urls') cards = null; }
+function set(k: string, v: unknown) { S.settings[k] = v; void call('set', k, v); if (/^(code|fontSize|glide|braces|guides|zenDim)/.test(k)) dressAll(); if (k === 'urls') cards = null; }
+function dressAll() { const s = styleOf(S.settings, dark()); tint(document.documentElement, s, dark()); for (const v of [ed, ed2]) if (v) restyle(v, dark(), s); for (const o of outs.values()) tint(o.w.document.documentElement, s, dark()); }
+let exampleEd: EditorView | undefined;
+const SAMPLE = 'const int LED = 9; // la rouge\n\nvoid loop() {\n  int lu = analogRead(A0);\n  if (lu >= 512 && lu != 600) {\n    digitalWrite(LED, HIGH);\n    Serial.println("Il fait clair");\n  }\n}';
+/** The example that follows each choice at once. */
+function sample(st: Style) {
+  const at = $('#g-show');
+  if (!at) return;
+  const state = EditorState.create({ doc: SAMPLE, extensions: [lineNumbers(), cpp(), looksOf(st, dark()), ease({ ...easy, focus: () => false }), EditorState.readOnly.of(true), EditorView.editable.of(false)] });
+  if (exampleEd?.dom.parentElement === at) exampleEd.setState(state); else exampleEd?.destroy(), (exampleEd = new EditorView({ state, parent: at }));
+}
+const lookKey = () => (dark() ? 'codeDark' : 'codeLight');
+$('#p-reglages').addEventListener('pointerover', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-look]'); if (b) sample({ ...styleOf(S.settings, dark()), look: b.dataset.look! }); });
+$('#p-reglages').addEventListener('pointerout', (e) => { if ((e.target as HTMLElement).closest('[data-look]')) sample(styleOf(S.settings, dark())); });
+$('#p-reglages').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-look]');
+  if (b) set(lookKey(), b.dataset.look), $('#g-cards').querySelectorAll('[data-look]').forEach((x) => x.setAttribute('aria-checked', String(x === b))), sample(styleOf(S.settings, dark()));
+});
+// while the slider moves: the example only; the setting is written when it stops
+$('#p-reglages').oninput = (e) => { const i = e.target as HTMLInputElement; if (i.type !== 'range') return; i.nextElementSibling!.textContent = i.value.replace('.', ','); sample(styleOf({ ...S.settings, [i.dataset.s!]: Number(i.value) }, dark())); };
 $('#p-reglages').onchange = (e) => {
   const i = e.target as HTMLInputElement, k = i.dataset.s;
-  if (k) set(k, i.type === 'checkbox' ? i.checked : k === 'fontSize' ? Math.max(10, Math.min(28, Number(i.value) || 14)) : k === 'urls' ? i.value.split(/\s+/).filter(Boolean) : i.value);
+  if (!k) return;
+  set(k, i.type === 'checkbox' ? i.checked : i.type === 'range' ? Number(i.value) : k === 'urls' ? i.value.split(/\s+/).filter(Boolean) : i.value);
+  sample(styleOf(S.settings, dark()));
 };
+
+/* ---------- « Mode concentration » ---------- */
+async function setZen(on = !zen) {
+  if (on && outs.has('code')) return toast('info', 'Le code est dans sa propre fenêtre : agrandis-la.');
+  if (on && !seen('code')) await go('code');
+  zen = on;
+  document.body.classList.toggle('zen', on), $('#p-code').classList.add('quiet');
+  void call('fullScreen', on), dressAll(), ed?.focus();
+  if (on) toast('info', 'Mode concentration. Les boutons reviennent quand la souris touche le haut de l’écran. F11 pour sortir.');
+  setTimeout(() => ed?.dispatch({ effects: EditorView.scrollIntoView(ed.state.selection.main.head, { y: 'center' }) }), 350);
+}
+document.addEventListener('mousemove', (e) => { if (!zen) return; const p = $('#p-code'), on = p.classList.contains('top'); if (!on && e.clientY < 8) p.classList.add('top'); else if (on && e.clientY > $('#c-head').getBoundingClientRect().bottom + 30 && !$('#menu')) p.classList.remove('top'); });
+$('#c-zen').onclick = () => void setZen();
 
 /* ---------- theme: the one chosen in the blocks ---------- */
 function themeNow() {
@@ -1220,8 +1326,8 @@ function themeNow() {
   if (dark() !== light) return;
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   frames.forEach(dress);
-  if (ed) restyle(ed, !light, S.settings.fontSize);
-  if (ed2) restyle(ed2, !light, S.settings.fontSize);
+  dressAll();
+  if (pageNow() === 'reglages') drawSettings();
   drawPlot();
 }
 window.addEventListener('storage', () => setTimeout(themeNow, 50));
@@ -1230,6 +1336,7 @@ window.addEventListener('storage', () => setTimeout(themeNow, 50));
 $('#bar').innerHTML = `<span id="b-name"></span><span id="b-work"></span><span class="fill"></span><span id="b-port"></span>`;
 function keys(e: KeyboardEvent) {
   const page = outOf(e)?.page ?? pageNow();
+  if (e.key === 'F11' && !outOf(e)) return void (e.preventDefault(), e.stopPropagation(), setZen());
   if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
   if (page === 'code' && !e.ctrlKey && !e.altKey && !$('dialog') && debugKey(e)) return void (e.preventDefault(), e.stopPropagation());
   if (page === 'code' && e.altKey && !e.ctrlKey && e.key === 'Enter' && ed?.hasFocus) { const c = ed.coordsAtPos(ed.state.selection.main.head); return e.preventDefault(), e.stopPropagation(), c ? codeMenu(ed, c.left, c.bottom + 4) : undefined; }

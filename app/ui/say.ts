@@ -1,7 +1,7 @@
 /* The error, in French, at the end of its line, with « Réparer »; and « Transformer »: the small bar over a selection. */
 import { forEachDiagnostic, type Diagnostic } from '@codemirror/lint';
-import { type Extension, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, type DecorationSet, EditorView, showTooltip, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
+import { type Extension, Prec, StateEffect, StateField } from '@codemirror/state';
+import { Decoration, type DecorationSet, EditorView, keymap, showTooltip, ViewPlugin, type ViewUpdate, WidgetType } from '@codemirror/view';
 import { apply, options, type Done, type Option } from './refactor';
 import { startStops } from './stops';
 
@@ -29,7 +29,7 @@ export const messages = (on: () => boolean): Extension => ViewPlugin.fromClass(c
 }, { decorations: (p) => p.deco });
 
 /* ---------- transform ---------- */
-export interface Changer { on(): boolean; ino(v: EditorView): boolean; explain(): void; toast(t: string): void }
+export interface Changer { tryIt(v: EditorView): void; on(): boolean; ino(v: EditorView): boolean; explain(): void; toast(t: string): void }
 export function doOption(v: EditorView, o: Option, h: Changer) {
   let r: Done | string;
   try { r = o.run(); } catch { r = 'Ces lignes sont trop particulières pour cette transformation.'; }
@@ -49,9 +49,10 @@ export const selectionBar = (h: Changer): Extension => {
       const dom = document.createElement('div'), put = (t: string, hint: string, run: () => void) => { const b = document.createElement('button'); b.textContent = t, (b.title = hint), (b.onmousedown = (e) => e.preventDefault()), (b.onclick = () => { v.dispatch({ effects: setBar.of(false) }), run(); }), dom.append(b); };
       dom.className = 'selbar';
       for (const o of optionsAt(v, h)) put(o.label, o.hint ?? '', () => doOption(v, o, h));
+      put('Essayer', 'Joue seulement ces lignes dans la simulation (Ctrl+Entrée)', () => h.tryIt(v));
       put('Expliquer', 'Raconte ces lignes en français', () => h.explain());
       return { dom };
     } } : null),
   });
-  return [bar, EditorView.domEventHandlers({ mouseup: (_e, v) => { setTimeout(() => { const m = v.state.selection.main; if (h.on() && v.dom.isConnected && !m.empty && v.state.selection.ranges.length === 1 && (/\n|;/.test(v.state.sliceDoc(m.from, m.to)) || optionsAt(v, h).length)) v.dispatch({ effects: setBar.of(true) }); }, 60); return false; } })];
+  return [bar, Prec.highest(keymap.of([{ key: 'Mod-Enter', run: (v) => (h.tryIt(v), true) }])), EditorView.domEventHandlers({ mouseup: (_e, v) => { setTimeout(() => { const m = v.state.selection.main; if (h.on() && v.dom.isConnected && !m.empty && v.state.selection.ranges.length === 1 && (/\n|;/.test(v.state.sliceDoc(m.from, m.to)) || optionsAt(v, h).length)) v.dispatch({ effects: setBar.of(true) }); }, 60); return false; } })];
 };

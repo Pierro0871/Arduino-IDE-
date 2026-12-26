@@ -242,4 +242,20 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+/* comfort: the colours are readable, the depth of the braces, one function tried alone */
+{
+  const E = await together('ui/looks', 'ui/smooth', 'ui/try');
+  const lum = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)).reduce((s, c, i) => s + c * [0.2126, 0.7152, 0.0722][i], 0), ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  for (const l of E.LOOKS) for (const k of ['fg', 'key', 'type', 'fn', 'str', 'num', 'com', 'vari', 'pre']) assert(ratio(l[k], l.bg || (l.dark ? '#17303c' : '#eef4fa')) >= 4.5, `${l.name} ${k} ${ratio(l[k], l.bg || (l.dark ? '#17303c' : '#eef4fa')).toFixed(2)}`);
+  assert.equal(E.styleOf({ codeDark: 'papier', fontSize: 99, codeLine: 'x' }, true).look, 'verre'), assert.deepEqual([E.styleOf({ fontSize: 99 }, true).size, E.styleOf({}, false).line], [14, 1.55]);
+  assert.deepEqual(E.brackets('f(a[1], "(") { // {\n}').map((x) => x[1]), [0, 1, 1, 0, 0, 0]);
+  const src = 'int n = 0;\n// moitié\nfloat moitie(int a) { n++; return a / 2.0; }\nvoid tableau(int t[3]) {}\nvoid setup() {}\nvoid loop() {\n  int k = 7;\n  moitie(5);\n  n = k * 2;\n}\n', at = src.indexOf('moitie(int');
+  const w = E.around(src, at); assert(src.slice(w.from, w.to).startsWith('// moitié') && src.slice(w.from, w.to).endsWith('2.0; }'));
+  const t = E.trial(src, at, at); assert.deepEqual(t.inputs, [{ name: 'a', type: 'int', value: '5', ref: false }]);
+  const code = t.code(['8'], 1, true); assert(/int essai_a = 8;/.test(code) && /moitie\(essai_a\), essai::Fin\(\)/.test(code) && /void essaiSetup\(\) \{\}/.test(code) && code.split('\n')[2] === src.split('\n')[2]);
+  assert.equal(typeof E.trial(src, src.indexOf('tableau'), src.indexOf('tableau')), 'string');
+  const x = src.indexOf('k * 2'), u = E.trial(src, x, x + 5); assert.deepEqual(u.inputs.map((i) => [i.name, i.value]), [['k', '7']]);
+  assert.deepEqual(E.outcomes('bla\x02[\x03\x02an:0\x03\x02<:-L-\x03ok\n\x02=4.00\x03\x02~:12\x03\x02bn:1\x03\x02>:-HL\x03\x02]\x03\x02[\x03\x02a'), [{ said: 'ok\n', changed: [{ name: 'n', was: '0', now: '1' }], pins: [{ pin: '1', out: true, high: true }, { pin: '2', out: true, high: false }], done: true, value: '4.00', time: 12 }, { said: '', changed: [], pins: [], done: false }]);
+}
+
 console.log('app check OK');
