@@ -14,6 +14,7 @@ import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uplo
 import { Track, Times, watching, filesMade } from '../../src/progress';
 import { makeTools } from './tools';
 import { adopt, hashOf, prune } from './fast';
+import { Copies } from './backup';
 import { watchPorts } from '../../src/plugged';
 
 const URLS = ['https://espressif.github.io/arduino-esp32/package_esp32_index.json', 'https://arduino.esp8266.com/stable/package_esp8266com_index.json'];
@@ -123,6 +124,8 @@ const state = () => ({ folder, name: folder && path.basename(folder), blocks: !!
 function openFolder(dir: string) {
   stopMonitor();
   tools.stopDebug();
+  if (folder && folder !== dir) autoCopy(true);
+  copiedAt = 0;
   session?.dispose();
   folder = dir;
   const ino = path.join(dir, path.basename(dir) + '.ino');
@@ -313,6 +316,70 @@ const tools = makeTools({
   libsChanged: () => ((libDirs = undefined), symsOf.clear(), known.clear()),
 });
 
+/* ---------- dated copies in another folder ---------- */
+interface CopySet { dir: string; on: boolean }
+const copySet = () => store.get<CopySet>('studio.copies') ?? { dir: '', on: false };
+let copiedAt = 0, copySaid = '';
+/** Every ten minutes at most, when something changed; also when the project is left. */
+function autoCopy(leaving = false) {
+  const c = copySet();
+  if (!c.on || !folder || (!leaving && Date.now() - copiedAt < 600e3)) return;
+  try {
+    if (!new Copies(c.dir).there) return void (copySaid || ((copySaid = 'absent'), tell('toast', { level: 'warn', text: 'Copie de sûreté : le dossier choisi n’est pas là. Si c’est une clé, branche-la.' })));
+    if (new Copies(c.dir).make(folder)) copiedAt = Date.now();
+    copySaid = '';
+  } catch (e) {
+    if (copySaid !== (e as Error).message) tell('toast', { level: 'warn', text: 'Copie de sûreté : ' + (copySaid = (e as Error).message) });
+  }
+}
+const copyCalls = {
+  copies: (name?: string) => {
+    const s = copySet(), c = new Copies(s.dir), mine = folder ? c.place(folder) : undefined, now = name ?? mine;
+    return { ...s, there: c.there, mine, name: now, projects: c.projects().map((p) => p.name), list: c.list(now) };
+  },
+  copySet: (s: CopySet) => (store.update('studio.copies', { dir: String(s.dir), on: !!s.on }), (copySaid = ''), (copiedAt = 0)),
+  copyNow: () => (folder ? new Copies(copySet().dir).make(folder, true) ?? null : null),
+  /** Back to a date: the project as it is now is copied first. */
+  copyBack: async (name: string, id: string) => {
+    if (!folder) return;
+    const c = new Copies(copySet().dir), here = folder;
+    c.make(here, true);
+    for (const f of c.put(name, id, here, true)) await shell.trashItem(path.join(here, f)).catch(() => {});
+    if (folder !== here) return;
+    c.put(name, id, here); // then nothing may write between the files and the opening
+    openFolder(here);
+  },
+  copyOpen: (name: string, id: string) => {
+    const to = newFolder(`${name.replace(/ \(\d+\)$/, '')}_${id.slice(8, 10)}_${id.slice(5, 7)}`);
+    new Copies(copySet().dir).put(name, id, to);
+    openFolder(to);
+  },
+};
+
+/* ---------- a page made into a PDF ---------- */
+async function pdf(name: string, html: string) {
+  const r = await dialog.showSaveDialog(win, { defaultPath: path.join(folder ?? base(), path.basename(String(name))), filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (!r.filePath) return;
+  const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } }), page = data('fiche.html');
+  tell('progress', { id: 'pdf', title: 'Création de la fiche…' });
+  try {
+    fs.writeFileSync(page, String(html));
+    await w.loadFile(page);
+    fs.writeFileSync(r.filePath, await w.webContents.printToPDF({
+      pageSize: 'A4', printBackground: true, displayHeaderFooter: true, margins: { top: 0.5, bottom: 0.6, left: 0.5, right: 0.5 }, headerTemplate: '<i></i>',
+      footerTemplate: '<div style="width:100%;font:8px sans-serif;color:#777;text-align:center"><span class="pageNumber"></span> / <span class="totalPages"></span></div>',
+    }));
+    const file = r.filePath;
+    if ((await ask('message', { level: 'info', text: `Fiche enregistrée : ${path.basename(file)}`, buttons: ['Ouvrir'] })) === 'Ouvrir') void shell.openPath(file);
+  } catch (e) {
+    tell('toast', { level: 'error', text: `La fiche n’a pas pu être enregistrée : ${(e as Error).message}` });
+  } finally {
+    tell('progress', { id: 'pdf', done: true });
+    w.destroy();
+    fs.rmSync(page, { force: true });
+  }
+}
+
 /* ---------- updates of the app ---------- */
 let updating = false;
 async function update(quiet: boolean) {
@@ -358,6 +425,7 @@ const host: Host = {
     ['arduino-boards-manager:toggle', () => tell('go', { page: 'cartes' })],
     ['workbench.action.openSettings', () => tell('go', { page: 'reglages' })],
     ['blocsStudio.update', () => update(false)],
+    ['blocsStudio.pdf', (name: string, html: string) => void pdf(name, html)],
     ['blocsStudio.freePort', () => freePort()],
     ['blocsStudio.installLib', (name: string) => tools.installLib(name)],
     ['blocsStudio.saved', (project: unknown) => folder && fs.writeFileSync(path.join(folder, path.basename(folder) + '.blocs'), JSON.stringify(project))],
@@ -377,7 +445,7 @@ async function dirsOfLibs(): Promise<string[]> {
 const symsOf = new Map<string, Sym[]>();
 let installing = false;
 const calls: Record<string, (...a: any[]) => unknown> = {
-  ...tools.calls,
+  ...tools.calls, ...copyCalls,
   start: async () => {
     if (cliPath()) await tools.seed().catch(() => false);
     if (!folder) {
@@ -545,9 +613,28 @@ app.whenReady().then(() => {
   win.once('ready-to-show', () => win.show());
   // the tools of the browser, for looking into a problem
   win.webContents.on('before-input-event', (_e, i) => i.type === 'keyDown' && i.key === 'F12' && i.control && win.webContents.toggleDevTools());
-  win.webContents.setWindowOpenHandler(({ url }) => (/^https:\/\//.test(url) && void shell.openExternal(url), { action: 'deny' }));
+  const outside = ({ url }: { url: string }) => (/^https:\/\//.test(url) && void shell.openExternal(url), { action: 'deny' as const });
+  // the parts of the window taken out: a page of ours, still empty, that the window fills itself
+  win.webContents.setWindowOpenHandler((d) => {
+    if (d.url !== 'about:blank' || !/^blocs-(code|serie|sim)$/.test(d.frameName)) return outside(d);
+    const at = store.get<Electron.Rectangle>('studio.' + d.frameName);
+    return { action: 'allow', overrideBrowserWindowOptions: { width: 900, height: 700, ...at, minWidth: 420, minHeight: 320, autoHideMenuBar: true, backgroundColor: '#1a1a1a', icon: path.join(__dirname, 'ui', 'icon.png') } };
+  });
+  const out = new Set<BrowserWindow>();
+  win.webContents.on('did-create-window', (w, d) => {
+    out.add(w);
+    w.removeMenu();
+    win.webContents.setBackgroundThrottling(false); // what they show is drawn by the main window, even hidden
+    w.webContents.setWindowOpenHandler(outside);
+    w.webContents.on('will-navigate', (e) => e.preventDefault());
+    w.on('close', () => void store.update('studio.' + d.frameName, w.getNormalBounds()));
+    w.on('closed', () => (out.delete(w), out.size || win.isDestroyed() || win.webContents.setBackgroundThrottling(true)));
+  });
+  win.on('closed', () => out.forEach((w) => w.destroy()));
+  setInterval(autoCopy, 60e3);
   win.webContents.on('will-navigate', (e, url) => !url.startsWith('blocs://app/') && e.preventDefault());
   win.on('close', () => {
+    autoCopy(true);
     const b = win.getNormalBounds();
     void store.update('studio.window', { width: b.width, height: b.height, max: win.isMaximized() });
   });

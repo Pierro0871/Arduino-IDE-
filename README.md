@@ -23,6 +23,9 @@ Pour remplacer l’Arduino IDE :
 - **Vrai écran en direct** : dans le Studio d’écran, « Vrai écran » relie la carte branchée. Déplacer un texte le déplace aussi sur le vrai écran.
 - **Autonomie** : durée estimée sur pile ou batterie, ce qui consomme le plus, veille ajoutée en un clic (Simuler, section Consommation).
 - **Deux cartes** : deux montages simulés ensemble, qui se parlent par ESP-NOW, fils série ou page web.
+- **Fenêtres séparées** : le code, le moniteur série ou la simulation dans leur propre fenêtre, sur un deuxième écran par exemple.
+- **Copies de sûreté** (Outils) : choisis un dossier, OneDrive ou une clé USB. Tes projets y sont copiés tout seuls, et un clic remet le projet à une date.
+- **Fiche du projet** (Fichier) : un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.
 - **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables. Il marche aussi sur les blocs : « Bloc suivant » allume le bloc que la carte va faire.
 - **Blocs et C++** : côte à côte, change un nombre d’un côté ou de l’autre. Un programme C++ devient des blocs, et les fonctions d’une bibliothèque installée aussi.
 - **Projets** : exemples Arduino et ceux de chaque bibliothèque, bibliothèques `.zip`, projets de l’Arduino IDE ouverts à leur place, projet complet dans un seul fichier.
@@ -416,3 +419,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.3.0** : blocs et C++ liés (cliquer, changer un nombre ou un texte dans le C++ change le bloc), import du C++ plus complet avec la liste de ce qui reste, débogueur bloc par bloc sur ESP32-S3 et C3, blocs créés à partir d’une bibliothèque installée.
 - **4.4.0** : simuler depuis la page Code avec le montage à côté, deux fichiers côte à côte, liste des fonctions et retour en arrière, lignes changées depuis le dernier envoi et retour à une version envoyée, moniteur série avec filtre, erreurs en couleur, commandes en un clic et ligne retrouvée après un plantage d’ESP32.
 - **4.5.0** : fichiers dans la mémoire de l’ESP32 (images, sons, pages web), vrai écran modifié en direct depuis le Studio d’écran, autonomie sur pile avec veille en un clic, deux cartes simulées ensemble (ESP-NOW, fils série, page web).
+- **4.6.0** : même carte et mêmes outils dans les blocs et dans le code, code, moniteur série et simulation dans leur propre fenêtre, copies de sûreté datées dans un dossier au choix, fiche du projet en PDF.

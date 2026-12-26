@@ -56,6 +56,7 @@ const P: Record<string, string> = {
   chip: '<rect x="5" y="5" width="10" height="10" rx="1"/><path d="M8 2.5v2.5M12 2.5v2.5M8 15v2.5M12 15v2.5M2.5 8H5M2.5 12H5M15 8h2.5M15 12h2.5"/>',
   code: '<path d="M7 6 3 10l4 4M13 6l4 4-4 4M11 4 9 16"/>',
   split: '<rect x="2.5" y="3.5" width="15" height="13" rx="1"/><path d="M10 3.5v13"/>',
+  popout: '<path d="M8.5 4.5H4v11.5h11.5v-4.5M11.5 3.5h5v5M16.5 3.5l-7 7"/>',
   share: '<circle cx="5" cy="10" r="2"/><circle cx="15" cy="5" r="2"/><circle cx="15" cy="15" r="2"/><path d="M6.8 9l6.4-3M6.8 11l6.4 3"/>',
   clock: '<circle cx="10" cy="10" r="7"/><path d="M10 6v4l3 2"/>',
   present: '<rect x="2.5" y="3.5" width="15" height="10" rx="1"/><path d="M10 13.5V17M7 17h6M8.5 6.5l3.5 2-3.5 2z"/>',

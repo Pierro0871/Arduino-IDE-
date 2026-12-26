@@ -24,9 +24,23 @@ function cssText(sheets: Iterable<CSSStyleSheet>) {
   return out;
 }
 
-export async function blocksPng(ws: Blockly.WorkspaceSvg): Promise<string> {
-  const box = ws.getBlocksBoundingBox();
-  const m = 16;
+export interface BlocksPart { src: string; w: number }
+/** The blocks for A4 pages: each group alone, cut between two blocks when it is taller than a page. `w` in mm. */
+export async function blocksPages(ws: Blockly.WorkspaceSvg): Promise<BlocksPart[]> {
+  const out: BlocksPart[] = [], WIDE = 180, TALL = 235, MM = 0.2; // a block of 48 px is 9.6 mm high
+  for (const top of ws.getTopBlocks(true) as Blockly.BlockSvg[]) {
+    const { left, right, top: y0, bottom } = top.getBoundingRectangle(), k = Math.min(MM, WIDE / (right - left + 12)), most = TALL / k;
+    const cuts = top.getDescendants(false).filter((b) => !b.outputConnection).map((b) => (b as Blockly.BlockSvg).getRelativeToSurfaceXY().y).sort((a, b) => a - b);
+    for (let y = y0; y < bottom - 1; ) {
+      const end = bottom - y <= most ? bottom : cuts.filter((c) => c > y + 20 && c <= y + most).pop() ?? y + most;
+      out.push({ src: await blocksPng(ws, { left, right, top: y, bottom: end }, y === y0 || end === bottom ? 6 : 0), w: (right - left + 12) * k });
+      y = end;
+    }
+  }
+  return out;
+}
+
+export async function blocksPng(ws: Blockly.WorkspaceSvg, box: { left: number; right: number; top: number; bottom: number } = ws.getBlocksBoundingBox(), m = 16): Promise<string> {
   const w = box.right - box.left + 2 * m;
   const h = box.bottom - box.top + 2 * m;
   const canvasG = ws.getCanvas().cloneNode(true) as SVGGElement;

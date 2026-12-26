@@ -28,6 +28,8 @@ export interface Host {
   post(m: any): void;
   said(text: string): void;
   loaded(page: MatePage): void;
+  /** The buttons of the window of the simulation. */
+  press(what: 'run' | 'stop'): void;
 }
 
 export interface MateDeps {
@@ -35,6 +37,8 @@ export interface MateDeps {
   post(m: any): void;
   side: Side;
   closed(): void;
+  /** Its own window: the simulation of this project, taken out. */
+  alone?: { said(text: string): void; run(): void };
   speed(): number;
 }
 export class Mate {
@@ -50,6 +54,8 @@ export class Mate {
   near = true;
   wires = false;
   id = '';
+  /** The page in its own window, if it is there. */
+  private w: Window | null = null;
   constructor(private d: MateDeps, into: HTMLElement) {
     const { t } = d;
     this.el.id = 'mate';
@@ -57,7 +63,7 @@ export class Mate {
     this.el.insertBefore(this.frame, this.el.lastElementChild);
     this.el.onchange = (e) => { const i = e.target as HTMLInputElement; if (i.dataset.m === 'near') this.near = i.checked; else if (i.dataset.m === 'wires') this.wires = i.checked; };
     this.el.querySelector<HTMLElement>('[data-m=close]')!.onclick = () => this.close();
-    into.append(this.el);
+    if (!d.alone) into.append(this.el);
     (window as any).__mateHost = {
       side: { hear: (n, v) => this.near && d.side.hear(n, v), serial: (b) => this.wires && d.side.serial(b), web: (n) => (this.near ? d.side.web(n) : undefined) },
       post: (m) => {
@@ -68,16 +74,31 @@ export class Mate {
         this.asked = key;
         d.post({ ...m, who: 'mate' });
       },
-      said: (s) => this.serial(s),
+      said: (s) => (d.alone ? d.alone.said(s) : this.serial(s)),
+      press: (what) => (what === 'run' ? d.alone?.run() : this.stop()),
       loaded: (p) => { this.page = p; if (this.json) p.load(JSON.parse(this.json)); this.ready(); },
     } as Host;
-    this.frame.srcdoc = pageHtml();
+    if (!d.alone) this.frame.srcdoc = pageHtml();
+    else this.openWindow();
   }
+  private openWindow() {
+    const { t } = this.d;
+    this.w = window.open('about:blank', 'blocs-sim');
+    if (!this.w) return;
+    this.w.document.write(pageHtml(true));
+    this.w.document.close();
+    this.w.document.title = t('Simulation');
+    for (const e of ['beforeunload', 'pagehide']) this.w.addEventListener(e, () => this.close());
+  }
+  get opened_() { return !!this.w; }
+  front() { this.w?.focus(); }
   private ready: () => void = () => {};
   private opened = new Promise<void>((ok) => (this.ready = ok));
   get side(): Side {
     return { hear: (n, v) => { if (this.near) this.page?.hear(n, v); }, serial: (b) => { if (this.wires) this.page?.serial(b); }, web: (n) => (this.near ? this.page?.web(n) : undefined) };
   }
+  /** Text typed for the program. */
+  type(s: string) { this.page?.serial([...new TextEncoder().encode(s + '\n')]); }
   say(s: string, bad = false) {
     const e = this.el.querySelector<HTMLElement>('.mate-say')!;
     e.textContent = s;
@@ -133,8 +154,12 @@ export class Mate {
   speed(v: number) { this.page?.speed(v); }
   fit() { this.page?.fit(); }
   close() {
+    if (!this.page && !this.w && this.d.alone) return;
     this.page?.stop();
     this.el.remove();
+    const win = this.w;
+    (this.w = null), (this.page = null);
+    if (win && !win.closed) win.close();
     delete (window as any).__mateHost;
     this.d.closed();
     const w = this.wait; // the first board was waiting for this program
@@ -144,14 +169,14 @@ export class Mate {
 }
 
 /** The page of the second board: the same program and styles, a memory of its own, and this page in place of the editor. */
-function pageHtml(): string {
+function pageHtml(alone = false): string {
   const doc = document.documentElement, script = Array.from(document.scripts).find((s) => /webview\.js/.test(s.src))!, nonce = script.nonce || '';
   const attrs = Array.from(doc.attributes).filter((a) => /^(class|style|lang|data-)/.test(a.name)).map((a) => `${a.name}="${esc(a.value)}"`).join(' ');
   const head = Array.from(document.querySelectorAll('meta[http-equiv], link[rel=stylesheet], style#_defaultStyles')).map((x) => x.outerHTML).join('');
   const kept = JSON.stringify(Object.fromEntries(Object.entries(localStorage))).replace(/</g, '\\u003c');
-  return `<!DOCTYPE html><html ${attrs}><head><meta charset="UTF-8">${head}</head><body class="${esc(document.body.className.split(' ').filter((c) => /^vscode-/.test(c)).join(' '))} mate"><div id="app"></div>
+  return `<!DOCTYPE html><html ${attrs}><head><meta charset="UTF-8">${head}</head><body class="${esc(document.body.className.split(' ').filter((c) => /^vscode-/.test(c)).join(' '))} mate${alone ? ' alone' : ''}"><div id="app"></div>
 <script nonce="${nonce}">window.__isMate = 1; { const m = new Map(Object.entries(${kept})); Object.defineProperty(window, 'localStorage', { value: { getItem: (k) => m.get(k) ?? null, setItem: (k, v) => void m.set(k, String(v)), removeItem: (k) => void m.delete(k), clear: () => m.clear(), key: (i) => [...m.keys()][i] ?? null, get length() { return m.size; } } }); }
-window.acquireVsCodeApi = () => ({ postMessage: (m) => parent.__mateHost?.post(m) });</script>
+window.acquireVsCodeApi = () => ({ postMessage: (m) => (parent === window ? opener : parent).__mateHost?.post(m) });</script>
 <script nonce="${nonce}" src="${esc(script.src)}" defer></script></body></html>`;
 }
 

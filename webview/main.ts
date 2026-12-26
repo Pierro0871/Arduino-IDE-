@@ -62,7 +62,7 @@ import {
   programPinsFromCode, UNO,
 } from './circuit';
 import { toWokwiDiagram, wokwiMissing } from './wokwi';
-import { blocksPng, circuitPng } from './export';
+import { blocksPages, blocksPng, circuitPng, type BlocksPart } from './export';
 import { codeToBlocks, type Imported } from './importer';
 import { initCodeLink } from './codelink';
 import { blockAt, lineHtml } from './codewords';
@@ -2954,25 +2954,41 @@ applyPrefs();
 startGlass();
 
 /* ---------------- Sharing: project files, links, printable sheet ---------------- */
-function sheetHtml(name: string, picture = ''): string {
+function sheetHtml(name: string, picture = '', blocks: BlocksPart[] = []): string {
   const { svg } = schematicSvg(ed.circuit);
   const bom = billOfMaterials(ed.circuit).map(([d, n]) => `<tr><td>${n} ×</td><td>${esc(d)}</td></tr>`).join('');
   const checks = analysis.issues.map((i) => `<li>${esc(i.text)}</li>`).join('') || '<li>Rien à signaler.</li>';
   const date = new Date().toLocaleDateString('fr-FR');
+  // wire by wire, part by part: the order in which it is done on the table
+  const order = ed.circuit.parts.map((p) => p.id), side = (r: string) => order.indexOf(r.split(':')[0]);
+  const end = (r: string) => refName(ed.circuit, r) + (ed.circuit.parts.find((p) => p.id === r.split(':')[0])?.type === 'led' ? (/:A/.test(r) ? ` (${t('patte longue')}, +)` : /:C/.test(r) ? ` (${t('patte courte')}, –)` : '') : '');
+  const wires = ed.circuit.wires.map((w) => { const [a, b] = side(w.a) > side(w.b) ? [w.a, w.b] : [w.b, w.a]; return { a, b, c: w.color, n: Math.max(side(a), side(b)) }; }).sort((x, y) => x.n - y.n)
+    .map((w, i) => `<tr><td class="box"></td><td>${i + 1}</td><td><i style="background:${esc(w.c)}"></i></td><td>${esc(end(w.a))}</td><td>→</td><td>${esc(end(w.b))}</td></tr>`).join('');
+  const drawn = blocks.map((x) => `<img class="blk" src="${x.src}" alt="${esc(t('Blocs'))}" style="width:${x.w.toFixed(1)}mm">`).join('');
   return `<!doctype html><html lang="fr"><head><meta charset="utf-8"><title>Fiche : ${esc(name)}</title>
 <style>body{font:14px/1.45 system-ui,sans-serif;margin:24px;color:#222;max-width:900px}h1{font-size:22px;margin:0}h2{font-size:16px;border-bottom:2px solid #00979d;padding-bottom:3px;margin-top:22px}
-table{border-collapse:collapse}td{padding:3px 10px 3px 0;border-bottom:1px solid #ddd}td:first-child{text-align:right;white-space:nowrap}
+table{border-collapse:collapse}td{padding:3px 10px 3px 0;border-bottom:1px solid #ddd}tr{break-inside:avoid}td:first-child{text-align:right;white-space:nowrap}
+.wires .box::before{content:'';display:inline-block;width:11px;height:11px;border:1.5px solid #555;border-radius:2px;vertical-align:-1px}.wires i{display:block;width:26px;height:5px;border-radius:3px;border:1px solid #0003}
+.blk{display:block;margin:0 0 1px}svg{max-width:100%;height:auto}h2+*{break-before:avoid}
 pre{background:#f5f5f5;padding:10px;font-size:12px;white-space:pre-wrap;border-radius:4px}.meta{color:#666}
 @media print{body{margin:10mm}h2{break-after:avoid}}</style></head><body>
 <h1>${esc(name)}</h1><p class="meta">${esc(board.label)} · ${esc(date)}</p>
 ${picture ? `<h2>Montage</h2><img src="${picture}" alt="Montage" style="max-width:100%;max-height:120mm">` : ''}
-<h2>Schéma</h2>${svg}
-<h2>Liste du matériel</h2><table>${bom}</table>
+<h2>${esc(t('Liste du matériel'))}</h2><table>${bom}</table>
+${wires ? `<h2>${esc(t('Câblage, fil par fil'))}</h2><table class="wires">${wires}</table>` : ''}
+<h2>${esc(t('Schéma'))}</h2>${svg}
+${drawn ? `<h2>${esc(t('Blocs'))}</h2>${drawn}` : ''}
 <h2>Code</h2><pre>${esc(lastCode)}</pre>
 <h2>Vérification du montage</h2><ul>${checks}</ul>
 </body></html>`;
 }
 let sketchName: string | null = null;
+/** « Fiche du projet »: everything needed to build it again, on paper. In the app, a PDF. */
+async function saveSheet() {
+  const [pic, blocks] = await Promise.all([circuitPng($('#stage'), ed.circuit.notes).catch(() => ''), blocksPages(ws).catch(() => [])]);
+  const name = doc.sketch ? sketchName ?? 'projet' : docName(doc);
+  vscode.postMessage({ type: 'saveFile', name: name + '-fiche.html', content: sheetHtml(name, pic, blocks) });
+}
 function shareDialog() {
   document.getElementById('share-dlg')?.remove();
   const box = document.createElement('div');
@@ -2982,7 +2998,7 @@ function shareDialog() {
       <div class="insp-row"><button data-a="export" class="primary">${esc(t('Enregistrer le fichier'))}</button><button data-a="open">${esc(t('Ouvrir un fichier'))}</button></div></div>
     <div class="share-row"><div><b>${esc(t('Depuis un lien'))}</b><div class="hint">${esc(t('Colle un lien https vers un fichier de projet (2 Mo maximum).'))}</div></div>
       <div class="insp-row"><input id="share-url" placeholder="https://…" style="flex:1"><button data-a="url" class="primary">${esc(t('Ouvrir le lien'))}</button></div></div>
-    <div class="share-row"><div><b>${esc(t('Fiche imprimable'))}</b><div class="hint">${esc(t('Montage avec tes notes, schéma, liste du matériel et code, en une page HTML à imprimer (Ctrl+P, puis « Enregistrer en PDF »).'))}</div></div>
+    <div class="share-row"><div><b>${esc(t('Fiche imprimable'))}</b><div class="hint">${esc(t(STUDIO ? 'Un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.' : 'Montage avec tes notes, matériel, câblage fil par fil, schéma, blocs et code, en une page HTML à imprimer (Ctrl+P, puis « Enregistrer en PDF »).'))}</div></div>
       <div class="insp-row"><button data-a="sheet">${esc(t('Enregistrer la fiche'))}</button></div></div></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
@@ -2994,7 +3010,7 @@ function shareDialog() {
     if (act === 'export') vscode.postMessage({ type: 'saveFile', name: name + '.blocs.json', content: JSON.stringify(currentProject(), null, 1) });
     else if (act === 'open') vscode.postMessage({ type: 'openProject' });
     else if (act === 'url') vscode.postMessage({ type: 'importUrl', url: ($('#share-url') as HTMLInputElement).value.trim() });
-    else if (act === 'sheet') void circuitPng($('#stage'), ed.circuit.notes).catch(() => '').then((pic) => vscode.postMessage({ type: 'saveFile', name: name + '-fiche.html', content: sheetHtml(name, pic) }));
+    else if (act === 'sheet') void saveSheet();
     else return;
     box.remove();
   };
@@ -3318,6 +3334,18 @@ function showPlugged(ports: Plugged[], added?: Plugged) {
     if (p === '1') (boardSel.value = id), boardSel.dispatchEvent(new Event('change')), drawPlugged();
   };
 }
+/** Said to the window of Blocs Studio, around the blocks. */
+const tellApp = (m: object) => { if (STUDIO && !IS_MATE && window.parent !== window) window.parent.postMessage(m, '*'); };
+const shellTool = (id: string) => () => tellApp({ shell: 'tool', id });
+/** The page « Code » works with the same board. */
+const tellBoard = (chosen: boolean) => { if (doc.sketch) tellApp({ shell: 'board', fqbn: board.fqbn, chosen }); };
+function boardFromApp(m: { fqbn: string; force?: boolean }) {
+  const id = FQBN_BOARD.find(([re]) => re.test(String(m.fqbn)))?.[1];
+  if (!id || sameBoard(id) || !doc.sketch) return;
+  if (!m.force && ed.circuit.parts.some((p) => p.id !== UNO)) return tellApp({ shell: 'board', ask: board.label, fqbn: m.fqbn });
+  boardSel.value = id;
+  boardSel.dispatchEvent(new Event('change'));
+}
 /** What to choose in the Arduino IDE for the boards that have another name there. */
 const BOARD_NOTE: Partial<Record<BoardId, string>> = {
   megapro: 'dans l’Arduino IDE, choisis « Arduino Mega or Mega 2560 »',
@@ -3337,6 +3365,7 @@ boardSel.onchange = () => {
   const lists = ws.getAllBlocks(false).filter((b) => b.type === 'liste_remplir' && pinLists.has(b.getFieldValue('LIST')) && /^\s*\d+(\s*,\s*\d+)*\s*$/.test(b.getFieldValue('VALUES')));
   const inLists = lists.map((b) => String(b.getFieldValue('VALUES')).split(',').map((v) => num(v.trim())));
   const removed = ed.changeBoard(boardSel.value as BoardId, [...raw.map((r) => r.n), ...inLists.flat()].filter((n): n is number => n !== null));
+  tellBoard(true);
   if (family(was) !== family()) lists.forEach((b, i) => b.setFieldValue(inLists[i].map((n) => (n === null ? 0 : pinName(ed.moved.get(n) ?? n).replace(/^D/, ''))).join(', '), 'VALUES'));
   if (family(was) !== family())
     for (const { b, k, n } of raw) {
@@ -3347,7 +3376,7 @@ boardSel.onchange = () => {
       (b.getField(k) as Blockly.FieldDropdown).getOptions(false);  // the list of this board
       if (to !== undefined) b.setFieldValue(pinName(to).replace(/^D/, ''), k);
     }
-  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''}${!STUDIO && BOARD_NOTE[board.id] ? ' · ' + t(BOARD_NOTE[board.id]!) : ' · choisis aussi cette carte dans l’Arduino IDE pour téléverser'}`, removed ? 'busy' : 'ok');
+  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''}${!STUDIO && BOARD_NOTE[board.id] ? ' · ' + t(BOARD_NOTE[board.id]!) : STUDIO ? '' : ' · choisis aussi cette carte dans l’Arduino IDE pour téléverser'}`, removed ? 'busy' : 'ok');
 };
 
 /* ---------------- Project loading ---------------- */
@@ -3959,7 +3988,7 @@ function stepTo(r: AVRRunner, n: number) {
 let simSpeed = 1;
 $<HTMLSelectElement>('#sim-speed').onchange = (e) => {
   simSpeed = Number((e.target as HTMLSelectElement).value) || 1;
-  mate?.speed(simSpeed);
+  (simOut ?? mate)?.speed(simSpeed);
   if (runner) runner.speed = simSpeed;
   setStatus(simSpeed === 1 ? t('Simulation en temps réel') : `${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`, 'ok');
 };
@@ -5871,6 +5900,7 @@ function sayBeside(ch: string) {
 }
 $('#run').onclick = () => {
   step.on = false;
+  if (simOut && codeOverride === null) return runOut();
   const hand = codeOverride !== null && onEsp() ? handCode() : undefined;
   if (hand === null) return;
   const code = hand ? codeOverride! : generate(true);
@@ -5938,6 +5968,7 @@ function wifiUploadDialog() {
     else if (a === 'go') {
       const b = ws.getBlocksByType('ota_start', false).find((x) => x.isEnabled())!;
       localStorage.setItem('blocs-wifi-adresse', address);
+      tellApp({ shell: 'ota', address, password: String(b.getFieldValue('PASS')) });
       wifiUp = { state: 'busy', text: 'Compilation…' };
       draw();
       vscode.postMessage({ type: 'wifiUpload', op: 'send', fqbn: board.fqbn, big: espMemory().part.id !== 'default', code: generate(), address, password: String(b.getFieldValue('PASS')) });
@@ -6213,6 +6244,7 @@ function sendSerial(text: string) {
 $('#serial-send').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $<HTMLInputElement>('#serial-in');
+  if (simOut) return simOut.type(input.value), (serialEl.textContent += '› ' + input.value + '\n'), void (input.value = '');
   if (!runner) {
     setStatus('Lance la simulation pour envoyer un message', 'busy');
     return;
@@ -6626,6 +6658,7 @@ window.addEventListener('message', (event) => {
       }, 0);
       if (msg.version) scheduleSave(); // an older version of this project
       if (msg.sketch) sketchName = msg.sketch;
+      tellBoard(false);
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
       break;
     case 'askCode': // the app shows the C++: the sketch gets the program of the blocks, if nothing written by hand is there
@@ -6634,6 +6667,9 @@ window.addEventListener('message', (event) => {
     case 'written': // the sketch has the program of the blocks
       if (doc.sketch) markSaved();
       if (debugWaits) (debugWaits = false), startBlockDebug();
+      break;
+    case 'shellBoard':
+      boardFromApp(msg);
       break;
     case 'simText':
       playText(msg);
@@ -6659,7 +6695,7 @@ window.addEventListener('message', (event) => {
       historyDrawn?.();
       break;
     case 'compiled':
-      if (msg.who === 'mate') { mate?.heard(msg.hex); break; }
+      if (msg.who === 'mate') { (simOut ?? mate)?.heard(msg.hex); break; }
       $<HTMLButtonElement>('#run').disabled = false;
       flashUse(msg.hex, msg.sizes);
       lastCompileError = '';
@@ -6719,7 +6755,7 @@ window.addEventListener('message', (event) => {
       probeMsg?.(msg);
       break;
     case 'compileError':
-      if (msg.who === 'mate') { mate?.heard(null, msg.message); break; }
+      if (msg.who === 'mate') { if (simOut) (serialEl.textContent = msg.message), showCompileError(msg.message); (simOut ?? mate)?.heard(null, msg.message); break; }
       ba = null;
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
@@ -6736,7 +6772,26 @@ window.addEventListener('message', (event) => {
 
 /* ---------------- Two boards simulated together (twoboards.ts) ---------------- */
 let mate: Mate | null = null;
-const mateHost = (): Host | undefined => (IS_MATE ? (window.parent as any).__mateHost : undefined);
+const mateHost = (): Host | undefined => (IS_MATE ? (window.parent === window ? window.opener : (window.parent as any))?.__mateHost : undefined);
+/** The simulation taken out in its own window. */
+let simOut: Mate | null = null;
+function takeSimOut() {
+  if (simOut) return simOut.front();
+  mate?.close();
+  if (runner) stopSim();
+  simOut = new Mate({ t, post: (m) => vscode.postMessage(m), side: { hear() {}, serial() {}, web: () => undefined }, speed: () => simSpeed, closed: () => { simOut = null; setStatus(t('La simulation revient dans cette fenêtre'), 'ok'); },
+    alone: { said: (s) => { serialEl.textContent = (serialEl.textContent + s).slice(-20000); serialEl.scrollTop = serialEl.scrollHeight; }, run: () => $('#run').click() } }, document.body);
+  if (!simOut.opened_) return void ((simOut = null), setStatus(t('La fenêtre n’a pas pu s’ouvrir.'), 'err'));
+  if (curStep === 'simuler') goStep('programmer');
+  $('#run').click();
+}
+function runOut() {
+  const o = simOut!;
+  serialEl.textContent = '';
+  o.show(doc.id, docName(doc), currentProject());
+  setStatus('Compilation…', 'busy');
+  void o.build().then((ok) => { if (simOut !== o) return; if (ok) o.play(), o.front(), setStatus(t('Simulation dans sa fenêtre'), 'ok'); else setStatus('Erreur de compilation (voir le moniteur)', 'err'); });
+}
 /** The other board, seen from this page. */
 function otherSide(): Side | undefined { return IS_MATE ? mateHost()?.side : mate?.side; }
 const mySide: Side = {
@@ -6760,6 +6815,7 @@ function refreshMate() {
 }
 async function twoBoards() {
   if (mate) return mate.close();
+  simOut?.close();
   keepNow();
   const others = docs.filter((d) => d !== doc && d.project), names = nowNames(ws), sent = [...new Set(ws.getBlocksByType('now_send', false).filter((b) => b.isEnabled()).map((b) => String(b.getFieldValue('NAME')).trim()))];
   const box = document.createElement('div');
@@ -6817,6 +6873,13 @@ if (IS_MATE) {
     fit: () => ed.fit(),
   };
   setTimeout(() => mateHost()?.loaded(page), 0);
+  if (window.parent === window) {
+    const bar = document.createElement('div');
+    bar.id = 'out-bar';
+    bar.innerHTML = `<button data-o="run" class="primary">${icon('play', 15)} ${esc(t('Relancer'))}</button><button data-o="stop">${icon('stop', 15)} ${esc(t('Arrêter'))}</button>`;
+    bar.onclick = (e) => { const o = (e.target as HTMLElement).closest<HTMLElement>('[data-o]')?.dataset.o; if (o) mateHost()?.press(o as 'run' | 'stop'); };
+    document.body.append(bar);
+  }
   new ResizeObserver(() => ed.fit()).observe($('#stage-wrap')); // its height changes with the text below
 }
 new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
@@ -7086,7 +7149,8 @@ window.addEventListener('keydown', (e) => {
       { label: 'Créer avec de l’aide', sub: () => [{ label: 'Assistant de projet…', run: soon(projectWizard) }, { label: 'Dis-moi ce que tu veux…', run: soon(phraseAssistant) }, { label: 'Créateur de jeux…', run: soon(gameCreator) }] },
       { label: 'Mes projets…', run: click('gallery-open') }, { label: 'Exemples', sub: fromSelect('examples') }, { label: 'Accueil', run: click('home-open') }, '-',
       { label: 'Enregistrer', key: 'Ctrl+S', run: () => void saveDoc() }, { label: 'Versions précédentes…', run: click('history') }, { label: 'Fermer l’onglet', run: () => void closeDoc(doc.id), off: () => doc.sketch }, '-',
-      { label: 'Partager…', run: click('share') },
+      { label: STUDIO ? 'Fiche du projet (PDF)…' : 'Fiche du projet…', run: soon(saveSheet) }, { label: 'Partager…', run: click('share') },
+      ...(STUDIO ? [{ label: 'Copies de sûreté…', run: shellTool('copies') }] : []),
       { label: 'Exporter', sub: () => [...fromSelect('export')(), '-', { label: 'Ouvrir dans Wokwi', run: click('wokwi') }, { label: 'Ouvrir dans Tinkercad', run: click('tinkercad') }, { label: 'Copier le montage pour Wokwi (diagram.json)', run: click('diagram') }] },
     ]],
     ['Édition', [
@@ -7132,12 +7196,14 @@ window.addEventListener('keydown', (e) => {
       { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: soon(wifiUploadDialog) }, { label: 'Écrire dans le sketch', run: click('write') }, '-',
       { label: 'Carte en direct', run: click('board-live') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Tester ma carte…', run: click('board-test') },
       ...(STUDIO ? [{ label: 'Déboguer bloc par bloc (ESP32-S3, C3)', run: soon(debugBlocks), off: () => !canDebug() }] : []), { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, '-',
+      ...(STUDIO ? [{ label: 'Options de la carte…', run: shellTool('options') }, { label: 'Envoyer à plusieurs cartes…', run: shellTool('many') }, { label: 'Fichiers dans l’ESP32…', run: shellTool('files'), off: () => !onEsp() }, { label: 'Ma carte ne répond plus…', run: shellTool('rescue') }, '-'] as MItem[] : []),
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Fenêtre', [
       { label: 'Espace de travail', sub: () => spaceItems() }, '-',
       ...(Object.keys(PANELS) as (keyof typeof PANELS)[]).map((id) => ({ label: PANELS[id], check: () => panels.list().some((p) => p.id === id && p.on), run: () => (id === 'read' && !panels.list().some((p) => p.id === id && p.on) ? openReader() : panels.toggle(id)), off: () => curStep === 'envoyer' })), '-',
       { label: 'Vue', sub: () => [{ label: 'Montage', run: tab('sim') }, { label: 'Câblage', run: tab('cablage') }, { label: 'Schéma', run: tab('schema') }, { label: 'Code C++', run: tab('code') }] },
+      ...(STUDIO ? [{ label: 'Dans leur propre fenêtre', sub: () => [{ label: 'Simulation', run: soon(takeSimOut), check: () => !!simOut }, { label: 'Code C++', run: () => tellApp({ shell: 'out', page: 'code' }) }, { label: 'Moniteur série', run: () => tellApp({ shell: 'out', page: 'serie' }) }] }, '-'] as MItem[] : []),
       { label: 'Agrandir le montage', run: click('widen') }, { label: 'Présenter', run: click('present') },
     ]],
     ['Aide', [

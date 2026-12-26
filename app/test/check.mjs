@@ -130,4 +130,37 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.equal(bat.withSleep(50, 45, 5, [], 1000), 50);
 }
 
+/* dated copies */
+{
+  const { Copies, tooMany, idOf } = await load('src/backup.ts');
+  const pr = path.join(tmp, 'mes projets', 'lampe'), usb = path.join(tmp, 'cle'), D = 86400e3, now = new Date(2026, 5, 15, 12).getTime();
+  for (const [f, t] of [['lampe.ino', 'v1'], ['blocs.json', '{}'], ['lampe.blocs', '{}'], ['data/a.txt', 'a']]) fs.mkdirSync(path.dirname(path.join(pr, f)), { recursive: true }), fs.writeFileSync(path.join(pr, f), t);
+  const c = new Copies(usb);
+  assert.throws(() => c.make(pr), /branche la clé/);
+  fs.mkdirSync(usb);
+  assert.throws(() => new Copies(path.join(pr, 'data')).make(pr), /en dehors/);
+  const one = c.make(pr, false, now - 2 * D);
+  assert.equal(one.files, 4);
+  assert.equal(c.make(pr, false, now - D), undefined); // nothing changed
+  fs.writeFileSync(path.join(pr, 'lampe.ino'), 'v2'), fs.writeFileSync(path.join(pr, 'moteur.h'), 'h');
+  c.make(pr, false, now);
+  assert.deepEqual(c.list('lampe').map((x) => x.id), [idOf(now), idOf(now - 2 * D)]);
+  assert.deepEqual(c.put('lampe', one.id, pr, true), ['moteur.h']);
+  assert.equal(fs.readFileSync(path.join(pr, 'lampe.ino'), 'utf8'), 'v2');
+  c.put('lampe', one.id, pr);
+  assert.equal(fs.readFileSync(path.join(pr, 'lampe.ino'), 'utf8'), 'v1');
+  // beside, under another name
+  const to = path.join(tmp, 'lampe_13_06');
+  fs.mkdirSync(to), c.put('lampe', one.id, to);
+  assert.deepEqual(fs.readdirSync(to).sort(), ['blocs.json', 'data', 'lampe_13_06.blocs', 'lampe_13_06.ino']);
+  // another project of the same name
+  const twin = path.join(tmp, 'ailleurs', 'lampe');
+  fs.mkdirSync(twin, { recursive: true }), fs.writeFileSync(path.join(twin, 'lampe.ino'), 'x'), c.make(twin, false, now);
+  assert.deepEqual([c.place(twin), c.place(pr), c.projects().length], ['lampe (2)', 'lampe', 2]);
+  assert.throws(() => c.put('..', one.id, pr), /inconnue/);
+  assert.throws(() => c.put('lampe', '../x', pr), /inconnue/);
+  const at = (d, h = 0, hand) => ({ id: d + ':' + h, at: now - d * D - h * 3600e3, hand });
+  assert.deepEqual(tooMany([at(0), at(0, 5), at(3), at(3, 1), at(3, 2, true), at(60), at(61), at(100)], now), ['3:1', '61:0']);
+}
+
 console.log('app check OK');

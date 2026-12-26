@@ -16,24 +16,32 @@ import type { Card } from '../src/cards';
 import type { EditorState } from '@codemirror/state';
 import type { ViewUpdate } from '@codemirror/view';
 
+import { outButton, outOf, outs, takeOut, where } from './outs';
 import { $, S, askName, call, confirm_, esc, modal, studio, toast, type Port } from './base';
 
 /* ---------- pages ---------- */
 type Page = 'blocs' | 'code' | 'serie' | 'cartes' | 'biblio' | 'reglages';
 const PAGES: [Page, string, string][] = [['blocs', 'blocks', 'Blocs'], ['code', 'code', 'Code'], ['serie', 'pulse', 'Série'], ['cartes', 'chip', 'Cartes'], ['biblio', 'book', 'Biblio.'], ['reglages', 'gear', 'Réglages']];
 let page: Page = 'blocs';
+const pageNow = () => page;
 $('#rail').innerHTML = `<button id="r-menu" title="Projets : nouveau, ouvrir, récents">${icon('folder', 20)}<span>Projet</span></button>` + PAGES.map(([id, ic, label], i) => `<button data-page="${id}" title="${label} (Ctrl+${i + 1})">${icon(ic, 20)}<span>${label}</span></button>`).join('') + `<button id="r-tools" title="Options de la carte, exemples, secours…">${icon('tools', 20)}<span>Outils</span></button>`;
 $('#pages').innerHTML = PAGES.map(([id]) => `<section id="p-${id}" hidden></section>`).join('');
 let begun = 0; // when the project was opened: the blocks that arrive late do not take the place of a page chosen meanwhile
 const late = (view: string) => view === 'blocsArduino' && Date.now() - begun < 8000;
 let beside = false; // the assembly is played beside the program
+/** Seen now: in the window, or in its own one. */
+const seen = (p: Page) => page === p || outs.has(p);
 async function go(to: Page) {
+  if (outs.has(to)) {
+    if (to === 'code') sendTo('blocsArduino', { type: 'askCode' }), await openCode();
+    return outs.get(to)!.w.focus();
+  }
   if (page === 'code' && to !== 'code') await saveNow();
   page = to;
   const both = beside && to === 'code';
   $('#pages').classList.toggle('beside', both);
-  for (const [id] of PAGES) $('#p-' + id).hidden = id !== to && !(both && id === 'blocs');
-  if (beside && to === 'blocs') closeSim();
+  for (const [id] of PAGES) if (!outs.has(id)) $('#p-' + id).hidden = id !== to && !(both && id === 'blocs');
+  if (beside && to === 'blocs' && !outs.has('code')) closeSim();
   document.querySelectorAll('#rail [data-page]').forEach((b) => b.setAttribute('aria-current', String((b as HTMLElement).dataset.page === to)));
   if (to === 'blocs' && !frames.has('blocsArduino')) void call('command', 'blocsArduino.open');
   if (to === 'code') sendTo('blocsArduino', { type: 'askCode' }), await openCode();
@@ -42,6 +50,30 @@ async function go(to: Page) {
   if (to === 'serie') drawPlot(), $('#s-send').focus();
   if (to === 'reglages') drawSettings();
 }
+
+/** « Dans sa propre fenêtre »: the program or the serial monitor beside the rest, on another screen. */
+async function detach(p: Page) {
+  if (outs.has(p)) return outs.get(p)!.w.focus();
+  if (page !== p) await go(p);
+  if (p === 'code' && beside) closeSim();
+  const views = () => { for (const v of [ed, ed2]) v?.setRoot(v.dom.ownerDocument); };
+  const o = takeOut(p, `${p === 'code' ? 'Code' : 'Moniteur série'} — ${S.name}`, $('#p-' + p), (d) => {
+    d.addEventListener('keydown', keys), d.addEventListener('mousedown', noMenu), d.addEventListener('focusin', otherHalf);
+    d.addEventListener('dragover', (e) => e.preventDefault()), d.addEventListener('drop', dropped);
+    d.defaultView!.addEventListener('blur', () => { if (p === 'code') void saveNow(); });
+    d.defaultView!.addEventListener('resize', () => drawPlot());
+  }, () => {
+    if (p === 'code' && beside) closeSim();
+    $('#p-' + p).hidden = page !== p;
+    $(`#rail [data-page=${p}]`).classList.remove('away');
+    views(), drawPlot();
+  });
+  if (!o) return toast('error', 'La fenêtre n’a pas pu s’ouvrir.');
+  $(`#rail [data-page=${p}]`).classList.add('away');
+  page = 'blocs';
+  views(), await go('blocs'), drawPlot();
+}
+document.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-take]'); if (b) void detach(b.dataset.take as Page); });
 
 /* ---------- the pages of the extension, each in its frame ---------- */
 const frames = new Map<string, HTMLIFrameElement>();
@@ -56,6 +88,7 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
+  if (/^(board|tool|out|ota)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
   if (!e.data?.blocs) return;
@@ -110,7 +143,8 @@ $('#r-tools').onclick = () => {
   document.body.append(m);
   m.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (b) m.remove(), void saveNow().then(async () => { if (!boardList?.length) await loadBoards(); tool(b.dataset.t!); }); };
 };
-document.addEventListener('mousedown', (e) => !(e.target as HTMLElement).closest('#menu, #r-menu, #r-tools') && $('#menu')?.remove());
+const noMenu = (e: Event) => { if (!(e.target as HTMLElement).closest('#menu, #r-menu, #r-tools')) $('#menu')?.remove(); };
+document.addEventListener('mousedown', noMenu);
 window.addEventListener('blur', () => $('#menu')?.remove());
 async function menu(what: string) {
   await saveNow();
@@ -124,7 +158,7 @@ async function menu(what: string) {
 /* ---------- C++ ---------- */
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
-  <button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
+  ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
   <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
@@ -145,7 +179,7 @@ async function change(f: string, places: { from: number; to: number; insert: str
   await call('write', f, now);
   saved.set(f, now), disk.set(f, now);
 }
-const jumpTo = async (f: string, pos: number) => { if (page !== 'code') await go('code'); keepPlace(); await reach(f, pos); };
+const jumpTo = async (f: string, pos: number) => { if (!seen('code')) await go('code'); else if (outs.has('code')) outs.get('code')!.w.focus(); keepPlace(); await reach(f, pos); };
 /** In the half that already shows this file, if there is one. */
 const reach = async (f: string, pos: number) => { if (f !== cur && f === cur2) swap(); if (f !== cur) await openFile(f); if (ed) goTo(ed, ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).number, pos - ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).from + 1); };
 let saveTimer = 0, checkTimer = 0, symTimer = 0;
@@ -194,7 +228,7 @@ async function openFile(f: string) {
   cur = f;
   saved.set(f, st.doc.toString());
   if (ed) ed.setState(st);
-  else ed = new EditorView({ state: st, parent: $('#c-ed') });
+  else ed = new EditorView({ state: st, parent: $('#c-ed'), root: $('#c-ed').ownerDocument });
   restyle(ed, dark(), S.settings.fontSize);
   showMarks(ed, marks.get(f) ?? []);
   if (stopLine && stopLine.file === f) stopAt(ed, stopLine.line);
@@ -211,7 +245,7 @@ async function split() {
     const f = S.files.find((x) => x !== cur && CPP.test(x)) ?? cur, text = textOf(f) ?? (await call('read', f)).replace(/\r\n/g, '\n');
     cur2 = f;
     if (!saved.has(f)) saved.set(f, text);
-    ed2 = new EditorView({ state: (f !== cur && states.get(f)) || newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) }), parent: $('#c-ed2') });
+    ed2 = new EditorView({ state: (f !== cur && states.get(f)) || newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) }), parent: $('#c-ed2'), root: $('#c-ed2').ownerDocument });
     restyle(ed2, dark(), S.settings.fontSize), showMarks(ed2, marks.get(f) ?? []), setSince(ed2, baseOfFile(f));
   }
   halves();
@@ -223,7 +257,8 @@ function halves() {
   for (const id of ['c-ed', 'c-ed2']) { const h = $('#' + id), mine = !!ed && h.contains(ed.dom); h.classList.toggle('here', !!ed2 && mine), (h.dataset.file = ed2 ? (mine ? cur : cur2) : ''); }
   drawTabs(), drawSince();
 }
-document.addEventListener('focusin', (e) => { if (ed2?.dom.contains(e.target as Node)) swap(); });
+const otherHalf = (e: Event) => { if (ed2?.dom.contains(e.target as Node)) swap(); };
+document.addEventListener('focusin', otherHalf);
 /* where the person was before a jump */
 const trail: { file: string; pos: number }[] = [];
 let trailAt = 0;
@@ -245,10 +280,10 @@ async function functions() {
   const m = document.createElement('div'), list = Object.entries(filesNow()).flatMap(([file, t]) => functionsOf(t).map((x) => ({ file, ...x })));
   m.id = 'menu', m.className = 'fns';
   const r = $('#c-fn').getBoundingClientRect();
-  m.style.cssText = `left:${Math.min(r.left, innerWidth - 340)}px;top:${r.bottom + 6}px;bottom:auto`;
+  m.style.cssText = `left:${Math.min(r.left, (where().defaultView ?? window).innerWidth - 340)}px;top:${r.bottom + 6}px;bottom:auto`;
   let last = '';
   m.innerHTML = (list.length > 8 ? '<input placeholder="Chercher une fonction" spellcheck="false">' : '') + (list.map((x, i) => `${x.file !== last && S.files.length > 1 ? `<small>${esc((last = x.file))}</small>` : ''}<button data-i="${i}" title="ligne ${x.line}"><span>${esc(x.name)}</span><kbd>${x.line}</kbd></button>`).join('') || '<p>Pas encore de fonction</p>');
-  document.body.append(m);
+  where().body.append(m);
   const q = m.querySelector('input'), pick = (i: number) => { m.remove(); void jumpTo(list[i].file, list[i].pos); };
   if (q) q.focus(), (q.oninput = () => m.querySelectorAll<HTMLElement>('[data-i]').forEach((b) => (b.hidden = !list[Number(b.dataset.i)].name.toLowerCase().includes(q.value.trim().toLowerCase())))), (q.onkeydown = (e) => { if (e.key === 'Enter') { const b = m.querySelector<HTMLElement>('[data-i]:not([hidden])'); if (b) pick(Number(b.dataset.i)); } if (e.key === 'Escape') m.remove(); });
   m.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) pick(Number(b.dataset.i)); };
@@ -290,6 +325,7 @@ async function loadBoards() {
   $<HTMLSelectElement>('#c-board').value = baseOf(want);
   if (!board() && list.length) $<HTMLSelectElement>('#c-board').selectedIndex = 0;
   if (board()) fq = await call('fqbn', board());
+  if (blocksBoard && S.blocks) await takeBoard(blocksBoard, false);
   drawPorts();
 }
 function setFull(f: string) {
@@ -297,7 +333,37 @@ function setFull(f: string) {
   void call('remember', 'board:' + S.folder, fq), void call('remember', 'board', baseOf(fq));
   drawPorts();
 }
-$('#c-board').onchange = async () => setFull(await call('fqbn', board()));
+$('#c-board').onchange = async () => (setFull(await call('fqbn', board())), sendTo('blocsArduino', { type: 'shellBoard', fqbn: board() }));
+
+/* ---------- the same board and the same tools in the blocks and in the program ---------- */
+/** Boards that the blocks take for the same one. */
+const kin = (f: string) => { const [a, , c = ''] = f.split(':'); return a === 'arduino' ? c.replace(/^mega.*/, 'mega') : a === 'esp32' ? /s3|c3|c6|h2|s2/i.exec(c)?.[0].toLowerCase() ?? 'esp32' : a; };
+let blocksBoard = '', askedOf = '';
+async function fromBlocks(m: any) {
+  if (m.shell === 'out') return void detach(m.page);
+  if (m.shell === 'ota') return void ((S.ota = { address: String(m.address), password: String(m.password) }), call('remember', 'ota:' + S.folder, S.ota), drawPorts());
+  if (m.shell === 'tool') {
+    if (!boardList?.length) await loadBoards();
+    await takeBoard(blocksBoard, true);
+    sendTo('blocsArduino', { type: 'askCode' }); // some of them send the program: the one of the blocks, as it is now
+    await new Promise((ok) => setTimeout(ok, 500));
+    return void tool(m.id);
+  }
+  if (m.ask) {
+    const key = S.folder + m.ask + m.fqbn;
+    if (askedOf === key) return;
+    askedOf = key;
+    return toast('info', `Ton montage utilise encore ${m.ask}. Ses fils peuvent suivre la nouvelle carte.`, ['Changer aussi le montage'], (v) => v && sendTo('blocsArduino', { type: 'shellBoard', fqbn: board(), force: true }));
+  }
+  blocksBoard = m.fqbn;
+  if (boardList && (m.chosen || S.blocks)) await takeBoard(m.fqbn, m.chosen);
+}
+async function takeBoard(fqbn: string, chosen: boolean) {
+  const base = baseOf(fqbn);
+  if (!base || (board() && kin(base) === kin(board())) || !boardList?.some((b) => b.fqbn === base)) return void (chosen && base && boardList && !boardList.some((b) => b.fqbn === base) && void toast('info', 'Cette carte n’est pas encore installée : ouvre la page « Cartes ».'));
+  $<HTMLSelectElement>('#c-board').value = base;
+  setFull(await call('fqbn', base));
+}
 const portText = (p: Port) => `${p.address}${p.name && p.name !== 'Serial Port' ? ' · ' + p.name.replace('Serial Port (USB)', 'USB') : ''}`;
 let portWanted = '', special = ''; // « wifi » or « many » instead of a port
 const portNow = () => (S.ports.some((p) => p.address === portWanted) ? portWanted : (S.ports.find((p) => p.fqbn && p.fqbn === board()) ?? S.ports[S.ports.length - 1])?.address ?? '');
@@ -390,7 +456,7 @@ $('#c-list').onclick = async (e) => {
 /** A compilation or a sending asked by the person: one at a time, with its result in the page. */
 async function job(f: () => Promise<any>, stay = false): Promise<any> {
   if (busy) return toast('warn', 'Attends la fin de ce qui est en cours.');
-  if (page !== 'code' && !stay) await go('code');
+  if (!seen('code') && !stay) await go('code');
   await saveNow();
   await readAll();
   const files = filesNow();
@@ -509,13 +575,14 @@ async function simulate() {
   (simOf = one), (beside = true), (simOn = 'build'), drawSim();
   if (fresh) void call('command', 'blocsArduino.open'), await new Promise<void>((ok) => { let n = 0; const t = setInterval(() => { if (frames.get('blocsArduino')?.contentDocument?.querySelector('#stage-wrap') || ++n > 60) clearInterval(t), setTimeout(ok, 1200); }, 150); });
   await go('code');
+  if (outs.has('code')) await go('blocs'), $('#pages').classList.add('closing');
   sendTo('blocsArduino', { type: 'simText', code: one.text, fqbn: board() });
 }
 function closeSim() {
   if (!beside) return;
   beside = false, simOn = '';
   sendTo('blocsArduino', { type: 'simText', close: true });
-  $('#pages').classList.remove('beside'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
+  $('#pages').classList.remove('beside', 'closing'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
 }
 function drawSim() {
   const old = simOn === 'on' && simOf && simOf.text !== oneText(filesNow(), S.name + '.ino').text;
@@ -556,7 +623,7 @@ async function rename(pos?: number) {
   toast('info', `« ${old} » s’appelle maintenant « ${n} » (${places.length} endroit${places.length > 1 ? 's' : ''}).`);
 }
 async function search() {
-  if (page !== 'code') await go('code');
+  if (!seen('code')) await go('code');
   await readAll();
   const sel = ed ? ed.state.sliceDoc(ed.state.selection.main.from, ed.state.selection.main.to) : '';
   let hits: Hit[] = [];
@@ -639,7 +706,7 @@ const BAUDS = [300, 1200, 2400, 4800, 9600, 19200, 38400, 57600, 74880, 115200, 
 const COLORS = ['#5b9dff', '#ff9f43', '#4cc38a', '#e879c6', '#f4d03f', '#9b8cff', '#ff6b6b', '#3fd0d4', '#b0bec5', '#a3d65c'], COLORS_L = ['#1f5fc4', '#b45f06', '#1c7c4c', '#b02a86', '#8a6d00', '#5b48c9', '#c62828', '#0b7a80', '#546e7a', '#557a12'];
 $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${icon('play', 16)}Écouter</button><select id="s-port" title="Port"></select><select id="s-baud" title="Vitesse : la même que dans Serial.begin(…)">${BAUDS.map((b) => `<option value="${b}"${b === 9600 ? ' selected' : ''}>${b} bauds</option>`).join('')}</select>
   <span class="seg" id="s-view"><button data-w="texte">Texte</button><button data-w="deux" class="on">Les deux</button><button data-w="courbes">Courbes</button></span><button id="s-more" hidden title="Écouter une autre carte en même temps">${icon('plus', 16)}Autre carte</button><span class="fill"></span>
-  <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button></div>
+  <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button>${outButton('serie')}</div>
   <div id="s-find"><input id="s-filter" placeholder="Filtrer : temp, -debug" title="Garde les lignes qui ont un de ces mots. Un tiret devant un mot cache ses lignes." spellcheck="false" autocomplete="off"><button id="s-errs" aria-pressed="false" title="Seulement les erreurs et les avertissements">${icon('warn', 15)}Erreurs <b></b></button><span id="s-favs"></span><button id="s-fav" title="Garder une commande que tu envoies souvent">${icon('plus', 14)}Commande</button></div><div id="s-crash" hidden></div>
   <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas></canvas><div id="s-range"><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
@@ -939,6 +1006,7 @@ window.addEventListener('storage', () => setTimeout(themeNow, 50));
 /* ---------- state bar, keys, files dropped ---------- */
 $('#bar').innerHTML = `<span id="b-name"></span><span id="b-work"></span><span class="fill"></span><span id="b-port"></span>`;
 function keys(e: KeyboardEvent) {
+  const page = outOf(e)?.page ?? pageNow();
   if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
   if (page === 'code' && !e.ctrlKey && !e.altKey && !$('dialog') && debugKey(e)) return void (e.preventDefault(), e.stopPropagation());
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
@@ -959,7 +1027,8 @@ function keys(e: KeyboardEvent) {
 document.addEventListener('keydown', keys);
 $('#rail').addEventListener('click', (e) => { const p = (e.target as HTMLElement).closest<HTMLElement>('[data-page]')?.dataset.page as Page; if (p) void go(p); });
 document.addEventListener('dragover', (e) => e.preventDefault());
-document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) void call('openPath', studio.pathOf(f)); });
+const dropped = (e: DragEvent) => { e.preventDefault(); const f = e.dataTransfer?.files[0]; if (f) void call('openPath', studio.pathOf(f)); };
+document.addEventListener('drop', dropped);
 
 /* ---------- what the app tells ---------- */
 studio.on((kind, d) => {
@@ -970,13 +1039,13 @@ studio.on((kind, d) => {
     document.title = `${S.name} — Blocs Studio`;
     $('#b-name').textContent = S.name;
     for (const f of frames.values()) f.remove();
-    (beside = false), $('#pages').classList.remove('beside'), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
+    (beside = false), $('#pages').classList.remove('beside', 'closing'), outs.forEach((o) => (o.w.document.title = o.w.document.title.replace(/— .*$/, '— ' + S.name))), (askedOf = ''), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
     $('#c-list').innerHTML = $('#c-text').textContent = '';
     $('#c-sum').textContent = 'Sortie';
     $('#c-out').className = '';
     if (boardList) void loadBoards();
     // a program written by hand opens on its code
-    if (page === 'code') setTimeout(() => page === 'code' && void openCode(), 0);
+    if (seen('code')) setTimeout(() => seen('code') && void openCode(), 0);
     else if (page === 'blocs') setTimeout(() => page === 'blocs' && !frames.size && void go('code'), 1500);
   } else if (kind === 'view') {
     showView(d.view);
@@ -989,7 +1058,7 @@ studio.on((kind, d) => {
   else if (kind === 'go') void go(d.page);
   else if (kind === 'showCode') void go('code');
   else if (kind === 'sent') void loadSent();
-  else if (kind === 'fileChanged') { if (cur2 === d.file) { saved.delete(d.file); if (cur !== d.file) void split(); } if (cur === d.file) saved.delete(d.file), states.delete(d.file), (cur = ''); if (page === 'code') void openFile(d.file); }
+  else if (kind === 'fileChanged') { if (cur2 === d.file) { saved.delete(d.file); if (cur !== d.file) void split(); } if (cur === d.file) saved.delete(d.file), states.delete(d.file), (cur = ''); if (seen('code')) void openFile(d.file); }
   else if (kind === 'toast') toast(d.level, d.text);
   else if (kind === 'ask') {
     const answer = (v: unknown) => void call('answer', d.id, v);

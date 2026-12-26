@@ -1211,6 +1211,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       case 'saveFile': {
         // a project file, or the printable sheet (HTML): the user picks where to save it
         const name = String(msg.name || 'projet.blocs.json').replace(/[^\w.\-]/g, '_');
+        if (STUDIO && name.endsWith('-fiche.html')) { void vscode.commands.executeCommand('blocsStudio.pdf', name.replace(/html$/, 'pdf'), String(msg.content)); break; }
         const target = await vscode.window.showSaveDialog({
           defaultUri: vscode.Uri.file(path.join(sketchFolder() ?? os.homedir(), STUDIO ? name.replace(/\.blocs\.json$/, '.blocs') : name)),
           filters: name.endsWith('.html') ? { 'Page web': ['html'] } : name.endsWith('.csv') ? { Tableau: ['csv'] } : { 'Projet Blocs': STUDIO ? ['blocs'] : ['json'] },

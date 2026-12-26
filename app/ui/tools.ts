@@ -38,11 +38,12 @@ export const TOOLS: [string, string, string, string?][] = [
   ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['', '', ''],
   ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
+  ['copies', 'clock', 'Copies de sûreté…'], ['', '', ''],
   ['rescue', 'tools', 'Ma carte ne répond plus…'],
 ];
 export function tool(id: string) {
   if (/^(options|ota|many|debug|pack|save|send|files)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+  ({ copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
 }
 
 /* ---------- options of the board ---------- */
@@ -108,6 +109,7 @@ async function ota() {
     const address = f('address'), password = o.own ? o.pass : f('password');
     if (!/^[A-Za-z0-9][\w.-]+$/.test(address)) return toast('warn', 'Écris l’adresse donnée par la carte, par exemple 192.168.1.42.');
     S.ota = { address, password };
+    localStorage.setItem('blocs-wifi-adresse', address); // the same one in the blocks
     void call('remember', 'ota:' + S.folder, S.ota);
     d.close();
     sh.setFull(sh.full());
@@ -253,4 +255,34 @@ export function unpack(m: { core?: string; libs: { name: string; version: string
     r.bad.length ? toast('error', `Pas installé : ${r.bad.join(', ')}.`) : toast('info', 'Tout est installé : le projet est prêt.');
   });
   return d;
+}
+
+/* ---------- dated copies in another folder ---------- */
+async function copies(name?: string): Promise<void> {
+  const c = await call('copies', name), mine = c.name === c.mine;
+  $('dialog.copies')?.remove();
+  const day = (at: number) => { const d = new Date(at), n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400e3); return n === 0 ? 'Aujourd’hui' : n === 1 ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', ...(n > 300 ? { year: 'numeric' } : {}) }); };
+  const hour = (at: number) => new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), ko = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} Ko` : `${(n / 1048576).toFixed(1).replace('.', ',')} Mo`);
+  let last = '';
+  const rows = c.list.map((x: any) => `${day(x.at) !== last ? `<small>${esc((last = day(x.at)))}</small>` : ''}<div class="copy"><b>${hour(x.at)}</b><span>${x.files} fichier${x.files > 1 ? 's' : ''}, ${ko(x.size)}${x.hand ? ' · faite à la main' : ''}</span>${mine ? `<button data-back="${esc(x.id)}">Revenir à cette date</button>` : ''}<button data-open="${esc(x.id)}">Ouvrir à part</button></div>`).join('');
+  const d = modal(`<h2>Copies de sûreté</h2><p class="hint">Une copie datée de tes projets dans un autre dossier : OneDrive, une clé USB… Elle se fait toute seule quand quelque chose a changé, toutes les dix minutes, et quand tu quittes le projet.</p>
+    <div class="row"><input readonly value="${esc(c.dir)}" placeholder="Aucun dossier choisi" aria-label="Dossier des copies"><button data-a="dir"${c.dir ? '' : ' class="main"'}>${icon('folder', 15)}Choisir…</button></div>
+    ${c.dir && !c.there ? `<p class="warn">${icon('warn', 15)} Ce dossier n’est pas là. Si c’est une clé, branche-la.</p>` : ''}
+    ${c.dir ? `<div class="row"><label><input type="checkbox" data-a="on"${c.on ? ' checked' : ''}> Copier tout seul</label><span class="fill"></span><button data-a="now"${c.there ? '' : ' disabled'}>${icon('copy', 15)}Copier maintenant</button></div>` : ''}
+    ${c.projects.length ? `<div class="row"><label>Projet <select data-a="which">${[...new Set([...(c.mine ? [c.mine] : []), ...c.projects])].map((n: any) => `<option${n === c.name ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></label></div>` : ''}
+    <div class="copy-list">${rows || (c.dir ? '<p class="hint">Pas encore de copie de ce projet.</p>' : '')}</div><footer><button data-v="">Fermer</button></footer>`, () => {});
+  d.classList.add('wide', 'copies');
+  const again = (n?: string) => (d.close(), copies(n));
+  on(d, '[data-a=dir]', async () => { const dir = await call('pickFolder'); if (dir) await call('copySet', { dir, on: true }), await call('copyNow').catch(() => null), await again(); });
+  on(d, '[data-a=now]', (b) => void busy(b, 'Copie…', async () => { const r = await call('copyNow'); toast('info', r ? 'Projet copié.' : 'Rien n’a changé depuis la dernière copie.'); await again(); }));
+  d.querySelector<HTMLInputElement>('[data-a=on]')?.addEventListener('change', (e) => void call('copySet', { dir: c.dir, on: (e.target as HTMLInputElement).checked }));
+  d.querySelector<HTMLSelectElement>('[data-a=which]')?.addEventListener('change', (e) => void again((e.target as HTMLSelectElement).value));
+  $('.copy-list', d).onclick = async (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button'), x = c.list.find((y: any) => y.id === (b?.dataset.back ?? b?.dataset.open));
+    if (!b || !x) return;
+    if (b.dataset.back && !(await confirm_(`Remettre le projet comme le ${new Date(x.at).toLocaleDateString('fr-FR')} à ${hour(x.at)} ? Le projet actuel est copié avant.`, 'Revenir'))) return;
+    d.close();
+    await call(b.dataset.back ? 'copyBack' : 'copyOpen', c.name, x.id);
+    toast('info', b.dataset.back ? 'Projet remis à cette date. Ce que tu avais avant est la dernière copie de la liste.' : 'Copie ouverte comme un nouveau projet.');
+  };
 }
