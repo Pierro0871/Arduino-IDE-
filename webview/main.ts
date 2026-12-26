@@ -2,6 +2,7 @@ import { SendCard, Prog, Retry, leftText } from './sendcard';
 import { initPinout, palName } from './pinout';
 import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
+import { setupMotion } from './motion';
 import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
 import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './statemachine';
@@ -10672,6 +10673,7 @@ function searchBlocks() {
 }
 
 initWindows();
+setupMotion();
 /* Dialogs redraw their inside on each click: the « pop » animation only plays when they open. */
 new MutationObserver((muts) => {
   for (const m of muts) for (const n of Array.from(m.addedNodes)) if (n instanceof HTMLElement && n.querySelector?.(':scope > .dr-panel')) setTimeout(() => n.classList.add('shown'), 250);

@@ -671,6 +671,7 @@ async function showFix(fix: Fix, retry: () => void) {
 
 /** « Signaler un problème » : opens a new GitHub issue already filled with the useful facts (also copied). */
 async function reportProblem(context: vscode.ExtensionContext) {
+  if (STUDIO) return void (await vscode.commands.executeCommand('blocsStudio.report'));
   const cli = findCli();
   const ports = cli ? (await listPorts(cli)).map((p) => `${p.address} ${p.name}`.trim()) : [];
   let log = '';

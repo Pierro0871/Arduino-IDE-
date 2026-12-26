@@ -39,11 +39,31 @@ export const TOOLS: [string, string, string, string?][] = [
   ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
   ['copies', 'clock', 'Copies de sûreté…'], ['', '', ''],
-  ['rescue', 'tools', 'Ma carte ne répond plus…'],
+  ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…'],
 ];
 export function tool(id: string) {
   if (/^(options|ota|many|debug|pack|save|send|files)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+  ({ report, copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+}
+
+/* ---------- a problem to tell ---------- */
+/** The file is read before it is sent: what it holds is shown, and it stays here until the person sends it. */
+function report() {
+  const d = modal(`<h2>Signaler un problème</h2><p>L’appli prépare un fichier avec son journal et ses réglages. Il reste sur ton ordinateur : c’est toi qui l’envoies.</p>
+    <label class="col">Que se passe-t-il ?<textarea id="rp-say" rows="3" placeholder="Quand je clique sur…, il se passe…"></textarea></label>
+    <label class="big"><input type="checkbox" id="rp-proj"><span><b>Ajouter mon projet</b> Utile si le problème vient du programme ou du montage.</span></label>
+    <p class="hint">${icon('check', 13)} Les mots de passe, les noms de Wi-Fi et ton nom d’utilisateur sont enlevés.</p>
+    <details><summary>Voir ce qu’il contient</summary><pre class="scroll" id="rp-text"></pre></details>
+    <footer><button data-v="">Annuler</button><button id="rp-web">Ouvrir la page GitHub</button><button class="main" id="rp-save">Enregistrer le fichier</button></footer>`, () => {});
+  d.classList.add('wide');
+  const make = (): Promise<string> => call('report', $<HTMLTextAreaElement>('#rp-say', d).value, $<HTMLInputElement>('#rp-proj', d).checked), pre = $('#rp-text', d), more = $<HTMLDetailsElement>('details', d);
+  const draw = async () => { if (more.open) pre.textContent = await make(); };
+  more.addEventListener('toggle', () => void draw());
+  $('#rp-proj', d).onchange = () => void draw();
+  let soon = 0;
+  $('#rp-say', d).oninput = () => (clearTimeout(soon), (soon = window.setTimeout(() => void draw(), 500)));
+  $('#rp-save', d).onclick = async () => { if (await call('reportSave', await make())) d.close(), toast('info', 'Rapport enregistré. Joins ce fichier à ton message pour l’envoyer.'); };
+  $('#rp-web', d).onclick = () => void call('link', 'https://github.com/Pierro0871/Arduino-IDE-/issues/new?title=' + encodeURIComponent('Problème : ') + '&body=' + encodeURIComponent(($<HTMLTextAreaElement>('#rp-say', d).value || '(décris le problème)') + '\n\nGlisse ici le fichier du rapport.'));
 }
 
 /* ---------- options of the board ---------- */

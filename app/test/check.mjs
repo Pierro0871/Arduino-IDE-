@@ -163,4 +163,26 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual(tooMany([at(0), at(0, 5), at(3), at(3, 1), at(3, 2, true), at(60), at(61), at(100)], now), ['3:1', '61:0']);
 }
 
+/* the diary and the report: nothing private */
+{
+  const J = await load('src/journal.ts'), secrets = J.secretsIn({ a: { password: 'motSecret1' }, workspace: { fields: { SSID: 'Livebox-77', PASS: 'cle"wifi' } }, t: '#define ENVOI_MOT_DE_PASSE "ota!42"\nWiFi.begin("ReseauMaison", "abc def");\nconst char* password = "zzTop99";' });
+  assert.deepEqual(['motSecret1', 'Livebox-77', 'cle"wifi', 'ReseauMaison', 'abc def', 'zzTop99', 'ota!42'].filter((x) => !secrets.has(x) && !secrets.has(JSON.stringify(x).slice(1, -1))), []);
+  const t = J.reportText({ say: 'Mon mot motSecret1', facts: [['Système', 'Windows']], settings: { projects: 'C:\\Users\\camille\\Documents', otaPassword: 'x' }, journal: 'C:\\Users\\camille\\a.ino --auth=ota!42 cam@exemple.fr AA:BB:CC:DD:EE:FF /home/Camille/x', project: { 'blocs.json': JSON.stringify({ PASS: 'cle"wifi', S: 'Livebox-77' }) }, home: 'C:\\Users\\camille', secrets });
+  for (const x of ['motSecret1', 'Livebox', 'cle\\"wifi', 'camille', 'Camille', 'ota!42', 'exemple.fr', 'AA:BB']) assert(!t.includes(x), x + '\n' + t);
+  assert(t.includes('~\\\\Documents') && t.includes('Windows'));
+}
+/* what an installation needs, and how far it is */
+{
+  const I = await load('src/install.ts'), sys = (n, s) => ['x86_64-mingw32', 'i686-mingw32', 'x86_64-pc-linux-gnu'].map((host) => ({ host, url: 'u', archiveFileName: n + host, size: String(s) }));
+  const ix = [{ packages: [{ name: 'esp', platforms: [{ architecture: 'x', version: '2', size: '1000000', archiveFileName: 'p', toolsDependencies: [{ packager: 'esp', name: 'gcc', version: '1' }, { packager: 'autre', name: 'dfu', version: '3' }, { packager: 'esp', name: 'vieux', version: '1' }] }], tools: [{ name: 'gcc', version: '1', systems: sys('g', 9e6) }, { name: 'vieux', version: '1', systems: sys('v', 5) }] }] }, null, { packages: [{ name: 'autre', tools: [{ name: 'dfu', version: '3', systems: sys('d', 5e5) }] }] }];
+  const p = I.planOf(ix, 'esp:x', '2', 'win32', (_p, n) => n === 'vieux');
+  assert.deepEqual(p.files.map((f) => f.file), ['gx86_64-mingw32', 'dx86_64-mingw32', 'p']), assert.equal(p.total, 10.5e6), assert.equal(I.planOf(ix, 'esp:x', '9', 'win32', () => false), null);
+  const m = new I.Meter(p, 5e3);
+  let seen = -1, at = 0;
+  for (; at <= 10500; at += 500) { m.got(at * 1000, at); const l = m.look(at, 'download'); assert(l.percent >= seen), (seen = l.percent); if (at === 5000) assert(Math.abs(l.left - 7600) < 300, l.left); }
+  assert(seen > 70 && seen < 95, seen);
+  m.opening('esp:gcc@1', at), m.opened(at + 1500), assert(m.look(at + 1500, 'unpack').percent > seen);
+  assert(I.isNetwork('Error downloading tool: dial tcp: lookup x: no such host') && !I.isNetwork('Platform not found') && !I.isNetwork('permission denied'));
+}
+
 console.log('app check OK');

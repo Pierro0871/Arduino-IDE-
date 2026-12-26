@@ -1,0 +1,31 @@
+/* Movements, the same everywhere (blocks and app): what opens comes from where it was asked, what closes leaves quickly. */
+@media (prefers-reduced-motion: no-preference) {
+  :root { --m-out: cubic-bezier(.2, .8, .2, 1); --m-in: cubic-bezier(.4, 0, 1, 1); }
+  @keyframes m-fade { from { opacity: 0; } }
+  @keyframes m-pop { from { opacity: 0; transform: translateY(10px) scale(.975); } }
+  @keyframes m-drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+  @keyframes m-side { from { opacity: .3; transform: translateX(32px); } }
+  @keyframes m-rise { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes m-toast { from { opacity: 0; transform: translateX(28px); } }
+  /* windows */
+  :root body > div:has(> .dr-panel):not([data-ghost]) { animation: m-fade .16s linear; }
+  :root body > div:has(> .dr-panel):not(.win-full, .win-side, [data-ghost]) > .dr-panel { animation: m-pop .24s var(--m-out); }
+  :root body > .win-full:not([data-ghost]) > .dr-panel { animation: m-fade .18s linear; }
+  :root body > .win-side.win-side:not([data-ghost]) > .dr-panel { animation: m-side .26s var(--m-out); }
+  dialog[open]:not([data-ghost]) { animation: m-pop .24s var(--m-out); } dialog[open]:not([data-ghost])::backdrop { animation: m-fade .18s linear; }
+  /* menus */
+  .mb-drop, .tb-menu, #menu, .blocklyContextMenu, .blocklyDropDownDiv > .blocklyMenu { animation: m-drop .15s var(--m-out); transform-origin: 20% 0; }
+  /* panels and pages */
+  .pk-b > * { animation: m-fade .18s linear; }
+  #pages > section:not([hidden]) { animation: m-fade .18s linear; } #pages > section:not([hidden]) > .page { animation: m-rise .28s var(--m-out); }
+  body[data-step=monter] #stage-wrap { animation: m-monter .2s linear; } body[data-step=simuler] #stage-wrap { animation: m-simuler .2s linear; } body[data-step=programmer] #blockly { animation: m-programmer .2s linear; } body[data-step=envoyer] #send-page > * { animation: m-rise .28s var(--m-out); }
+  @keyframes m-monter { from { opacity: .25; } } @keyframes m-simuler { from { opacity: .25; } } @keyframes m-programmer { from { opacity: .25; } }
+  .toast:not([data-ghost]) { animation: m-toast .28s var(--m-out); }
+  details[open] > :not(summary) { animation: m-rise .2s var(--m-out); }
+  button:not(:disabled):active { transform: scale(.975); }
+  /* what leaves: a picture of it, that nothing can touch */
+  [data-ghost] { pointer-events: none !important; animation: m-leave .13s var(--m-in) forwards !important; } [data-ghost] * { animation: none !important; transition: none !important; }
+  @keyframes m-leave { to { opacity: 0; } }
+  [data-ghost] > .dr-panel { animation: m-shrink .13s var(--m-in) forwards !important; } [data-ghost].win-side > .dr-panel { animation: m-slide .13s var(--m-in) forwards !important; }
+  @keyframes m-shrink { to { transform: scale(.985); } } @keyframes m-slide { to { transform: translateX(24px); } }
+}

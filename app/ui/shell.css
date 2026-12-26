@@ -217,3 +217,5 @@ dialog.files { width: min(860px, 94vw); } dialog.files.over { outline: 2px dashe
 #work-float.in, .glass #work-float.in { position: static; translate: none; width: auto; margin-top: 16px; box-shadow: none; background: var(--btn); backdrop-filter: none; }
 :root:not([data-theme=light]) .snd.snd { --snd-bad: #ff8a7a; --spin: color-mix(in srgb, var(--primary), #fff 38%); }
 body:has(#p-code:not([hidden], .folded) #c-out[data-work]) :is(#toasts, .toasts) { bottom: auto; top: 112px; }
+article:has(.inst) { flex-wrap: wrap; } .inst { flex-basis: 100%; padding: 6px 0 4px; } .inst .snd-steps { max-width: 560px; }
+#rp-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 34vh; } #rp-say { width: 100%; }

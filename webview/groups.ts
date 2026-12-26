@@ -164,22 +164,30 @@ export function planHtml(ws: Blockly.Workspace, sel: string | null): string {
 
 /** The whole program in small, with the part that is on the screen. */
 export function setupMap(ws: Blockly.WorkspaceSvg, host: HTMLElement) {
-  let rects: [number, number, number, number, string][] = [], k = 1, ox = 0, oy = 0, soon = 0;
+  let rects: [number, number, number, number, string][] = [], k = 1, ox = 0, oy = 0, soon = 0, old = true;
+  /** From the top down: the place of a block is asked to Blockly once per pile, not once per block. */
   const measure = () => {
+    old = false;
     rects = [];
-    for (const b of ws.getAllBlocks(false) as B[]) {
-      if (b.outputConnection || b.getSvgRoot().style.display === 'none' || b.isInsertionMarker()) continue;
-      let hid = false;
-      for (let p = b.getSurroundParent(); p && !hid; p = p.getSurroundParent()) hid = p.isCollapsed();
-      if (hid) continue;
-      const at = b.getRelativeToSurfaceXY(), below = b.getNextBlock() as B | null, s = b.getHeightWidth(), h = below ? below.getRelativeToSurfaceXY().y - at.y : s.height;
-      rects.push([at.x, at.y, Math.min(s.width, 700), h, b.getColour()]);
-    }
+    const pile = (from: B, x: number, y: number) => {
+      for (let b: B | null = from; b; b = b.getNextBlock() as B | null) {
+        if (b.isInsertionMarker()) continue;
+        const next = b.getNextBlock() as B | null, h = next ? next.relativeCoords.y : b.height;
+        rects.push([x, y, Math.min(b.width, 700), h, b.getColour()]);
+        if (!b.isCollapsed()) for (const i of b.inputList) {
+          const c = i.type === Blockly.inputs.inputTypes.STATEMENT ? (i.connection?.targetBlock() as B | null) : null;
+          if (c) pile(c, x + c.relativeCoords.x, y + c.relativeCoords.y);
+        }
+        if (next) (x += next.relativeCoords.x), (y += next.relativeCoords.y);
+      }
+    };
+    for (const b of ws.getTopBlocks(false) as B[]) if (!b.outputConnection) pile(b, b.relativeCoords.x, b.relativeCoords.y);
   };
   const draw = () => {
     soon = 0;
     const cv = host.querySelector<HTMLCanvasElement>('.pl-map');
     if (!cv || !cv.offsetWidth) return;
+    if (old) measure();
     const dpr = devicePixelRatio || 1, W = cv.offsetWidth, H = cv.offsetHeight, g = cv.getContext('2d')!;
     if (cv.width !== Math.round(W * dpr)) (cv.width = Math.round(W * dpr)), (cv.height = Math.round(H * dpr));
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -207,5 +215,5 @@ export function setupMap(ws: Blockly.WorkspaceSvg, host: HTMLElement) {
   for (const n of ['pointerup', 'pointercancel']) host.addEventListener(n, () => (held = false));
   ws.addChangeListener((e) => e.type === Blockly.Events.VIEWPORT_CHANGE && (soon ||= requestAnimationFrame(draw)));
   new ResizeObserver(() => (soon ||= requestAnimationFrame(draw))).observe(host);
-  return { refresh: () => (measure(), draw()) };
+  return { refresh: () => ((old = true), (soon ||= requestAnimationFrame(draw))) };
 }

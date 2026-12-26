@@ -138,6 +138,7 @@ export class Memento {
       if (fs.existsSync(file)) fs.copyFileSync(file, file + '.abime'); // unreadable: kept aside, not lost
     }
   }
+  all() { return this.data; }
   get<T>(key: string, dflt?: T): T | undefined { return (this.data[key] as T) ?? dflt; }
   async update(key: string, value: unknown) {
     if (value === undefined) delete this.data[key];

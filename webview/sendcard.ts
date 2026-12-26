@@ -1,13 +1,15 @@
 /* The card of an upload, the same in the blocks, in the code and by Wi-Fi: what is being done now, how far, how long is left.
  * The news come twice a second; between two of them the bar and the seconds go on by themselves. */
-export type Phase = 'build' | 'connect' | 'write' | 'check' | 'restart';
+export type Phase = 'build' | 'connect' | 'write' | 'check' | 'restart' | (string & {});
 export interface Prog {
   step: 'build' | 'send'; steps: number; percent: number | null; left: number | null; files: number;
   phase?: Phase; phases?: Phase[]; where?: string; chip?: string; bytes?: [number, number]; rough?: boolean; late?: boolean; again?: boolean;
+  /** Another work than an upload: its sentence, what is on the right, the names of its steps. */
+  say?: string; right?: string; names?: Record<string, string>;
 }
 type T = (text: string) => string;
 /** What can be done after a failure (src/boards.ts). */
-export interface Retry { again: boolean; how?: 'slow' | 'old'; boot?: boolean }
+export interface Retry { again: boolean; label?: string; how?: 'slow' | 'old'; boot?: boolean }
 export type Act = 'stop' | 'again' | 'slow' | 'old' | 'boot';
 const NAMES: Record<Phase, string> = { build: 'Compiler', connect: 'Se connecter', write: 'Envoyer', check: 'Vérifier', restart: 'Redémarrer' };
 
@@ -19,6 +21,7 @@ export function leftText(ms: number, t: T, rough = false) {
 }
 /** What is being done, in one sentence. */
 export function saying(p: Prog, t: T, port = '', ahead = false): string {
+  if (p.say) return p.say;
   const phase = p.phase ?? (p.step === 'build' ? 'build' : 'write');
   if (phase === 'build') {
     if (p.where === 'core') return t('Je prépare le cœur de la carte');
@@ -121,7 +124,7 @@ export class SendCard {
       this.end_ = !this.end_ || Math.abs(gap) > 0.4 * p.left + 1500 ? end : this.end_ + gap * 0.3;
     }
     this.heard = now;
-    this.put(this.q('.snd-foot').lastElementChild as HTMLElement, p.bytes && p.bytes[0] > 0 && phase === 'write' ? `${ko(p.bytes[0])} ${this.t('sur')} ${ko(p.bytes[1])} ${this.t('Ko')}` : phase === 'build' && p.files > 1 ? `${p.files} ${this.t('fichiers compilés')}` : '');
+    this.put(this.q('.snd-foot').lastElementChild as HTMLElement, p.right !== undefined ? p.right : p.bytes && p.bytes[0] > 0 && phase === 'write' ? `${ko(p.bytes[0])} ${this.t('sur')} ${ko(p.bytes[1])} ${this.t('Ko')}` : phase === 'build' && p.files > 1 ? `${p.files} ${this.t('fichiers compilés')}` : '');
     this.go();
   }
   /** Finished: the bar goes to its end, or the step that failed is shown. */
@@ -132,7 +135,7 @@ export class SendCard {
     this.set(how === 'off' ? 'off' : ok ? 'ok' : 'bad');
     this.boot = false;
     const t = this.t, key = (a: Act, text: string, main = false) => `<button data-snd="${a}"${main ? ' class="primary main"' : ''}>${text}</button>`;
-    this.q('.snd-more').innerHTML = !retry?.again ? '' : (retry.boot ? bootHtml(t) : '') + `<div class="snd-acts">${retry.boot ? key('boot', t('Réessayer avec BOOT'), true) : key('again', t(how === 'off' ? 'Recommencer' : 'Réessayer'), !retry.how || how === 'off')}${retry.how === 'slow' ? key('slow', t('Réessayer plus lentement'), !retry.boot) : retry.how === 'old' ? key('old', t('Essayer comme un ancien Nano'), true) : ''}</div>`;
+    this.q('.snd-more').innerHTML = !retry?.again ? '' : (retry.boot ? bootHtml(t) : '') + `<div class="snd-acts">${retry.boot ? key('boot', t('Réessayer avec BOOT'), true) : key('again', retry.label ?? t(how === 'off' ? 'Recommencer' : 'Réessayer'), !retry.how || how === 'off')}${retry.how === 'slow' ? key('slow', t('Réessayer plus lentement'), !retry.boot) : retry.how === 'old' ? key('old', t('Essayer comme un ancien Nano'), true) : ''}</div>`;
     this.q('.snd-bar').classList.remove('unknown');
     this.say(title);
     const [a, b] = Array.from(this.q('.snd-foot').children);
@@ -147,7 +150,7 @@ export class SendCard {
     ol.hidden = !many;
     if (ol.dataset.list !== list.join()) {
       ol.dataset.list = list.join();
-      ol.innerHTML = list.map((x) => `<li><i><svg viewBox="0 0 20 20" aria-hidden="true"><path class="yes" pathLength="1" d="M5 10.5 8.6 14 15 6.5"/><path class="no" pathLength="1" d="M6 6l8 8M14 6l-8 8"/></svg></i><b>${this.t(NAMES[x])}</b><small></small></li>`).join('');
+      ol.innerHTML = list.map((x) => `<li><i><svg viewBox="0 0 20 20" aria-hidden="true"><path class="yes" pathLength="1" d="M5 10.5 8.6 14 15 6.5"/><path class="no" pathLength="1" d="M6 6l8 8M14 6l-8 8"/></svg></i><b>${this.p?.names?.[x] ?? this.t(NAMES[x])}</b><small></small></li>`).join('');
     }
     const k = list.indexOf(now as Phase);
     list.forEach((x, i) => {

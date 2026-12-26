@@ -1,4 +1,5 @@
 /* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
+import { setupMotion } from '../../webview/motion';
 import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
@@ -965,7 +966,19 @@ $('#s-send').onkeydown = (e) => { const d = e.key === 'ArrowUp' ? -1 : e.key ===
 /* ---------- boards ---------- */
 $('#p-cartes').innerHTML = `<div class="page"><h1>Cartes</h1><p>Chaque famille de cartes s’installe une fois. Il faut Internet pendant l’installation, plus ensuite. Uno, Nano et Mega sont déjà dans l’appli.</p><div class="row"><input id="k-find" placeholder="Chercher une carte : Uno, ESP32, Pico…" spellcheck="false"><button id="k-new">${icon('sync', 15)}Actualiser la liste</button></div><div id="k-list"></div></div>`;
 let cards: Card[] | null = null;
-const cardNow = new Map<string, { text: string; percent: number | null }>();
+const cardNow = new Map<string, { text: string; percent: number | null }>(), cardSizes = new Map<string, string>();
+/** The installation that is going on: the same card as an upload. It stays on the page while the list is drawn again. */
+const instCard = new SendCard(document, (x) => x), INST = { list: 'Liste', download: 'Télécharger', unpack: 'Installer', ready: 'Vérifier' };
+let instId = '', instVersion = '';
+instCard.act = (a) => { if (a === 'stop') void call('cardStop'); else if (instId) void runCard('install', instId, instVersion); };
+const sizeText = (n: number) => (n >= 1e9 ? (n / 1e9).toFixed(1).replace('.', ',') + ' Go' : Math.max(1, Math.round(n / 1e6)) + ' Mo');
+/** What the usual families would download, said before the click. */
+async function loadSizes() {
+  for (const c of cards ?? []) if (c.id in STARS && !c.installed && !cardSizes.has(c.id)) {
+    const s = await call('cardSize', c.id, c.latest);
+    if (s?.total) cardSizes.set(c.id, `${sizeText(s.total - s.have)} à télécharger${s.have > 1e6 ? ` (${sizeText(s.have)} déjà là)` : ''}, une seule fois`), drawCards();
+  }
+}
 const STARS: Record<string, string> = { 'arduino:avr': 'Uno, Nano, Mega : à installer en premier', 'esp32:esp32': 'ESP32, ESP32-S3, ESP32-C3', 'esp8266:esp8266': 'ESP8266, NodeMCU, Wemos D1' };
 async function loadCards(refresh: boolean) {
   $('#k-list').innerHTML = `<p class="wait"><span class="spin"></span>${refresh ? 'Téléchargement de la liste…' : 'Lecture de la liste…'}</p>`;
@@ -974,25 +987,38 @@ async function loadCards(refresh: boolean) {
   cards = r.items;
   if (r.error) toast('error', r.error);
   drawCards();
+  void loadSizes();
 }
 function drawCards() {
   const q = $<HTMLInputElement>('#k-find').value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-  const list = (cards ?? []).filter((c) => !q || (c.name + c.id + c.by + c.boards.join(' ')).toLowerCase().includes(q)).sort((a, b) => Number(!!b.installed) - Number(!!a.installed) || Number(/DEPRECATED/i.test(a.name)) - Number(/DEPRECATED/i.test(b.name)) || Number(b.id in STARS) - Number(a.id in STARS));
+  const list = (cards ?? []).filter((c) => !q || (c.name + c.id + c.by + c.boards.join(' ')).toLowerCase().includes(q)).sort((a, b) => Number(b.id === instId && instCard.state !== 'idle') - Number(a.id === instId && instCard.state !== 'idle') || Number(!!b.installed) - Number(!!a.installed) || Number(/DEPRECATED/i.test(a.name)) - Number(/DEPRECATED/i.test(b.name)) || Number(b.id in STARS) - Number(a.id in STARS));
+  const held = instCard.state !== 'idle' && instId;
   $('#k-list').innerHTML = list.slice(0, 60).map((c) => {
     const w = cardNow.get(c.id), newer = c.installed && c.installed !== c.latest, hit = q ? c.boards.filter((b) => b.toLowerCase().includes(q)) : [];
     const shown = [...hit, ...c.boards.filter((b) => !hit.includes(b))].slice(0, 6);
-    return `<article class="${c.installed ? 'in' : ''}" data-id="${esc(c.id)}"><div><h2>${esc(c.name)} ${c.installed ? `<em>${icon('check', 13)} ${esc(c.installed)}</em>` : ''}</h2><p>${esc(STARS[c.id] ?? '')}${STARS[c.id] ? '<br>' : ''}<small>${esc(shown.join(', '))}${c.boards.length > shown.length ? ` et ${c.boards.length - shown.length} autres` : ''} · par ${esc(c.by)}</small></p></div>
-      <div class="act">${w ? `<div class="prog"><span>${esc(w.text)}${w.percent === null ? '…' : ` ${Math.round(w.percent)} %`}</span><div class="bar"><i style="width:${w.percent ?? 100}%"${w.percent === null ? ' class="any"' : ''}></i></div></div>` : `<select title="Version">${c.versions.map((v) => `<option${v === (newer ? c.latest : c.installed || c.latest) ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select><button data-k="install" class="${!c.installed || newer ? 'main' : ''}"${cardNow.size ? ' disabled' : ''}>${!c.installed ? 'Installer' : newer ? 'Mettre à jour' : 'Changer'}</button>${c.installed ? `<button data-k="uninstall"${cardNow.size ? ' disabled' : ''}>Supprimer</button>` : ''}`}</div></article>`;
+    return `<article class="${c.installed ? 'in' : ''}" data-id="${esc(c.id)}"><div><h2>${esc(c.name)} ${c.installed ? `<em>${icon('check', 13)} ${esc(c.installed)}</em>` : ''}</h2><p>${esc(STARS[c.id] ?? '')}${STARS[c.id] ? '<br>' : ''}<small>${esc(shown.join(', '))}${c.boards.length > shown.length ? ` et ${c.boards.length - shown.length} autres` : ''} · par ${esc(c.by)}</small>${!c.installed && cardSizes.has(c.id) ? `<br><small>${icon('download', 12)} ${esc(cardSizes.get(c.id))}</small>` : ''}</p></div>
+      <div class="act">${held === c.id && instCard.state === 'going' ? '' : w ? `<div class="prog"><span>${esc(w.text)}${w.percent === null ? '…' : ` ${Math.round(w.percent)} %`}</span><div class="bar"><i style="width:${w.percent ?? 100}%"${w.percent === null ? ' class="any"' : ''}></i></div></div>` : `<select title="Version">${c.versions.map((v) => `<option${v === (newer ? c.latest : c.installed || c.latest) ? ' selected' : ''}>${esc(v)}</option>`).join('')}</select><button data-k="install" class="${!c.installed || newer ? 'main' : ''}"${cardNow.size ? ' disabled' : ''}>${!c.installed ? 'Installer' : newer ? 'Mettre à jour' : 'Changer'}</button>${c.installed ? `<button data-k="uninstall"${cardNow.size ? ' disabled' : ''}>Supprimer</button>` : ''}`}</div>${held === c.id ? '<div class="inst"></div>' : ''}</article>`;
   }).join('') || '<p>Aucune carte trouvée. Pour une carte moins courante, ajoute son adresse dans les Réglages.</p>';
+  $('#k-list').querySelector('.inst')?.append(instCard.el);
 }
 $('#k-find').oninput = drawCards;
 $('#k-new').onclick = () => void loadCards(true);
 async function runCard(op: 'install' | 'uninstall', id: string, version?: string): Promise<boolean> {
+  const c = cards?.find((x) => x.id === id);
+  if (op === 'install') version ||= c?.latest;
+  const big = op === 'install' && !!version;
+  if (big) {
+    (instId = id), (instVersion = version!), cardSizes.delete(id);
+    instCard.start();
+    $('#p-cartes').scrollTo({ top: 0, behavior: 'smooth' });
+    instCard.show({ step: 'build', steps: 1, percent: null, left: null, files: 0, phase: 'list', phases: Object.keys(INST), names: INST, say: 'Je prépare l’installation', right: '' });
+  }
   cardNow.set(id, { text: op === 'install' ? 'Préparation' : 'Suppression', percent: null });
   drawCards();
   try {
     const r = await call('card', op, id, version);
-    if (!r.ok) toast('error', `${op === 'install' ? 'Installation' : 'Suppression'} impossible : ${r.text}`);
+    if (big) instCard.finish(r.ok || (r.stopped ? 'off' : false), r.ok ? `${c?.name ?? 'La carte'} : c’est installé` : r.stopped ? 'Installation arrêtée' : r.network ? 'Internet ne répond pas' : 'L’installation a échoué', r.ok ? 'Branche ta carte : l’appli la reconnaît toute seule.' : r.stopped ? 'Ce qui est déjà téléchargé est gardé.' : r.text, r.ok ? undefined : { again: true, label: 'Reprendre' });
+    else if (!r.ok) toast('error', `${op === 'install' ? 'Installation' : 'Suppression'} impossible : ${r.text}`);
     return r.ok;
   } finally {
     cardNow.delete(id);
@@ -1000,6 +1026,7 @@ async function runCard(op: 'install' | 'uninstall', id: string, version?: string
     void loadBoards();
     cards = (await call('cards', false)).items;
     drawCards();
+    void loadSizes();
   }
 }
 $('#k-list').onclick = async (e) => {
@@ -1015,7 +1042,7 @@ async function welcome() {
   const local = await call('offline');
   const d = modal(`<h2>Bienvenue dans Blocs Studio</h2><p>Coche tes cartes : elles s’installent une seule fois.${local ? '' : ' Il faut Internet.'}</p>
     <label class="big"><input type="checkbox" value="arduino:avr" checked><span><b>Arduino</b> Uno, Nano, Mega. Nécessaire aussi pour la simulation.${local ? ' Déjà dans l’appli : pas besoin d’Internet.' : ''}</span></label>
-    <label class="big"><input type="checkbox" value="esp32:esp32"><span><b>ESP32</b> ESP32, S3, C3. À télécharger : plusieurs centaines de Mo, l’installation est longue.</span></label>
+    <label class="big"><input type="checkbox" value="esp32:esp32"><span><b>ESP32</b> ESP32, S3, C3. Gros téléchargement : tu peux continuer à utiliser l’appli pendant ce temps.</span></label>
     <label class="big"><input type="checkbox" value="esp8266:esp8266"><span><b>ESP8266</b> NodeMCU, Wemos D1</span></label>
     <footer><button data-v="non">Plus tard</button><button class="main" data-v="oui">Installer</button></footer>`, async (v) => {
     void call('remember', 'welcomed', true);
@@ -1039,9 +1066,10 @@ function drawSettings() {
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
     <h2>Cartes</h2><label class="col">Adresses des autres cartes, une par ligne<textarea data-s="urls" rows="4" spellcheck="false">${esc(s.urls.join('\n'))}</textarea></label>
     <h2>Appli</h2>${box('autoUpdate', '<b>Chercher une nouvelle version au démarrage</b>')}
-    <p>Version ${esc(S.version)} <button id="g-up">Chercher une mise à jour</button> <button id="g-lic">Projet sur GitHub</button></p>
+    <p>Version ${esc(S.version)} <button id="g-up">Chercher une mise à jour</button> <button id="g-rep">Signaler un problème</button> <button id="g-lic">Projet sur GitHub</button></p>
     <p class="hint">La compilation et l’envoi utilisent arduino-cli, un programme libre d’Arduino (licence GPL 3), livré à côté de l’appli. Ses cartes et ses bibliothèques sont partagées avec l’Arduino IDE.</p></div>`;
   $('#g-up').onclick = () => void call('update');
+  $('#g-rep').onclick = () => tool('report');
   $('#g-lic').onclick = () => void call('link', 'https://github.com/Pierro0871/Arduino-IDE-');
   $('#g-dir').onclick = async () => { const d = await call('pickFolder'); if (d) set('projects', d), drawSettings(); };
 }
@@ -1159,15 +1187,19 @@ studio.on((kind, d) => {
     drawSerial(d.state === 'off' ? '' : d.state);
     if (d.error) toast('error', d.error);
   } else if (kind === 'debug') { if (starting && d.state !== 'off') starting = false; told(d); if (byBlocks && !starting) sendTo('blocsArduino', { type: 'debugState', d }), d.state === 'off' && (byBlocks = false); }
+  else if (kind === 'report') tool('report');
   else if (kind === 'zip') void zip(d.file);
   else if (kind === 'pack') setTimeout(() => unpack(d), 600);
   else if (kind === 'card') {
     if (d.done) return;
+    if (d.stage) return instCard.state === 'going' && instCard.show({ step: 'build', steps: 1, percent: d.percent, left: d.left, files: 0, phase: d.stage, phases: Object.keys(INST), names: INST, say: d.say, right: d.right });
     const old = cardNow.get(d.id);
     cardNow.set(d.id, { text: d.text, percent: d.percent });
     if (old?.text !== d.text || Math.round(old?.percent ?? -1) !== Math.round(d.percent ?? -1)) drawCards();
   }
 });
+setupMotion();
+addEventListener('error', (e) => void studio.call('noted', `${e.message} (${e.lineno})`).catch(() => {}));
 void go('blocs');
 void call('start').then((r) => {
   Object.assign(S, r);
@@ -1176,5 +1208,14 @@ void call('start').then((r) => {
   $('#b-name').textContent = S.name;
   if (S.noCli) toast('warn', 'arduino-cli n’est pas à côté de l’appli : la simulation et l’envoi utilisent celui de l’Arduino IDE s’il est installé.');
   void loadBoards();
-  void welcome().then(meetIde);
+  void welcome().then(meetIde).then(async () => {
+    const w = await call('remember', 'toInstall');
+    if (w?.id) toast('info', `L’installation de la carte ${w.id.split(':')[1].toUpperCase()} n’est pas finie. Ce qui est téléchargé est gardé.`, ['Reprendre', 'Plus tard'], async (v) => {
+      if (v === 'Plus tard') return void call('remember', 'toInstall', null);
+      if (v !== 'Reprendre') return;
+      await go('cartes');
+      if (!cards) await loadCards(false);
+      void runCard('install', w.id, w.version);
+    });
+  });
 });

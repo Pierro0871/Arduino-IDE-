@@ -1,6 +1,6 @@
 /* Blocs Studio: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
 import { lineTool, SentLog } from './sent';
-import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { spawn, type ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
@@ -13,6 +13,8 @@ import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards
 import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uploadHelp';
 import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } from '../../src/progress';
 import { makeTools } from './tools';
+import { Install, got, planIn, size } from './install';
+import { Journal, reportText, secretsIn } from './journal';
 import { adopt, hashOf, prune } from './fast';
 import { Copies } from './backup';
 import { watchPorts } from '../../src/plugged';
@@ -24,12 +26,16 @@ const EXT = path.join(ROOT, 'ext');
 if (process.env.BLOCS_DATA) app.setPath('userData', process.env.BLOCS_DATA); // the tests: apart from the real one
 app.setAppUserModelId('fr.blocs.studio');
 if (!app.requestSingleInstanceLock()) app.quit();
-protocol.registerSchemesAsPrivileged([{ scheme: 'blocs', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+protocol.registerSchemesAsPrivileged([{ scheme: 'blocs', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
 
 let win: BrowserWindow, store: Memento, session: Session | undefined, folder: string | undefined;
 const data = (...p: string[]) => path.join(app.getPath('userData'), ...p);
 process.env.BLOCS_CARTES = data('cartes.json');
-const tell = (kind: string, d: unknown = {}) => win && !win.isDestroyed() && win.webContents.send('tell', kind, d);
+let journal: Journal | undefined;
+const tell = (kind: string, d: unknown = {}) => {
+  if (kind === 'toast' && /error|warn/.test((d as any).level)) journal?.add('Message', (d as any).text);
+  return win && !win.isDestroyed() && win.webContents.send('tell', kind, d);
+};
 
 /* ---------- settings ---------- */
 const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, fontSize: 14, cliPath: '', projects: '' };
@@ -68,6 +74,7 @@ function cli(args: string[], heard?: (text: string) => void, env?: Record<string
     p.stdout!.setEncoding('utf8').on('data', (d: string) => ((out += d), heard?.(d)));
     p.stderr!.setEncoding('utf8').on('data', (d: string) => ((err += d), heard?.(d)));
     p.on('error', (e) => done({ ok: false, out, err: err + e.message }));
+    p.on('close', (c) => c && !stopped && !inst?.stopped && journal?.add(`arduino-cli ${args.filter((a) => !/^--(auth|config|additional)|^https?:/.test(a)).slice(0, 5).join(' ')} → ${c}`, (err || out).trim().slice(-1200)));
     // before the answer, arduino-cli may write what it tried to download
     p.on('close', (c) => done({ ok: c === 0, out: args.includes('--json') && /^[^{[]+[{[]/.test(out) ? out.slice(out.search(/^\s*[{[]/m)) : out, err }));
   });
@@ -469,6 +476,7 @@ const host: Host = {
     ['arduino-new-sketch', () => openFolder(newFolder())],
     ['arduino-boards-manager:toggle', () => tell('go', { page: 'cartes' })],
     ['workbench.action.openSettings', () => tell('go', { page: 'reglages' })],
+    ['blocsStudio.report', () => tell('report')],
     ['blocsStudio.update', () => update(false)],
     ['blocsStudio.pdf', (name: string, html: string) => void pdf(name, html)],
     ['blocsStudio.freePort', () => freePort()],
@@ -489,7 +497,16 @@ async function dirsOfLibs(): Promise<string[]> {
   return (libDirs = [...new Set<string>(l.map((x: any) => x.library?.source_dir ?? x.library?.install_dir).filter(Boolean))]);
 }
 const symsOf = new Map<string, Sym[]>();
-let installing = false;
+let installing = false, inst: Install | undefined;
+let places: { data: string; downloads: string } | undefined;
+/** Where arduino-cli keeps the boards, and what it downloads. */
+async function cliPlaces() {
+  const one = async (k: string) => (await cli(['config', 'get', k])).out.trim().split('\n').pop()!.trim().replace(/^"|"$/g, '');
+  if (places) return places;
+  const data = await one('directories.data'), downloads = await one('directories.downloads');
+  return (places = { data, downloads: downloads || path.join(data, 'staging') });
+}
+const freeAt = (dir: string) => { for (let d = dir; ; d = path.dirname(d)) try { const s = fs.statfsSync(d); return s.bavail * s.bsize; } catch { if (d === path.dirname(d)) return Infinity; } };
 const calls: Record<string, (...a: any[]) => unknown> = {
   ...tools.calls, ...copyCalls,
   start: async () => {
@@ -577,16 +594,60 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     installing = true;
     try {
       const local = op === 'install' && id === 'arduino:avr' && !version && (await tools.seed().catch(() => false));
-      if (op === 'install' && !local) await cli(['core', 'update-index'], (t) => heard(id, t));
-      const r = await cli(['core', op, version ? `${id}@${version}` : id], (t) => heard(id, t));
+      let r: { ok: boolean; out: string; err: string; network?: boolean };
+      if (op === 'install' && !local && version) {
+        const at = await cliPlaces(), plan = planIn(at.data, id, version), need = (plan?.total ?? 0) * 4, free = freeAt(at.data);
+        if (need > free) return { ok: false, text: `Il faut environ ${size(need)} libres sur le disque, il en reste ${size(free)}.` };
+        void store.update('studio.toInstall', { id, version });
+        inst = new Install({ ...at, cli: (a, h, b) => cli(a, h, undefined, b), stop: stopTree, online: () => net.isOnline(), fetch: (u, o) => net.fetch(u, o), pace: store.get<number>('studio.pace'), tell: (v) => (tell('card', v), onIcon({ percent: v.percent })) }, id, version);
+        r = await inst.run();
+        if (r.ok && inst.meter) void store.update('studio.pace', Math.round(inst.meter.learnt));
+        const off = inst.stopped;
+        // what was downloaded stays: « Reprendre » goes on from there
+        if (r.ok || off) void store.update('studio.toInstall', undefined);
+        onIcon({ done: true, ok: r.ok, stopped: off });
+        if (off) return { ok: false, stopped: true, text: 'Installation arrêtée. Ce qui est déjà téléchargé est gardé.' };
+        if (r.network) return { ok: false, network: true, text: 'Internet ne répond pas. Ce qui est déjà téléchargé est gardé : tu peux reprendre plus tard.' };
+      } else r = await cli(['core', op, version ? `${id}@${version}` : id], (t) => heard(id, t));
       libDirs = undefined;
       known.clear();
       if (r.ok && id === 'arduino:avr') await tools.unseed().catch(() => {});
       return r.ok ? { ok: true } : { ok: false, text: (r.err || r.out).trim().split('\n').pop() };
     } finally {
       installing = false;
+      inst = undefined;
       tell('card', { id, done: true });
     }
+  },
+  noted: (text: string) => journal?.add('Erreur de la fenêtre', String(text)),
+  /** The report as text: shown first, then written where the person wants. */
+  report: async (say: string, withProject: boolean) => {
+    const b = screen.getPrimaryDisplay(), g = `${b.size.width} × ${b.size.height}, échelle ${b.scaleFactor}`, mem = store.get<any>('studio.settings') ?? {}, now: Record<string, string> = {};
+    for (const f of files()) now[f] = fs.readFileSync(path.join(folder!, f), 'utf8');
+    const blocks = folder && path.join(folder, 'blocs.json'), project = blocks && fs.existsSync(blocks) ? fs.readFileSync(blocks, 'utf8') : '';
+    let parsed: unknown = null;
+    try { parsed = JSON.parse(project); } catch { /* damaged: shown as it is, cleaned like the rest */ }
+    const secrets = secretsIn(store.all());
+    for (const t of [...Object.values(now), parsed]) secretsIn(t, secrets);
+    const cores = await cli(['core', 'list', '--json']).then((r) => (json(r.out).platforms ?? []).map((p: any) => `${p.id} ${p.installed_version}`).join(', '), () => '');
+    return reportText({
+      say: String(say), home: app.getPath('home'), secrets, journal: journal!.read(),
+      facts: [['Blocs Studio', app.getVersion()], ['Système', `${os.type()} ${os.release()} ${process.arch}`], ['Mémoire', `${size(os.freemem())} libres sur ${size(os.totalmem())}`], ['Disque libre', size(freeAt(app.getPath('userData')))], ['Écran', g], ['arduino-cli', cliPath() ? 'trouvé' : 'introuvable'], ['Cartes installées', cores || 'aucune'], ['Branchées', ports.map((p) => `${p.address} ${p.name}`).join(', ') || 'rien']],
+      settings: { ...DEFAULTS, ...mem }, project: withProject ? { ...now, ...(project ? { 'blocs.json': project } : {}) } : undefined,
+    });
+  },
+  reportSave: async (text: string) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('desktop'), `rapport-blocs-studio-${new Date().toLocaleDateString('sv')}.txt`), filters: [{ name: 'Texte', extensions: ['txt'] }] });
+    if (!r.filePath) return false;
+    fs.writeFileSync(r.filePath, String(text));
+    shell.showItemInFolder(r.filePath);
+    return true;
+  },
+  cardStop: () => inst?.stop(),
+  /** What an installation will download, and what is already there. */
+  cardSize: async (id: string, version: string) => {
+    const at = await cliPlaces(), p = planIn(at.data, String(id), String(version));
+    return p && { total: p.total, have: got(at.downloads, p) };
   },
   /** The libraries that give this header: the one of the same name first, then those of Arduino. */
   libsFor: async (header: string) => {
@@ -648,6 +709,11 @@ app.on('second-instance', (_e, argv) => {
 });
 app.whenReady().then(() => {
   store = new Memento(data('memoire.json'));
+  journal = new Journal(data('journal.txt'), app.getPath('home'));
+  journal.add(`Démarrage ${app.getVersion()}`, `${os.type()} ${os.release()}`);
+  process.on('uncaughtExceptionMonitor', (e) => journal!.add('Erreur de l’appli', String(e.stack ?? e)));
+  process.on('unhandledRejection', (e: any) => journal!.add('Erreur de l’appli', String(e?.stack ?? e)));
+  app.on('child-process-gone', (_e, d) => journal!.add('Partie arrêtée', `${d.type} ${d.reason}`));
   void store.update('blocsArduino.newSketch', undefined); // a new run: the home page first
   extension = fs.readFileSync(path.join(EXT, 'dist', 'extension.js'), 'utf8');
   protocol.handle('blocs', (req) => {
@@ -667,6 +733,8 @@ app.whenReady().then(() => {
   win.removeMenu();
   if (size.max && !process.env.BLOCS_DATA) win.maximize();
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('console-message', (e) => e.level === 'error' && journal!.add('Erreur de la fenêtre', `${e.message} (${path.basename(e.sourceId ?? '')}:${e.lineNumber})`));
+  win.webContents.on('render-process-gone', (_e, d) => journal!.add('Fenêtre arrêtée', d.reason));
   // the tools of the browser, for looking into a problem
   win.webContents.on('before-input-event', (_e, i) => i.type === 'keyDown' && i.key === 'F12' && i.control && win.webContents.toggleDevTools());
   const outside = ({ url }: { url: string }) => (/^https:\/\//.test(url) && void shell.openExternal(url), { action: 'deny' as const });

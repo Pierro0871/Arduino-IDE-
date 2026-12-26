@@ -383,10 +383,10 @@ body.presenting #crumbs { display: none; }
 #hover-tip kbd { font: 11px/1 inherit; font-family: inherit; padding: 3px 6px; border: 1px solid var(--border); border-radius: 4px; color: var(--muted); font-weight: 400; white-space: nowrap; }
 @keyframes tip-in { from { opacity: 0; transform: translateY(3px); } } @media (prefers-reduced-motion: reduce) { #hover-tip { animation: none; } }
 :root body > .win-side.win-side { inset: var(--main-top, 146px) 0 27px 0 !important; width: auto !important; max-height: none !important; overflow: visible !important; display: flex !important; justify-content: flex-end !important; align-items: stretch !important; background: rgba(0, 0, 0, .28) !important; z-index: 200 !important; }
-:root body > .win-side.win-side > .dr-panel { box-sizing: border-box !important; width: min(560px, 96vw) !important; max-width: 96vw !important; height: 100% !important; max-height: none !important; overflow: auto !important; margin: 0 !important; border-radius: 0 !important; border-width: 0 0 0 1px !important; box-shadow: -12px 0 30px rgba(0, 0, 0, .3) !important; animation: side-in .14s ease-out; }
+:root body > .win-side.win-side > .dr-panel { box-sizing: border-box !important; width: min(560px, 96vw) !important; max-width: 96vw !important; height: 100% !important; max-height: none !important; overflow: auto !important; margin: 0 !important; border-radius: 0 !important; border-width: 0 0 0 1px !important; box-shadow: -12px 0 30px rgba(0, 0, 0, .3) !important; animation: none; }
 :root body > :is(#mir-dlg, #cmp-dlg, #ba-dlg, #curve-dlg, #lib-dlg).win-side > .dr-panel { width: min(820px, 96vw) !important; }
 :root body:has(> #home) > .win-side.win-side { top: 0 !important; z-index: 300 !important; }
-@keyframes side-in { from { transform: translateX(24px); opacity: .4; } } @media (prefers-reduced-motion: reduce) { :root body > .win-side.win-side > .dr-panel { animation: none; } }
+@keyframes side-in-old { from { transform: translateX(24px); opacity: .4; } } @media (prefers-reduced-motion: reduce) { :root body > .win-side.win-side > .dr-panel { animation: none; } }
 /* the path stays in sight under the studio */
 :root body.studio #live-scr.full, :root body.studio > .win-full { bottom: 26px; }
 /* a panel of the column holds these two */
