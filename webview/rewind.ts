@@ -10,7 +10,7 @@ const same = (a: Val, b: Val): boolean => {
   return true;
 };
 const sizeOf = (v: Val) => (typeof v === 'string' ? v.length * 2 : v && typeof v === 'object' ? ((v as any).byteLength ?? v.length * 8) : 8) + 40;
-const litProps = (el: Element): string[] | null => {
+export const litProps = (el: Element): string[] | null => {
   const m = (el.constructor as any).elementProperties;
   return m instanceof Map ? ([...m.keys()].filter((k) => typeof k === 'string') as string[]) : null;
 };

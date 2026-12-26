@@ -2,7 +2,7 @@
 import * as Blockly from 'blockly/core';
 
 const KEY = 'blocs-bibliotheque';
-export interface LibEntry { id: string; name: string; date: number; block: any }
+export interface LibEntry { id: string; name: string; date: number; block: any; fn?: import('./myblocks').FnPack }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
 export function libEntries(): LibEntry[] {
@@ -13,7 +13,7 @@ export function libEntries(): LibEntry[] {
     return [];
   }
 }
-function saveEntries(list: LibEntry[]) {
+export function saveEntries(list: LibEntry[]) {
   try {
     localStorage.setItem(KEY, JSON.stringify(list));
   } catch {
