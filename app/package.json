@@ -1,7 +1,7 @@
 {
   "name": "blocs-studio",
   "productName": "Blocs Studio",
-  "version": "4.0.0",
+  "version": "4.1.0",
   "description": "L’atelier Arduino en blocs et en C++, sans rien d’autre à installer.",
   "author": "Pierro0871",
   "license": "MIT",
@@ -31,7 +31,8 @@
   "scripts": {
     "build": "node build.mjs",
     "start": "node build.mjs && electron .",
-    "installer": "node build.mjs && node getcli.mjs && electron-builder --win --publish never"
+    "test": "node test/check.mjs",
+    "installer": "node build.mjs && node getcli.mjs && node getoffline.mjs && electron-builder --win --publish never"
   },
   "build": {
     "appId": "fr.blocs.studio",
@@ -54,6 +55,14 @@
       {
         "from": "bin",
         "to": "."
+      },
+      {
+        "from": "exemples",
+        "to": "exemples"
+      },
+      {
+        "from": "hors-ligne",
+        "to": "hors-ligne"
       }
     ],
     "publish": [

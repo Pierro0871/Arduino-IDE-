@@ -1,0 +1,75 @@
+// The parts of the app that need no window: node test/check.mjs
+import assert from 'assert/strict';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import { createRequire } from 'module';
+import { fileURLToPath } from 'url';
+import * as esbuild from 'esbuild';
+
+const here = path.dirname(path.dirname(fileURLToPath(import.meta.url))), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-check-'));
+const load = async (f) => { const outfile = path.join(tmp, f.replace(/\W/g, '_') + '.cjs'); await esbuild.build({ entryPoints: [path.join(here, f)], bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' }); return createRequire(import.meta.url)(outfile); };
+const [opt, bins, ide, pack, gdb, fast, lang, fixes] = await Promise.all(['src/options.ts', 'src/bins.ts', 'src/ide.ts', 'src/pack.ts', 'src/gdb.ts', 'src/fast.ts', 'ui/lang.ts', 'ui/fixes.ts'].map(load));
+
+/* options of the board */
+assert.equal(opt.withOpts('esp32:esp32:esp32c3:A=1', { CDCOnBoot: 'cdc' }), 'esp32:esp32:esp32c3:CDCOnBoot=cdc');
+assert.equal(opt.baseOf('a:b:c:x=1,y=2'), 'a:b:c');
+assert.deepEqual(opt.optsOf('a:b:c:x=1,y=2,;rm'), { x: '1', y: '2' });
+const seen = opt.readBoard('Chip type:          ESP32-S3 (QFN56)\nEmbedded PSRAM 8MB (AP_3v3)\nDetected flash size: 16MB');
+assert.deepEqual([seen.chip, seen.flash, seen.psram], ['esp32s3', 16, 8]);
+assert.equal(opt.advice('esp32:esp32:esp32s3', seen).PSRAM[0], 'opi');
+
+/* the IDE */
+for (const block of ['additional_urls:\n    - https://a.fr/x.json\n    - "https://b.fr/y.json"', "additional_urls: ['https://a.fr/x.json', https://b.fr/y.json]"])
+  assert.deepEqual(ide.readYaml(`board_manager:\n  ${block}\ndirectories:\n  user: "C:\\\\Users\\\\Léa\\\\Arduino"\n`), { user: 'C:\\Users\\Léa\\Arduino', urls: ['https://a.fr/x.json', 'https://b.fr/y.json'] });
+for (const [d, f] of [['robot', 'robot.ino'], ['classe/lampe', 'lampe.ino'], ['libraries/Servo', 'Servo.ino'], ['vide', 'autre.ino']]) fs.mkdirSync(path.join(tmp, 'c', d), { recursive: true }), fs.writeFileSync(path.join(tmp, 'c', d, f), '');
+assert.deepEqual(ide.sketchesIn(path.join(tmp, 'c')).map((s) => s.name).sort(), ['lampe', 'robot']);
+
+/* complete projects */
+const files = { 'a.ino': 'void setup(){}', 'envoi_wifi.cpp': '#define ENVOI_RESEAU "chez moi"\n#define ENVOI_CLE "secret"\n#define ENVOI_NOM "robot"\n#define ENVOI_MOT_DE_PASSE "x1"\n' };
+const text = pack.makePack(undefined, { files, main: 'a.ino', fqbn: 'arduino:avr:uno', libs: [{ name: 'Servo', version: '1.3.0' }] }), back = pack.readPack(JSON.parse(text));
+assert.ok(!/chez moi|secret|x1/.test(text) && /robot/.test(text));
+assert.equal(back.files['a.ino'], files['a.ino']);
+for (const n of ['../x', '/etc/x', 'C:\\x', 'a/../../b']) assert.ok(!pack.safePath(n), n);
+assert.equal(pack.readPack({ studio: { files: { '../a.ino': '' }, main: '../a.ino' } })?.files?.['../a.ino'], undefined);
+assert.deepEqual(pack.missing(back, undefined, new Map()).libs.map((l) => l.name), ['Servo']);
+
+/* compiled files */
+assert.equal(bins.whatIs('a.hex', Buffer.from(':100000000C9434000C9451000C9451000C94510079\n')).kind, 'hex');
+assert.ok(bins.notFor({ kind: 'hex' }, 'esp32:esp32:esp32') && !bins.notFor({ kind: 'hex' }, 'arduino:avr:uno'));
+
+/* debugger */
+assert.equal(gdb.parseMi('*stopped,reason="breakpoint-hit",frame={func="loop",args=[],line="19"}').data.frame.line, '19');
+
+/* what is compiled serves again */
+const b1 = path.join(tmp, 'b', '111111111111'), b2 = path.join(tmp, 'b', '222222222222'), p1 = path.join(tmp, 'un'), p2 = path.join(tmp, 'deux');
+for (const d of [path.join(b1, 'core'), p1, p2]) fs.mkdirSync(d, { recursive: true });
+assert.notEqual((fs.writeFileSync(path.join(p1, 'un.ino'), 'a'), fast.hashOf(p1)), (fs.writeFileSync(path.join(p1, 'un.ino'), 'b'), fast.hashOf(p1)));
+fast.adopt(path.join(tmp, 'b'), b2, p2, 'arduino:avr:uno', false); // nothing that fits: no harm
+
+/* the names of a program */
+const F = { 'p.ino': '#include "m.h"\nMoteur droite; // à droite\nint vitesse = 3;\nint doubler(int v) {\n  int vitesse = v * 2;\n  return vitesse;\n}\nvoid setup() {\n  droite.vitesse = doubler(vitesse); // vitesse\n}\nvoid loop() {}\n', 'm.h': 'extern int vitesse;\nclass Moteur {\n public:\n  int vitesse;\n  void f() { vitesse = 1; ::vitesse = 2; }\n};\n' };
+const at = (s, d = 0) => F['p.ino'].indexOf(s) + d, uses = (pos) => lang.usesOf(F, lang.target(F, 'p.ino', pos)).map((u) => `${u.file}:${lang.lineOf(F[u.file], u.from)}`).join(' ');
+assert.equal(uses(at('return vitesse', 8)), 'p.ino:5 p.ino:6');
+assert.equal(uses(at('(vitesse)', 1)), 'p.ino:3 p.ino:9 m.h:1 m.h:5');
+assert.equal(uses(at('droite.vitesse', 8)), 'p.ino:9 m.h:4 m.h:5');
+const t = lang.target(F, 'p.ino', at('int vitesse = 3', 5));
+assert.ok(lang.badName(F, t, 'droite', () => false) && lang.badName(F, t, '3a', () => false) && lang.badName(F, t, 'while', () => false) && !lang.badName(F, t, 'allure', () => false));
+
+/* errors repaired: the real messages of the compilers */
+const names = ['digitalWrite', 'pinMode', 'delay', 'compteur', 'Serial', 'String'];
+const fixed = (code, line, column, message) => { const f = fixes.fixOf({ line, column, message }, code, names); return f && lang.put(code, [f], f.insert); };
+for (const [code, line, column, message, want] of [
+  ['void f() {\n  delay(1)\n  x = 4;\n}\n', 3, 3, "expected ';' before 'x'", 'void f() {\n  delay(1);\n  x = 4;\n}\n'],
+  ['void f() {\n  delay(1)\n  x = 4;\n}\n', 2, 11, "expected ';' before 'x'", 'void f() {\n  delay(1);\n  x = 4;\n}\n'],
+  ['int x = 3 // ici\nvoid f() {}\n', 2, 1, "expected ',' or ';' before 'void'", 'int x = 3; // ici\nvoid f() {}\n'],
+  ['void f() {\n  digitalwrite(3, 1);\n}\n', 2, 3, "'digitalwrite' was not declared in this scope", 'void f() {\n  digitalWrite(3, 1);\n}\n'],
+  ['void f() {\n  if (a == b {\n  }\n}\n', 2, 14, "expected ')' before '{' token", 'void f() {\n  if (a == b) {\n  }\n}\n'],
+  ['void setup() {\n  if (1) {\n    delay(1);\n}\nvoid loop() {\n}\n', 6, 1, "expected '}' at end of input", 'void setup() {\n  if (1) {\n    delay(1);\n}\n}\nvoid loop() {\n}\n'],
+  ['#define LED 13;\nvoid f() { g(LED, 1); }\n', 1, 15, "expected ')' before ';' token", '#define LED 13\nvoid f() { g(LED, 1); }\n'],
+  ['void f() {\n  p(“a”);\n}\n', 2, 5, "stray '\\342' in program", 'void f() {\n  p("a");\n}\n'],
+]) assert.equal(fixed(code, line, column, message), want, message);
+assert.equal(fixes.traps('if (a = 3) b();\nif (a == 3) f(g(1));\nif (a);\n  b();\n').length, 2);
+
+fs.rmSync(tmp, { recursive: true, force: true });
+console.log('app check OK');

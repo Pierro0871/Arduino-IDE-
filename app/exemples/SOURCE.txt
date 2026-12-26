@@ -1,0 +1,2 @@
+Les exemples d’Arduino (domaine public, CC0 1.0).
+Source : https://github.com/arduino/arduino-examples, version 50b66a3ce1e4e5e69cd96d3af5ca41a3383b311a

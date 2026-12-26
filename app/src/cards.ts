@@ -31,7 +31,7 @@ export function installStep(line: string): { text: string; percent: number | nul
   return null;
 }
 
-export interface Sym { name: string; kind: 'class' | 'method' | 'function' | 'constant'; of?: string; sig?: string }
+export interface Sym { name: string; kind: 'class' | 'method' | 'function' | 'constant'; of?: string; sig?: string; note?: string; from?: string }
 /** The names a header gives: classes, their public methods, functions, constants. */
 export function symbolsOf(source: string): Sym[] {
   const text = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*/g, ''), out: Sym[] = [];

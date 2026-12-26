@@ -10,7 +10,14 @@ Blocs Studio contient tout Blocs Arduino, sans l’Arduino IDE : les blocs, le m
 
 1. Télécharge `Blocs-Studio-Installation-….exe` dans la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest), puis ouvre-le.
 2. Windows peut afficher « éditeur inconnu » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
-3. Le premier lancement a besoin d’Internet, pour installer les cartes.
+3. Au premier lancement, coche tes cartes. Uno, Nano et Mega sont dans l’installateur, avec les bibliothèques des blocs : pas besoin d’Internet. Les ESP32 se téléchargent.
+
+Pour remplacer l’Arduino IDE :
+
+- **Cartes** : options de la carte avec les réglages conseillés, envoi par Wi-Fi (ESP32), même programme sur plusieurs cartes, fichiers `.bin` et `.hex`, aide pas à pas quand une carte ne répond plus.
+- **Éditeur** : explication de chaque mot au survol, `F2` pour renommer partout, `Ctrl+Maj+F` pour chercher dans tous les fichiers, erreurs réparées en un clic.
+- **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables.
+- **Projets** : exemples Arduino et ceux de chaque bibliothèque, bibliothèques `.zip`, projets de l’Arduino IDE ouverts à leur place, projet complet dans un seul fichier.
 
 Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exister, avec les mêmes fonctions.
 
@@ -397,3 +404,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **3.6.1** : « Mon écran reste vide » marche aussi pour les écrans couleur (SPI). Un programme de test essaie plusieurs branchements sur la vraie carte, chacun avec son numéro : clique sur celui que tu vois, et l’appli dit quels fils échanger. Nouveau réglage « envoi plus lent » pour les fils longs, et ESP32-C3 SuperMini envoyée en mode mémoire DIO (certaines ne démarrent pas en QIO).
 - **4.0.0** : **Blocs Studio**, le logiciel Windows indépendant. Aussi : contrôle après l’envoi, carte reconnue seule, dépanneur pour chaque composant, câblage un fil à la fois, bouton « Réparer », menus illustrés pour les écrans couleur, recherche partout (Ctrl+K).
 - **4.1.0** : nouveau design « effet verre » (liquid glass) dans l'extension et Blocs Studio, en sombre et en clair. Le réglage est dans Préférences.
+- **4.2.0** : Blocs Studio remplace l’Arduino IDE. Options de la carte, envoi par Wi-Fi, dépannage d’une carte bloquée, fichiers .bin et .hex, plusieurs cartes à la fois, aide sur chaque mot, renommer partout, erreurs réparées en un clic, débogueur pour ESP32-S3 et C3, exemples, bibliothèques .zip, projets de l’IDE, projet complet en un fichier, cartes Uno sans Internet, compilation ESP32 plus rapide.

@@ -8,6 +8,7 @@ import { baudOf, judge, type Verdict, withoutSigns, withSigns } from './aftersen
 import { chipOf, watchPorts } from './plugged';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
+import { OTA_SILENT, otaArgs, otaWhy } from './ota';
 import { QuickUpload } from './quick';
 import { Times, Track, watching } from './progress';
 import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
@@ -336,8 +337,14 @@ async function writeSketch(code: string, forUpload = false, quiet = false): Prom
 
 /** The boards of the extension: the same list as webview/boards.ts. */
 const OUR_BOARDS = /^(arduino:avr:(uno|nano|mega)|esp32:esp32:(esp32|esp32s3(:PSRAM=opi,FlashSize=16M,PartitionScheme=app3M_fat9M_16MB)?|esp32c3:CDCOnBoot=cdc,FlashMode=dio)|esp8266:esp8266:nodemcuv2)$/;
+/** « Options de la carte » of the app: they go over those of the blocks. */
+const ownOptions = (fqbn: string): string => {
+  const [a, b, c, own = ''] = fqbn.split(':'), base = [a, b, c].join(':'), mine = STUDIO ? vscode.workspace.getConfiguration('blocsArduino').get<Record<string, string>>('boardOptions')?.[base] : undefined;
+  const all = new Map([...own.split(','), ...(mine ?? '').split(',')].filter((x) => /^[\w.-]+=[\w.-]+$/.test(x)).map((x) => x.split('=') as [string, string]));
+  return base + (all.size ? ':' + [...all].map(([k, v]) => `${k}=${v}`).join(',') : '');
+};
 /** Wi-Fi and Bluetooth together do not fit in the usual part of the ESP32's memory. The ESP8266 and the 16 MB board have no such choice to make. */
-const withRoom = (fqbn: string, code: string, big: boolean, ota = code.includes('ArduinoOTA.h')) =>
+const withRoom = (model: string, code: string, big: boolean, ota = code.includes('ArduinoOTA.h'), fqbn = ownOptions(model)) =>
   fqbn.startsWith('esp32:') && !fqbn.includes('PartitionScheme') && (big || code.includes('BluetoothSerial.h')) ? fqbn + (fqbn.split(':').length > 3 ? ',' : ':') + 'PartitionScheme=' + (ota ? 'min_spiffs' : 'huge_app') : fqbn;
 
 /* « Téléversement rapide »: compiled ahead in a folder that is kept, sent without touching the sketch. */
@@ -504,19 +511,16 @@ async function wifiUpload(context: vscode.ExtensionContext, webview: vscode.Webv
     const python = own ? path.join(own, 'python3') : 'python3';
     if (!bin || !tool || !fs.existsSync(tool)) return tell('error', 'L’outil d’envoi par Wi-Fi est introuvable : mets à jour le paquet de la carte (Outils › Carte › Gestionnaire de cartes).');
     tell('busy', 'Envoi par Wi-Fi…');
-    const args = ['-r', '-i', address, '-p', old ? '8266' : '3232', '--auth=' + password, '-f', path.join(dir, bin)];
-    const silent = /Sending invitation[^\n]*\.{3}/; // one point for each 10 seconds without an answer: no need to wait for the 10 tries
+    const args = otaArgs(address, old ? 8266 : 3232, password, path.join(dir, bin));
     const heard = (l: string) => track.heard(l + '\n');
     track.begin('send');
-    const sent = await watching(track, show, () => (tool.endsWith('.exe') ? run(tool, args, heard, silent) : run(python, [tool, ...args], heard, silent)));
+    const sent = await watching(track, show, () => (tool.endsWith('.exe') ? run(tool, args, heard, OTA_SILENT) : run(python, [tool, ...args], heard, OTA_SILENT)));
     if (sent.ok) times.keep(key, { send: track.elapsed });
     if (sent.ok) return tell('ok', 'Programme envoyé : la carte redémarre.');
     const all = sent.out + sent.err;
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
     output.appendLine(all.split(password || '\0').join('•••'));
-    tell('error', /Authenticating[^\n]*FAIL|authentication failed/i.test(all) ? 'La carte a refusé le mot de passe : il doit être celui du programme qui tourne déjà dans la carte.'
-      : /Sending invitation[^\n]*\.{3}|no response|timed? ?out|unreachable|not (?:found|responding)/i.test(all) ? 'La carte ne répond pas : vérifie l’adresse, que l’ordinateur est sur le même Wi-Fi, et que le programme de la carte a le bloc « accepter le téléversement par Wi-Fi ».'
-        : 'L’envoi a échoué. Le détail est dans la fenêtre « Blocs Arduino » (Affichage › Sortie).');
+    tell('error', otaWhy(all, 'a le bloc « accepter le téléversement par Wi-Fi »'));
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -593,11 +597,12 @@ async function runProbe(webview: vscode.Webview, msg: any) {
   const dir = path.join(os.tmpdir(), 'blocs-arduino', 'mesure');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'mesure.ino'), msg.code);
-  const made = await cliRun(cli, ['compile', '--fqbn', msg.fqbn, dir]);
+  const model = ownOptions(msg.fqbn);
+  const made = await cliRun(cli, ['compile', '--fqbn', model, dir]);
   if (turn !== probeTurn) return;
   if (!made.ok) return tell({ state: 'error', text: explainFix(made.out + made.err)?.text ?? 'Le programme ne se compile pas : ' + made.err.trim().split('\n')[0] });
   tell({ state: 'send', text: pick.label });
-  const sent = await cliRun(cli, ['upload', '-p', pick.label, '--fqbn', msg.fqbn, dir]);
+  const sent = await cliRun(cli, ['upload', '-p', pick.label, '--fqbn', model, dir]);
   if (turn !== probeTurn) return;
   if (!sent.ok) return tell({ state: 'error', text: explainFix(sent.out + sent.err)?.text ?? 'Envoi impossible : ferme le moniteur série de l’IDE, vérifie le câble USB et la carte choisie.' });
   if (msg.op === 'restore') return tell({ state: 'restored' });
@@ -633,7 +638,7 @@ async function showFix(fix: Fix, retry: () => void) {
     if (!cli) return void vscode.window.showWarningMessage('arduino-cli introuvable : installe la bibliothèque avec le gestionnaire de bibliothèques de l’IDE.');
     const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: `Installation de « ${fix.lib} »…` }, async () => {
       await cliRun(cli, ['lib', 'update-index']);
-      return cliRun(cli, ['lib', 'install', fix.lib!]);
+      return (STUDIO && (await vscode.commands.executeCommand<Awaited<ReturnType<typeof cliRun>>>('blocsStudio.installLib', fix.lib!))) || cliRun(cli, ['lib', 'install', fix.lib!]);
     });
     if (!r.ok) return void vscode.window.showErrorMessage(`L’installation de « ${fix.lib} » a échoué (connexion Internet ?). ${r.err.split('\n')[0]}`);
     const again = await vscode.window.showInformationMessage(`Bibliothèque « ${fix.lib} » installée.`, 'Téléverser');

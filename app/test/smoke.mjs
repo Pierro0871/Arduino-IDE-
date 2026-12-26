@@ -41,6 +41,28 @@ const shot = (w, n) => w.screenshot({ path: path.join(out, n + '.png') });
   await w.waitForFunction(() => document.querySelector('#c-out').className === 'good', null, { timeout: 180000 });
   ok('bibliothèque Servo installée, programme compilé', true, await w.innerText('#c-sum'));
   await shot(w, '4-code');
+  // mistakes repaired in one click, the examples, the options of the board
+  await w.click('.cm-content');
+  await w.keyboard.press('Control+A');
+  await w.keyboard.insertText('void setup() {\n  pinmode(13, OUTPUT)\n  delay(5);\n}\nvoid loop() {\n}\n');
+  await w.evaluate(() => (document.querySelector('#c-out').className = ''));
+  await w.click('#c-verify');
+  await w.waitForSelector('[data-fix]', { timeout: 120000 });
+  await shot(w, '4b-erreurs');
+  for (let i = 0; i < 3 && (await w.locator('[data-fix]').count()); i++) {
+    await w.evaluate(() => (document.querySelector('#c-out').className = ''));
+    await w.locator('[data-fix]').first().click();
+    await w.waitForFunction(() => document.querySelector('#c-out').className && !document.body.classList.contains('busy'), null, { timeout: 120000 });
+  }
+  ok('erreurs réparées', (await w.getAttribute('#c-out', 'class')) === 'good', await w.innerText('.cm-content'));
+  await w.click('#r-tools');
+  await w.click('[data-t=examples]');
+  await w.waitForSelector('#x-list [data-id]', { timeout: 60000 });
+  const groups = await w.locator('#x-list summary').allInnerTexts();
+  ok('exemples', groups.length > 8 && groups.some((g) => /^Servo/.test(g)), groups.length);
+  await shot(w, '4c-exemples');
+  await w.keyboard.press('Escape');
+  ok('fichiers hors ligne livrés', await w.evaluate(() => window.studio.call('offline')));
   await app.close();
 }
 {
