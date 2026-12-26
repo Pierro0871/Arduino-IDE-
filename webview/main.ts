@@ -1,4 +1,5 @@
 import { initPinout, palName } from './pinout';
+import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
 import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
@@ -2741,7 +2742,7 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean; glass?: boolean };
   } catch {
     return {};
   }
@@ -2750,6 +2751,7 @@ function applyPrefs() {
   const size = prefs.size ?? 1;
   document.body.style.setProperty('--ui-zoom', String(size));
   document.body.classList.toggle('contrast', !!prefs.contrast);
+  setGlass(prefs.glass !== false && !prefs.contrast);
   for (const id of ['#toolbar', '#side', '#dock', '#send-page']) (document.querySelector<HTMLElement>(id) ?? document.createElement('i')).style.zoom = String(size);
 }
 function savePrefs() {
@@ -2769,6 +2771,8 @@ function prefsDialog() {
       ${[[1, t('Normale')], [1.2, t('Grande')], [1.4, t('Très grande')]].map(([v, l]) => `<button data-a="size" data-v="${v}" class="${prefs.size === v || (!prefs.size && v === 1) ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Interface'))}</b><div class="hint">${esc(t('Simple : l’essentiel pour débuter. Tes projets ne changent pas, et la recherche trouve toujours tout.'))}</div></div><div class="insp-row">
       ${[[1, t('Simple')], [0, t('Complète')]].map(([v, l]) => `<button data-a="ui" data-v="${v}" class="${!!prefs.simple === !!v ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
+    <div class="share-row"><div><b>${esc(t('Effet verre'))}</b><div class="hint">${esc(t('Panneaux transparents et arrondis. Éteins-le si l’appli est lente. Le contraste renforcé l’éteint aussi.'))}</div></div>
+      <label><input type="checkbox" data-a="glass"${prefs.glass === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Contraste renforcé'))}</b><div class="hint">${esc(t('Bordures et textes plus marqués, pour mieux lire.'))}</div></div>
       <label><input type="checkbox" data-a="contrast"${prefs.contrast ? ' checked' : ''}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Aide au survol'))}</b><div class="hint">${esc(t('Le nom de l’outil, une phrase et une petite animation quand la souris s’arrête dessus.'))}</div></div>
@@ -2794,7 +2798,7 @@ function prefsDialog() {
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement;
     const k = el.dataset.a;
-    if (k === 'contrast' || k === 'tips' || k === 'pinout' || k === 'check') {
+    if (k === 'contrast' || k === 'tips' || k === 'pinout' || k === 'check' || k === 'glass') {
       prefs[k] = el.checked;
       savePrefs();
     }
@@ -2802,6 +2806,7 @@ function prefsDialog() {
 }
 $('#prefs').onclick = prefsDialog;
 applyPrefs();
+startGlass();
 
 /* ---------------- Sharing: project files, links, printable sheet ---------------- */
 function sheetHtml(name: string, picture = ''): string {
@@ -6506,7 +6511,7 @@ function findables(): Found[] {
     out.push({ kind: 'bloc', label: x.label, path: x.cat, text: x.text, words: x.words, mine: x.mine, run: () => addFoundBlock(x.item) });
   }
   for (const [name, items] of allMenus) menu(items, t(name));
-  for (const [label, also] of [['Taille du texte', 'police zoom grand'], ['Contraste élevé', 'couleurs lisible'], ['Interface simple ou complète', 'adobe avancee'], ['Bulles d’aide', 'astuces conseils'], ['Contrôle après l’envoi', 'televersement verifier'], ['Schéma des broches au survol', 'pinout brochage']] as const)
+  for (const [label, also] of [['Taille du texte', 'police zoom grand'], ['Contraste élevé', 'couleurs lisible'], ['Effet verre', 'liquid glass transparent flou design apparence'], ['Interface simple ou complète', 'adobe avancee'], ['Bulles d’aide', 'astuces conseils'], ['Contrôle après l’envoi', 'televersement verifier'], ['Schéma des broches au survol', 'pinout brochage']] as const)
     add('reglage', t(label), t('Préférences'), prefsDialog, { also });
   for (const o of Array.from(boardSel.options)) add('reglage', `${t('Carte')} : ${o.text}`, t('Changer de carte'), () => ((boardSel.value = o.value), boardSel.dispatchEvent(new Event('change'))), { also: 'arduino board' });
   for (const [k, ex] of Object.entries(EXAMPLES)) if (k !== 'vide') add('exemple', t(ex.label), t('Ouvrir dans un onglet'), () => startChoice('example', k), { also: 'modele projet idee' });

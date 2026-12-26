@@ -464,8 +464,16 @@ $('#p-reglages').onchange = (e) => {
 /* ---------- theme: the one chosen in the blocks ---------- */
 function themeNow() {
   const th = localStorage.getItem('blocs-theme') ?? 'adobe', b = frames.get('blocsArduino')?.contentDocument?.body;
-  const bg = b ? /\d+/.exec(getComputedStyle(b).backgroundColor)?.[0] : undefined;
-  const light = bg !== undefined ? Number(bg) > 128 : /clair|light/.test(th);
+  // the frame has its class « dark » or not once its page is made
+  const light = b?.querySelector('#toolbar') ? !b.classList.contains('dark') : /clair|light/.test(th);
+  let p: { glass?: boolean; contrast?: boolean } = {};
+  try {
+    p = JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}');
+  } catch {
+    /* unreadable: the usual look */
+  }
+  const root = document.documentElement, glass = p.glass !== false && !p.contrast;
+  if (root.classList.contains('glass') !== glass) root.classList.toggle('glass', glass), frames.forEach(dress);
   if (dark() !== light) return;
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   frames.forEach(dress);

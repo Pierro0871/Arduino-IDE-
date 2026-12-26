@@ -106,3 +106,36 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
 .toast p { margin: 0; overflow-wrap: anywhere; } .toast > .ic { color: var(--good); } .toast:is(.warn, .error) > .ic { color: var(--warn); }
 .toast .x { height: 22px; padding: 0 4px; background: none; } .toast div { grid-column: 2; display: flex; gap: 8px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: 0s !important; transition: none !important; } }
+/* « Effet verre », the same as in the blocks (webview/glass.css): on with its setting */
+:root.glass { --bg: transparent; --panel: rgba(36, 46, 60, .62); --field: rgba(4, 9, 15, .42); --btn: rgba(255, 255, 255, .1); --hover: rgba(255, 255, 255, .18); --border: rgba(255, 255, 255, .13); --line: rgba(255, 255, 255, .08); --fg: #f2f5f9; --muted: #c4cfdc; --accent: #8cc2ff; --primary: #2470dc;
+  --float: rgba(27, 36, 48, .8); --solid: #1b2430; --hi: rgba(255, 255, 255, .34); --lo: rgba(255, 255, 255, .07); --drop: rgba(0, 0, 0, .38); --code: rgba(12, 18, 26, .5);
+  --rim: inset 0 1px 0 var(--hi), inset 1px 0 0 var(--lo), inset -1px 0 0 var(--lo), inset 0 -1px 0 var(--lo);
+  --light: radial-gradient(62% 78% at 4% 0%, #14666d 0%, transparent 100%), radial-gradient(56% 84% at 100% 14%, #27559f 0%, transparent 100%), radial-gradient(46% 56% at 80% 106%, #7d4a32 0%, transparent 100%), radial-gradient(60% 62% at 18% 108%, #1a4a7a 0%, transparent 100%), #18222e; }
+:root.glass[data-theme=light] { --panel: rgba(255, 255, 255, .58); --field: rgba(255, 255, 255, .72); --btn: rgba(255, 255, 255, .66); --hover: rgba(255, 255, 255, .95); --border: rgba(30, 50, 75, .16); --line: rgba(30, 50, 75, .1); --fg: #16202c; --muted: #44525f; --accent: #1857b4; --primary: #1c62c8;
+  --float: rgba(250, 252, 254, .86); --solid: #f5f8fb; --hi: rgba(255, 255, 255, .95); --lo: rgba(255, 255, 255, .5); --drop: rgba(30, 50, 75, .2); --code: rgba(255, 255, 255, .6);
+  --light: radial-gradient(52% 60% at 6% 0%, #a9dedd 0%, transparent 100%), radial-gradient(46% 62% at 96% 8%, #b4cff6 0%, transparent 100%), radial-gradient(40% 46% at 78% 104%, #f6d5bd 0%, transparent 100%), radial-gradient(50% 52% at 22% 106%, #c2daf2 0%, transparent 100%), #eaf0f5; }
+.glass body { background: var(--light); }
+.glass #rail { margin: 10px 0 4px 10px; border: 0; border-radius: 27px; background: var(--panel); box-shadow: var(--rim), 0 10px 30px var(--drop); padding: 8px 5px; }
+.glass body { grid-template-columns: 74px minmax(0, 1fr); }
+.glass #rail button { border-radius: 20px; } .glass #rail button[aria-current=true] { box-shadow: var(--rim); }
+.glass #bar { background: none; border: 0; }
+.glass :is(button, select) { border-radius: 99px; } .glass :is(#menu, .pick, #c-list) button { border-radius: 10px; }
+.glass button.main { background: linear-gradient(180deg, color-mix(in srgb, var(--primary), #fff 9%), var(--primary)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px color-mix(in srgb, var(--primary) 38%, transparent); }
+.glass button:active:not(:disabled) { transform: scale(.97); }
+.glass option { background: var(--solid); color: var(--fg); }
+.glass .tools { margin: 10px 10px 0; border: 0; border-radius: 24px; background: var(--panel); box-shadow: var(--rim), 0 8px 26px var(--drop); }
+.glass .tabs { background: none; margin: 4px 14px 0; } .glass .tabs button { border-radius: 12px 12px 0 0; } .glass .tabs [aria-selected=true] { background: var(--code); box-shadow: inset 0 1px 0 var(--hi); }
+.glass #c-ed { margin: 0 10px; border-radius: 16px; background: var(--code); box-shadow: inset 0 0 0 1px var(--border); }
+.glass #c-ed :is(.cm-editor, .cm-gutters) { background: transparent; } .glass #c-ed .cm-gutters { border: 0; }
+.glass :is(.cm-tooltip, .cm-panels) { background: var(--solid) !important; color: var(--fg) !important; border: 0 !important; border-radius: 12px; box-shadow: var(--rim), 0 12px 36px var(--drop); overflow: hidden; }
+.glass #c-split { background: none; height: 8px; }
+.glass #c-out { margin: 0 10px 4px; border-radius: 16px; overflow: hidden; box-shadow: var(--rim), 0 8px 26px var(--drop); }
+.glass .seg { border-radius: 99px; }
+.glass #s-body { gap: 8px; margin: 8px 10px; } .glass :is(#s-text, #s-plot) { border: 0; border-radius: 16px; background: var(--code); box-shadow: inset 0 0 0 1px var(--border); } .glass #s-body:is(.texte, .courbes) { gap: 0; }
+.glass #s-form { margin: 0 10px 4px; border: 0; border-radius: 24px; box-shadow: var(--rim), 0 8px 26px var(--drop); }
+.glass input:not([type=checkbox], [type=range]) { border-radius: 99px; }
+.glass article { border: 0; border-radius: 18px; box-shadow: var(--rim), 0 6px 20px var(--drop); }
+.glass :is(dialog, #menu, .toast) { background: var(--float); border: 0; border-radius: 20px; box-shadow: var(--rim), 0 24px 70px var(--drop); backdrop-filter: blur(24px) saturate(1.7); }
+.glass dialog::backdrop { background: rgba(5, 9, 14, .42); } .glass #menu { left: 82px; }
+@media (prefers-reduced-transparency: reduce) { :root.glass { --panel: var(--solid); --float: var(--solid); } }
+.glass * { scrollbar-color: color-mix(in srgb, var(--fg) 30%, transparent) transparent; }

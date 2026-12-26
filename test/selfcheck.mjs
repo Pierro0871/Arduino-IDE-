@@ -189,6 +189,15 @@ const { sentPart, Track } = await load('src/progress.ts');
   assert(menuLetters([{ screens: [{ title: 'Été', items: [] }] }]).includes('é'));
 }
 
+// Glass: the light bends towards the inside at each edge, and nothing moves in the middle
+{
+  const { lensMap } = await load('webview/glass.ts');
+  for (const [w, h, r] of [[46, 412, 23], [304, 280, 16], [60, 20, 40]]) {
+    const m = lensMap(w, h, r), at = (x, y) => [...m.slice((y * w + x) * 4, (y * w + x) * 4 + 2)], mx = w >> 1, my = h >> 1;
+    assert(at(0, my)[0] > 200 && at(w - 1, my)[0] < 56 && at(mx, 0)[1] > 200 && at(mx, h - 1)[1] < 56, `${w}x${h}`);
+    if (w > 40 && h > 40) assert.deepStrictEqual(at(mx, my), [128, 128]);
+  }
+}
 // Effects: fxgen.ts is up to date, and every effect gives 0 to 3 on every grid (never a crash on a tiny one)
 const { generated } = await import('../webview/fxlist.mjs');
 assert.strictEqual(fs.readFileSync('webview/fxgen.ts', 'utf8'), generated(), 'npm run build remakes webview/fxgen.ts');

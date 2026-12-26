@@ -3255,4 +3255,6 @@ export const EN_MORE: Record<string, string> = {
   'La carte s’arrête sur une erreur : une liste lue trop loin, ou une mémoire trop pleine. « Carte en direct » montre le dernier bloc exécuté.': 'The board stops on an error: a list read too far, or a full memory. “Live board” shows the last block that ran.',
   'La carte ne répond pas': 'The board does not answer',
   'Appuie une fois sur son bouton RST. Si rien ne change, débranche-la, rebranche-la, puis envoie de nouveau.': 'Press its RST button once. If nothing changes, unplug it, plug it back, then send again.',
+  'Effet verre': 'Glass effect',
+  'Panneaux transparents et arrondis. Éteins-le si l’appli est lente. Le contraste renforcé l’éteint aussi.': 'See-through, rounded panels. Turn it off if the app is slow. Stronger contrast turns it off too.',
 };
