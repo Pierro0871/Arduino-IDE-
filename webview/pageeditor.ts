@@ -7,7 +7,7 @@ import { screenSize, MENU_ICONS, pageScreens } from './menus';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const uid = () => 'p' + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
-const ICON_CHAR = ['🌡', '🔋', '📶', '🔔', '🔒', '♥', '♪', '⏳', '✓', '☺'];
+const ICON_CHAR = ['🌡', '🔋', '📶', '🔔', '🔒', '♥', '♪', '⏳', '✓', '☺', '🔥', '❄', '💧', '⚠', '☀', '🏠', '🎚', '💡', '🕒', '🌀', '🎮', 'ℹ', '🔊', '📊'];
 
 export interface PageEditorHost {
   changed: () => void;

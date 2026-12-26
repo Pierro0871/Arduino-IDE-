@@ -1,5 +1,7 @@
 import type { MenuApp, MenuItem, MenuScreen, MenuSetting } from './state';
 import { state } from './state';
+import { tftDim } from './circuit';
+import { LOOKS, paintMenu, THEMES } from './menulook';
 
 /* Screen menus: the editor (tree, map, clickable preview) and the rules shared with the C++ code.
  * The preview follows exactly what the generated program does, so what you try here is what the board shows. */
@@ -7,8 +9,8 @@ import { state } from './state';
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const uid = (p: string) => p + Date.now().toString(36) + Math.floor(Math.random() * 1e4).toString(36);
 
-export const MENU_ICONS = ['thermomètre', 'pile', 'wifi', 'cloche', 'cadenas', 'cœur', 'note', 'sablier', 'coche', 'sourire'];
-const ICON_CHAR = ['🌡', '🔋', '📶', '🔔', '🔒', '♥', '♪', '⏳', '✓', '☺'];
+export const MENU_ICONS = ['thermomètre', 'pile', 'wifi', 'cloche', 'cadenas', 'cœur', 'note', 'sablier', 'coche', 'sourire', 'flamme', 'flocon', 'goutte', 'alerte', 'soleil', 'maison', 'réglages', 'ampoule', 'horloge', 'ventilateur', 'manette', 'info', 'haut-parleur', 'graphique'];
+const ICON_CHAR = ['🌡', '🔋', '📶', '🔔', '🔒', '♥', '♪', '⏳', '✓', '☺', '🔥', '❄', '💧', '⚠', '☀', '🏠', '🎚', '💡', '🕒', '🌀', '🎮', 'ℹ', '🔊', '📊'];
 export const NAVS: [MenuApp['nav'], string][] = [
   ['b2', '2 boutons : suivant, OK (appui long = retour)'],
   ['b3', '3 boutons : haut, bas, OK (appui long = retour)'],
@@ -26,28 +28,29 @@ export function newSetting(name: string): MenuSetting {
 
 /** A small menu to start from: main menu, a settings submenu, an information page. */
 export function exampleMenu(n: number): MenuApp {
+  const tft = screenSize().kind === 'tft'; // colour screen: a beautiful menu from the start
   const main = uid('e');
   const sett = uid('e');
   const info = uid('e');
   const screens: MenuScreen[] = [
     {
       id: main, title: 'Menu', kind: 'menu', items: [
-        { id: uid('c'), label: 'Jouer', icon: 9, action: 'blocks' },
-        { id: uid('c'), label: 'Réglages', icon: 4, action: 'goto', target: sett },
-        { id: uid('c'), label: 'Mesures', icon: 0, action: 'goto', target: info },
+        { id: uid('c'), label: 'Jouer', icon: tft ? 20 : 9, action: 'blocks' },
+        { id: uid('c'), label: 'Réglages', icon: tft ? 16 : 4, action: 'goto', target: sett },
+        { id: uid('c'), label: 'Mesures', icon: tft ? 23 : 0, action: 'goto', target: info },
       ],
     },
     {
       id: sett, title: 'Réglages', kind: 'menu', items: [
-        { id: uid('c'), label: 'Son', icon: 6, action: 'setting', setting: { ...newSetting('son'), kind: 'bool' } },
-        { id: uid('c'), label: 'Lumière', icon: 7, action: 'setting', setting: { ...newSetting('lumiere'), min: 0, max: 100, step: 10, unit: '%' } },
-        { id: uid('c'), label: 'Niveau', action: 'setting', setting: { ...newSetting('niveau'), kind: 'list' } },
-        { id: uid('c'), label: 'Retour', action: 'back' },
+        { id: uid('c'), label: 'Son', icon: tft ? 22 : 6, action: 'setting', setting: { ...newSetting('son'), kind: 'bool' } },
+        { id: uid('c'), label: 'Lumière', icon: tft ? 17 : 7, action: 'setting', setting: { ...newSetting('lumiere'), min: 0, max: 100, step: 10, unit: '%' } },
+        { id: uid('c'), label: 'Niveau', ...(tft ? { icon: 10 } : {}), action: 'setting', setting: { ...newSetting('niveau'), kind: 'list' } },
+        { id: uid('c'), label: 'Retour', ...(tft ? { icon: 15 } : {}), action: 'back' },
       ],
     },
     { id: info, title: 'Mesures', kind: 'page', items: [] },
   ];
-  return { id: uid('m'), name: 'Menu ' + n, start: main, screens, nav: 'b2', title: true, idle: 30, idleAction: 'home', slide: true };
+  return { id: uid('m'), name: 'Menu ' + n, start: main, screens, nav: 'b2', title: true, idle: 30, idleAction: 'home', slide: true, ...(tft ? { look: 'liste' as const, theme: 'nuit' } : {}) };
 }
 
 /** The text of a setting's value, as the screen shows it. */
@@ -397,13 +400,23 @@ export function openMenuEditor(host: MenuEditorHost) {
       <button data-a="delscreen" class="danger"${app.screens.length < 2 ? ' disabled' : ''}>Supprimer cet écran</button>`;
   }
 
+  /** The colour screen of the montage, when the menu has a beautiful look. */
+  const nice = () => (app.look ? state.circuit.parts.find((x) => x.type === 'tft') : undefined);
+  function paint() {
+    const cv = box.querySelector<HTMLCanvasElement>('.mn-nice'), p = nice(), m = sim;
+    if (!cv || !p || !m) return;
+    const c = m.cur;
+    paintMenu(cv, app, ...tftDim(p), { title: c.title, depth: m.stack.length, items: c.items, choice: m.choice, get top() { return m.top; }, set top(v) { m.top = v; }, edit: m.edit, value: (it) => m.values.get(it.setting!.var) ?? 0, text: (it) => settingText(it.setting!, m.values.get(it.setting!.var) ?? 0), mode: m.mode, asked: m.pending?.label ?? '', typed: m.typed.length, digit: m.digit, digits: (m.pending?.code ?? '').replace(/\D/g, '').slice(0, 8).length, yes: m.yes, page: c.kind === 'page', asleep: m.asleep });
+  }
   function previewHtml() {
     const size = screenSize();
     sim ??= new MenuSim(app, size.cols, Math.min(size.rows, 8));
     const lines = sim.lines();
-    return `<div class="mn-prev-screen ${size.kind}">${lines.map((l) => `<div>${esc(l).replace(/ /g, '&nbsp;')}</div>`).join('')}</div>
-      <div class="mn-keys"><button data-k2="prev">▲</button><button data-k2="next">▼</button><button data-k2="ok">OK</button><button data-k2="back">↩</button></div>
+    const keys = `<div class="mn-keys"><button data-k2="prev">▲</button><button data-k2="next">▼</button><button data-k2="ok">OK</button><button data-k2="back">↩</button></div>
       <p class="hint" id="mn-log">${esc(sim.log || 'Essaie la navigation avec ces boutons.')}</p>`;
+    if (nice()) return `<canvas class="mn-nice"></canvas>${keys}`;
+    return `<div class="mn-prev-screen ${size.kind}">${lines.map((l) => `<div>${esc(l).replace(/ /g, '&nbsp;')}</div>`).join('')}</div>
+${keys}`;
   }
 
   function render() {
@@ -419,8 +432,9 @@ export function openMenuEditor(host: MenuEditorHost) {
       </div>
       <div class="insp-row">
         <label><input type="checkbox" data-k="titlebar"${app.title ? ' checked' : ''}> barre de titre</label>
-        <label>Curseur <select data-k="cursor">${opt([['', '> (normal)'], ...state.sprites.filter((x) => x.kind === 'cursor' || x.kind === 'image').map((x): [string, string] => [x.id, '👾 ' + x.name + ' (' + x.screen.toUpperCase() + ')'])], app.cursor ?? '')}</select></label>
-        <label><input type="checkbox" data-k="slide"${app.slide ? ' checked' : ''}> glissement entre écrans</label>
+        ${size.kind === 'tft' ? `<label>Style <select data-k="look">${opt(LOOKS, app.look ?? '')}</select></label>${app.look ? `<label>Couleurs <select data-k="theme">${opt(Object.entries(THEMES).map(([k, v]): [string, string] => [k, v[0]]), app.theme ?? 'nuit')}</select></label>` : ''}` : ''}
+        ${nice() ? '' : `<label>Curseur <select data-k="cursor">${opt([['', '> (normal)'], ...state.sprites.filter((x) => x.kind === 'cursor' || x.kind === 'image').map((x): [string, string] => [x.id, '👾 ' + x.name + ' (' + x.screen.toUpperCase() + ')'])], app.cursor ?? '')}</select></label>`}
+        ${nice() ? '' : `<label><input type="checkbox" data-k="slide"${app.slide ? ' checked' : ''}> glissement entre écrans</label>`}
         <label>Sans appui pendant <input data-k="idle" type="number" min="0" value="${app.idle}" style="width:55px"> s :</label>
         <select data-k="idleAction">${opt([['home', 'retour au départ'], ['sleep', 'écran en veille']], app.idleAction)}</select>
       </div>
@@ -444,6 +458,7 @@ export function openMenuEditor(host: MenuEditorHost) {
       <div class="insp-row"><button class="primary" data-a="insert">➕ Ajouter au programme</button><button data-a="delapp" class="danger">Supprimer ce menu</button>
         <span class="hint">Crée le bloc « menu » dans la boucle, les blocs des choix « lancer des blocs » et des pages, les variables des réglages et les boutons qui manquent.</span></div>
     </div>`;
+    paint();
   }
 
   box.addEventListener('click', (e) => {
@@ -451,6 +466,7 @@ export function openMenuEditor(host: MenuEditorHost) {
     if (k2) {
       sim?.key(k2.dataset.k2 as any);
       box.querySelector('.mn-prev')!.innerHTML = previewHtml();
+      paint();
       return;
     }
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
@@ -560,6 +576,8 @@ export function openMenuEditor(host: MenuEditorHost) {
     else if (k === 'titlebar') app.title = el.checked;
     else if (k === 'slide') app.slide = el.checked;
     else if (k === 'cursor') app.cursor = v || undefined;
+    else if (k === 'look') app.look = (v || undefined) as MenuApp['look'];
+    else if (k === 'theme') app.theme = v;
     else if (k === 'idle') app.idle = Math.max(0, Number(v) || 0);
     else if (k === 'idleAction') app.idleAction = v === 'sleep' ? 'sleep' : 'home';
     else if (k === 'title' && s) s.title = v.trim() || 'Écran';

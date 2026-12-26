@@ -2,6 +2,7 @@ import { onEsp } from './boards';
 /* Clear block errors: what is wrong with a block, in one sentence, and a « Réparer » that does the usual fix. */
 import * as Blockly from 'blockly/core';
 import { state } from './state';
+import type { PartType } from './circuit';
 
 export interface BlockIssue { block: Blockly.BlockSvg; text: string; fixLabel?: string; fix?: () => void }
 
@@ -21,7 +22,7 @@ export const short = (b: Blockly.Block) => {
   return s.length > 40 ? s.slice(0, 40) + '…' : s;
 };
 
-export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) => string, rewire?: (partId: string) => void): BlockIssue[] {
+export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) => string, rewire?: (partId: string) => void, add?: (type: PartType) => string): BlockIssue[] {
   const out: BlockIssue[] = [];
   const partIds = new Set(state.circuit.parts.map((p) => p.id));
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
@@ -49,11 +50,11 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
     // 2. a component that is no longer in the circuit
     const part = b.getField('PART') ? String(b.getFieldValue('PART') ?? '') : null;
     if (part !== null && b.type !== 'comp_button' && !(onEsp() && !part && b.type.startsWith('comp_bt_') && ws.getBlocksByType('bt_start', false).length) && (!part || (!partIds.has(part) && part !== 'uno'))) {
-      out.push({ block: b, text: `« ${short(b)} » : ce composant n’est pas dans le montage. Ajoute-le (Montage › Ajouter) ou choisis-en un autre dans le bloc.` });
+      out.push({ block: b, text: `« ${short(b)} » : ce composant n’est pas dans le montage. Ajoute-le (Montage › Ajouter) ou choisis-en un autre dans le bloc.`, ...addMissing(b, add) });
       continue;
     }
     if (part !== null && b.type === 'comp_button' && part && !partIds.has(part)) {
-      out.push({ block: b, text: `Ce bouton n’est plus dans le montage : choisis-en un autre dans le bloc.` });
+      out.push({ block: b, text: `Ce bouton n’est plus dans le montage : choisis-en un autre dans le bloc.`, ...addMissing(b, add) });
       continue;
     }
     // 3. an empty slot
@@ -90,6 +91,23 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
   const w = blockingWait(prog, ws);
   if (w) out.push(w);
   return out;
+}
+
+/** Its component is missing: another one of the same kind, else a new one with its wires. */
+function addMissing(b: Blockly.Block, add?: (type: PartType) => string): Pick<BlockIssue, 'fix' | 'fixLabel'> {
+  const field = b.getField('PART') as Blockly.FieldDropdown | null;
+  const types = ((field as any)?.menuGenerator_?.types ?? (b.type === 'comp_button' ? ['button'] : [])) as PartType[];
+  if (!field || !types.length) return {};
+  const same = state.circuit.parts.find((p) => types.includes(p.type));
+  if (!same && !add) return {};
+  return {
+    fixLabel: same ? `Utiliser « ${state.label(same)} »` : 'Ajouter le composant et ses fils',
+    fix: () => {
+      const id = state.circuit.parts.find((p) => types.includes(p.type))?.id ?? add!(types[0]);
+      field.getOptions(false); // the list with the new part
+      b.setFieldValue(id, 'PART');
+    },
+  };
 }
 
 /** What answers at once: it must be looked at all the time. */

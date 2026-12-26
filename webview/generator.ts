@@ -1,3 +1,4 @@
+import { lookIcons, lookTools, menuLookCode, partCpp } from './menulook';
 import { fastTft } from './fasttft';
 import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
 import { filmOf, parseKeys, parseSpans, symbolOf, symbolOrigin } from './film';
@@ -3709,6 +3710,15 @@ export const ECR_ICONES: [string, string][] = [
   ['note', '0x01,0x03,0x05,0x09,0x0B,0x1B,0x18,0x00'], ['sablier', '0x1F,0x11,0x0A,0x04,0x0A,0x11,0x1F,0x00'], ['coche', '0x00,0x01,0x03,0x16,0x1C,0x08,0x00,0x00'], ['sourire', '0x00,0x0A,0x0A,0x00,0x11,0x0E,0x00,0x00'],
   ['flamme', '0x04,0x06,0x0E,0x1E,0x1B,0x11,0x0E,0x00'], ['flocon', '0x04,0x15,0x0E,0x1B,0x0E,0x15,0x04,0x00'], ['goutte', '0x04,0x04,0x0E,0x0E,0x1F,0x1F,0x0E,0x00'],
   ['alerte', '0x04,0x0E,0x0E,0x0E,0x04,0x00,0x04,0x00'], ['soleil', '0x15,0x0E,0x1F,0x1B,0x1F,0x0E,0x15,0x00'],
+  ['maison', '0x04,0x0E,0x1F,0x1F,0x1B,0x1B,0x1B,0x00'],
+  ['réglages', '0x08,0x1F,0x08,0x02,0x1F,0x02,0x00,0x00'],
+  ['ampoule', '0x0E,0x11,0x11,0x11,0x0E,0x0E,0x04,0x00'],
+  ['horloge', '0x0E,0x15,0x15,0x17,0x11,0x11,0x0E,0x00'],
+  ['ventilateur', '0x18,0x1B,0x07,0x04,0x1C,0x1B,0x03,0x00'],
+  ['manette', '0x00,0x0E,0x1F,0x15,0x1F,0x1F,0x11,0x00'],
+  ['info', '0x04,0x00,0x0C,0x04,0x04,0x04,0x0E,0x00'],
+  ['haut-parleur', '0x01,0x03,0x1F,0x1F,0x1F,0x03,0x01,0x00'],
+  ['graphique', '0x10,0x12,0x12,0x1A,0x1B,0x1B,0x1F,0x00'],
 ];
 const iconsUsed = new WeakMap<Gen, number[]>();
 const ECR_GENRE = { lcd: 0, oled: 1, tft: 2 };
@@ -4412,10 +4422,14 @@ f['menu_app'] = (b, g) => {
   if (!e) return notWired(b);
   const P = menuPrefix(state.menus.indexOf(app));
   const S = app.screens;
+  // a beautiful menu (colour screens only): drawn by menulook.ts
+  const tftPart = e.kind === 'tft' && app.look ? partOf(String(b.getFieldValue('PART'))) : undefined;
+  const nice = tftPart ? { size: tftDim(tftPart), icons: lookIcons(app, ...tftDim(tftPart)) } : null;
+  const nomCases: string[] = [], valCases: string[] = [], partCases: string[] = [];
   const startK = Math.max(0, S.findIndex((s) => s.id === app.start));
   const hasFn = (type: string, field: string, id: string) => b.workspace.getBlocksByType(type, false).some((x) => x.getFieldValue(field) === `${app.id}/${id}` && x.isEnabled());
   // icons on the LCD take custom characters: register them first
-  for (const s of S) for (const it of s.items) if (it.icon !== undefined) ecrUseIcon(b, g, it.icon);
+  for (const s of S) for (const it of s.items) if (it.icon !== undefined && !nice) ecrUseIcon(b, g, it.icon);
   const ids = new Map<string, string>();
   S.forEach((s, k) => {
     let n = (P === 'menu' ? 'ECRAN_' : P.toUpperCase().replace('MENU', 'ECRAN') + '_') + cIdent(s.title);
@@ -4450,18 +4464,22 @@ f['menu_app'] = (b, g) => {
       if (hasFn('menu_on_page', 'SCREEN', s.id)) pageCases.push(`    case ${sid}: ${fn}(); break;`);
       return;
     }
-    const L: string[] = [], O: string[] = [], C: string[] = [], I: string[] = [];
+    const L: string[] = [], O: string[] = [], C: string[] = [], I: string[] = [], N: string[] = [], V: string[] = [], R: string[] = [];
     s.items.forEach((it, i) => {
       const code = (it.code ?? '').replace(/\D/g, '').slice(0, 8);
       if (code) guardCodes.push(`  if (e == ${sid} && i == ${i}) return "${code}";`);
       if (it.confirm) guardConfirm.push(`  if (e == ${sid} && i == ${i}) return true;`);
-      if (it.icon !== undefined) I.push(`        case ${i}: return ${it.icon};`);
+      if (it.icon !== undefined && (!nice || nice.icons.has(it.icon))) I.push(`        case ${i}: return ${nice ? nice.icons.get(it.icon) : it.icon};`);
+      N.push(`        case ${i}: return ${q(it.label)};`);
+      const part = partCpp(it, it.setting ? menuVar(b, g, it.setting.var) : null);
+      if (part) R.push(`        case ${i}: return ${part};`);
       if (it.action === 'setting' && it.setting) {
         const st = it.setting;
         const v = varOf(st);
         const valTxt = st.kind === 'bool' ? `(${v} ? "Oui" : "Non")` : st.kind === 'list' ? `${P}Liste${i}_${k}[constrain((int)${v}, 0, ${Math.max(0, st.options.length - 1)})]` : `texte(${v})${st.unit ? ` + ${q(' ' + st.unit)}` : ''}`;
         if (st.kind === 'list') g.definitions.set(`${P}liste${i}_${k}`, `const char *const ${P}Liste${i}_${k}[] = {${(st.options.length ? st.options : ['?']).map(q).join(', ')}};`);
         L.push(`        case ${i}: return String(${q(it.label + ' : ')}) + ${valTxt};`);
+        if (st.kind !== 'bool') V.push(`        case ${i}: return ${valTxt};`);
         const save = settings.find((x) => x.v === v)!.slot >= 0 ? ` ${P}Sauver(${v}, ${settings.find((x) => x.v === v)!.slot});` : '';
         if (st.kind === 'bool') O.push(`        case ${i}: ${v} = !${v};${save} break;`);
         else {
@@ -4480,13 +4498,17 @@ f['menu_app'] = (b, g) => {
         } else if (it.action === 'back') O.push(`        case ${i}: ${P}Retour(); break;`);
         else {
           const fn = `${P}Choix_${it.id.replace(/\W/g, '')}`;
-          O.push(hasFn('menu_on_item', 'ITEM', it.id) ? `        case ${i}: ecrEffacer(); ${fn}(); ecrEffacer(); break;` : `        case ${i}: break;  // pas encore de blocs « quand on choisit ${it.label.replace(/\*\//g, '')} »`);
+          O.push(hasFn('menu_on_item', 'ITEM', it.id) ? `        case ${i}: ecrEffacer(); ${fn}(); ecrEffacer();${nice ? ` ${P}Tout = true;` : ''} break;` : `        case ${i}: break;  // pas encore de blocs « quand on choisit ${it.label.replace(/\*\//g, '')} »`);
         }
       }
     });
     lineCases.push(`    case ${sid}:\n      switch (i) {\n${L.join('\n')}\n      }\n      break;`);
     okCases.push(`    case ${sid}:\n      switch (i) {\n${O.join('\n')}\n      }\n      break;`);
     if (C.length) chgCases.push(`    case ${sid}:\n      switch (i) {\n${C.join('\n')}\n      }\n      break;`);
+    const sw = (l: string[]) => `    case ${sid}:\n      switch (i) {\n${l.join('\n')}\n      }\n      break;`;
+    nomCases.push(sw(N));
+    if (V.length) valCases.push(sw(V));
+    if (R.length) partCases.push(sw(R));
     if (I.length) iconCases.push(`    case ${sid}:\n      switch (i) {\n${I.join('\n')}\n      }\n      break;`);
   });
   if (settings.some((x) => x.slot >= 0)) {
@@ -4514,6 +4536,63 @@ f['menu_app'] = (b, g) => {
   }
   const sleepOn = e.kind === 'lcd' ? 'lcdCmd(0x08);' : e.kind === 'tft' ? 'tftCmd(0x28);' : 'oledCmd(0xAE);';
   const sleepOff = e.kind === 'lcd' ? 'lcdCmd(0x0C);' : e.kind === 'tft' ? 'tftCmd(0x29);' : 'oledCmd(0xAF);';
+  const plain = `void ${P}Dessiner() {
+  int lm = max(1, ECR_LIG / 2);
+  if (${P}Mode == 2) {  // code secret : * pour les chiffres tapés, le chiffre en cours, _ pour la suite
+    const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
+    if (!code) code = "";
+    String s = "";
+    for (unsigned int k = 0; k < strlen(code); k++) s += k < ${P}Saisie.length() ? '*' : (k == ${P}Saisie.length() ? (char)('0' + ${P}Chiffre) : '_');
+    ecrAligne("Code secret ?", lm, 1);
+    if (ECR_LIG > 1) ecrAligne(s, lm + 1, 1);
+    return;
+  }
+  if (${P}Mode == 3) {
+    ecrAligne(${P}Ligne(${P}AttE, ${P}AttI) + " : sur ?", lm, 1);
+    if (ECR_LIG > 1) ecrAligne(${P}Oui ? " Non   >Oui" : ">Non    Oui", lm + 1, 1);
+    return;
+  }
+  int l0 = 1;
+  if (${app.title ? 'true' : 'false'}) {
+    ecrAligne(${P}Titre(${P}Ecran), 1, 1);
+    l0 = 2;
+  }
+  int n = ${P}Nombre(${P}Ecran);
+  if (n == 0) {  // une page : ce sont les blocs qui l'écrivent
+    ${P}Page(${P}Ecran);
+    return;
+  }
+  int vis = ECR_LIG - l0 + 1;
+  if (${P}ChoixActuel < ${P}Haut) ${P}Haut = ${P}ChoixActuel;
+  if (${P}ChoixActuel >= ${P}Haut + vis) ${P}Haut = ${P}ChoixActuel - vis + 1;
+  for (int k = 0; k < vis; k++) {
+    int i = ${P}Haut + k;
+    String ligne = "";
+    int icone = -1;
+    if (i < n) {
+      icone = ${P}Icone(${P}Ecran, i);
+      ligne = String(i == ${P}ChoixActuel ? (${P}Edition ? "*" : "${curS ? ' ' : '>'}") : " ") + (icone >= 0 ? "  " : "") + ${P}Ligne(${P}Ecran, i);
+    }
+    while (ecrLong(ligne) < ECR_COL - 1) ligne += ' ';
+    ecrEcrire(ligne, 1, l0 + k);
+    ecrEcrire(k == 0 && ${P}Haut > 0 ? "^" : (k == vis - 1 && ${P}Haut + vis < n) ? "v" : " ", ECR_COL, l0 + k);
+    if (icone >= 0) ecrIcone(icone, 2, l0 + k);${curS ? `
+    if (i == ${P}ChoixActuel && !${P}Edition) { ${curCall} }` : ''}
+  }
+}`;
+  if (nice) g.definitions.set('menubeau', lookTools(state.menus.filter((x) => x.look), nice.size[0]));
+  const cases = (l: string[]) => (l.length ? `  switch (e) {\n${l.join('\n')}\n  }\n` : '');
+  const niceCode = nice && `const char *${P}Nom(int e, int i) {
+${cases(nomCases)}  return "";
+}
+String ${P}Valeur(int e, int i) {
+${cases(valCases)}  return "";
+}
+// Une valeur entre 0 et 1 : sa place sur la jauge ; 2 et 3 : non, oui ; 4 : ouvre un écran ; -1 : rien
+float ${P}Part(int e, int i) {
+${cases(partCases)}  return -1;
+}
+${menuLookCode(app, P, ...nice.size, !!tftPart!.fast)}`;
   g.definitions.set('menu_' + app.id, `// ===== Menu « ${app.name.replace(/[\r\n]/g, ' ')} » : ${S.length} écrans. Navigation : suivant, précédent, OK, retour (appui long sur OK = retour) =====
 ${S.map((s, k) => `const uint8_t ${ids.get(s.id)} = ${k};${s.kind === 'page' ? '  // page d’information' : ''}`).join('\n')}
 int ${P}Ecran = ${ids.get(S[startK].id)}, ${P}ChoixActuel = 0, ${P}Haut = 0;
@@ -4534,12 +4613,12 @@ ${countCases.join('\n')}
   }
   return 0;
 }
-String ${P}Ligne(int e, int i) {
+${nice ? '' : `String ${P}Ligne(int e, int i) {
   switch (e) {
 ${lineCases.join('\n')}
   }
   return "";
-}
+}`}
 int ${P}Icone(int e, int i) {
 ${iconCases.length ? `  switch (e) {\n${iconCases.join('\n')}\n  }\n` : ''}  return -1;
 }
@@ -4548,7 +4627,7 @@ ${settings.some((x) => x.slot >= 0) ? `void ${P}Sauver(float v, int adresse) {
   EEPROM.write(adresse, 0xA5);${espCode() ? '\n  EEPROM.commit();' : ''}
 }
 ` : ''}void ${P}Dessiner();
-void ${P}Transition(int sens) {
+${nice ? `extern bool ${P}Tout;\n` : ''}void ${P}Transition(int sens) {
 ${lcd2 ? `  // l'écran LCD glisse : le nouvel écran est écrit hors de la vue, puis l'affichage se décale
   lcdDecal = sens > 0 ? ECR_COL : 40 - ECR_COL;
   for (uint8_t l = 1; l <= ECR_LIG; l++) ecrLigneVide(l);
@@ -4561,7 +4640,7 @@ ${lcd2 ? `  // l'écran LCD glisse : le nouvel écran est écrit hors de la vue,
   memset(oledTampon, 0, 128 * OLED_PAGES);
   ${P}Dessiner();
   oledCache = false;
-  oledEntree(sens);` : tftSlide ? '  tftSortie();' : '  ecrEffacer();'}
+  oledEntree(sens);` : nice ? `  ${P}Tout = true;` : tftSlide ? '  tftSortie();' : '  ecrEffacer();'}
   ${P}Redessiner = true;
 }
 void ${P}Aller(int e) {
@@ -4617,50 +4696,7 @@ ${chgCases.length ? `  switch (e) {\n${chgCases.join('\n')}\n  }\n` : ''}  ${P}R
 }
 void ${P}Page(int e) {
 ${pageCases.length ? `  switch (e) {\n${pageCases.join('\n')}\n  }\n` : ''}}
-void ${P}Dessiner() {
-  int lm = max(1, ECR_LIG / 2);
-  if (${P}Mode == 2) {  // code secret : * pour les chiffres tapés, le chiffre en cours, _ pour la suite
-    const char *code = ${P}CodeDe(${P}AttE, ${P}AttI);
-    if (!code) code = "";
-    String s = "";
-    for (unsigned int k = 0; k < strlen(code); k++) s += k < ${P}Saisie.length() ? '*' : (k == ${P}Saisie.length() ? (char)('0' + ${P}Chiffre) : '_');
-    ecrAligne("Code secret ?", lm, 1);
-    if (ECR_LIG > 1) ecrAligne(s, lm + 1, 1);
-    return;
-  }
-  if (${P}Mode == 3) {
-    ecrAligne(${P}Ligne(${P}AttE, ${P}AttI) + " : sur ?", lm, 1);
-    if (ECR_LIG > 1) ecrAligne(${P}Oui ? " Non   >Oui" : ">Non    Oui", lm + 1, 1);
-    return;
-  }
-  int l0 = 1;
-  if (${app.title ? 'true' : 'false'}) {
-    ecrAligne(${P}Titre(${P}Ecran), 1, 1);
-    l0 = 2;
-  }
-  int n = ${P}Nombre(${P}Ecran);
-  if (n == 0) {  // une page : ce sont les blocs qui l'écrivent
-    ${P}Page(${P}Ecran);
-    return;
-  }
-  int vis = ECR_LIG - l0 + 1;
-  if (${P}ChoixActuel < ${P}Haut) ${P}Haut = ${P}ChoixActuel;
-  if (${P}ChoixActuel >= ${P}Haut + vis) ${P}Haut = ${P}ChoixActuel - vis + 1;
-  for (int k = 0; k < vis; k++) {
-    int i = ${P}Haut + k;
-    String ligne = "";
-    int icone = -1;
-    if (i < n) {
-      icone = ${P}Icone(${P}Ecran, i);
-      ligne = String(i == ${P}ChoixActuel ? (${P}Edition ? "*" : "${curS ? ' ' : '>'}") : " ") + (icone >= 0 ? "  " : "") + ${P}Ligne(${P}Ecran, i);
-    }
-    while (ecrLong(ligne) < ECR_COL - 1) ligne += ' ';
-    ecrEcrire(ligne, 1, l0 + k);
-    ecrEcrire(k == 0 && ${P}Haut > 0 ? "^" : (k == vis - 1 && ${P}Haut + vis < n) ? "v" : " ", ECR_COL, l0 + k);
-    if (icone >= 0) ecrIcone(icone, 2, l0 + k);${curS ? `
-    if (i == ${P}ChoixActuel && !${P}Edition) { ${curCall} }` : ''}
-  }
-}
+${nice ? niceCode : plain}
 // À appeler à chaque tour de loop() : lit les boutons, change d'écran, redessine. Ne bloque pas.
 void ${P}MettreAJour(bool suivant, bool precedent, bool ok, bool retour) {
   static bool a1 = false, a2 = false, a3 = false, a4 = false, longFait = false;
@@ -4698,7 +4734,7 @@ ${app.idleAction === 'sleep' ? `    ${P}Dort = true;\n    ${sleepOn}` : `    ${P
         ${P}Mode = 0;
         ecrEffacer();
         if (${P}Saisie == code) ${P}Faire(${P}AttE, ${P}AttI);
-        else { ecrAligne("Code faux !", max(1, ECR_LIG / 2), 1); delay(1000); ecrEffacer(); }
+        else { ${nice ? `mbCentre("Code faux !", 0, TFT_H - 2 * MB_HAUT, TFT_L, ${P}Accent, ${P}Fond); delay(1000);` : 'ecrAligne("Code faux !", max(1, ECR_LIG / 2), 1); delay(1000); ecrEffacer();'} }
       }
     }
     if (appui) ${P}Redessiner = true;

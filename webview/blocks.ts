@@ -544,11 +544,11 @@ import type { PartType } from './circuit';
 const C_COMP = HUES.comp;
 
 function partOptions(...types: PartType[]): () => [string, string][] {
-  return () => {
+  return Object.assign((): [string, string][] => {
     const list = state.circuit.parts.filter((p) => types.includes(p.type)).map((p) => [state.label(p), p.id] as [string, string]);
     if (!list.length && onEsp() && types[0] === 'bt') return [['l’ESP32', '']]; // the Bluetooth of the board
-    return list.length ? list : [[t('(ajoute-le au montage)'), '']];
-  };
+    return list.length ? list : [[t('(ajoute-le au montage)'), '']] as [string, string][];
+  }, { types });
 }
 function lcdAnimOptions(): [string, string][] {
   return state.lcdAnims.length ? state.lcdAnims.map((a) => [a.name, a.id] as [string, string]) : [['(crée une animation LCD)', '']];

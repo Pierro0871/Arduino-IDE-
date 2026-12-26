@@ -146,6 +146,49 @@ const { sentPart, Track } = await load('src/progress.ts');
   assert(none.percent === null && none.left === null);
 }
 
+// After sending: the signs of life are added without touching the program, and what the board says is judged
+{
+  const { withSigns, judge, withoutSigns } = await load('src/aftersend.ts');
+  const U = 'arduino:avr:uno', code = 'void setup() {\n  pinMode(13, OUTPUT);\n}\nvoid loop() {\n  delay(5);\n}\n';
+  const c = withSigns(code, U, false);
+  assert(c.includes('blocsSetup') && c.includes('blocsLoop') && c.includes('pinMode(13, OUTPUT);'));
+  assert.strictEqual(withSigns(code, U, true), null); // pins 0 and 1 are taken
+  assert.strictEqual(withSigns('int x;', U, false), null);
+  assert.strictEqual(judge('@depart\n@tourne\n@tourne\n', 3000), 'runs');
+  assert.strictEqual(judge('@depart\n', 9500), 'stuck');
+  assert.strictEqual(judge('@depart\n'.repeat(5), 3000), 'reboots');
+  assert.strictEqual(judge('Brownout detector was triggered', 100), 'power');
+  assert.strictEqual(judge('', 9500), 'silent');
+  assert(!/@/.test(withoutSigns('a\n@tourne\nb\n')));
+}
+// The board plugged in
+{
+  const { chipOf } = await load('src/plugged.ts');
+  for (const [text, id] of [['Chip is ESP32-C3 (QFN32) (revision v0.4)', 'esp32c3'], ['Chip type:          ESP32-S3 (QFN56)', 'esp32s3'], ['Chip is ESP32-D0WD-V3 (revision v3.1)', 'esp32']]) assert.strictEqual(chipOf(text), id, text);
+}
+// « Un composant ne marche pas » : the swapped wire is found
+{
+  const { partPlan } = await load('webview/partfix.ts');
+  const plan = (type, pins, o = {}) => partPlan({ type, pins, avr: true, vcc: '5 V', ...o });
+  const us = plan('ultrasonic', { TRIG: '6', ECHO: '7' });
+  assert(us.heard(['@rep 1 20', '@rep 2 0', '@rep 1 21', '@rep 1 20']).ok);
+  assert(/« TRIG » est sur 7 : mets-le sur 6/.test(us.heard(['@rep 1 0', '@rep 2 20', '@rep 2 21', '@rep 2 20']).text));
+  assert.strictEqual(us.heard(['@rep 1 20']), null);
+  const s7 = plan('seg7', Object.fromEntries([...'ABCDEFG'].map((k, i) => [k, String(i + 2)])));
+  assert.strictEqual(s7.answer({ 1: 'all', 2: 'all', 3: 'all' }).fix.do, 'anode');
+  assert(s7.answer({ 1: 'A', 2: 'B', 3: 'C', 4: 'D', 5: 'E', 6: 'F', 7: 'G' }).ok);
+  assert(/SDA et SCL sont échangés/.test(plan('rtc', { SDA: 'A4', SCL: 'A5' }).heard(['@normal', '@inverse 104', '@normal', '@inverse 104', '@normal']).text));
+  assert(/ENA et IN1/.test(plan('motor', { ENA: '5', IN1: '6', IN2: '7' }).answer({ 1: '1', 3: '1' }).text));
+}
+// Beautiful menus: every picture and letter has its place, the lines stay on the screen
+{
+  const { measures, menuLetters } = await load('webview/menulook.ts'), { ART_ICONS, ART_FONTS, ART_NAMES } = await load('webview/menuart.ts'), len = (b) => Buffer.from(b, 'base64').length;
+  for (const [s, l] of Object.entries(ART_ICONS)) assert(l.length === ART_NAMES.length && l.every((b) => len(b) === s * s / 4));
+  for (const f of Object.values(ART_FONTS)) for (const [c, [w, b]] of Object.entries(f.g)) assert.strictEqual(len(b), Math.ceil(w * f.h / 4), c);
+  for (const look of ['liste', 'icones', 'carte']) for (const [W, H] of [[240, 320], [128, 160]]) { const m = measures({ look, title: true }, W, H); assert(m.vis >= 1 && m.bar + m.pad + m.rows * m.ch <= H, look + W); }
+  assert(menuLetters([{ screens: [{ title: 'Été', items: [] }] }]).includes('é'));
+}
+
 // Effects: fxgen.ts is up to date, and every effect gives 0 to 3 on every grid (never a crash on a tiny one)
 const { generated } = await import('../webview/fxlist.mjs');
 assert.strictEqual(fs.readFileSync('webview/fxgen.ts', 'utf8'), generated(), 'npm run build remakes webview/fxgen.ts');

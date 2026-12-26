@@ -4,6 +4,7 @@ export interface Port {
   address: string; // COM3, /dev/ttyUSB0…
   name: string; // « Arduino Uno », or the kind of port when the board is not recognised
   fqbn?: string; // arduino:avr:uno… when arduino-cli recognises the board
+  vid?: string; // the maker of its USB chip: 303a, 10c4, 1a86…
 }
 
 /** The output of « arduino-cli board list --format json » (old and new formats). */
@@ -12,7 +13,7 @@ export function parsePorts(stdout: string): Port[] {
   return (Array.isArray(data) ? data : data.detected_ports ?? []).map((d: any) => {
     const port = d.port ?? d;
     const board = (d.matching_boards ?? d.boards ?? [])[0];
-    return { address: port.address, name: board?.name ?? port.protocol_label ?? '', ...(board?.fqbn ? { fqbn: board.fqbn } : {}) };
+    return { address: port.address, name: board?.name ?? port.protocol_label ?? '', ...(board?.fqbn ? { fqbn: board.fqbn } : {}), ...(port.properties?.vid ? { vid: String(port.properties.vid).replace(/^0x/i, '').toLowerCase() } : {}) };
   });
 }
 

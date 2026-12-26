@@ -14,6 +14,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+      app: ${{ steps.app.outputs.missing }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -30,3 +33,12 @@ jobs:
         run: npm ci && npx tsc -p . --noEmit && npm test && npm run package
       - if: steps.known.outputs.yes != '1'
         run: gh release create "${{ steps.v.outputs.tag }}" blocs-arduino-*.vsix --target "$GITHUB_SHA" --title "Blocs Arduino ${{ steps.v.outputs.tag }}" --generate-notes
+      # l'appli Windows manque encore dans cette Release : la tâche suivante la construit
+      - id: app
+        run: if ! gh release view "${{ steps.v.outputs.tag }}" --json assets --jq '.assets[].name' | grep -qx latest.yml; then echo "missing=1" >> "$GITHUB_OUTPUT"; fi
+  windows:
+    needs: release
+    if: needs.release.outputs.app == '1'
+    uses: ./.github/workflows/app.yml
+    with:
+      tag: ${{ needs.release.outputs.tag }}

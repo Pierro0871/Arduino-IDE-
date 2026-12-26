@@ -1002,12 +1002,18 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
   const isWired = (ref: string) => c.wires.some((w) => w.a === ref || w.b === ref) || (c.links ?? []).some(([r]) => r === ref) ||
     (ref.endsWith('.l') || ref.endsWith('.r')) && c.wires.some((w) => w.a.startsWith(ref.slice(0, -1)) || w.b.startsWith(ref.slice(0, -1)));
 
+  /** The wire that joins two things that must not be: taking it away is enough. */
+  const cut = (a: string, b: string): Issue['fixes'] => {
+    const w = ed && [...c.wires].reverse().find((x) => { const n = buildNets({ ...c, wires: c.wires.filter((y) => y !== x) }).nets; return n.find(a) !== n.find(b); });
+    return w ? [{ label: 'Retirer ce fil', run: () => ed.removeWire(w) }] : undefined;
+  };
+  const drop = (p: CPart): Issue['fixes'] => (ed ? [{ label: 'Enlever la résistance', run: () => ed.removePart(p) }] : undefined);
   // Short circuit (live: this check runs on every change)
   const isWiredNet = (ref: string) => c.wires.some((w) => nets.find(w.a) === nets.find(ref));
   for (const [name, pin] of [['5V', '5V'], ['3,3V', '3.3V']] as const) {
     if (board.v5.length || pin === '3.3V') {
       if (nets.find(`${UNO}:${pin}`) === nets.find(`${UNO}:GND.1`) && isWiredNet(`${UNO}:${pin}`)) {
-        push('error', undefined, `Court-circuit : le ${name} est relié directement au GND ! Retire ce fil, ça pourrait abîmer la carte.`);
+        push('error', undefined, `Court-circuit : le ${name} est relié directement au GND ! Retire ce fil, ça pourrait abîmer la carte.`, cut(`${UNO}:${pin}`, `${UNO}:GND.1`));
       }
     }
   }
@@ -1225,8 +1231,8 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
       case 'alim': {
         const same = (a: string, b: string) => nets.find(`${p.id}:${a}`) === nets.find(`${UNO}:${b}`);
         const bad = (['5V', '3.3V'] as const).find((v) => same(v, 'GND.1') || nets.find(`${p.id}:${v}`) === nets.find(`${p.id}:GND`));
-        if (bad) push('error', p, `${label(p)} : court-circuit, son ${bad} est relié au GND ! Retire ce fil.`);
-        else if (nets.find(`${p.id}:5V`) === nets.find(`${p.id}:3.3V`)) push('error', p, `${label(p)} : le 5V et le 3,3V sont reliés ensemble ! Retire ce fil.`);
+        if (bad) push('error', p, `${label(p)} : court-circuit, son ${bad} est relié au GND ! Retire ce fil.`, cut(`${p.id}:${bad}`, `${p.id}:GND`) ?? cut(`${p.id}:${bad}`, `${UNO}:GND.1`));
+        else if (nets.find(`${p.id}:5V`) === nets.find(`${p.id}:3.3V`)) push('error', p, `${label(p)} : le 5V et le 3,3V sont reliés ensemble ! Retire ce fil.`, cut(`${p.id}:5V`, `${p.id}:3.3V`));
         else if (!same('GND', 'GND.1')) push('warn', p, `${label(p)} : relie son GND au GND de la carte, sinon les composants qu’elle nourrit ne comprennent pas les signaux.`, fixWire(p));
         else if (same('5V', '5V') || same('3.3V', '3.3V')) push('warn', p, `${label(p)} : elle nourrit aussi la carte. Ne branche pas l’USB en même temps, et de préférence laisse la carte sur l’USB : seuls les GND doivent se toucher.`);
         else push('ok', p, `${label(p)} branchée : elle donne 5 V et 3,3 V, 700 mA au plus en tout.`);
@@ -1251,11 +1257,11 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
         const s1 = sigOf(`${p.id}:1`);
         const s2 = sigOf(`${p.id}:2`);
         if ((s1.includes('5V') && s2.includes('GND')) || (s2.includes('5V') && s1.includes('GND'))) {
-          push('warn', p, `${label(p)} branchée directement entre 5V et GND : elle chauffe pour rien.`);
+          push('warn', p, `${label(p)} branchée directement entre 5V et GND : elle chauffe pour rien.`, drop(p));
         } else if (!w1 && !w2) {
           push('info', p, `${label(p)} pas encore utilisée : place-la entre une broche et l’anode (+) d’une LED.`);
         } else if (!w1 || !w2) {
-          push('warn', p, `${label(p)} : une seule patte est branchée.`);
+          push('warn', p, `${label(p)} : une seule patte est branchée.`, drop(p));
         }
         break;
       }
@@ -2350,6 +2356,24 @@ export class CircuitEditor {
   }
 
   /* ----- view ----- */
+  /** The drawing enlarged around one pin, in `host`: this wire alone is bright. False when the pin does not exist any more. */
+  lens(host: HTMLElement, ref: string, wire?: string): boolean {
+    const at = this.pinPos(ref);
+    if (!at) return false;
+    const w = this.world.cloneNode(true) as HTMLElement, W = host.clientWidth, H = host.clientHeight, on = splitRef(ref)[0];
+    w.querySelector('.pin-layer')!.innerHTML = '';
+    w.querySelectorAll('.selected').forEach((x) => x.classList.remove('selected'));
+    w.querySelectorAll('.badge, .sensor-ctl').forEach((x) => x.remove());
+    w.querySelectorAll<SVGGElement>('g.wire').forEach((g) => (g.dataset.id === wire ? g.classList.add('ow-this') : g.classList.add('ow-other')));
+    // the whole part when it is small, else what is around the pin
+    const p = this.circuit.parts.find((x) => x.id === on), [pw, ph] = p ? sizeOf(p) : [board.w, board.h];
+    const s = Math.max(1.6, Math.min(3.4, (0.8 * W) / pw, (0.8 * H) / ph));
+    const ox = p?.x ?? 0, oy = p?.y ?? 0, place = (pin: number, from: number, size: number, room: number) => (size * s <= room * 0.95 ? room / 2 - (from + size / 2) * s : Math.max(room - (from + size) * s - 24, Math.min(24 - from * s, room / 2 - pin * s)));
+    w.style.transform = `translate(${place(at.x, ox, pw, W)}px, ${place(at.y, oy, ph, H)}px) scale(${s})`;
+    w.insertAdjacentHTML('beforeend', `<div class="ow-pin" style="left:${at.x}px;top:${at.y}px"></div>`);
+    host.replaceChildren(w);
+    return true;
+  }
   private applyView() {
     this.world.style.transform = `translate(${this.view.x}px, ${this.view.y}px) scale(${this.view.s})`;
   }

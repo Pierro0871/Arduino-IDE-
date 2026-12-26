@@ -25,7 +25,7 @@ export function jsonStream(text: string): { items: any[]; rest: string } {
   return { items, rest: text.slice(last) };
 }
 
-/** Follows the boards until the function given back is called. `added`: the one just plugged in (not those already there at the start). */
+/** Follows the boards until the function given back is called. `added`: the one just plugged in (a real USB one, not those already there at the start). */
 export function watchPorts(cli: string, config: string[], tell: (ports: Port[], added?: Port) => void): () => void {
   const now = new Map<string, Port>(), begun = Date.now();
   let p: ChildProcess | undefined, over = false, again: NodeJS.Timeout | undefined;
@@ -43,11 +43,17 @@ export function watchPorts(cli: string, config: string[], tell: (ports: Port[], 
         if (!port?.address || (e.port?.protocol && e.port.protocol !== 'serial')) continue;
         if (kind === 'remove') now.delete(port.address);
         else now.set(port.address, port);
-        tell([...now.values()], kind !== 'remove' && Date.now() - begun > 4000 ? port : undefined);
+        tell([...now.values()], kind !== 'remove' && port.vid && Date.now() - begun > 6000 ? port : undefined);
       }
     });
     p.on('close', () => !over && (again = setTimeout(go, 15000)));
   };
   go();
   return () => ((over = true), clearTimeout(again), p?.kill());
+}
+
+/** The chip named by esptool. */
+export function chipOf(text: string): string | undefined {
+  const m = /(?:Chip is|Chip type:|Detecting chip type\.*)\s*(ESP(?:32|8266)(?:-?(?:S3|C3))?)(?![-\w]*(?:S2|C6|H2|P4))/i.exec(text)?.[1];
+  return m?.toLowerCase().replace('-', '');
 }

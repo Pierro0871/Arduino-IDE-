@@ -4,6 +4,8 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
+import { baudOf, judge, type Verdict, withoutSigns, withSigns } from './aftersend';
+import { chipOf, watchPorts } from './plugged';
 import { execFile, spawn } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
 import { QuickUpload } from './quick';
@@ -360,22 +362,49 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
     });
   }
   const fqbn = withRoom(msg.fqbn, msg.code, msg.big === true);
+  // « Contrôle après l'envoi »: the same copy for the compilation ahead and for the sending
+  const signed = msg.check === true ? withSigns(msg.code, fqbn, msg.serialPins === true) : null, code = signed ?? msg.code;
   const why = (text: string) => explainFix(text)?.text ?? (text.trim().split('\n').filter((l) => /error/i.test(l))[0] || text.trim().split('\n').pop() || '');
   if (msg.op === 'prepare') {
-    const r = await quick.prepare(msg.code, fqbn);
+    const r = await quick.prepare(code, fqbn);
     return r ? tell({ state: r.ok ? 'ready' : 'notready', id: msg.id, text: r.ok ? '' : why(r.out + r.err) }) : undefined;
   }
   stopProbe(); // it would keep the port busy
   const again = await freePort();
-  const r = await quick.send(msg.code, fqbn, (state, text) => tell({ state, text }));
-  again();
+  quickBusy = true;
+  const r = await quick.send(code, fqbn, (state, text) => tell({ state, text })).finally(() => (quickBusy = false));
+  if (!r.ok || !signed) again();
   if (!r.ok && r.text) {
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
     output.appendLine(r.text);
   }
   const fix = r.ok ? null : explainFix(r.text);
   tell({ state: r.ok ? 'done' : 'failed', at: r.at, text: r.ok ? '' : r.at === 'port' ? r.text : why(r.text), port: r.port, buildMs: r.buildMs, sendMs: r.sendMs, again: r.again });
+  if (r.ok && signed && r.port) await afterSend(cli, r.port, baudOf(msg.code), (m) => void webview.postMessage({ type: 'quickCheck', ...m })).finally(again);
   if (fix && (fix.action === 'installLib' || fix.action === 'boards')) void showFix(fix, () => void quickUpload(context, webview, msg));
+}
+
+/** Listens to the signs of life of the program just sent. */
+async function afterSend(cli: string, port: string, baud: number, tell: (m: { verdict: Verdict; said?: string }) => void) {
+  const turn = probeTurn; // another use of the port stops this one
+  tell({ verdict: 'wait' });
+  let text = '', last: Verdict = 'wait';
+  const from = Date.now();
+  const p = (probe = spawn(cli, ['monitor', '-p', port, '--config', `baudrate=${baud}`, '--quiet', ...cliConfig()]));
+  p.stdin!.on('error', () => {});
+  p.on('error', () => {});
+  p.stderr!.resume();
+  p.stdout!.setEncoding('utf8').on('data', (d: string) => (text = (text + d).slice(-20000)));
+  // a board that says nothing has time for a press on RST
+  while (turn === probeTurn && Date.now() - from < 26000) {
+    await new Promise((r) => setTimeout(r, 400));
+    const v = judge(text, Date.now() - from);
+    if (v !== last && turn === probeTurn) tell({ verdict: (last = v), said: withoutSigns(text).trim().split(/\r?\n/).slice(-3).join('\n').slice(-240) });
+    if (!['wait', 'silent', 'stuck'].includes(v) || (v === 'stuck' && Date.now() - from > 18000)) break;
+  }
+  if (probe === p) probe = undefined;
+  p.kill();
+  await new Promise((r) => setTimeout(r, 300));
 }
 
 /** Writes the sketch, then uploads it: with the IDE's own command when it exists, else with arduino-cli. */
@@ -577,7 +606,7 @@ async function runProbe(webview: vscode.Webview, msg: any) {
 function listen(cli: string, port: string, baud: unknown, tell: (m: object) => unknown) {
   tell({ state: 'listen' });
   // stdin stays open: the monitor stops when it closes
-  const p = (probe = spawn(cli, ['monitor', '-p', port, '--config', `baudrate=${baud === 115200 ? 115200 : 9600}`, '--quiet', ...cliConfig()]));
+  const p = (probe = spawn(cli, ['monitor', '-p', port, '--config', `baudrate=${Number(baud) >= 300 && Number(baud) <= 2000000 ? Number(baud) : 9600}`, '--quiet', ...cliConfig()]));
   let err = '';
   p.stdin!.on('error', () => {}); // the board was unplugged
   p.stdout!.setEncoding('utf8').on('data', (d: string) => tell({ data: d }));
@@ -827,11 +856,51 @@ async function checkUpdate(context: vscode.ExtensionContext, quiet = false) {
 }
 
 /** The boards plugged in, as arduino-cli sees them (empty when none, or when arduino-cli fails). */
+/** « Carte reconnue seule »: tells the page which boards are plugged in, and which model an ESP is. */
+const known = new Map<string, string>(); // port → chip read on the board
+const fqbnOf = (chip: string) => (chip === 'esp8266' ? 'esp8266:esp8266:nodemcuv2' : 'esp32:esp32:' + chip);
+function followBoards(webview: vscode.Webview): () => void {
+  let stop: (() => void) | undefined, over = false;
+  const tell = (ports: Port[], added?: Port) => {
+    for (const a of known.keys()) if (!ports.some((p) => p.address === a)) known.delete(a);
+    void webview.postMessage({ type: 'plugged', ports: ports.map((p) => ({ ...p, chip: known.get(p.address) })), added: added && { ...added, chip: known.get(added.address) } });
+  };
+  const heard = async (ports: Port[], added?: Port) => {
+    tell(ports, added);
+    // an ESP does not say its model to arduino-cli: its own tool asks it, right after it is plugged in
+    const cli = findCli();
+    if (!added || added.fqbn || !cli || !/^(303a|10c4|1a86|0403)$/.test(added.vid ?? '')) return;
+    const chip = await readChip(added.address);
+    if (chip && !over) known.set(added.address, chip), tell(ports, added);
+  };
+  void (async () => {
+    if (STUDIO) stop = await vscode.commands.executeCommand<() => void>('blocsStudio.ports', heard);
+    else {
+      const cli = findCli();
+      if (cli) stop = watchPorts(cli, cliConfig(), heard);
+    }
+    if (over) stop?.();
+  })();
+  return () => ((over = true), stop?.());
+}
+/** esp32, esp32s3, esp32c3 or esp8266, read with the esptool of the installed boards. The board only restarts. */
+async function readChip(port: string): Promise<string | undefined> {
+  if (probe || quickBusy) return;
+  const home = os.homedir(), bases = [process.env.ARDUINO_DIRECTORIES_DATA, process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA ?? '', 'Arduino15') : process.platform === 'darwin' ? path.join(home, 'Library', 'Arduino15') : path.join(home, '.arduino15')];
+  for (const b of bases) {
+    const dir = b && path.join(b, 'packages', 'esp32', 'tools', 'esptool_py');
+    if (!dir || !fs.existsSync(dir)) continue;
+    const v = fs.readdirSync(dir).sort((x, y) => y.localeCompare(x, undefined, { numeric: true }))[0], exe = v && ['esptool.exe', 'esptool'].map((n) => path.join(dir, v, n)).find((f) => fs.existsSync(f));
+    if (!exe) continue;
+    return new Promise((ok) => execFile(exe, ['--port', port, '--connect-attempts', '2', 'chip_id'], { timeout: 15000, windowsHide: true }, (_e, out, err) => ok(chipOf(String(out) + err))));
+  }
+}
+let quickBusy = false;
 function listPorts(cli: string): Promise<Port[]> {
   return new Promise((resolve) =>
     execFile(cli, ['board', 'list', '--format', 'json', ...cliConfig()], (err, stdout) => {
       try {
-        resolve(err ? [] : parsePorts(stdout));
+        resolve(err ? [] : parsePorts(stdout).map((p) => (!p.fqbn && known.has(p.address) ? { ...p, fqbn: fqbnOf(known.get(p.address)!), name: known.get(p.address)!.toUpperCase() } : p)));
       } catch {
         resolve([]);
       }
@@ -1201,5 +1270,6 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
     }
   });
-  panel.onDidDispose(() => ((panel = undefined), (starting = false), stopProbe()));
+  const unfollow = followBoards(webview);
+  panel.onDidDispose(() => (unfollow(), (panel = undefined), (starting = false), stopProbe()));
 }

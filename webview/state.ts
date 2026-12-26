@@ -54,6 +54,8 @@ export interface MenuApp {
   idleAction: 'home' | 'sleep';
   slide: boolean; // screens slide in (LCD 2 lines)
   cursor?: string; // id of a sprite drawn as the cursor
+  look?: 'liste' | 'icones' | 'carte'; // colour screen: beautiful menu (menulook.ts)
+  theme?: string; // its colours
 }
 /** A sprite: a drawing made of named parts (a gauge = a dial + a needle…). px: colour index per pixel, 0 = off. */
 export interface SpritePart {

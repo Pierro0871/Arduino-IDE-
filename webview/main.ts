@@ -55,7 +55,7 @@ import { arduino } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Pca9685, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
-  Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide,
+  Circuit, CircuitEditor, CPart, PartType, Wire, analyze, describePin, migrateCircuit, netSignals, partLabel, sensorRanges, pinName, wiringGuide, pinNeeds,
   programPinsFromCode, UNO,
 } from './circuit';
 import { toWokwiDiagram, wokwiMissing } from './wokwi';
@@ -101,6 +101,9 @@ import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps,
 import { initTips } from './hovertips';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
+import { partPlan, stripAnswer, type FixPlan, type Pins, type Say } from './partfix';
+import { endOf, inOrder, openWires, type Todo } from './onewire';
+import { VERDICTS, type Verdict } from '../src/aftersend';
 import { megaChip, blockPin, chip, espName, family, onEsp, pinNumber, pinCode, planTwin, setTwin, simFqbn, GPIO_8266, A, BOARDS, BoardId, board, boardPins } from './boards';
 import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './challenges';
 
@@ -131,6 +134,7 @@ app.innerHTML = `
  <button id="board-mirror" title="Voir en direct ce que montrent les écrans de la vraie carte, à côté de la simulation">📺 Voir le vrai écran</button>
  <button id="screen-speed" title="Mesurer les images par seconde, trouver le bloc qui ralentit et accélérer l’envoi à l’écran">⚡ Écran plus fluide</button>
  <button id="calibrate" title="Mesurer les capteurs de la vraie carte et mettre les réglages dans les blocs">🎯 Étalonner les capteurs</button>
+ <button id="part-fix" title="Un capteur, un moteur ou un afficheur ne marche pas ? La carte cherche le fil échangé ou le mauvais réglage">🩺 Un composant ne marche pas</button>
  <button id="screen-fix" title="L’écran reste vide sur la vraie carte ? Trouve son adresse, vérifie les fils et règle le projet">🩺 Mon écran reste vide</button>
  <button id="board-test" title="Envoyer un programme de test sur ta vraie carte et vérifier chaque composant">🩺 Tester ma carte</button>
   <button id="tidy-blocks" title="Ranger les blocs, trouver ceux qui ne servent à rien">🧹 Ranger les blocs</button>
@@ -1513,6 +1517,7 @@ function renderWiringPage() {
   if (!plug.length && !unplug.length && !first) html += `<div class="wc-status ok">✔ ${esc(t('Ta vraie carte est à jour : rien à changer.'))}</div>`;
   else {
     html += `<div class="wc-status todo">${first ? esc(t('Branche ta vraie carte comme ci-dessous, puis clique sur « C’est fait ».')) : `🔧 ${plug.length + unplug.length} ${esc(t('changement(s) à faire sur ta vraie carte'))}`}</div>`;
+    html += `<div class="insp-row"><button id="wc-one" class="primary">${icon('wire', 15)} ${esc(t('Un fil à la fois, en grand'))}</button></div>`;
     html += `<div class="wc-hint">${esc(t('Coche chaque fil quand tu l’as fait. Débranche d’abord, puis branche.'))}</div>`;
     if (unplug.length) html += `<div class="section-head">${esc(t('À débrancher'))}</div>` + unplug.map((x) => line('unplug', x)).join('');
     if (plug.length) html += `<div class="section-head">${esc(t('À brancher'))}</div>` + plug.map((x) => line('plug', x)).join('');
@@ -1553,6 +1558,7 @@ function renderWiringPage() {
     renderWiringPage();
     setStatus(t('Câblage de la carte noté comme fait'), 'ok');
   });
+  document.getElementById('wc-one')?.addEventListener('click', () => wireByWire());
   document.getElementById('wc-empty')?.addEventListener('click', () => {
     wiredRef = [];
     scheduleSave();
@@ -1958,6 +1964,7 @@ ed.onSelect = (sel) => {
   if (fiche) {
     html += `<details class="fiche"><summary>${esc(t('Fiche du composant'))}</summary><div><b>${esc(fiche.nom)}</b></div><p>${esc(fiche.role)}</p><p>${esc(t('Tension'))} : ${esc(fiche.tension)}<br>${esc(t('Courant'))} : ${esc(fiche.courant)}</p><button id="insp-datasheet">${esc(t('Chercher la datasheet'))}</button></details>`;
   }
+  if (canFix(p)) html += `<button id="insp-pfix">${icon('tools', 15)} ${esc(t('Ça ne marche pas sur la vraie carte ?'))}</button>`;
   if (p.type === 'led' || p.type === 'button') html += `<label>Couleur ${select(COLORS, p.color ?? 'red', 'insp-color')}</label>`;
   if (CAL_TYPES.includes(p.type)) html += `<button id="insp-cal" title="${esc(t('Mesurer ce capteur sur la vraie carte'))}">🎯 ${esc(t(p.cal ? 'Étalonné : modifier' : 'Étalonner'))}</button>`;
   if (['ultrasonic', 'light', 'temp', 'pot', 'dht', 'sound', 'gas', 'flame', 'soil'].includes(p.type)) {
@@ -2206,6 +2213,7 @@ ed.onSelect = (sel) => {
   });
   document.getElementById('insp-write')?.addEventListener('click', () => writeOnScreen(p));
   document.getElementById('insp-swap')?.addEventListener('click', () => swapDialog(p));
+  document.getElementById('insp-pfix')?.addEventListener('click', () => partFixDialog(p));
   document.getElementById('insp-fix')?.addEventListener('click', () => (p.type === 'tft' ? tftFixDialog(p) : screenFixDialog()));
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
@@ -2733,7 +2741,7 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean };
   } catch {
     return {};
   }
@@ -2767,6 +2775,8 @@ function prefsDialog() {
       <label><input type="checkbox" data-a="tips"${prefs.tips === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Schéma des broches'))}</b><div class="hint">${esc(t('Laisse la souris 2 secondes sur la carte ou sur un composant : son schéma s’affiche, avec le rôle de chaque broche.'))}</div></div>
       <label><input type="checkbox" data-a="pinout"${prefs.pinout === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
+    <div class="share-row"><div><b>${esc(t('Contrôle après l’envoi'))}</b><div class="hint">${esc(t('Écoute la carte quelques secondes et dit si ton programme tourne. La copie envoyée écrit « @tourne » dans le moniteur série les 15 premières secondes.'))}</div></div>
+      <label><input type="checkbox" data-a="check"${prefs.check === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
     <p class="hint">${esc(t('Navigation au clavier : Tab pour passer d’un bouton à l’autre, Entrée pour l’activer. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
@@ -2784,7 +2794,7 @@ function prefsDialog() {
   box.onchange = (e) => {
     const el = e.target as HTMLInputElement;
     const k = el.dataset.a;
-    if (k === 'contrast' || k === 'tips' || k === 'pinout') {
+    if (k === 'contrast' || k === 'tips' || k === 'pinout' || k === 'check') {
       prefs[k] = el.checked;
       savePrefs();
     }
@@ -3115,6 +3125,49 @@ $('#zoom-out').onclick = () => ed.zoom(1 / 1.2);
 $('#fit').onclick = () => ed.fit();
 
 const boardSel = $<HTMLSelectElement>('#board');
+/** « Carte reconnue seule »: what is plugged in, next to the board of the project. */
+interface Plugged { address: string; name: string; fqbn?: string; chip?: string }
+let pluggedNow: Plugged[] = [];
+const boardOfPort = (p: Plugged): BoardId | undefined => (p.chip ? (p.chip as BoardId) : FQBN_BOARD.find(([re]) => p.fqbn && re.test(p.fqbn))?.[1]);
+/** Same upload settings: Mega and Mega Pro, both ESP32-S3. */
+const sameBoard = (id: BoardId) => id === board.id || BOARDS[id].fqbn.split(':', 3).join() === board.fqbn.split(':', 3).join();
+function drawPlugged() {
+  let el = document.getElementById('plugged');
+  if (!el) {
+    el = document.createElement('button');
+    el.id = 'plugged';
+    el.onclick = () => $('#board-check').click();
+    boardSel.insertAdjacentElement('afterend', el);
+  }
+  const known = pluggedNow.map((p) => ({ p, id: boardOfPort(p) })), mine = known.find((x) => x.id && sameBoard(x.id)), other = known.find((x) => x.id), any = mine ?? other ?? known[0];
+  el.className = mine ? 'ok' : other ? 'bad' : '';
+  el.hidden = !any;
+  if (!any) return;
+  el.innerHTML = `${icon('usb', 14)}<span>${esc(any.p.address)}</span>`;
+  el.title = mine ? `${t('Ta carte est branchée')} : ${board.label}, ${any.p.address}` : other ? `${t('La carte branchée est')} ${BOARDS[other.id!].label}, ${t('le projet est réglé sur')} ${board.label}` : `${t('Une carte est branchée')} : ${any.p.address}`;
+}
+let plugAsked = '';
+function showPlugged(ports: Plugged[], added?: Plugged) {
+  pluggedNow = ports;
+  drawPlugged();
+  if (!added) return;
+  const id = boardOfPort(added);
+  document.getElementById('plug-ask')?.remove();
+  if (!id) return void setStatus(`${t('Carte branchée')} : ${added.address}`, 'ok');
+  if (sameBoard(id)) return void setStatus(`✔ ${t('Carte reconnue')} : ${BOARDS[id].label} (${added.address})`, 'ok');
+  if (plugAsked === added.address + id + board.id || runner) return; // already answered for this board
+  const box = document.createElement('div');
+  box.id = 'plug-ask';
+  box.innerHTML = `${icon('usb', 20)}<div><b>${esc(t('Tu as branché une carte'))} ${esc(BOARDS[id].label)}</b><p>${esc(t('Le projet est réglé sur'))} ${esc(board.label)}. ${esc(t('Les fils déjà posés suivront la nouvelle carte.'))}</p><div class="insp-row"><button data-p="1" class="primary">${esc(t('Passer à'))} ${esc(BOARDS[id].label)}</button><button data-p="0">${esc(t('Garder'))} ${esc(board.label)}</button></div></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const p = (e.target as HTMLElement).closest<HTMLElement>('[data-p]')?.dataset.p;
+    if (!p) return;
+    box.remove();
+    plugAsked = added.address + id + board.id;
+    if (p === '1') (boardSel.value = id), boardSel.dispatchEvent(new Event('change')), drawPlugged();
+  };
+}
 /** What to choose in the Arduino IDE for the boards that have another name there. */
 const BOARD_NOTE: Partial<Record<BoardId, string>> = {
   megapro: 'dans l’Arduino IDE, choisis « Arduino Mega or Mega 2560 »',
@@ -5597,12 +5650,50 @@ function wifiUploadDialog() {
   draw();
   document.body.appendChild(box);
 }
+/** A problem that a click can solve. */
+interface Repair { text: string; label: string; run: () => void }
+/** The first fix of each problem of the circuit and of the blocks. Those that ask something (« Choisir… ») stay in the list, without the automatic repair. */
+function repairs(): { all: { text: string; bad: boolean; go: () => void; fixes: Repair[] }[]; auto: Repair[] } {
+  const order = { error: 0, warn: 1, info: 2, ok: 3 };
+  const all = [
+    ...analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').sort((a, b) => order[a.level] - order[b.level]).map((i) => ({
+      text: i.text, bad: i.level === 'error', go: () => (goStep('monter'), showTab('sim'), setPanel('checks', true), i.partId && ed.select({ part: i.partId })), fixes: (i.fixes ?? []).map((f) => ({ text: i.text, label: f.label, run: f.run })),
+    })),
+    ...blockIssues.filter((i, k) => blockIssues.findIndex((x) => x.text === i.text) === k).map((i) => ({ // the same problem in several blocks: one line
+      text: i.text, bad: false, go: () => (goStep('programmer'), setTimeout(() => (ws.centerOnBlock(i.block.id), i.block.select()), 100)),
+      fixes: i.fix ? [{ text: i.text, label: i.fixLabel ?? 'Réparer', run: () => (Blockly.Events.setGroup(true), i.fix!(), Blockly.Events.setGroup(false)) }] : [],
+    })),
+  ];
+  return { all, auto: all.flatMap((x) => (x.fixes[0] && !/^Choisir/.test(x.fixes[0].label) ? [x.fixes[0]] : [])) };
+}
+/** « Tout réparer »: one after the other, because a fix can solve or show others. */
+function repairAll(): string[] {
+  const done: string[] = [];
+  if (runner) stopSim();
+  for (let k = 0; k < 40; k++) {
+    runChecks();
+    runBlockLint();
+    const next = repairs().auto.find((r) => !done.includes(r.text));
+    if (!next) break;
+    done.push(next.text);
+    next.run();
+  }
+  runChecks();
+  runBlockLint();
+  return done;
+}
+/** Too much for the USB: a power supply for what takes the most. */
+function addSupply() {
+  const alim = ed.circuit.parts.find((p) => p.type === 'alim') ?? ed.addFunction('alim', undefined, undefined, true);
+  for (const x of ed.circuit.parts.slice()) if (['servo', 'strip', 'stepper', 'pca9685'].includes(x.type) && !fedApart(ed.circuit).has(x.id)) ed.feedFrom(x, alim);
+}
+const hungryParts = () => ed.circuit.parts.filter((x) => ['servo', 'strip', 'stepper', 'pca9685'].includes(x.type) && !fedApart(ed.circuit).has(x.id));
 function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
   runChecks();
   runBlockLint();
   const bad = analysis.issues.filter((i) => i.level === 'error');
   const warn = analysis.issues.filter((i) => i.level === 'warn');
-  const maxmA = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + maxCurrent(p), 0);
+  const apart = fedApart(ed.circuit), maxmA = BOARD_MA[board.id] + ed.circuit.parts.reduce((a, p) => a + (apart.has(p.id) ? 0 : maxCurrent(p)), 0);
   const { plug, unplug } = wiringChanges();
   const changes = wiredRef ? plug.length + unplug.length : 0;
   const flash = /Flash (\d+)/.exec(lastFlash)?.[1];
@@ -5611,15 +5702,17 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
     { ok: !blockIssues.length, text: blockIssues.length ? `${t('Blocs')} : ${blockIssues.length} ${t('problème(s)')} — ${blockIssues[0].text}` : t('Blocs : aucun problème'), fix: 'checks' },
     { ok: !flash || Number(flash) < 98, text: flash ? `${t('Mémoire')} : ${flash} % ${onEsp() ? t('de la carte') : t('de la carte (dernière simulation)')}` : t('Mémoire : lance une simulation pour la connaître') },
     ...(onEsp() && espMemory().part.id !== 'default' ? [{ ok: false, text: espMemory().pc > 98 ? t('Le programme est trop gros pour l’ESP32 : enlève le Bluetooth ou le téléversement par Wi-Fi.') : `${t('Le programme est plus gros que la place normale. Dans l’Arduino IDE : Outils › Partition Scheme ›')} ${espMemory().part.menu}` }] : []),
-    { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}` },
-    { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes ? 'cablage' : undefined },
+    { ok: maxmA < 450, text: maxmA < 450 ? `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus, l’USB suffit')}` : `${t('Alimentation')} : ${Math.round(maxmA)} mA ${t('au plus : plus que les 500 mA de l’USB, prévois une alimentation à part')}`, fix: hungryParts().length ? 'supply' : undefined },
+    { ok: !changes, text: !wiredRef ? t('Vraie carte : pas encore notée comme câblée (onglet Câblage)') : changes ? `${t('Vraie carte')} : ${changes} ${t('changement(s) de câblage à faire d’abord')}` : t('Vraie carte : câblage à jour'), fix: changes || !wiredRef && ed.circuit.wires.length ? 'wires' : undefined },
   ];
 }
 /* « Téléversement rapide »: the extension compiles as soon as this page opens, the click only sends. */
 let quickState: { state: string; text?: string; port?: string; at?: string; buildMs?: number; sendMs?: number; again?: boolean } = { state: 'idle' };
 let quickProg: Prog | null = null;
 let quickId = 0, quickKey = '';
-const quickMsg = (op: 'prepare' | 'send') => ({ type: 'quick', op, id: quickId, code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default' });
+const quickMsg = (op: 'prepare' | 'send') => ({ type: 'quick', op, id: quickId, code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default', check: prefs.check !== false, serialPins: usesSerialPins() });
+/** The pins of the serial link are taken by a component: nothing more can be sent on them. */
+const usesSerialPins = () => !onEsp() && ed.circuit.wires.some((w) => [w.a, w.b].some((r) => /^uno:(0|1|RX|TX|D0|D1)(\.\d)?$/.test(r)));
 /** Compiles ahead when the program has changed; nothing to do while it is being sent. */
 function quickPrepare() {
   if (curStep !== 'envoyer' || quickState.state === 'nocli' || ['build', 'send'].includes(quickState.state)) return;
@@ -5678,15 +5771,21 @@ function drawQuick() {
     build: esc(t('Compilation…')),
     send: `${esc(t('Envoi sur'))} ${why}…`,
     done: `✔ ${esc(t('Programme envoyé'))} (${esc(q.port ?? '')}) — ${q.again ? esc(t('déjà compilé')) : `${esc(t('compilation'))} ${s(q.buildMs)} s`}, ${esc(t('envoi'))} ${s(q.sendMs)} s`,
-    failed: `⚠ ${why || esc(t('L’envoi a échoué.'))} ${esc(t('Tu peux réessayer, ou utiliser « Téléverser avec l’IDE ».'))}`,
+    failed: `⚠ ${why || esc(t('L’envoi a échoué.'))} ${STUDIO ? '' : esc(t('Tu peux réessayer, ou utiliser « Téléverser avec l’IDE ».'))}`,
   }[q.state] ?? '';
+  if (q.state === 'done' && quickCheck) {
+    const v = VERDICTS[quickCheck.verdict];
+    box.insertAdjacentHTML('beforeend', `<div class="up-check ${v.ok ? 'ok' : quickCheck.verdict === 'wait' ? 'busy' : 'bad'}">${icon(v.ok ? 'pulse' : quickCheck.verdict === 'wait' ? 'usb' : 'warn', 18)}<div><b>${esc(t(v.title))}</b>${v.text ? `<p>${esc(t(v.text))}</p>` : ''}${quickCheck.said ? `<pre>${esc(quickCheck.said)}</pre>` : ''}${v.ok || quickCheck.verdict === 'wait' ? '' : `<button data-do="board-test">${esc(t('Tester ma carte'))}</button> <button data-do="board-live">${esc(t('Carte en direct'))}</button>`}</div></div>`);
+  }
   ($('#upload') as HTMLButtonElement).disabled = q.state === 'build' || q.state === 'send';
 }
+let quickCheck: { verdict: Verdict; said?: string } | null = null;
 function doUpload() {
   went.sent = true;
   if (quickState.state === 'nocli') return ideUpload();
   if (curStep !== 'envoyer') goStep('envoyer');
   quickState = { state: 'build' };
+  quickCheck = null;
   drawQuick();
   const m = quickMsg('send');
   quickKey = m.fqbn + m.big + m.code;
@@ -5705,23 +5804,19 @@ $('#upload').onclick = () => {
   const box = document.createElement('div');
   box.id = 'preup-dlg';
   box.innerHTML = `<div class="dr-panel" style="width:min(560px,94vw)"><div class="dr-head"><b>⬆ ${esc(t('Avant de téléverser'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
-    <ul class="preup">${checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}"><span>${c.ok ? '✓' : '⚠'}</span><span>${esc(c.text)}${!c.ok && c.fix ? ` <button data-fix="${c.fix}">${esc(t('Voir'))}</button>` : ''}</span></li>`).join('')}</ul>
+    <div class="preup-list">${checksHtml(checks)}</div>
     <div class="insp-row"><button data-a="go" class="primary">⬆ ${esc(t('Téléverser quand même'))}</button><button data-a="close">${esc(t('Corriger d’abord'))}</button></div></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
     const el = e.target as HTMLElement;
-    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a, fx = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;
+    const a = el.closest<HTMLElement>('[data-a]')?.dataset.a;
     if (e.target === box || a === 'close') return box.remove();
     if (a === 'go') return box.remove(), doUpload();
-    if (fx) {
-      box.remove();
-      if (fx === 'cablage') document.querySelector<HTMLElement>('#tabs [data-tab=cablage]')?.click();
-      else {
-        document.querySelector<HTMLElement>('#tabs [data-tab=sim]')?.click();
-        setPanel('checks', true);
-        setPanel('checks', true);
-      }
-    }
+    const see = el.closest('[data-see],[data-fix=wires]');
+    if (checksClick(el, () => {
+      if (curStep === 'envoyer') renderSendPage();
+      if (box.isConnected) box.querySelector('.preup-list')!.innerHTML = checksHtml(preUploadChecks());
+    }) && see) box.remove();
   };
 };
 $('#wokwi').onclick = () =>
@@ -6292,6 +6387,14 @@ window.addEventListener('message', (event) => {
       if (msg.state === 'failed') setStatus(t('L’envoi a échoué.'), 'err');
       drawQuick();
       break;
+    case 'quickCheck':
+      quickCheck = msg;
+      if (msg.verdict !== 'wait') setStatus(t(VERDICTS[msg.verdict as Verdict].title), VERDICTS[msg.verdict as Verdict].ok ? 'ok' : 'err');
+      drawQuick();
+      break;
+    case 'plugged':
+      showPlugged(msg.ports, msg.added);
+      break;
     case 'quickProgress':
       quickProg = msg;
       drawQuick();
@@ -6370,44 +6473,111 @@ document.addEventListener('click', (e) => {
   const c = (e.target as HTMLElement).closest?.<HTMLElement>('#crumbs [data-c]');
   if (c) crumbs[Number(c.dataset.c)]?.run?.();
 });
-function commandPalette() {
-  document.getElementById('cmd-pal')?.remove();
-  type Cmd = { label: string; path: string; key?: string; run: () => void };
-  const cmds: Cmd[] = [];
-  const walk = (items: any[], path: string) => {
+/* « Recherche universelle » (Ctrl+K) : one bar for the blocks, the components, the settings, the examples, the help and what is in the project. */
+type FindKind = 'projet' | 'bloc' | 'composant' | 'commande' | 'reglage' | 'exemple' | 'aide';
+interface Found { kind: FindKind; label: string; path: string; key?: string; text: string; words: string[]; mine: boolean; run: () => void; more?: string }
+const FIND_KINDS: Record<FindKind, [string, string]> = { projet: ['Mon projet', 'layers'], bloc: ['Blocs', 'blocks'], composant: ['Composants', 'chip'], commande: ['Commandes', 'menu'], reglage: ['Réglages', 'gear'], exemple: ['Exemples', 'folder'], aide: ['Aide', 'help'] };
+let findKind: FindKind | '' = '';
+/** Everything that can be found, with its action. */
+function findables(): Found[] {
+  const out: Found[] = [];
+  const add = (kind: FindKind, label: string, path: string, run: () => void, o: { key?: string; also?: string; mine?: boolean; more?: string } = {}) => {
+    const text = ' ' + fold(`${label} ${path} ${o.also ?? ''}`).replace(/[^a-z0-9]+/g, ' ');
+    out.push({ kind, label, path, key: o.key, text, words: [...new Set(text.split(' ').filter((w) => w.length >= 3))], mine: !!o.mine, run, more: o.more });
+  };
+  const known = new Set([...Array.from(boardSel.options), ...Array.from(examples.options)].map((o) => o.text)); // listed by themselves
+  const menu = (items: any[], path: string) => {
     for (const it of items) {
       if (it === '-') continue;
-      if (it.sub) walk(it.sub(), path + ' › ' + t(it.label));
-      else if (it.run && !it.off?.()) cmds.push({ label: t(it.label), path, key: it.key, run: it.run });
+      if (it.sub) menu(it.sub(), path + ' › ' + t(it.label));
+      else if (it.run && !it.off?.() && !known.has(t(it.label))) add('commande', t(it.label).replace(/…$/, ''), path, it.run, { key: it.key });
     }
   };
-  for (const [name, items] of allMenus) walk(items, t(name));
-  // the parts of the palette « Ajouter »
-  document.querySelectorAll<HTMLElement>('.palette [data-pal]').forEach((b) => cmds.push({ label: t('Ajouter') + ' : ' + b.textContent!.trim(), path: t('Montage'), run: () => b.click() }));
+  // what is already in the project comes first
+  for (const p of ed.circuit.parts) if (p.type !== 'resistor') add('projet', partLabel(ed.circuit, p), t('Montage'), () => (goStep('monter'), setTimeout(() => ed.select({ part: p.id }), 60)), { mine: true, also: label0(p.type) });
+  const prog = ws.getAllBlocks(false).filter((b) => !b.isShadow() && !b.outputConnection && b.type !== 'arduino_programme').slice(0, 200);
+  for (const b of prog) add('projet', b.toString(70), t('Programme'), () => (goStep('programmer'), setTimeout(() => (ws.centerOnBlock(b.id), Blockly.common.setSelected(b as Blockly.BlockSvg)), 80)));
+  document.querySelectorAll<HTMLElement>('.palette [data-pal]').forEach((b) => {
+    const fiche = FICHES[b.dataset.pal as keyof typeof FICHES];
+    add('composant', (b.lastElementChild?.textContent || b.textContent)!.trim(), t('Ajouter au montage'), () => (goStep('monter'), setTimeout(() => b.click(), 60)), { also: `${b.title} ${fiche?.nom ?? ''} ${fiche?.role ?? ''}` });
+  });
+  blockIndex ??= buildBlockIndex();
+  for (const x of blockIndex) {
+    out.push({ kind: 'bloc', label: x.label, path: x.cat, text: x.text, words: x.words, mine: x.mine, run: () => addFoundBlock(x.item) });
+  }
+  for (const [name, items] of allMenus) menu(items, t(name));
+  for (const [label, also] of [['Taille du texte', 'police zoom grand'], ['Contraste élevé', 'couleurs lisible'], ['Interface simple ou complète', 'adobe avancee'], ['Bulles d’aide', 'astuces conseils'], ['Contrôle après l’envoi', 'televersement verifier'], ['Schéma des broches au survol', 'pinout brochage']] as const)
+    add('reglage', t(label), t('Préférences'), prefsDialog, { also });
+  for (const o of Array.from(boardSel.options)) add('reglage', `${t('Carte')} : ${o.text}`, t('Changer de carte'), () => ((boardSel.value = o.value), boardSel.dispatchEvent(new Event('change'))), { also: 'arduino board' });
+  for (const [k, ex] of Object.entries(EXAMPLES)) if (k !== 'vide') add('exemple', t(ex.label), t('Ouvrir dans un onglet'), () => startChoice('example', k), { also: 'modele projet idee' });
+  TUTORIALS.forEach((x, i) => add('aide', t(x.title), t('Leçon'), () => startChoice('lesson', String(i)), { also: 'tutoriel apprendre comment' }));
+  GLOSSARY.forEach(([w, def]) => add('aide', w, t('Définition'), () => openHelp('aide'), { also: def, more: t(def) }));
+  for (const p of FICHES ? Object.entries(FICHES) : []) add('aide', p[1]!.nom, t('Fiche du composant'), () => openHelp('aide'), { also: p[1]!.role, more: `${p[1]!.role} ${t('Tension')} : ${p[1]!.tension}. ${t('Courant')} : ${p[1]!.courant}.` });
+  return out;
+}
+/** Puts a block in the middle of the program, picked, ready to be moved. */
+function addFoundBlock(item: any) {
+  goStep('programmer');
+  setTimeout(() => {
+    Blockly.Events.setGroup(true);
+    try {
+      const b = Blockly.serialization.blocks.append({ ...item, kind: undefined }, ws, { recordUndo: true }) as Blockly.BlockSvg, m = ws.getMetricsManager().getViewMetrics(true), at = b.getRelativeToSurfaceXY();
+      b.moveBy(m.left + m.width * 0.4 - at.x, m.top + m.height * 0.35 - at.y);
+      b.bumpNeighbours();
+      Blockly.common.setSelected(b);
+      setStatus(t('Bloc posé : accroche-le où tu veux'), 'ok');
+    } finally {
+      Blockly.Events.setGroup(false);
+    }
+  }, 80);
+}
+function commandPalette() {
+  document.getElementById('cmd-pal')?.remove();
+  const all = findables();
   const box = document.createElement('div');
   box.id = 'cmd-pal';
-  box.innerHTML = `<div class="cp-panel"><input placeholder="${esc(t('Tape une commande : téléverser, oled, plaque, thème…'))}"><div class="cp-list"></div></div>`;
+  findKind = '';
+  box.innerHTML = `<div class="cp-panel" role="dialog" aria-label="${esc(t('Rechercher'))}"><input placeholder="${esc(t('Rechercher un bloc, un composant, un réglage, un exemple…'))}" role="combobox" aria-expanded="true" aria-controls="cp-list"><div class="cp-kinds"></div><div class="cp-list" id="cp-list" role="listbox"></div></div>`;
   document.body.appendChild(box);
-  const input = box.querySelector('input')!, list = box.querySelector<HTMLElement>('.cp-list')!;
-  let shown: Cmd[] = [], sel = 0;
-  const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const input = box.querySelector('input')!, list = box.querySelector<HTMLElement>('.cp-list')!, kinds = box.querySelector<HTMLElement>('.cp-kinds')!;
+  let shown: Found[] = [], sel = 0;
+  const CP_ORDER = Object.keys(FIND_KINDS) as FindKind[];
   const render = () => {
-    const words = fold(input.value).split(/\s+/).filter(Boolean);
-    // best first: a word typed that is a whole word of the command, then the start of a word, then anywhere
-    const score = (c: Cmd) => {
-      const toks = fold(c.label).split(/[^a-z0-9]+/).filter(Boolean);
-      let n = 0;
-      for (const w of words) n += toks.includes(w) ? 4 : toks.some((x) => x.startsWith(w)) ? 2 : 0;
-      return n + (c.label.startsWith(t('Ajouter')) ? 1 : 0);
+    const words = fold(input.value).split(/[^a-z0-9]+/).filter((w, _, a) => w && (a.length === 1 || !/^(un|une|le|la|les|l|d|de|du|des|en|a|au|sur|je|veux|faire|comment|pour|avec|mon|ma|mes|the|an|to|of|how|my|with|for)$/.test(w)));
+    searchFix = '';
+    // the words of the label count more than those of the description; what is in the project, a little more
+    const score = (c: Found) => {
+      let s = scoreBlock(c, words);
+      // one word too many is forgiven, after everything that has them all
+      if (!s && words.length > 1) s = Math.max(...words.map((_, i) => scoreBlock(c, words.filter((__, k) => k !== i)))) / 4 - 6;
+      if (words.length && (!s || s < -5.4)) return 0;
+      const head = fold(c.label).split(/[^a-z0-9]+/);
+      let k = s;
+      for (const w of words) k += head.includes(w) ? 8 : head.some((x) => x.startsWith(w)) ? 5 : 0;
+      if (words.length && head.join(' ').startsWith(words.join(' '))) k += 4;
+      return k - (c.kind === 'aide' ? 1 : 0) - Math.min(3, head.length / 8);
     };
-    shown = cmds
-      .filter((c) => words.every((w) => fold(c.label + ' ' + c.path).includes(w)))
-      .map((c, i) => ({ c, i, k: score(c) }))
-      .sort((a, b) => b.k - a.k || a.i - b.i)
-      .map((x) => x.c)
-      .slice(0, 12);
+    const hits = all.map((c, i) => ({ c, i, k: words.length ? score(c) : 0 })).filter((x) => !words.length || x.k !== 0).sort((x, y) => y.k - x.k || x.i - y.i);
+    const count = new Map<FindKind, number>();
+    for (const h of hits) count.set(h.c.kind, (count.get(h.c.kind) ?? 0) + 1);
+    if (findKind && !count.has(findKind)) findKind = '';
+    kinds.innerHTML = `<button data-kind=""${findKind ? '' : ' class="on"'}>${esc(t('Tout'))}</button>` + CP_ORDER.filter((k) => count.has(k)).map((k) => `<button data-kind="${k}"${findKind === k ? ' class="on"' : ''}>${esc(t(FIND_KINDS[k][0]))} <small>${count.get(k)}</small></button>`).join('');
+    if (findKind) shown = hits.filter((h) => h.c.kind === findKind).slice(0, 60).map((h) => h.c);
+    else {
+      // a few of each kind, the kind with the best answer first
+      const best = new Map<FindKind, number>();
+      for (const h of hits) if (!best.has(h.c.kind)) best.set(h.c.kind, h.k);
+      const order = CP_ORDER.filter((k) => best.has(k)).sort((x, y) => (words.length ? best.get(y)! - best.get(x)! : 0) || CP_ORDER.indexOf(x) - CP_ORDER.indexOf(y));
+      shown = order.flatMap((k, i) => hits.filter((h) => h.c.kind === k).slice(0, words.length ? (i ? 3 : 5) : 2).map((h) => h.c));
+    }
     sel = Math.min(sel, Math.max(0, shown.length - 1));
-    list.innerHTML = shown.map((c, i) => `<div class="cp-it${i === sel ? ' on' : ''}" data-i="${i}"><span>${esc(c.label)}</span><small>${esc(c.path)}</small>${c.key ? `<kbd>${esc(c.key)}</kbd>` : ''}</div>`).join('') || `<div class="cp-none">${esc(t('Aucune commande'))}</div>`;
+    let last = '';
+    list.innerHTML = (searchFix && shown.length && !all.some((x) => words.every((w) => x.text.includes(' ' + w))) ? `<div class="cp-none">${esc(t('Tu voulais dire'))} « ${esc(searchFix)} » ?</div>` : '') + shown.map((c, i) => {
+      const head = !findKind && c.kind !== last ? `<div class="cp-head">${esc(t(FIND_KINDS[c.kind][0]))}</div>` : '';
+      last = c.kind;
+      return `${head}<div class="cp-it${i === sel ? ' on' : ''}" data-i="${i}" role="option" aria-selected="${i === sel}">${icon(FIND_KINDS[c.kind][1], 15)}<span>${esc(c.label)}${c.more && i === sel ? `<em>${esc(c.more)}</em>` : ''}</span><small>${esc(c.path)}</small>${c.key ? `<kbd>${esc(c.key)}</kbd>` : ''}</div>`;
+    }).join('') || `<div class="cp-none">${esc(t('Aucun résultat'))}</div>`;
+    list.querySelector('.cp-it.on')?.scrollIntoView({ block: 'nearest' });
   };
   const go = (i: number) => {
     const c = shown[i];
@@ -6420,7 +6590,15 @@ function commandPalette() {
     if (e.key === 'Escape') box.remove();
     else if (e.key === 'ArrowDown') (sel = Math.min(shown.length - 1, sel + 1)), render(), e.preventDefault();
     else if (e.key === 'ArrowUp') (sel = Math.max(0, sel - 1)), render(), e.preventDefault();
-    else if (e.key === 'Enter') go(sel);
+    else if (e.key === 'Tab') {
+      const has = ['', ...Array.from(kinds.querySelectorAll<HTMLElement>('[data-kind]')).map((x) => x.dataset.kind!).filter(Boolean)] as (FindKind | '')[];
+      findKind = has[(has.indexOf(findKind) + (e.shiftKey ? has.length - 1 : 1)) % has.length];
+      (sel = 0), render(), e.preventDefault();
+    } else if (e.key === 'Enter') go(sel);
+  });
+  kinds.addEventListener('click', (e) => {
+    const k = (e.target as HTMLElement).closest<HTMLElement>('[data-kind]')?.dataset.kind;
+    if (k !== undefined) (findKind = k as FindKind), (sel = 0), render(), input.focus();
   });
   list.addEventListener('click', (e) => {
     const i = (e.target as HTMLElement).closest<HTMLElement>('[data-i]')?.dataset.i;
@@ -6486,7 +6664,7 @@ window.addEventListener('keydown', (e) => {
   const stash = document.createElement('div');
   stash.id = 'cmd-stash';
   stash.hidden = true;
-  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'board-live', 'board-mirror', 'screen-speed', 'calibrate', 'screen-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
+  for (const id of ['gallery-open', 'examples', 'history', 'share', 'export', 'wokwi', 'tinkercad', 'present', 'libs-open', 'board-compare', 'board-live', 'board-mirror', 'screen-speed', 'calibrate', 'screen-fix', 'part-fix', 'board-test', 'board-check', 'update-check', 'tidy-blocks', 'split-code', 'mode-code', 'new-fn', 'widen', 'kbd-help', 'theme', 'lang', 'prefs']) {
     const el = byId(id);
     if (el) stash.appendChild(el);
   }
@@ -6521,7 +6699,7 @@ window.addEventListener('keydown', (e) => {
     ['Édition', [
       { label: 'Annuler', key: 'Ctrl+Z', run: click('b-undo') }, { label: 'Rétablir', key: 'Ctrl+Y', run: click('b-redo') }, { label: 'Historique', run: () => panels.show('history'), off: () => curStep === 'envoyer' }, '-',
       { label: 'Chercher dans mes blocs', key: 'Ctrl+Maj+F', run: soon(searchBlocks) }, { label: 'Chercher et remplacer…', key: 'Ctrl+H', run: soon(() => openReplace(multi.ids())) },
-      { label: 'Toutes les commandes…', key: 'Ctrl+K', run: soon(commandPalette) }, '-',
+      { label: 'Rechercher partout…', key: 'Ctrl+K', run: soon(commandPalette) }, '-',
       { label: 'Préférences', sub: () => [
         { label: 'Interface simple', check: () => state.simple, run: () => setInterface(true) }, { label: 'Interface complète', check: () => !state.simple, run: () => setInterface(false) }, '-',
         { label: 'Thème', sub: fromSelect('theme') }, { label: 'Langue', sub: fromSelect('lang') }, '-',
@@ -6544,7 +6722,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Pages et menus', sub: () => [{ label: 'Éditeur de page', run: later('open-pages') }, { label: 'Éditeur de menus', run: later('open-menus') }, { label: 'Tableau de bord (écran couleur)…', run: soon(dashboardEditor) }] },
       { label: 'Dessiner', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) },
       { label: 'Éditeur de page web (ESP32)…', run: soon(webEditor) }, '-',
-      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Mon écran reste vide…', run: click('screen-fix') },
+      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Mon écran reste vide…', run: click('screen-fix') }, { label: 'Un composant ne marche pas…', run: click('part-fix') },
     ]],
     ['Simulation', [
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
@@ -6578,7 +6756,8 @@ window.addEventListener('keydown', (e) => {
   const mbar = document.createElement('div');
   mbar.id = 'menubar';
   mbar.setAttribute('role', 'menubar');
-  mbar.innerHTML = `<span class="mb-logo" title="Blocs Arduino">${icon('chip', 16)}</span>` + MENUS.map(([name], k) => `<button class="mb-top" data-m="${k}">${esc(t(name))}</button>`).join('') + '<span class="mb-fill"></span>';
+  mbar.innerHTML = `<span class="mb-logo" title="Blocs Arduino">${icon('chip', 16)}</span>` + MENUS.map(([name], k) => `<button class="mb-top" data-m="${k}">${esc(t(name))}</button>`).join('') + `<span class="mb-fill"></span><button id="find-all">${icon('search', 14)}<span>${esc(t('Rechercher'))}</span><kbd>Ctrl+K</kbd></button>`;
+  mbar.querySelector<HTMLElement>('#find-all')!.onclick = () => commandPalette();
   app.insertBefore(mbar, app.firstChild);
   let openTop: HTMLElement | null = null;
   const closeAll = () => {
@@ -7473,6 +7652,63 @@ function drawLayers() {
 }
 
 /* ---------------- « Envoyer »: everything about the real board on one page ---------------- */
+let fixList: ReturnType<typeof repairs>['all'] = [];
+/** The checks before sending: each problem on its line, with the button that solves it. */
+function checksHtml(checks: ReturnType<typeof preUploadChecks>) {
+  const r = repairs();
+  fixList = r.all;
+  const FIX: Record<string, string> = { supply: 'Ajouter une alimentation', wires: 'Un fil à la fois' };
+  return `${r.auto.length > 1 ? `<button class="sp-all primary" data-fixall>${icon('tools', 15)}<span>${esc(t('Tout réparer'))} (${r.auto.length})</span></button>` : ''}
+    <ul class="sp-checks">${checks.map((c, i) => {
+      const own = i < 2 ? fixList.map((x, k) => ({ x, k })).filter(({ x }) => (i === 0) === analysis.issues.some((y) => y.text === x.text)) : [];
+      return `<li class="${c.ok ? 'ok' : 'bad'}">${icon(c.ok ? 'check' : 'warn', 15)}<span>${esc(own.length ? `${t(i ? 'Blocs' : 'Montage')} : ${own.length} ${t('à regarder')}` : c.text)}</span>${c.fix && FIX[c.fix] ? `<button data-fix="${c.fix}">${esc(t(FIX[c.fix]))}</button>` : ''}</li>`
+        + own.slice(0, 8).map(({ x, k }) => `<li class="sub${x.bad ? ' bad' : ''}"><span>${esc(x.text)}</span>${x.fixes.map((f, n) => `<button data-repair="${k}.${n}" class="${n ? '' : 'primary'}">${esc(t(f.label))}</button>`).join('')}<button data-see="${k}">${esc(t('Voir'))}</button></li>`).join('');
+    }).join('')}</ul>`;
+}
+/** A click in this list. */
+function checksClick(el: HTMLElement, again: () => void): boolean {
+  const b = el.closest<HTMLElement>('[data-repair],[data-see],[data-fixall],[data-fix]');
+  if (!b) return false;
+  const d = b.dataset;
+  const drawn = () => (runChecks(), runBlockLint(), refreshCode(), again());
+  if (d.see) fixList[Number(d.see)]?.go();
+  else if (d.fixall !== undefined) {
+    const n = repairAll().length, left = repairs().all.length;
+    drawn();
+    setStatus(left ? `${n} ${t('réparation(s) faite(s)')}. ${left} ${t('problème(s) à voir toi-même')}.` : `${t('Tout est réparé')} (${t('Ctrl+Z pour annuler')})`, left ? 'busy' : 'ok');
+  } else if (d.repair) {
+    const [k, n] = d.repair.split('.').map(Number);
+    if (runner) stopSim();
+    fixList[k]?.fixes[n]?.run();
+    drawn();
+    setStatus(t('Réparé (Ctrl+Z pour annuler)'), 'ok');
+  } else if (d.fix === 'supply') addSupply(), drawn();
+  else if (d.fix === 'wires') wireByWire(again);
+  return true;
+}
+/** « Un fil à la fois » */
+const PRINTED: Partial<Record<BoardId, (n: string) => string>> = { esp8266: (n) => n };
+function wireByWire(after: () => void = () => {}) {
+  const todo = (): Todo[] => {
+    const { plug, unplug } = wiringChanges(), c = ed.circuit;
+    const make = (kind: 'plug' | 'unplug') => (x: { k: string; a: string; b: string; refs: string[] }): Todo => ({ kind, k: x.k, refs: x.refs, names: [x.a, x.b], wire: c.wires.find((w) => wireKey(w) === x.k) });
+    return inOrder(c, unplug.map(make('unplug')), plug.map(make('plug')));
+  };
+  openWires({
+    ed, todo,
+    end: (ref) => endOf(ed.circuit, ref, { label: (p) => partLabel(ed.circuit, p), board: board.label, printed: (pin) => { // the board's own name for this pin
+      const bare = pin.replace(/\.\d+$/, (m) => (/^(GND|5V|3V3)/.test(pin) ? '' : m)), n = pinNumber(bare);
+      return { pin: PRINTED[board.id]?.(bare) ?? (/^D\d+$/.test(bare) && onEsp() ? bare.slice(1) : bare), also: n !== null && [board.sda, board.scl].includes(n) ? (n === board.sda ? 'SDA' : 'SCL') : undefined };
+    } }),
+    done: (x) => {
+      wiredRef = wiredRef ?? [];
+      if (x.kind === 'unplug') wiredRef = wiredRef.filter((r) => r.k !== x.k);
+      else wiredRef.push({ k: x.k, a: x.names[0], b: x.names[1] });
+      scheduleSave();
+    },
+    finished: () => (wiredRef && renderWiringPage(), after()),
+  });
+}
 function renderSendPage() {
   const page = $('#send-page');
   const up = $('#upload'), write = $('#write');
@@ -7489,11 +7725,12 @@ function renderSendPage() {
       <div class="sp-quick"></div>
     </section>
     <section class="sp-card"><h2>${esc(t('Avant d’envoyer'))} <span class="${bad ? 'bad' : 'good'}">${bad ? `${bad} ${t('à regarder')}` : t('tout est prêt')}</span></h2>
-      <ul class="sp-checks">${checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${icon(c.ok ? 'check' : 'warn', 15)}<span>${esc(c.text)}</span>${!c.ok && c.fix ? `<button data-fix="${c.fix}">${esc(t('Voir'))}</button>` : ''}</li>`).join('')}</ul></section>
+      ${checksHtml(checks)}</section>
     <section class="sp-card"><h2>${esc(t('Si ça ne marche pas'))}</h2><div class="sp-tools">
       ${tool('board-check', 'usb', 'Chercher ma carte', 'Trouve la carte branchée et les problèmes de connexion')}
       ${tool('board-test', 'test', 'Tester ma carte', 'Essaie chaque composant un par un')}
       ${tool('screen-fix', 'screen', 'Mon écran reste vide', 'Cherche son adresse et vérifie ses fils')}
+      ${tool('part-fix', 'tools', 'Un composant ne marche pas', 'Trouve le fil échangé ou le mauvais réglage')}
       ${tool('board-live', 'usb', 'Carte en direct', 'Ses variables, tes réglages, et où elle s’est bloquée')}
       ${tool('board-mirror', 'screen', 'Voir le vrai écran', 'En direct, à côté de la simulation')}
       ${tool('screen-speed', 'play', 'Écran plus fluide', 'Images par seconde, et envoi plus rapide')}
@@ -7520,16 +7757,12 @@ function renderSendPage() {
   setTimeout(quickPrepare, 0);
   page.onclick = (e) => {
     const el = e.target as HTMLElement;
-    const id = el.closest<HTMLElement>('[data-do]')?.dataset.do, fix = el.closest<HTMLElement>('[data-fix]')?.dataset.fix;
-    if (id) byIdOpt(id)?.click();
-    if (fix) {
-      goStep('monter');
-      showTab(fix === 'cablage' ? 'cablage' : 'sim');
-      setPanel('checks', true);
-    }
+    const id = el.closest<HTMLElement>('[data-do]')?.dataset.do;
+    if (id) return byIdOpt(id)?.click();
+    checksClick(el, () => curStep === 'envoyer' && renderSendPage());
   };
 }
-$('#board').addEventListener('change', () => setTimeout(() => curStep === 'envoyer' && renderSendPage(), 50));
+$('#board').addEventListener('change', () => setTimeout(() => (drawPlugged(), curStep === 'envoyer' && renderSendPage()), 50));
 {
   let saved: Step = 'monter';
   try {
@@ -7852,9 +8085,9 @@ window.addEventListener(
 /* ---------------- Search in the list of blocks ----------------
  * A box at the top of the block categories: the blocks whose text matches appear in the side panel, to drag. */
 const fold = (x: string) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-let blockIndex: { item: any; text: string; words: string[]; mine: boolean }[] | null = null;
+let blockIndex: { item: any; label: string; cat: string; text: string; words: string[]; mine: boolean }[] | null = null;
 function buildBlockIndex() {
-  const out: { item: any; text: string; words: string[]; mine: boolean }[] = [];
+  const out: NonNullable<typeof blockIndex> = [];
   const hw = new Blockly.Workspace();
   const seen = new Set<string>();
   const add = (item: any, cat: string) => {
@@ -7865,7 +8098,7 @@ function buildBlockIndex() {
     try {
       const b = Blockly.serialization.blocks.append(item.kind ? { ...item, kind: undefined } : item, hw, { recordUndo: true });
       const text = ' ' + fold(`${b.toString()} ${cat} ${b.tooltip ?? ''}`).replace(/[^a-z0-9]+/g, ' ');
-      out.push({ item: { kind: 'block', ...item }, text, words: [...new Set(text.split(' ').filter((w) => w.length >= 3))], mine: cat === t('Mon montage') || cat === 'Mon montage' });
+      out.push({ item: { kind: 'block', ...item }, label: b.toString(90).replace(/\?/g, '…'), cat, text, words: [...new Set(text.split(' ').filter((w) => w.length >= 3))], mine: cat === t('Mon montage') || cat === 'Mon montage' });
     } catch {
       /* a block that needs the circuit: skipped */
     }
@@ -7890,6 +8123,7 @@ function buildBlockIndex() {
 const SEARCH_SYN: Record<string, string[]> = {
   lampe: ['led', 'lumiere', 'allumer'], lumiere: ['led', 'luminosite', 'allumer'], ampoule: ['led', 'relais'],
   son: ['buzzer', 'note', 'melodie', 'jouer'], sonner: ['buzzer', 'note', 'jouer'], bruit: ['son', 'buzzer'], musique: ['melodie', 'note', 'buzzer'], bip: ['buzzer', 'note'],
+  seconde: ['attendre', 'millisecondes', 'temps'], secondes: ['attendre', 'millisecondes', 'temps'], minute: ['temps', 'horloge'], demarrer: ['demarrage', 'debut'],
   pause: ['attendre'], attente: ['attendre'], delai: ['attendre'], temps: ['attendre', 'millisecondes', 'chrono'], chrono: ['millisecondes', 'chronometre'],
   ecran: ['lcd', 'oled', 'tft', 'ecrire', 'afficher'], afficheur: ['lcd', 'oled', 'ecran', 'chiffre'], affiche: ['ecrire', 'afficher'], texte: ['ecrire', 'texte'],
   moteur: ['servo', 'tourner', 'moteur'], tourner: ['servo', 'moteur'], porte: ['servo'],
@@ -8178,7 +8412,7 @@ function runBlockLint() {
       const part = ed.circuit.parts.find((x) => x.id === id);
       if (part) ed.rewire(part);
       ed.onChange();
-    });
+    }, (type) => ed.addFunction(type, undefined, undefined, true).id);
     // a text that goes out of its screen
     for (const p of ed.circuit.parts) if (screenKind(p))
       for (const v of screenViews(ws, p, t)) for (const i of v.items) if (i.over > 0 && !blockIssues.some((x) => x.block === i.b))
@@ -9257,7 +9491,7 @@ function tftFixDialog(p: CPart) {
   const ready = !!pins && KEYS.every((k) => at[k] !== undefined);
   const by = (f: (n: number) => string) => Object.fromEntries(KEYS.map((k) => [k, f(at[k])])) as unknown as TftWires;
   // the board's I2C pins are tried too, unless the project uses them
-  const used = ed.circuit.wires.some((w) => [w.a, w.b].some((x) => [pinName(board.sda), pinName(board.scl), board.sdaPin, board.sclPin].some((n) => x === 'board:' + n)));
+  const used = ed.circuit.wires.some((w) => [w.a, w.b].some((x) => [pinName(board.sda), pinName(board.scl), board.sdaPin, board.sclPin].some((n) => x === 'uno:' + n)));
   const tries = ready ? tftTries(by(pinCode), used ? undefined : { sda: pinCode(board.sda), scl: pinCode(board.scl) }) : [];
   const names = ready ? by(/^(c3|s3)$/.test(chipNow) ? pinCode : pinName) : null;
   const [w, h] = tftDim(p), model = p.tftChip;
@@ -9298,6 +9532,156 @@ function tftFixDialog(p: CPart) {
     say.className = 'sf-say' + (one ? ' ok' : '');
   };
 }
+/* ---- « Un composant ne marche pas » : the same help as for the screens, for everything else (partfix.ts) ---- */
+/** The pins of a component, as they are written in the code. */
+function fixPins(p: CPart): Pins {
+  const sim = analyze(ed.circuit, null).sim, has = <T extends { id: string }>(l: T[]) => l.find((x) => x.id === p.id);
+  const one = (o: Record<string, number | null | undefined>): Pins => Object.fromEntries(Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => [k, pinCode(v as number)]));
+  const d = has(sim.displays), u = has(sim.ultrasonics), c = has(sim.rgbs), li = has(sim.lights) ?? has(sim.temps), po = has(sim.pots);
+  if (d) return one({ DATA: d.data, CLOCK: d.clock, LATCH: d.latch });
+  if (u) return one({ TRIG: u.trig, ECHO: u.echo });
+  if (c) return one({ R: c.r, G: c.g, B: c.b });
+  if (li) return one({ [p.type === 'light' ? 'AO' : p.type === 'temp' ? 'OUT' : 'AOUT']: A + li.channel });
+  if (po) return one({ SIG: A + po.channel });
+  const s = has(sim.leds) ?? has(sim.buttons) ?? has(sim.buzzers) ?? has(sim.servos);
+  if (s) return one({ PIN: s.pin });
+  const m = has(sim.mods)?.pins ?? {}, ideal = Object.values(pinNeeds(p));
+  return one({ ...(ideal.includes('sda') ? { SDA: board.sda, SCL: board.scl } : {}), ...(ideal.includes('mosi') ? { MOSI: board.mosi, MISO: board.miso, SCK: board.sck } : {}), ...m });
+}
+/** The strip lights up with the very blocks of the program. */
+function stripPlan(p: CPart, pin: string): FixPlan {
+  const colours: [string, string][] = [['rouge', '255,0,0'], ['vert', '0,255,0'], ['bleu', '0,0,255']];
+  const blocks: any[] = colours.flatMap(([, COLOR], i) => [
+    { type: 'arduino_serial_print', inputs: { TEXT: { block: { type: 'text', fields: { TEXT: `@essai ${i + 1}` } } } } },
+    { type: 'comp_strip_fill', fields: { PART: p.id, COLOR } }, { type: 'arduino_delay', inputs: { MS: { block: { type: 'math_number', fields: { NUM: 2500 } } } } }]);
+  for (let k = blocks.length - 1; k > 0; k--) blocks[k - 1].next = { block: blocks[k] };
+  const hw = new Blockly.Workspace(), light = state.light;
+  let code = '';
+  state.light = false;
+  state.circuit = ed.circuit;
+  state.sim = analyze(ed.circuit, null).sim;
+  try {
+    Blockly.serialization.workspaces.load({ blocks: { languageVersion: 0, blocks: [{ type: 'arduino_programme', inputs: { LOOP: { block: blocks[0] } } }] } }, hw);
+    code = arduino.workspaceToCode(hw);
+  } finally {
+    hw.dispose();
+    state.light = light;
+  }
+  return { code, todo: t('Une seule couleur à la fois. Pour chaque étape, clique sur la couleur que tu vois.'), look: { kind: 'each', steps: colours.map((c) => c[0]), options: [['R', 'Rouge', '#e5484d'], ['G', 'Vert', '#30a46c'], ['B', 'Bleu', '#3b82f6'], ['all', 'Des couleurs au hasard'], ['none', 'Rien']] }, answer: (a) => stripAnswer(a, pin), none: '' };
+}
+/** Components with a test of their own (the screens have their button already). */
+const canFix = (p: CPart) => p.type === 'strip' || !!partPlan({ type: p.type, pins: fixPins(p), avr: true, vcc: '' });
+function partFixPicker() {
+  const parts = ed.circuit.parts.filter((p) => !['resistor', 'breadboard', 'alim', 'custom'].includes(p.type));
+  if (!parts.length) return void setStatus(t('Il n’y a pas encore de composant dans le montage.'), 'err');
+  if (parts.length === 1) return partFixDialog(parts[0]);
+  const box = document.createElement('div');
+  box.id = 'scrfix-dlg';
+  box.className = 'modal-dlg';
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>${esc(t('Quel composant ne marche pas ?'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div><div class="pf-list">${parts.map((p) => `<button data-p="${esc(p.id)}">${esc(partLabel(ed.circuit, p))}</button>`).join('')}</div></div>`;
+  document.getElementById('scrfix-dlg')?.remove();
+  document.body.appendChild(box);
+  box.querySelector<HTMLElement>('[data-p]')!.focus();
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && box.remove());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button'), p = parts.find((x) => x.id === el?.dataset.p);
+    if (e.target === box || el?.dataset.a || p) box.remove();
+    if (p) partFixDialog(p);
+  };
+}
+function partFixDialog(p: CPart) {
+  if (p.type === 'tft') return tftFixDialog(p);
+  if (p.type === 'oled' || (p.type === 'lcd' && p.lcdBus !== 'parallele')) return screenFixDialog();
+  document.getElementById('scrfix-dlg')?.remove();
+  const pins = fixPins(p), name = partLabel(ed.circuit, p), printed = new Map(Array.from({ length: 70 }, (_, n) => [pinCode(n), pinName(n)]));
+  let plan: FixPlan | null = null;
+  if (p.type === 'strip') plan = pins.DIN ? stripPlan(p, printed.get(pins.DIN) ?? pins.DIN) : null;
+  else plan = partPlan({ type: p.type, pins, anode: p.anode, address: i2cOf(p) ?? undefined, digits: p.digits, avr: !onEsp(), toPrint: (x) => printed.get(x) ?? x, vcc: onEsp() ? t('3,3 V ou 5 V') : '5 V' });
+  const box = document.createElement('div'), guide = wiringGuide(ed.circuit, p).filter((g) => g.now && !/^NC/.test(g.pin));
+  box.id = 'scrfix-dlg';
+  box.className = 'modal-dlg';
+  const look = plan?.look, answers: Record<number, string> = {};
+  const seg = (k: string, x: number, y: number, w: number, h: number) => `<rect data-v="${k}" x="${x}" y="${y}" width="${w}" height="${h}" rx="3"><title>${k}</title></rect>`;
+  const drawn = `<svg class="pf-seg" viewBox="0 0 74 112" role="group">${seg('A', 14, 4, 38, 9)}${seg('B', 53, 12, 9, 38)}${seg('C', 53, 60, 9, 38)}${seg('D', 14, 99, 38, 9)}${seg('E', 4, 60, 9, 38)}${seg('F', 4, 12, 9, 38)}${seg('G', 14, 51, 38, 9)}${seg('DP', 65, 99, 9, 9)}</svg>`;
+  const pad = !look ? '' : look.kind === 'number' ? `<div class="sf-sights">${Array.from({ length: look.count }, (_, i) => `<button class="sf-num pf-num" data-n="${i + 1}">${i + 1}</button>`).join('')}</div><div class="sf-sights"><button data-none="1">${esc(t('Je ne vois aucun numéro'))}</button></div>`
+    : look.kind === 'now' ? `<div class="sf-sights">${Array.from({ length: look.count }, (_, i) => `<span class="pf-step" data-step="${i + 1}">${esc(t(look.steps?.[i] ?? `essai ${i + 1}`))}</span>`).join('')}</div><div class="sf-sights"><button class="primary" data-now="1">${esc(t(look.label))}</button><button data-end="1">${esc(t('J’ai fini'))}</button><button data-none="1">${esc(t('Rien du tout'))}</button></div>`
+      : `<div class="sf-sights">${look.steps.map((x, i) => `<span class="pf-step" data-step="${i + 1}">${esc(t(x))}</span>`).join('')}</div><div class="pf-ask">${look.segments ? drawn : ''}<div class="sf-sights">${look.segments ? '' : look.options.map(([v, l, c]) => `<button data-v="${v}">${c ? `<i style="background:${c}"></i>` : ''}${esc(t(l))}</button>`).join('')}${look.segments ? `<button data-v="none">${esc(t('Aucun'))}</button><button data-v="all">${esc(t('Tous sauf un'))}</button>` : ''}</div></div>`;
+  box.innerHTML = `<div class="dr-panel cal-panel sf-panel"><div class="dr-head"><b>${esc(name)} : ${esc(t('ça ne marche pas'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${plan ? '<div class="bl-host"></div>' : `<div class="cal-part sf-bad">${esc(Object.keys(pins).length ? t('Ce composant n’a pas de test automatique : compare ses fils un par un.') : t('Ce composant n’est pas branché dans ton montage : branche-le d’abord (bouton « Câbler »).'))}</div>`}
+    ${plan ? `<div class="cal-part"><b>${esc(t('1. Lance le test'))}</b><p class="hint">${esc(t(plan.todo))}</p>${pad}<div class="sf-say" role="status"></div></div>` : ''}
+    <div class="cal-part"><b>${esc(plan ? t('2. Compare avec tes vrais fils') : t('Compare avec tes vrais fils'))}</b><div class="sf-wires">${guide.map((g) => `<span><b>${esc(g.pin)}</b> → ${esc(g.now)}</span>`).join('')}</div></div></div>`;
+  document.body.appendChild(box);
+  let rest = '', step = 0, over = false, last = 0;
+  const lines: string[] = [];
+  const say = (r: Say) => {
+    over = true;
+    const el = box.querySelector<HTMLElement>('.sf-say')!;
+    el.className = 'sf-say' + (r.ok ? ' ok' : '');
+    el.textContent = (r.ok ? '✔ ' : '') + t(r.text);
+    if (!r.fix) return;
+    const b = document.createElement('button');
+    b.className = 'primary';
+    b.textContent = t(r.fix.label);
+    b.onclick = () => {
+      if (!ed.circuit.parts.includes(p)) return;
+      ed.patchPart(p, r.fix!.do === 'anode' ? { anode: p.anode ? undefined : true } : { i2cAddr: r.fix!.value });
+      refreshCode();
+      close();
+      partFixDialog(p);
+    };
+    el.append(document.createElement('br'), b);
+  };
+  const link = plan ? boardLink(box, () => {}, () => {
+    rest = '', step = 0, over = false, lines.length = 0;
+    for (const k of Object.keys(answers)) delete answers[Number(k)];
+    box.querySelectorAll('.on, .sf-live').forEach((x) => x.classList.remove('on', 'sf-live'));
+    box.querySelector('.sf-say')!.textContent = '';
+  }, {
+    code: () => plan!.code, start: t('Tester sur la vraie carte'), live: t('La carte répond : le test tourne'),
+    hint: t('Branche la carte en USB. Un petit programme de test remplace le tien. Ton sketch n’est pas modifié.'),
+    raw: (data) => {
+      const all = (rest + data).split(/\r?\n/);
+      rest = all.pop()!;
+      for (const l of all) {
+        const n = /^@essai (\d+)/.exec(l)?.[1];
+        if (n) {
+          step = Number(n);
+          if (step) last = step;
+          box.querySelectorAll<HTMLElement>('[data-step], [data-n]').forEach((b) => b.classList.toggle('sf-live', (b.dataset.step ?? b.dataset.n) === n));
+        } else if (l.startsWith('@')) lines.push(l);
+      }
+      if (lines.length > 400) lines.splice(0, lines.length - 400);
+      const r = !over && plan!.heard?.(lines);
+      if (r) say(r);
+      return all.some((l) => l.startsWith('@'));
+    },
+  }) : null;
+  const close = () => (link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button, rect'), d = el?.dataset;
+    if (e.target === box || d?.a === 'close') return close();
+    if (!d || !plan || !look) return;
+    const mark = (n: number, text = '') => { const x = box.querySelector<HTMLElement>(`[data-step="${n}"]`); if (x) x.classList.add('on'), (x.title = text); };
+    if (d.none) return say({ ok: false, text: plan.none });
+    if (d.n) return say(plan.answer!({ [Number(d.n)]: '1' }));
+    if (d.now) {
+      if (!step) return setStatus(t('Clique pendant que ça marche, pas entre deux essais.'), 'err');
+      answers[step] = '1';
+      mark(step);
+      if (look.kind === 'now' && look.count === 1) say(plan.answer!(answers));
+    }
+    if (d.end) return Object.keys(answers).length ? say(plan.answer!(answers)) : say({ ok: false, text: plan.none });
+    if (d.v && look.kind === 'each') {
+      const n = step || last;
+      if (!n) return void (box.querySelector('.sf-say')!.textContent = t('Lance d’abord le test.'));
+      answers[n] = d.v;
+      mark(n, d.v);
+      if (look.steps.every((_, i) => answers[i + 1])) say(plan.answer!(answers));
+    }
+  };
+}
+$('#part-fix').onclick = partFixPicker;
 $('#screen-fix').onclick = () => {
   const p = ed.circuit.parts.find((x) => x.type === 'tft');
   if (p && !ed.circuit.parts.some((x) => (x.type === 'lcd' && x.lcdBus !== 'parallele') || x.type === 'oled')) tftFixDialog(p);

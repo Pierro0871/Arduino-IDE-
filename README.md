@@ -4,7 +4,17 @@ Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **b
 
 **📘 [Le guide complet en PDF](docs/Blocs-Arduino-guide.pdf)** : toutes les fonctions, 10 tutos en images, des liens cliquables partout.
 
-## Installation
+## Blocs Studio : le logiciel indépendant (Windows)
+
+Blocs Studio contient tout Blocs Arduino, sans l’Arduino IDE : les blocs, le montage, la simulation, un éditeur C++, le moniteur et le traceur série, les cartes et les bibliothèques.
+
+1. Télécharge `Blocs-Studio-Installation-….exe` dans la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest), puis ouvre-le.
+2. Windows peut afficher « éditeur inconnu » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
+3. Le premier lancement a besoin d’Internet, pour installer les cartes.
+
+Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exister, avec les mêmes fonctions.
+
+## Installation de l’extension
 
 1. Ferme l’Arduino IDE.
 2. Copie le fichier `.vsix` de la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest) dans le dossier `plugins` (crée-le s’il n’existe pas) :
@@ -385,3 +395,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **3.5.0** : schéma des broches au survol. Laisse la souris 2 secondes sur la carte ou sur un composant (dans le montage ou dans la liste) : son schéma s’affiche, avec le rôle de chaque broche en couleur et ce qui est branché dessus. Se coupe dans les Préférences.
 - **3.6.0** : avancement du téléversement. Une barre avec le pourcentage et le temps restant, par câble USB et par Wi-Fi, avec les deux étapes (compilation, envoi). Si tu changes de page, l’avancement reste visible dans la barre du bas.
 - **3.6.1** : « Mon écran reste vide » marche aussi pour les écrans couleur (SPI). Un programme de test essaie plusieurs branchements sur la vraie carte, chacun avec son numéro : clique sur celui que tu vois, et l’appli dit quels fils échanger. Nouveau réglage « envoi plus lent » pour les fils longs, et ESP32-C3 SuperMini envoyée en mode mémoire DIO (certaines ne démarrent pas en QIO).
+- **4.0.0** : **Blocs Studio**, le logiciel Windows indépendant. Aussi : contrôle après l’envoi, carte reconnue seule, dépanneur pour chaque composant, câblage un fil à la fois, bouton « Réparer », menus illustrés pour les écrans couleur, recherche partout (Ctrl+K).
