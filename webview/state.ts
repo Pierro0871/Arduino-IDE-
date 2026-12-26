@@ -1,3 +1,4 @@
+import type { Photo } from './photo';
 import type { WebPage } from './webpage';
 import type { Circuit, CPart, SimMap } from './circuit';
 
@@ -118,6 +119,7 @@ export const state = {
   menus: [] as MenuApp[],
   pages: [] as ScreenPage[],
   sprites: [] as Sprite[],
+  photos: [] as Photo[],
   fonts: [] as UserFont[],
   swatches: [] as { n: string; c: string }[], // the colours of the project, for the colour screen
   layers: {} as Record<string, { n?: string; l?: 1 }>, // by id of a block: its name in the layers, locked

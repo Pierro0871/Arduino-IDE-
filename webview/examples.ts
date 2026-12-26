@@ -15,6 +15,7 @@ export interface Project {
   menus?: MenuApp[];
   pages?: ScreenPage[];
   sprites?: Sprite[];
+  photos?: import('./photo').Photo[];
   lcdGlyphs?: number[][];
   fonts?: UserFont[];
   machine?: any; // the state machine of the editor

@@ -92,11 +92,15 @@ export type Part =
   | { id: string; type: 'display'; data: number; clock: number; latch: number };
 
 export function loadHex(source: string, target: Uint8Array) {
+  let base = 0; // beyond 64 Ko, a line of its own says which part of the memory comes next
   for (const line of source.split('\n')) {
-    if (line[0] === ':' && line.substr(7, 2) === '00') {
+    const kind = line[0] === ':' ? line.substr(7, 2) : '';
+    if (kind === '02') base = parseInt(line.substr(9, 4), 16) * 16;
+    else if (kind === '04') base = parseInt(line.substr(9, 4), 16) * 65536;
+    else if (kind === '00') {
       const bytes = parseInt(line.substr(1, 2), 16);
       const addr = parseInt(line.substr(3, 4), 16);
-      for (let i = 0; i < bytes; i++) target[addr + i] = parseInt(line.substr(9 + i * 2, 2), 16);
+      for (let i = 0; i < bytes; i++) target[base + addr + i] = parseInt(line.substr(9 + i * 2, 2), 16);
     }
   }
 }

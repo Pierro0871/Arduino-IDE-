@@ -1,7 +1,7 @@
 {
   "name": "blocs-studio",
   "productName": "Blocs Studio",
-  "version": "4.7.0",
+  "version": "4.8.0",
   "description": "L’atelier Arduino en blocs et en C++, sans rien d’autre à installer.",
   "author": "Pierro0871",
   "license": "MIT",

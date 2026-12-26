@@ -7,6 +7,7 @@ import { type CPart, tftDim } from './circuit';
 import { filmOf, keysText, now, parseKeys, parseSpans, seenNow, spansText, symbolOf, symbolOrigin, valueNow } from './film';
 import { timeline } from './timeline';
 import { glyphBits } from './lcdpix';
+import { type Photo, photoRgba } from './photo';
 import { ECR_ICONES } from './generator';
 import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, startsPage, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
 
@@ -35,7 +36,7 @@ export interface LiveHost {
 }
 interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number; off?: boolean; gone?: boolean }
 interface View { name: string; items: Item[]; all: Item[]; other: B[]; blocks: B[]; after: B | null; into: Blockly.Connection | null; back?: View; film?: B; symbol?: string }
-interface Pen { px: (x: number, y: number, w?: number, h?: number, c?: string) => void; text: (s: string, x: number, y: number, size: number, c?: string) => void; wipe: (x: number, y: number, w: number, h: number) => void }
+interface Pen { px: (x: number, y: number, w?: number, h?: number, c?: string) => void; text: (s: string, x: number, y: number, size: number, c?: string) => void; wipe: (x: number, y: number, w: number, h: number) => void; pic: (img: CanvasImageSource, x: number, y: number, w: number, h: number) => void }
 
 export const screenKind = (p: CPart): Kind | null => (p.type === 'lcd' || p.type === 'oled' || p.type === 'tft' ? p.type : null);
 /** Size in letters and in pixels; an LCD letter takes 6 × 9 pixels with its gap. */
@@ -304,6 +305,11 @@ const SHAPES: Record<string, Shape> = {
   comp_oled_circle: circle, comp_tft_circle: circle, comp_oled_line: lineShape, comp_tft_line: lineShape,
   comp_oled_pixel: (b) => { const x = at(b, 'X', 0), y = at(b, 'Y', 0); return { x, y, w: 1, h: 1, over: 0, draw: (p) => p.px(x, y) }; },
   comp_tft_pixel: (b) => { const x = at(b, 'X', 0), y = at(b, 'Y', 0); return { x, y, w: 1, h: 1, over: 0, draw: (p) => p.px(x, y, 1, 1, hexColor(b, 'COLOR', '')) }; },
+  photo_show: (b) => {
+    const f = state.photos.find((z) => z.id === b.getFieldValue('PHOTO')), x = at(b, 'X', 0), y = at(b, 'Y', 0);
+    if (!f) return null;
+    return { x, y, w: f.w, h: f.h, over: 0, draw: (p) => p.pic(photoPicture(f), x, y, f.w, f.h) };
+  },
   comp_oled_draw: (b) => {
     const d = state.drawings.find((z) => z.id === b.getFieldValue('DRAWING'));
     if (!d) return null;
@@ -313,6 +319,18 @@ const SHAPES: Record<string, Shape> = {
 };
 const TEXTS: Record<string, string> = { comp_scr_value: 'LABEL', comp_scr_react: 'LABEL' };
 const textInput = (b: B) => TEXTS[b.type] ?? (b.getInput('TEXT') ? 'TEXT' : null);
+
+/** A photo is turned into a picture once. */
+const pictures = new WeakMap<Photo, HTMLCanvasElement>();
+function photoPicture(f: Photo) {
+  let cv = pictures.get(f);
+  if (!cv) {
+    pictures.set(f, (cv = document.createElement('canvas')));
+    (cv.width = f.w), (cv.height = f.h);
+    cv.getContext('2d')!.putImageData(new ImageData(photoRgba(f) as any, f.w, f.h), 0, 0);
+  }
+  return cv;
+}
 
 /* ---------- The pages of a program ---------- */
 export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) => string): View[] {
@@ -341,7 +359,7 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
         closed = true;
         continue;
       }
-      if (mine && b.type.startsWith('comp_')) fresh();
+      if (mine && /^(comp|photo)_/.test(b.type)) fresh();
       if ((b.type === 'comp_screen_clear' || b.type === 'comp_tft_clear') && mine) {
         if (v.all.length || v.other.length) v = open(`${v.name.replace(/ · \d+$/, '')} · ${++n}`, null);
         v.after = b;
@@ -419,6 +437,7 @@ export function paintView(cv: HTMLCanvasElement, part: CPart, v: View, k: number
   const dot = ink.cell && k > 2 ? 1 : 0; // the little gap between the dots of an LCD
   const pen: Pen = {
     wipe,
+    pic: (img, x, y, w, h) => ((c.imageSmoothingEnabled = false), c.drawImage(img, x * k, y * k, w * k, h * k)),
     px: (x, y, w = 1, h = 1, col) => {
       c.fillStyle = col === 'off' ? ink.bg : col || ink.on;
       if (!dot) return c.fillRect(x * k, y * k, w * k, h * k);

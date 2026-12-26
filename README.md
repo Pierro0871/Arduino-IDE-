@@ -27,6 +27,10 @@ Pour remplacer l’Arduino IDE :
 - **Port trouvé tout seul** : les ports Bluetooth et COM1 sont ignorés, la puce des ESP32 est lue, et chaque carte reconnue est retenue. Si plusieurs cartes conviennent, une seule question est posée.
 - **Arrêter, réessayer** : un envoi peut être arrêté sans abîmer la carte. Après un échec, un bouton réessaie plus lentement, avec le bouton BOOT montré en image, ou comme un ancien Nano.
 - **Prévenu à la fin** : l'icône de la barre des tâches se remplit, et Windows te dit quand c'est fini (réglable).
+- **Photo vers écran** (Écrans) : dépose une photo, cadre-la, choisis les couleurs. La mémoire utilisée se voit avant l'ajout, et un bouton réduit la photo si elle est trop grande.
+- **Régler le vrai écran** (Écrans) : une image de test s'affiche sur l'écran branché. Tu cliques sur ce que tu vois (couleurs échangées, image à l'envers, décalée…) et l'écran se corrige aussitôt, sans renvoyer de programme.
+- **Changer d'écran** : photos et dessins sont refaits à la nouvelle taille, et chaque page est montrée avant et après.
+- **Accents et signes** : é è ç ° € œ ß Ω π ✓ ★ ♥ et d'autres, sur tous les écrans. Un signe inconnu est signalé, avec un remplacement en un clic.
 - **Fenêtres séparées** : le code, le moniteur série ou la simulation dans leur propre fenêtre, sur un deuxième écran par exemple.
 - **Copies de sûreté** (Outils) : choisis un dossier, OneDrive ou une clé USB. Tes projets y sont copiés tout seuls, et un clic remet le projet à une date.
 - **Fiche du projet** (Fichier) : un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.
@@ -426,3 +430,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.6.0** : même carte et mêmes outils dans les blocs et dans le code, code, moniteur série et simulation dans leur propre fenêtre, copies de sûreté datées dans un dossier au choix, fiche du projet en PDF.
 - **4.7.0** : téléversement expliqué étape par étape, avec barre animée, pourcentage et temps restant dès la première fois, dans les blocs, dans le code et par Wi-Fi.
 - **4.8.0** : la carte. Le port se trouve tout seul (ports sans carte ignorés, puce lue, cartes retenues), un envoi s'arrête sans risque, un échec se réessaie en un clic (plus lentement, avec BOOT montré en image, ancien Nano), et Windows prévient quand c'est fini.
+- **4.9.0** : les écrans. Une photo se dépose, se cadre et s'affiche sur un écran OLED ou couleur, avec la mémoire visible avant l'ajout. Le vrai écran se règle en cliquant sur ce qu'on voit. Changer d'écran refait aussi les photos et les dessins, avec un aperçu avant et après. Plus d'accents et de signes partout, et une alerte quand un signe manque. La simulation joue enfin les programmes de plus de 64 Ko.

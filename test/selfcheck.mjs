@@ -276,4 +276,37 @@ for (const p of [{ type: 'oled' }, { type: 'oled', oledRows: 32 }, { type: 'tft'
     if (p.type === 'oled') assert(g.y % Math.min(8, g.t) === 0, JSON.stringify([p, zone, s, g]));
   }
 
+/* photos, guided tuning, signs */
+{
+  const P = await load('webview/photo.ts'), T = await load('webview/screentune.ts'), L = await load('webview/letters.ts');
+  const w = 37, h = 21, rgb = new Float32Array(w * h * 3).map((_, i) => (i * 37) % 256);
+  for (const [colours, bits] of [[4, 2], [16, 4], [256, 8], [65536, 16]]) {
+    const f = P.makePhoto(rgb, w, h, { screen: 'tft', colours, dither: false, light: 0, contrast: 0 }, 'x', 'Été');
+    assert.equal(f.bits, bits);
+    assert.equal(P.photoBytes(f).length, Math.ceil((w * bits) / 8) * h);
+    const d = P.photoDots(f);
+    if (bits === 16) for (let i = 0; i < w * h; i++) assert(Math.abs((d[i] >> 11) - (rgb[i * 3] >> 3)) <= 0);
+    if (f.pal) assert(f.pal.length <= colours && d.every((c) => f.pal.includes(c)));
+  }
+  const flat = P.makePhoto(new Float32Array(300).fill(200), 10, 10, { screen: 'tft', colours: 256, dither: true, light: 0, contrast: 0 });
+  assert.equal(flat.pal.length, 1);
+  const half = Float32Array.from({ length: 16 * 16 * 3 }, (_, i) => (Math.floor(i / 3) % 16 < 8 ? 20 : 230));
+  const bw = P.makePhoto(half, 16, 16, { screen: 'oled', colours: 2, dither: false, light: 0, contrast: 0 }, 'b', 'b');
+  assert.deepEqual([...P.photoBytes(bw).slice(0, 4)], [0, 255, 0, 255]);
+  assert.deepEqual([...P.photoDots(P.turnPhoto(bw, 32, 32, 'oled', 'c'))].filter(Boolean).length, 512);
+  const big = { ...bw, id: 'abcdef', screen: 'tft', w: 240, h: 320, bits: 8, pal: [0], data: Buffer.alloc(76800).toString('base64') };
+  assert(P.photoBands(big).every((b) => b.h * 240 <= 32767) && P.photoBands(big).reduce((s, b) => s + b.h, 0) === 320);
+  // the default settings give the same orders as before
+  const s0 = T.tuneOf({ type: 'tft' });
+  assert.equal(T.madctlOf(undefined, s0), 0x48), assert.equal(T.madctlOf('st7735', s0), 0xc0), assert.equal(T.madctlOf('st7789', s0), 0);
+  assert.deepEqual(T.oledTurn(s0), [0xa1, 0xc8]), assert.deepEqual(T.oledTurn(s0, true), [0xa1, 0xc0]), assert.deepEqual(T.oledTurn({ flip: true }), [0xa0, 0xc0]);
+  assert.deepEqual(T.shiftOf({ type: 'tft', tftChip: 'st7735', tftShift: true }), [2, 1]);
+  assert.deepEqual(T.tunePatch({ type: 'tft' }, { ...s0, x: 3 }).off, [3, 0]);
+  // no sign takes the place of another one, and all of them stay under the « ° » of the LCD
+  assert(L.LETTERS.length <= 95 && new Set(L.LETTERS.map((l) => l.ch)).size === L.LETTERS.length);
+  assert.deepEqual(L.unknownSigns('Été 20 °C → ½ 😀'), ['½', '😀']);
+  assert.equal(L.unknownSigns(L.knownText('Salut 😀 ❤️ “ok” 🚀')).length, 0);
+  assert(L.lettersIn('x = "é"; Serial.read()').length < 40 && L.lettersIn('x = "Ω"').some((l) => l.ch === 'Ω'));
+}
+
 console.log('selfcheck OK');

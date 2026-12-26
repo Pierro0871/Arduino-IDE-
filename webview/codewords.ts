@@ -11,6 +11,7 @@ export function blockAt(lines: Map<string, [number, number]>, l: number): string
 }
 /** One line, with the words that can be changed. */
 export function lineHtml(line: string): string {
+  if (line.length > 90 && /^\s*\d+(,\d+)+,?$/.test(line)) return esc(line); // the bytes of a photo: thousands of numbers that nobody edits by hand
   let out = '', at = 0;
   for (const m of line.matchAll(WORD)) {
     const w = m[0];

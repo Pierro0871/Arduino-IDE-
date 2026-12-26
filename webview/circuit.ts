@@ -31,6 +31,9 @@ export interface CPart {
   tftNeg?: boolean; // écran couleur : les couleurs sont en négatif sur le vrai écran
   tftSlow?: boolean; // écran couleur : envoi plus lent, pour des fils longs
   tftShift?: boolean; // ST7735 : image décalée de 2 et 1 points (certains modèles)
+  flip?: true; // écran OLED ou couleur monté la tête en bas
+  mirror?: true; // … dont l'image est en miroir
+  off?: [number, number]; // écran couleur : où l'image commence dans la mémoire de la puce
   digits?: 6; // TM1637 : modèle à 6 chiffres
   lcdDim?: boolean; // 16-pin LCD: backlight (A) on a PWM pin, dimmable
   servo360?: boolean; // servo: continuous rotation (the « angle » is a speed)
@@ -97,7 +100,7 @@ export const UNO = 'uno';
 /** The size of a colour screen in pixels. */
 export { tftDim } from './fx';
 /** Page of memory where the picture of a 128 × 64 screen starts, for its chip. */
-export const oledShift = (p?: Partial<CPart>) => (p?.oledChip === 'sh1106' ? 2 : p?.oledChip === 'st7567' ? 4 : 0);
+export const oledShift = (p?: Partial<CPart>) => (p?.oledChip === 'sh1106' ? 2 : p?.oledChip === 'st7567' && !p.flip === !p.mirror ? 4 : 0);
 
 const COLOR_F: Record<string, string> = {
   red: 'rouge', green: 'verte', blue: 'bleue', yellow: 'jaune', white: 'blanche', orange: 'orange',

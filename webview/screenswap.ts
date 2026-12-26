@@ -1,6 +1,7 @@
 /* « Changer d'écran »: the same program on another screen. Works on the saved project (JSON): the ids of the blocks stay. */
 import type { CPart } from './circuit';
 import { screenGrid, screenKind } from './livescreen';
+import { type Photo, b64, pack, turnPhoto } from './photo';
 
 type Json = any;
 export interface Target { id: string; label: string; icon: string; type: 'lcd' | 'oled' | 'tft'; set: Partial<CPart> }
@@ -44,7 +45,7 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
   const from = screenKind(part)!, to = target.type, gf = screenGrid(part);
   // the part keeps its id, its name and its place; its wiring is made again when the kind of screen changes
   const lcdIn = part.oledChip === 'st7567' || target.set.oledChip === 'st7567';
-  for (const k of ['rows', 'oledRows', 'tftChip', 'tftSwap', 'tftNeg', 'tftShift', 'tftSlow', ...(lcdIn ? ['oledChip', 'i2cAddr', 'officialLib'] : []), ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
+  for (const k of ['rows', 'oledRows', 'tftChip', 'tftSwap', 'tftNeg', 'tftShift', 'tftSlow', 'off', ...(lcdIn ? ['oledChip', 'i2cAddr', 'officialLib'] : []), ...(from === to ? [] : ['oledChip', 'i2cAddr', 'lcdBus', 'lcdDim', 'lcdContrast', 'want'])]) delete (part as any)[k];
   Object.assign(part, { type: to }, target.set);
   const gt = screenGrid(part);
   // a sleeping block keeps the id of its screen in its data: its own menu may not list that screen any more
@@ -139,7 +140,67 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
     if (v !== null && b.inputs?.[n]) setNum(b, n, Math.round(v * f));
     else if (v === null) note('check', b, 'une position est calculée : adapte-la à la nouvelle taille');
   };
+  /* pictures: made again for the new screen */
+  const old_ = new Set<string>(), made = new Map<string, string>();
+  let count = 0;
+  const fresh = (p: string) => p + Date.now().toString(36) + (count++).toString(36);
+  const showPhoto = (b: Json, f: Photo, x: number, y: number) => {
+    const all = f.w >= gf.w && f.h >= gf.h, r = from === 'lcd' ? Math.min(1, gt.w / f.w, gt.h / f.h) : Math.min(gt.w / gf.w, all || from !== to ? Math.max(gt.h / gf.h, 0.01) : gt.w / gf.w, gt.w / f.w, gt.h / f.h);
+    const w = Math.max(1, Math.round(f.w * r)), h = Math.max(1, Math.round(f.h * r)), key = f.id + w;
+    let id_ = made.get(key);
+    if (!id_) {
+      const p = turnPhoto(f, w, h, to as Photo['screen'], fresh('p'));
+      (project.photos ??= []).push(p);
+      made.set(key, (id_ = p.id));
+      old_.add(f.id);
+    }
+    // the middle of the picture stays at the same place of the screen
+    const mx = from === 'lcd' ? 0.5 : (x + f.w / 2) / gf.w, my = from === 'lcd' ? 0.5 : (y + f.h / 2) / gf.h;
+    become(b, 'photo_show', { PHOTO: id_ }, { X: num(Math.max(0, Math.min(gt.w - w, Math.round(mx * gt.w - w / 2)))), Y: num(Math.max(0, Math.min(gt.h - h, Math.round(my * gt.h - h / 2)))) });
+    note('same', b, 'image refaite à la taille du nouvel écran');
+  };
+  const sprite = (b: Json) => {
+    const s = (project.sprites ?? []).find((x: Json) => x.id === b.fields?.SPRITE);
+    if (to === 'lcd' || !s) return s && off(b, 'un LCD n’écrit que des lettres : pas de dessin');
+    for (const n of ['X', 'Y']) if (b.inputs?.[n]) scaled(b, n, n === 'X' ? gt.w / gf.w : gt.h / gf.h);
+    if (s.screen === to) return;
+    const key = 's' + s.id, r = from === 'tft' ? 1 / gf.k : gt.k;
+    let id_ = made.get(key);
+    if (!id_) {
+      const tone = (c: number) => (to === 'oled' ? (c ? 1 : 0) : !c ? 0 : s.grey ? [0, 12, 11, 1][c] : 1);
+      const parts = s.parts.map((p: Json) => {
+        const w = Math.max(1, Math.round(p.w * r)), h = Math.max(1, Math.round(p.h * r));
+        return { ...p, w, h, px: Array.from({ length: w * h }, (_, i) => tone(p.px[Math.min(p.h - 1, Math.floor(Math.floor(i / w) / r)) * p.w + Math.min(p.w - 1, Math.floor((i % w) / r))])) };
+      });
+      const { fullColor: _f, grey: _g, ...rest } = s;
+      project.sprites.push({ ...rest, id: (id_ = fresh('s')), screen: to, parts });
+      made.set(key, id_);
+    }
+    b.fields.SPRITE = id_;
+    note('same', b, 'image refaite à la taille du nouvel écran');
+  };
   const change = (b: Json) => {
+    if (b.type === 'photo_show' || (b.type === 'comp_oled_draw' && to === 'tft') || /^sprite_/.test(b.type)) {
+      if (b.data === slept) {
+        if (to === 'lcd') return;
+        delete b.disabledReasons;
+        delete b.data;
+        b.fields.PART = id;
+        note('back', b, 'réveillé : cet écran sait le faire');
+      } else if (b.disabledReasons?.length) return;
+      if (/^sprite_/.test(b.type)) return sprite(b);
+      if (to === 'lcd') return off(b, 'un LCD n’écrit que des lettres : pas de photo');
+      let f: Photo | undefined = (project.photos ?? []).find((x: Json) => x.id === b.fields?.PHOTO);
+      if (b.type === 'comp_oled_draw') {
+        const d = (project.drawings ?? []).find((x: Json) => x.id === b.fields?.DRAWING), h = d?.h ?? 64;
+        if (!d) return;
+        const raw = atob(d.frames[Math.max(0, Math.min(d.frames.length, fixed(b, 'FRAME', 1) ?? 1) - 1)] ?? '');
+        const px = Array.from({ length: 128 * h }, (_, i) => (raw.charCodeAt((i >> 10) * 128 + (i & 127)) >> ((i >> 7) & 7)) & 1);
+        f = { id: 'd' + d.id + (fixed(b, 'FRAME', 1) ?? 1), name: d.name ?? 'dessin', screen: 'oled', w: 128, h, bits: 1, data: b64(pack(px, 128, h, 1)) };
+      }
+      if (f && (f.screen !== to || gt.w !== gf.w || gt.h !== gf.h)) showPhoto(b, f, fixed(b, 'X', 0) ?? 0, fixed(b, 'Y', 0) ?? 0);
+      return;
+    }
     const kind = /^comp_(lcd|oled|tft|scr|screen)_(\w+)$/.exec(b.type);
     if (!kind) return;
     const [, fam, name] = kind;
@@ -272,6 +333,8 @@ export function swapScreen(old: Json, id: string, target: Target): { project: Js
   if (from !== to) {
     project.circuit.wires = project.circuit.wires.filter((w: Json) => !w.a.startsWith(id + ':') && !w.b.startsWith(id + ':'));
   }
+  // the pictures of the old size that nothing shows any more
+  if (old_.size) { const text = JSON.stringify(project.workspace); project.photos = project.photos.filter((p: Photo) => !old_.has(p.id) || text.includes(`"${p.id}"`)); }
   // one line per block
   const seen = new Set<string>();
   return { project, notes: notes.filter((n) => !seen.has(n.id + n.text) && seen.add(n.id + n.text)) };

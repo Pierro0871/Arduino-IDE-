@@ -4,6 +4,8 @@ import { fastTft } from './fasttft';
 import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
 import { filmOf, parseKeys, parseSpans, symbolOf, symbolOrigin } from './film';
 import { OLED_NEGATIVE, TFT_ICON, TITLE_CODE, titleCall, reactCode } from './screenlook';
+import { photoBands, photoData, photoNear, photoFar, photoOled, photoTft, photoVar } from './photo';
+import { madctlOf, negOf, oledTurn, shiftOf } from './screentune';
 import { fillLetters, letterOf, lettersIn } from './letters';
 import { cellsOf, fourCode, segCode, segIndex, segList, usesSeg, SegNeed, chipCode, setCode, segSize } from './segments';
 import { i2cOf } from './measure';
@@ -16,7 +18,7 @@ import type { UserFont } from './state';
 import * as Blockly from 'blockly/core';
 import { LIST_SIZE, LIST_TYPE, MELODIES, TEXT_TYPE, TEXT_LIST_TYPE, TEXT_LIST_SIZE } from './blocks';
 import { state, LcdAnim } from './state';
-import { oledShift, partLabel, pinName, tftDim } from './circuit';
+import { type CPart, oledShift, partLabel, pinName, tftDim } from './circuit';
 import { nowName, nowNames, WebPage, pageOf } from './webpage';
 import { hostName, nowCode, otaCode, portalCode, SIM_LINK, apCode, btCode, cstr, fetchCode, getCode, notifyCode, simNetCode, timeCode, weatherCode, webCode, wifiCode, to8266 } from './netgen';
 import { A, board, chip, code8266, espCode, espName, espPin, hasBt, megaCode, onEsp, ESP_ANALOG, ESP_TWIN, megaChip, pinNumber, twinGpio } from './boards';
@@ -1562,10 +1564,10 @@ function oledList(g: Gen) {
   return (used.length ? used : all.slice(0, 1)).map((x) => partOf(x.id)!).filter(Boolean);
 }
 /** What each chip needs to be told at the start. */
-const oledStart = (chip: string) => chip === 'st7567' ? `  const uint8_t init[] = {0xE2, 0xAE, 0x40, 0xA1, 0xC0, 0xA6, 0xA2, 0x2C, 0x2E, 0x2F, 0x23, 0x81, 0x32, 0xA4, 0xAF};  // 0x2C, 0x2E, 0x2F : la puce fabrique sa haute tension
-  for (uint8_t i = 0; i < sizeof(init); i++) { oledCmd(init[i]); if ((init[i] & 0xF8) == 0x28) delay(50); }` : `  const uint8_t init[] = ${chip === 'sh1106' ? `{0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, 0xA1, 0xC8,
+const oledStart = (chip: string, turn: [string, string]) => chip === 'st7567' ? `  const uint8_t init[] = {0xE2, 0xAE, 0x40, ${turn[0]}, ${turn[1]}, 0xA6, 0xA2, 0x2C, 0x2E, 0x2F, 0x23, 0x81, 0x32, 0xA4, 0xAF};  // 0x2C, 0x2E, 0x2F : la puce fabrique sa haute tension
+  for (uint8_t i = 0; i < sizeof(init); i++) { oledCmd(init[i]); if ((init[i] & 0xF8) == 0x28) delay(50); }` : `  const uint8_t init[] = ${chip === 'sh1106' ? `{0xAE, 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0xAD, 0x8B, ${turn[0]}, ${turn[1]},
                           0xDA, 0x12, 0x81, 0xCF, 0xD9, 0x22, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}` : `{0xAE, 0xD5, 0x80, 0xA8, (uint8_t)(OLED_HAUTEUR - 1), 0xD3, 0x00, 0x40, 0x8D, 0x14, 0x20, 0x00,
-                          0xA1, 0xC8, 0xDA, (uint8_t)(OLED_HAUTEUR == 64 ? 0x12 : 0x02), 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}`};
+                          ${turn[0]}, ${turn[1]}, 0xDA, (uint8_t)(OLED_HAUTEUR == 64 ? 0x12 : 0x02), 0x81, 0xCF, 0xD9, 0xF1, 0xDB, 0x40, 0xA4, 0xA6, 0xAF}`};
   for (uint8_t i = 0; i < sizeof(init); i++) oledCmd(init[i]);`;
 function useOled(g: Gen, rows = 64) {
   const list = oledList(g);
@@ -1588,6 +1590,17 @@ uint8_t oledN = 0;` : 'const uint8_t OLED_NB = 1, oledN = 0;';
   const adresse = hexAddr(list[0]?.i2cAddr ?? 0x3c);
   const adresses = multi ? `const uint8_t OLED_ADRESSES[OLED_NB] = {${list.map((p) => hexAddr(p.i2cAddr ?? 0x3c)).join(', ')}};
 #define OLED_ADRESSE OLED_ADRESSES[oledN]` : `const uint8_t OLED_ADRESSE = ${adresse};`;
+  // the way each screen is mounted: written in place when they are all the same
+  const turns = list.map((p) => oledTurn({ flip: !!p.flip, mirror: !!p.mirror }, p.oledChip === 'st7567').map(hexAddr));
+  let tables = false;
+  const turnOf = (who: (p: CPart) => boolean): [string, string] => {
+    const l = turns.filter((_, i) => who(list[i]));
+    if (l.every((x) => x.join() === l[0].join())) return (l[0] ?? ['0xA1', '0xC8']) as [string, string];
+    tables = true;
+    return ['OLED_SENS[oledN][0]', 'OLED_SENS[oledN][1]'];
+  };
+  const some_ = turnOf(() => true);
+  const sens = tables ? `const uint8_t OLED_SENS[OLED_NB][2] = {${turns.map((x) => `{${x.join(', ')}}`).join(', ')}};  // l'image à l'endroit, selon la pose de chaque écran\n` : '';
   const each = (body: string) => (multi ? `  for (oledN = 0; oledN < OLED_NB; oledN++) {\n${body.replace(/^/gm, '  ')}\n  }\n  oledN = 0;` : body);
   if (!sh && !some && list[0]?.officialLib) {
     // the same functions, on top of the Adafruit libraries (they keep the picture of the screen in memory)
@@ -1599,7 +1612,7 @@ ${height}
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 ${adresses}
-${multi ? `Adafruit_SSD1306 ecrans[OLED_NB] = {${list.map((p) => `Adafruit_SSD1306(128, ${p.oledRows === 32 ? 32 : 64}, &Wire, -1)`).join(', ')}};
+${sens}${multi ? `Adafruit_SSD1306 ecrans[OLED_NB] = {${list.map((p) => `Adafruit_SSD1306(128, ${p.oledRows === 32 ? 32 : 64}, &Wire, -1)`).join(', ')}};
 #define ecran ecrans[oledN]
 #define oledTampon ecran.getBuffer()  // l'image de l'écran, gardée par la bibliothèque` : `Adafruit_SSD1306 ecran(128, OLED_HAUTEUR, &Wire, -1);
 uint8_t *oledTampon = 0;  // l'image de l'écran, gardée par la bibliothèque`}
@@ -1607,7 +1620,6 @@ const uint8_t POLICE[96 + LETTRES_NB][5] PROGMEM = {
   ${fontTable()},
   @LETTRES_POLICE@
 };
-const uint8_t LETTRES_CP437[] PROGMEM = {@LETTRES_CP437@};  // les mêmes lettres dans la police de la bibliothèque
 bool oledCache = false;   // vrai : on dessine sans montrer (pour les glissements)
 
 void oledCmd(uint8_t c) { ecran.ssd1306_command(c); }
@@ -1656,7 +1668,8 @@ void oledLuminosite(int pourcent) {
 }
 void oledInit() {
 ${each(`  ecran.begin(SSD1306_SWITCHCAPVCC, OLED_ADRESSE);
-${multi ? '' : '  oledTampon = ecran.getBuffer();\n'}  ecran.cp437(true);
+${multi ? '' : '  oledTampon = ecran.getBuffer();\n'}  ecran.cp437(true);${turns.some((x) => x.join() !== '0xA1,0xC8') ? `
+  oledCmd(${some_[0]}); oledCmd(${some_[1]});  // l'image à l'endroit` : ''}
   ecran.clearDisplay();
   ecran.display();`)}
 }
@@ -1671,7 +1684,13 @@ void oledEcrire(String s, int colonne, int ligne, int taille) {
   ecran.setCursor((colonne - 1) * 6 * taille, (ligne - 1) * 8 * taille);
   for (unsigned int i = 0; i < s.length(); i++) {
     uint8_t c = lireLettre(s, i);
-    ecran.write(c == 0xDF ? 0xF8 : c >= 0x80 ? pgm_read_byte(&LETTRES_CP437[c - 0x80]) : c);  // 0xF8 : le degré
+    if (c < 0x80 || c == 0xDF) { ecran.write(c == 0xDF ? 0xF8 : c); continue; }  // 0xF8 : le degré
+    int x = ecran.getCursorX(), y = ecran.getCursorY();  // un accent : son dessin, point par point
+    ecran.fillRect(x, y, 6 * taille, 8 * taille, SSD1306_BLACK);
+    for (uint8_t k = 0; k < 5; k++)
+      for (uint8_t j = 0; j < 8; j++)
+        if (pgm_read_byte(&POLICE[c - 32][k]) & (1 << j)) ecran.fillRect(x + k * taille, y + j * taille, taille, taille, SSD1306_WHITE);
+    ecran.setCursor(x + 6 * taille, y);
   }
   oledMontrer();
 }`);
@@ -1684,7 +1703,7 @@ ${choice}
 ${height}
 #include <Wire.h>
 ${adresses}
-const uint8_t POLICE[96 + LETTRES_NB][5] PROGMEM = {
+${sens}const uint8_t POLICE[96 + LETTRES_NB][5] PROGMEM = {
   ${fontTable()},
   @LETTRES_POLICE@
 };
@@ -1696,7 +1715,7 @@ void oledCmd(uint8_t c) {
   Wire.endTransmission();
 }
 
-${some ? `const uint8_t OLED_PUCE[OLED_NB] = {${list.map((p) => (p.oledChip === 'sh1106' ? 1 : p.oledChip ? 2 : 0)).join(', ')}};  // 0 SSD1306, 1 SH1106, 2 ST7567\n` : ''}#ifdef OLED_TAMPON
+${some ? `const uint8_t OLED_PUCE[OLED_NB] = {${list.map((p) => (p.oledChip === 'sh1106' ? 1 : p.oledChip ? 2 : 0)).join(', ')}};  // 0 SSD1306, 1 SH1106, 2 ST7567\nconst uint8_t OLED_BORD[OLED_NB] = {${list.map((p) => oledShift(p)).join(', ')}};  // colonnes cachées à gauche\n` : ''}#ifdef OLED_TAMPON
 uint16_t oledSommes[OLED_NB][8];  // un résumé de chaque bande de l'écran : une bande qui n'a pas changé n'est pas renvoyée
 #endif
 void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
@@ -1704,7 +1723,7 @@ void oledZone(uint8_t col1, uint8_t col2, uint8_t page1, uint8_t page2) {
   for (uint8_t p = page1; p <= page2 && p < 8; p++) oledSommes[oledN][p] = 0;
 #endif
 ${sh || some ? `${some ? '  if (OLED_PUCE[oledN]) {\n' : ''}  // ${one ? one.toUpperCase() : 'SH1106, ST7567'} : pas de zone, seulement la page et la colonne de départ (sa mémoire commence ${one ? `${oledShift(list[0])} colonnes` : 'quelques colonnes'} avant l'écran)
-${one ? '' : '  const uint8_t bord = OLED_PUCE[oledN] * 2;\n'}  oledCmd(0xB0 | page1);
+${one ? '' : '  const uint8_t bord = OLED_BORD[oledN];\n'}  oledCmd(0xB0 | page1);
   oledCmd(0x00 | ((col1 + ${one ? oledShift(list[0]) : 'bord'}) & 0x0F));
   oledCmd(0x10 | ((col1 + ${one ? oledShift(list[0]) : 'bord'}) >> 4));${some ? '\n  return;\n  }' : ''}` : ''}${sh ? '' : `${some ? '\n' : ''}  oledCmd(0x21); oledCmd(col1); oledCmd(col2 > 127 ? 127 : col2);
   oledCmd(0x22); oledCmd(page1); oledCmd(page2 > 7 ? 7 : page2);`}
@@ -1809,7 +1828,7 @@ void oledLuminosite(int pourcent) {
 void oledInit() {
   Wire.begin();
   Wire.setClock(400000);
-${each(`${[...chips].map((c, i) => { const body = oledStart(c); return some ? `  ${i ? 'else ' : ''}if (OLED_PUCE[oledN] == ${['ssd1306', 'sh1106', 'st7567'].indexOf(c)}) {\n${body.replace(/^/gm, '  ')}\n  }` : body; }).join('\n')}
+${each(`${[...chips].map((c, i) => { const body = oledStart(c, turnOf((p) => (p.oledChip ?? 'ssd1306') === c)); return some ? `  ${i ? 'else ' : ''}if (OLED_PUCE[oledN] == ${['ssd1306', 'sh1106', 'st7567'].indexOf(c)}) {\n${body.replace(/^/gm, '  ')}\n  }` : body; }).join('\n')}
   oledEffacer();`)}
 }
 
@@ -2331,8 +2350,8 @@ function useTft(b: Blockly.Block, g: Gen): Record<string, string> | null {
   useSansAccent(g);
   const p = partOf(String(b.getFieldValue('PART'))), chip = p?.tftChip, [W, H] = tftDim(p);
   // red and blue the other way round, colours in negative: some screens are made so
-  const madctl = hexByte((chip === 'st7735' ? 0xc0 : chip ? 0x00 : 0x48) ^ (p?.tftSwap ? 0x08 : 0)), inv = (chip === 'st7789') !== !!p?.tftNeg ? '0x21' : '0x20';
-  const shift = chip === 'st7735' && p?.tftShift;
+  const madctl = hexByte(madctlOf(chip, { swap: !!p?.tftSwap, flip: !!p?.flip, mirror: !!p?.mirror })), inv = negOf(chip, !!p?.tftNeg) ? '0x21' : '0x20';
+  const [dx, dy] = shiftOf(p), shift = dx || dy;
   g.definitions.set('tft', `// Écran couleur TFT ${chip ? chip.toUpperCase() : 'ILI9341'} ${W}×${H} en SPI : CS ${m.CS}, D/C ${m['D/C']}, RST ${m.RST} (MOSI et SCK sont les broches SPI de la carte)
 #include <SPI.h>
 const uint8_t TFT_CS = ${m.CS}, TFT_DC = ${m['D/C']}, TFT_RST = ${m.RST};
@@ -2372,7 +2391,7 @@ ${chip ? '  tftCmd(0x11); delay(150);\n' : ''}  for (const uint8_t *p = TFT_INIT
 ${chip ? '  tftCmd(0x29); delay(20);' : '  tftCmd(0x11); delay(120);\n  tftCmd(0x29);'}
 }
 void tftFenetre(int x0, int y0, int x1, int y1) {
-${shift ? '  x0 += 2; x1 += 2; y0 += 1; y1 += 1;  // la mémoire de cet écran commence un peu avant l\'image\n' : ''}  tftCmd(0x2A); tftData16(x0); tftData16(x1);
+${shift ? `  x0 += ${dx}; x1 += ${dx}; y0 += ${dy}; y1 += ${dy};  // la mémoire de cet écran commence un peu avant l'image\n` : ''}  tftCmd(0x2A); tftData16(x0); tftData16(x1);
   tftCmd(0x2B); tftData16(y0); tftData16(y1);
   tftCmd(0x2C);
 }
@@ -2394,7 +2413,7 @@ void tftRempli(int x, int y, int l, int h, uint16_t c) {
 void tftPixel(int x, int y, uint16_t c) { tftRempli(x, y, 1, 1, c); }
 // Glissement : l'image monte et sort par le haut (défilement de l'écran), puis on revient à zéro
 void tftSortie() {
-${chip === 'st7735' ? '  for (int d = 0; d < TFT_H; d += 8) { tftRempli(0, d, TFT_L, 8, 0x0000); delay(8); }' : `  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
+${chip === 'st7735' || p?.flip ? '  for (int d = 0; d < TFT_H; d += 8) { tftRempli(0, d, TFT_L, 8, 0x0000); delay(8); }' : `  tftCmd(0x33); tftData16(0); tftData16(320); tftData16(0);  // toute la hauteur défile
   for (int d = 16; d <= 320; d += 16) {
     tftRempli(0, d - 16, 240, 16, 0x0000);  // la bande qui revient en bas est noire
     tftCmd(0x37); tftData16(d % 320);
@@ -5452,6 +5471,16 @@ f['sprite_draw'] = (b, g) => {
   const [x, y] = pos(b, g);
   const sw = s.parts.map((_, i) => `  case ${i}: ${draw(i, x, y, s.kind === 'game')} break;`).join('\n');
   return `${warn}switch ((int)constrain(${g.value(b, 'N', Order.NONE, '1')}, 1, ${s.parts.length}) - 1) {\n${sw}\n}\n${show}`;
+};
+f['photo_show'] = (b, g) => {
+  const p = state.photos.find((x) => x.id === b.getFieldValue('PHOTO')), scr = sprScreen(b, g);
+  if (!scr) return notWired(b);
+  if (!p) return '// ⚠ choisis une photo (Écrans › Photo vers écran)\n';
+  if (p.screen !== scr.kind) return `// ⚠ la photo « ${p.name} » est faite pour un écran ${p.screen === 'oled' ? 'noir et blanc' : 'couleur'}\n`;
+  const v = photoVar(p), [x, y] = pos(b, g), far = megaCode() || (onEsp() && !espCode()), one = (e: string, d: number) => (/^-?\d+$/.test(e.trim()) ? String(Number(e) + d) : d ? `(${e}) + ${d}` : e);
+  g.definitions.set('photo', `// Photos : leurs octets sont gardés avec le programme\n${far ? photoFar : photoNear}\n${scr.kind === 'oled' ? photoOled : photoTft}`);
+  g.definitions.set('photodata:' + p.id, photoData(p));
+  return photoBands(p).map((k, i) => `photoMorceau(PHOTO_ICI(${v}_${i}), ${scr.kind === 'tft' ? `${p.pal ? v + '_c' : '0'}, ${p.bits}, ` : ''}${p.w}, ${k.h}, ${x}, ${one(y, k.y)});`).join('\n') + (scr.kind === 'oled' ? '\noledMontrer();\n' : '\n');
 };
 f['sprite_grey'] = (b, g) => {
   const r = sprCheck(b, g);

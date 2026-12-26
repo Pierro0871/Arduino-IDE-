@@ -101,12 +101,17 @@ import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
 import { BlackBox, followed, liveCode, LiveFeed, LiveVar, LIVE_BAUD } from './live';
 import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './mirror';
-import { type ValueChoice, closeLiveScreen, openLiveScreen, screenKind, screenViews } from './livescreen';
+import { type ValueChoice, closeLiveScreen, openLiveScreen, paintView, screenGrid, screenKind, screenViews } from './livescreen';
 import { FX_PARTS } from './fx';
 import { openFxGallery } from './fxgallery';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
 import { initTips } from './hovertips';
+import { photoDialog } from './photodlg';
+import type { Photo } from './photo';
+import { photoSize } from './photo';
+import { type Tune, drawMire, shiftOf, tuneCode, tuneOf, tuneOrder, tunePatch } from './screentune';
+import { knownText, letterOf, taughtSigns, unknownSigns } from './letters';
 import { type SwapNote, type Target, TARGETS, swapScreen, targetOf } from './screenswap';
 import { letterDrawn } from './letters';
 import { partPlan, stripAnswer, type FixPlan, type Pins, type Say } from './partfix';
@@ -1319,7 +1324,7 @@ function restore(json: string) {
  * written down in the order they were made. */
 const acts: Act[] = [], undone: Act[] = [];
 let artNow = '';
-const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'fonts', 'lcdGlyphs', 'swatches', 'layers'] as const;
+const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'photos', 'fonts', 'lcdGlyphs', 'swatches', 'layers'] as const;
 const artJson = () => JSON.stringify(ART.map((k) => state[k]));
 const artOpen = () => !!document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #web-dlg, #seg-dlg');
 function note(a: Act) {
@@ -2005,7 +2010,16 @@ function swapDialog(p: CPart) {
     if (target) box.remove(), swapTo(p.id, target);
   };
 }
+/** The pages of a screen, as pictures. */
+function pagePictures(part: CPart): { name: string; cv: HTMLCanvasElement }[] {
+  return screenViews(ws, part, t).filter((v) => v.items.length).slice(0, 4).map((v) => {
+    const cv = document.createElement('canvas');
+    paintView(cv, part, v, screenKind(part) === 'tft' ? 1 : 2);
+    return { name: v.name, cv };
+  });
+}
 function swapTo(id: string, target: Target) {
+  const was = pagePictures(ed.circuit.parts.find((p) => p.id === id)!);
   const before = structuredClone(currentProject()), name = partLabel(ed.circuit, ed.circuit.parts.find((p) => p.id === id)!);
   const names = new Map(ws.getAllBlocks(false).map((b) => [b.id, b.toString().replace(/\?/g, '').replace(t('(ajoute-le au montage)'), name).slice(0, 60)]));
   const kind = ed.circuit.parts.find((p) => p.id === id)!.type;
@@ -2017,6 +2031,7 @@ function swapTo(id: string, target: Target) {
   for (const v of screenViews(ws, part, t)) for (const i of v.items) if (i.over > 0 && !notes.some((n) => n.id === i.b.id && n.kind !== 'back')) notes.push({ kind: 'check', id: i.b.id, text: `${t('trop long')} : ${i.over} ${t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran')}` });
   scheduleSave();
   refreshCode();
+  const will = pagePictures(part);
   document.getElementById('swap-res')?.remove();
   const el = document.createElement('div');
   el.id = 'swap-res';
@@ -2027,6 +2042,20 @@ function swapTo(id: string, target: Target) {
   const list = part_('off', '💤 Blocs mis en sommeil') + part_('check', '👀 À vérifier') + part_('back', '✓ Blocs réveillés') + part_('same', '✓ Remplacés');
   el.innerHTML = `<div class="lv-head ph-head"><b>🔁 ${esc(name)} → ${esc(t(target.label))}</b></div><div class="swap-body">${list || `<p>✓ ${esc(t('Tout a suivi : rien à corriger.'))}</p>`}</div>
     <div class="insp-row"><button data-a="see">✏ ${esc(t('Voir l’écran'))}</button><button data-a="undo">↩ ${esc(t('Revenir à l’écran d’avant'))}</button><button data-a="keep" class="primary">${esc(t('Garder'))}</button></div>`;
+  if (was.length && will.length) {
+    const row = document.createElement('div');
+    row.className = 'swap-pics';
+    for (let k = 0; k < Math.max(was.length, will.length); k++) {
+      const pair = document.createElement('figure'), mid = document.createElement('span');
+      mid.textContent = '→';
+      pair.append(...(was[k] ? [was[k].cv] : []), mid, ...(will[k] ? [will[k].cv] : []));
+      const cap = document.createElement('figcaption');
+      cap.textContent = (will[k] ?? was[k]).name;
+      pair.append(cap);
+      row.append(pair);
+    }
+    el.querySelector('.swap-body')!.before(row);
+  }
   document.body.appendChild(el);
   dragWindow(el, el.querySelector<HTMLElement>('.lv-head')!);
   el.onclick = (e) => {
@@ -2171,6 +2200,7 @@ ed.onSelect = (sel) => {
     const fix: [string, keyof CPart, string][] = [['swap', 'tftSwap', 'le rouge et le bleu sont échangés'], ['neg', 'tftNeg', 'les couleurs sont en négatif'], ['slow', 'tftSlow', 'des points ou des morceaux d’image faux (fils longs) : envoi plus lent'], ...(p.tftChip === 'st7735' ? [['shift', 'tftShift', 'l’image est décalée, avec un bord brouillé'] as [string, keyof CPart, string]] : [])];
     html += `<details class="fiche"${fix.some(([, k]) => p[k]) ? ' open' : ''}><summary>${esc(t('Sur le vrai écran, l’image est bizarre ?'))}</summary><div class="hint">${esc(t('Ces écrans existent en plusieurs versions. Coche ce que tu vois, puis téléverse de nouveau.'))}</div>${fix.map(([, k, l]) => `<label><input type="checkbox" data-tftfix="${k}"${p[k] ? ' checked' : ''}> ${esc(t(l))}</label>`).join('')}</details>`;
   }
+  if (canTune(p)) html += `<button id="insp-tune">${esc(t('Régler le vrai écran…'))}</button><button id="insp-photo">${esc(t('Mettre une photo…'))}</button>`;
   if (p.type === 'tft') html += `<button id="insp-fix">🩺 ${esc(t('Rien ne s’affiche sur la vraie carte ?'))}</button>`;
   if (p.type === 'tft') html += `<label title="${esc(t('La carte retient ce qui est affiché et ne redessine que ce qui change : plus de clignotement. Prend un peu de mémoire (environ 550 octets sur une Uno).'))}"><input type="checkbox" id="insp-fast"${p.fast ? ' checked' : ''}> ⚡ ${esc(t('écran rapide'))}</label>`;
   if (['lcd', 'oled'].includes(p.type) && i2cOf(p) !== null && !p.officialLib)
@@ -2267,7 +2297,7 @@ ed.onSelect = (sel) => {
   });
   document.getElementById('insp-tft-chip')?.addEventListener('change', (e) => {
     const chip = ((e.target as HTMLSelectElement).value || undefined) as CPart['tftChip'];
-    ed.patchPart(p, { tftChip: chip, tftSwap: undefined, tftNeg: undefined, tftShift: undefined, tftSlow: undefined });
+    ed.patchPart(p, { tftChip: chip, tftSwap: undefined, tftNeg: undefined, tftShift: undefined, tftSlow: undefined, off: undefined });
     ed.rewire(p); // not the same pins on every model
     ed.select({ part: p.id });
   });
@@ -2361,6 +2391,8 @@ ed.onSelect = (sel) => {
   document.getElementById('insp-write')?.addEventListener('click', () => writeOnScreen(p));
   document.getElementById('insp-swap')?.addEventListener('click', () => swapDialog(p));
   document.getElementById('insp-pfix')?.addEventListener('click', () => partFixDialog(p));
+  document.getElementById('insp-tune')?.addEventListener('click', () => tuneScreen(p));
+  document.getElementById('insp-photo')?.addEventListener('click', () => photoToScreen(undefined, p.id));
   document.getElementById('insp-fix')?.addEventListener('click', () => (p.type === 'tft' ? tftFixDialog(p) : screenFixDialog()));
   document.getElementById('insp-i2c')?.addEventListener('change', (e) => {
     p.i2cAddr = Number((e.target as HTMLSelectElement).value);
@@ -3394,6 +3426,7 @@ function loadProject(p: Project | undefined | null) {
   state.menus = Array.isArray(project.menus) ? project.menus : [];
   state.pages = Array.isArray(project.pages) ? project.pages : [];
   state.sprites = Array.isArray(project.sprites) ? project.sprites : [];
+  state.photos = Array.isArray(project.photos) ? project.photos.filter((p) => p && typeof p.data === 'string' && p.w > 0 && p.h > 0) : [];
   wiredRef = Array.isArray(project.wiredRef) ? project.wiredRef : undefined;
   state.fonts = Array.isArray(project.fonts) ? project.fonts : [];
   state.swatches = Array.isArray(project.swatches) ? project.swatches.filter((s) => /^0x[0-9A-F]{4}$/.test(s?.c)) : [];
@@ -5363,8 +5396,7 @@ function startSim(hex: string) {
         break;
       }
       case 'tft': {
-        const me = ed.circuit.parts.find((x) => x.type === 'tft' && x.id === m.id), shift = me?.tftChip === 'st7735' && me.tftShift;
-        const tft = new Ili9341(...tftDim(me), shift ? 2 : 0, shift ? 1 : 0);
+        const me = ed.circuit.parts.find((x) => x.type === 'tft' && x.id === m.id), tft = new Ili9341(...tftDim(me), ...shiftOf(me));
         r.onPin(P['D/C'], (high) => (tft.dc = high));
         spiDevs.push({ cs: P.CS, xfer: (v) => (tft.feed(v), 0xff) });
         const ctx = (el.canvas as HTMLCanvasElement | null | undefined)?.getContext('2d');
@@ -6569,7 +6601,7 @@ $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(libPicks().length ? { libs: libPicks() } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, photos: state.photos.length ? state.photos : undefined, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(libPicks().length ? { libs: libPicks() } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -7189,11 +7221,11 @@ window.addEventListener('keydown', (e) => {
       { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden }, { label: 'Écrire en C++ (mode code)', run: click('mode-code') }, { label: 'Transformer du C++ en blocs…', run: () => { tab('code')(); $('#import').hidden = false; $('#import-src').focus(); } },
     ]],
     ['Écrans', [
-      { label: 'Studio d’écran', run: later('open-studio') }, { label: 'Modèles d’écran', run: later('open-models') }, { label: 'Effets tout prêts', run: () => setTimeout(() => effects()) }, '-',
+      { label: 'Studio d’écran', run: later('open-studio') }, { label: 'Modèles d’écran', run: later('open-models') }, { label: 'Effets tout prêts', run: () => setTimeout(() => effects()) }, { label: 'Photo vers écran…', run: soon(() => photoToScreen()) }, '-',
       { label: 'Pages et menus', sub: () => [{ label: 'Éditeur de page', run: later('open-pages') }, { label: 'Éditeur de menus', run: later('open-menus') }, { label: 'Tableau de bord (écran couleur)…', run: soon(dashboardEditor) }] },
       { label: 'Dessiner', sub: () => [['Dessins', 'open-drawings'], ['Sprites', 'open-sprites'], ['Animations LCD', 'open-lcd-anims'], ['Caractères LCD', 'open-glyphs'], ['Mes polices', 'open-fonts']].map(([l, id]) => ({ label: l, run: later(id) })) },
       { label: 'Éditeur de page web (ESP32)…', run: soon(webEditor) }, '-',
-      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Mon écran reste vide…', run: click('screen-fix') }, { label: 'Un composant ne marche pas…', run: click('part-fix') },
+      { label: 'Écran plus fluide (images par seconde)…', run: click('screen-speed') }, { label: 'Vérifier l’écran tout seul…', run: soon(testsOpen) }, { label: 'Régler le vrai écran (couleurs, sens, décalage)…', run: soon(() => tuneScreen()), off: () => !ed.circuit.parts.some(canTune) }, { label: 'Mon écran reste vide…', run: click('screen-fix') }, { label: 'Un composant ne marche pas…', run: click('part-fix') },
     ]],
     ['Simulation', [
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
@@ -8875,6 +8907,32 @@ function gameCreator(first?: string) {
 
 /* ---------------- Clear block errors ---------------- */
 const warned = new Set<string>();
+/** Signs that a screen cannot draw: they are named, with a button that puts what the screen has. */
+function signIssues() {
+  const add = (b: Blockly.Block, text: string, fixLabel?: string, fix?: () => void) => !blockIssues.some((x) => x.block === b) && blockIssues.push({ block: b as Blockly.BlockSvg, text, fixLabel, fix });
+  const screens = new Set(ed.circuit.parts.filter((p) => screenKind(p) || (p.type === 'strip' && p.cols)).map((p) => p.id));
+  for (const b of ws.getAllBlocks(false)) {
+    if (!b.isEnabled() || b.isInFlyout || !screens.has(b.getFieldValue('PART'))) continue;
+    const fields = b.inputList.flatMap((i) => (i.type === Blockly.inputs.inputTypes.VALUE ? i.connection?.targetBlock()?.getDescendants(false) ?? [] : [])).filter((x) => x.type === 'text');
+    const bad = [...new Set(fields.flatMap((x) => unknownSigns(String(x.getFieldValue('TEXT') ?? ''))))];
+    if (bad.length) add(b, `${t(bad.length > 1 ? 'L’écran ne sait pas dessiner ces signes' : 'L’écran ne sait pas dessiner ce signe')} : ${bad.slice(0, 5).join(' ')}. ${t('Un « ? » s’affichera à la place.')}`, 'Remplacer par un signe connu', () => fields.forEach((x) => x.setFieldValue(knownText(String(x.getFieldValue('TEXT') ?? '')), 'TEXT')));
+  }
+  // an LCD learns 8 drawings at most: those of the page that is shown
+  for (const p of ed.circuit.parts) if (p.type === 'lcd') {
+    const own = state.lcdGlyphs.filter((g) => g.some((r) => r)).length;
+    for (const v of screenViews(ws, p, t)) {
+      const seen = new Set<string>();
+      for (const i of v.items) {
+        const s = i.b.getDescendants(false).filter((x) => x.type === 'text').map((x) => String(x.getFieldValue('TEXT') ?? '')).join('');
+        taughtSigns(s).forEach((c) => seen.add(c));
+        if (seen.size + own > 8) {
+          add(i.b, `${t('L’écran LCD n’apprend que 8 dessins à la fois, et cette page en demande')} ${seen.size + own} : ${[...seen].join(' ')}${own ? ` + ${own} ${t('caractères dessinés')}` : ''}. ${t('Les derniers perdront leur accent.')}`);
+          break;
+        }
+      }
+    }
+  }
+}
 function runBlockLint() {
   try {
     state.circuit = ed.circuit;
@@ -8892,6 +8950,7 @@ function runBlockLint() {
     for (const p of ed.circuit.parts) if (screenKind(p))
       for (const v of screenViews(ws, p, t)) for (const i of v.items) if (i.over > 0 && !blockIssues.some((x) => x.block === i.b))
         blockIssues.push({ block: i.b as Blockly.BlockSvg, text: `${t('Texte trop long pour l’écran')} : ${i.over} ${t(i.over > 1 ? 'lettres sortent de l’écran' : 'lettre sort de l’écran')}.`, fixLabel: 'Choisir comment l’arranger', fix: () => writeOnScreen(p, i.b.id) });
+    signIssues();
   } catch {
     blockIssues = [];
   }
@@ -10031,6 +10090,109 @@ function tftFixDialog(p: CPart) {
       : el.dataset.no === 'dark' ? `${t('L’écran n’a pas de courant.')} ${power} ${t('Si tout est bon, essaie un autre fil, puis regarde les soudures.')}`
         : t('L’écran a du courant, mais ne reçoit rien. Vérifie un par un les 5 fils ci-dessus (un fil peut être coupé), puis les soudures des broches, sur l’écran et sur la carte.');
     say.className = 'sf-say' + (one ? ' ok' : '');
+  };
+}
+/* ---- « Photo vers écran » ---- */
+function photoToScreen(file?: File, part?: string) {
+  const list = ed.circuit.parts.filter((p) => screenKind(p) === 'oled' || screenKind(p) === 'tft');
+  if (!list.length) {
+    setStatus(t('Ajoute d’abord un écran OLED ou couleur au montage : un LCD ne montre que des lettres.'), 'err');
+    return;
+  }
+  const avr = !onEsp(), max = mem.flash && mem.flashMax ? mem.flashMax : ({ uno: 32256, nano: 30720, mega: 253952, megapro: 253952 } as Record<string, number>)[board.id] ?? 1310720;
+  const kept = state.photos.reduce((s, p) => s + photoSize(p), 0);
+  photoDialog({
+    screens: list.map((p) => { const g = screenGrid(p); return { part: p, label: partLabel(ed.circuit, p), kind: g.kind as 'oled' | 'tft', w: g.w, h: g.h }; }),
+    // before the first compiling: about what a program with a screen takes
+    room: { max, used: mem.flash || (avr ? 13000 : 330000) + kept, one: board.id === 'uno' || board.id === 'nano' ? 30000 : 400000 },
+    add: (p: Photo, id, x, y) => {
+      if (state.photos.some((q) => q.name === p.name)) p.name = `${p.name} ${state.photos.length + 1}`;
+      state.photos.push(p);
+      addToProgram({ type: 'photo_show', fields: { PART: id, PHOTO: p.id }, inputs: { X: { shadow: { type: 'math_number', fields: { NUM: x } } }, Y: { shadow: { type: 'math_number', fields: { NUM: y } } } } }, 'SETUP');
+      scheduleSave();
+      refreshCode();
+      setStatus(`« ${p.name} » ${t('est dans ton programme, au démarrage.')}`, 'ok');
+    },
+  }, file, part);
+}
+for (const [type, f] of [['dragover', (e: DragEvent) => e.dataTransfer?.types.includes('Files') && e.preventDefault()], ['drop', (e: DragEvent) => {
+  const pic = Array.from(e.dataTransfer?.files ?? []).find((x) => x.type.startsWith('image/'));
+  if (pic && !document.querySelector('.modal-dlg')) e.preventDefault(), e.stopPropagation(), photoToScreen(pic);
+}]] as const) document.addEventListener(type, f as (e: Event) => void);
+
+/* ---- « Réglage guidé d'un écran »: a test picture on the real screen, corrected at once by what the person says ---- */
+const canTune = (p: CPart) => p.type === 'oled' || p.type === 'tft';
+function tuneScreen(only?: CPart) {
+  const p = only ?? ed.circuit.parts.find(canTune);
+  if (!p) return;
+  document.getElementById('scrfix-dlg')?.remove();
+  const box = document.createElement('div'), tft = p.type === 'tft', graphic = p.oledChip === 'st7567';
+  box.id = 'scrfix-dlg';
+  box.className = 'modal-dlg';
+  let s: Tune = tuneOf(p), live = false, waiting = 0, tail = '';
+  const past: Tune[] = [];
+  const pins = analyze(ed.circuit, null).sim.mods.find((m) => m.id === p.id)?.pins, wired = !tft || (!!pins && ['CS', 'D/C', 'RST'].every((k) => pins[k] !== undefined));
+  const named: Record<string, string> = tft ? (wired ? { CS: pinCode(pins!.CS!), 'D/C': pinCode(pins!['D/C']!), RST: pinCode(pins!.RST!) } : {}) : onEsp() ? { SDA: pinCode(board.sda), SCL: pinCode(board.scl) } : {};
+  const [W, H] = tft ? tftDim(p) : [128, s.low ? 32 : 64];
+  type Sight = [id: string, label: string, warp: Parameters<typeof drawMire>[4], fix: (() => void) | null];
+  const sights: Sight[] = [
+    ...(tft ? [['swap', 'Le rouge et le bleu sont échangés', { swap: true }, () => (s.swap = !s.swap)], ['neg', 'Tout est en négatif', { neg: true }, () => (s.neg = !s.neg)]] as Sight[] : []),
+    ['flip', 'L’image est à l’envers', { flip: true }, () => (s.flip = !s.flip)], ['mirror', 'L’image est en miroir', { mirror: true }, () => (s.mirror = !s.mirror)],
+    ...(graphic ? [] : [['shift', 'Elle est décalée, avec un bord brouillé', { shift: true }, tft ? null : () => (s.sh = !s.sh)]] as Sight[]),
+    ...(tft ? [['noise', 'Il y a des points faux', { noise: true }, () => (s.slow = true)]] as Sight[] : graphic ? [] : [['half', 'Elle est écrasée, une ligne sur deux', { half: true }, () => ((s.low = !s.low), (s.sh = false))]] as Sight[]),
+  ];
+  box.innerHTML = `<div class="dr-panel cal-panel sf-panel tn-panel"><div class="dr-head"><b>${esc(t('Régler le vrai écran'))} : ${esc(partLabel(ed.circuit, p))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    ${wired ? `<div class="bl-host"></div>
+    <div class="tn-body" inert><figure><canvas data-w="good"></canvas><figcaption>${esc(t('Ce que tu dois voir'))}</figcaption></figure>
+      <div class="tn-ask"><b>${esc(t('Et sur ton vrai écran ?'))}</b>
+        <button class="primary tn-same" data-see="same">✓ ${esc(t('Exactement pareil'))}</button>
+        <div class="tn-move" hidden><span>${esc(t('Pousse l’image jusqu’à voir le cadre blanc en entier'))}</span><div>${[['0,-1', '↑'], ['-1,0', '←'], ['1,0', '→'], ['0,1', '↓']].map(([d, l]) => `<button data-move="${d}">${l}</button>`).join('')}</div></div>
+        <div class="tn-say" role="status"></div><button data-a="back" hidden>↶ ${esc(t('Annuler le dernier réglage'))}</button>
+        <div class="tn-sights">${sights.map(([id, l, w]) => `<button data-see="${id}"><canvas data-w='${JSON.stringify(w)}'></canvas><span>${esc(t(l))}</span></button>`).join('')}
+          <button data-see="none"><i class="tn-void"></i><span>${esc(t('Rien du tout'))}</span></button></div></div></div>`
+    : `<div class="cal-part sf-bad">⚠ ${esc(t('Cet écran n’est pas branché dans ton montage : branche-le d’abord (bouton « Câbler »).'))}</div>`}</div>`;
+  document.body.appendChild(box);
+  box.querySelectorAll<HTMLCanvasElement>('canvas').forEach((cv) => drawMire(cv, tft, W, H, cv.dataset.w === 'good' ? {} : JSON.parse(cv.dataset.w!)));
+  const say = (text: string, cls = '') => { const el = box.querySelector<HTMLElement>('.tn-say'); if (el) (el.textContent = text), (el.className = 'tn-say ' + cls); };
+  const send = () => {
+    clearTimeout(waiting);
+    say(t('J’essaie sur ton écran…'), 'busy');
+    vscode.postMessage({ type: 'probe', op: 'write', text: tuneOrder(p, s) });
+    waiting = window.setTimeout(() => say(t('La carte n’a pas répondu. Appuie sur son bouton RESET (RST), puis essaie encore.'), 'bad'), 6000);
+    box.querySelector<HTMLElement>('[data-a=back]')!.hidden = !past.length;
+  };
+  const link = wired ? boardLink(box, () => {}, () => { live = false; box.querySelector('.tn-body')!.setAttribute('inert', ''); }, {
+    code: () => tuneCode(p, s, named, W, H), start: t('Montrer l’image de test'), live: t('La carte est prête : regarde ton écran'),
+    hint: t('Branche la carte en USB. Un petit programme de test remplace le tien. Ensuite, chaque réglage se voit tout de suite sur le vrai écran.'),
+    raw: (data) => {
+      tail = (tail + data).slice(-300);
+      const at = [...tail.matchAll(/@adresse (\d+)[\r\n]/g)].pop()?.[1], ready = /@pret/.test(tail) || !!at;
+      if (at) s.addr = Number(at);
+      if (/@ok/.test(tail)) clearTimeout(waiting), say(t('C’est fait. Et maintenant, que vois-tu ?'), 'ok'), (tail = '');
+      if (/@rien[\r\n]/.test(tail) && !at) say(t('La carte ne trouve pas l’écran sur ses fils SDA et SCL. Clique sur « Rien du tout ».'), 'bad');
+      if ((ready || /@rien/.test(tail)) && !live) (live = true), box.querySelector('.tn-body')!.removeAttribute('inert');
+      return ready;
+    },
+  }) : null;
+  const close = () => (clearTimeout(waiting), link?.stop(), box.remove());
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button'), move = b?.dataset.move?.split(',').map(Number), id = b?.dataset.see;
+    if (e.target === box || b?.dataset.a === 'close') return close();
+    if (b?.dataset.a === 'back') return (s = past.pop()!), send();
+    if (move) return past.push({ ...s }), (s.x = Math.max(0, Math.min(80, s.x + move[0]))), (s.y = Math.max(0, Math.min(80, s.y + move[1]))), send();
+    if (!id) return;
+    const mover = box.querySelector<HTMLElement>('.tn-move')!;
+    if (id === 'none') return close(), void (tft ? tftFixDialog(p) : screenFixDialog());
+    if (id === 'same') {
+      const patch = tunePatch(p, s), changed = Object.entries(patch).some(([k, v]) => JSON.stringify((p as any)[k] ?? (k === 'i2cAddr' ? 0x3c : undefined)) !== JSON.stringify(v));
+      if (changed && ed.circuit.parts.includes(p)) ed.patchPart(p, patch), refreshCode(), scheduleSave();
+      return say(changed ? t('Réglé dans ton projet. Clique sur « Remettre mon programme ».') : t('Ton projet avait déjà les bons réglages. Clique sur « Remettre mon programme ».'), 'ok');
+    }
+    const fix = sights.find((x) => x[0] === id)![3];
+    mover.hidden = !!fix;
+    if (!fix) return say('');
+    past.push({ ...s }), fix(), send();
   };
 }
 /* ---- « Un composant ne marche pas » : the same help as for the screens, for everything else (partfix.ts) ---- */
