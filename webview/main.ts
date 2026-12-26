@@ -1,4 +1,4 @@
-import { SendCard, Prog, leftText } from './sendcard';
+import { SendCard, Prog, Retry, leftText } from './sendcard';
 import { initPinout, palName } from './pinout';
 import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
@@ -5932,10 +5932,11 @@ let wifiProg: Prog = { step: 'build', steps: 2, percent: null, left: null, files
 /** The card in the Wi-Fi window, while it sends and at the end. */
 function wifiSaid() {
   const box = document.querySelector<HTMLElement>('#wup-dlg .wup-say');
-  if (!box || !wifiUp || !['busy', 'ok', 'error'].includes(wifiUp.state) || wifiSending.state === 'idle') return;
+  if (!box || !wifiUp || !['busy', 'ok', 'error', 'stopped'].includes(wifiUp.state) || wifiSending.state === 'idle') return;
   box.className = 'wup-say sending';
   inside(box, wifiSending);
   if (wifiUp.state === 'busy') wifiSending.show(wifiProg);
+  else if (wifiSending.state === 'going' && wifiUp.state === 'stopped') wifiSending.finish('off', t('Envoi arrêté'), t('La carte garde son ancien programme.'));
   else if (wifiSending.state === 'going') wifiSending.finish(wifiUp.state === 'ok', t(wifiUp.state === 'ok' ? 'Programme envoyé' : 'L’envoi a échoué'), t(wifiUp.state === 'ok' ? 'La carte redémarre.' : wifiUp.text ?? ''));
 }
 function wifiUploadDialog() {
@@ -6049,7 +6050,7 @@ function preUploadChecks(): { ok: boolean; text: string; fix?: string }[] {
   ];
 }
 /* « Téléversement rapide »: the extension compiles as soon as this page opens, the click only sends. */
-let quickState: { state: string; text?: string; port?: string; at?: string; buildMs?: number; sendMs?: number; again?: boolean } = { state: 'idle' };
+let quickState: { state: string; text?: string; port?: string; at?: string; buildMs?: number; sendMs?: number; again?: boolean; retry?: Retry } = { state: 'idle' };
 let quickProg: Prog | null = null;
 let quickId = 0, quickKey = '';
 const quickMsg = (op: 'prepare' | 'send') => ({ type: 'quick', op, id: quickId, code: generate(), fqbn: board.fqbn, big: onEsp() && espMemory().part.id !== 'default', check: prefs.check !== false, serialPins: usesSerialPins() });
@@ -6071,6 +6072,11 @@ function quickPrepare() {
 /** The card of the upload (sendcard.ts): the same one until its end, so that it moves without starting anew. */
 const sending = new SendCard(document, t), wifiSending = new SendCard(document, t);
 const inside = (box: HTMLElement, c: SendCard) => { if (c.el.parentElement !== box || box.childNodes.length > 1) box.replaceChildren(c.el); };
+sending.act = (a) => {
+  if (a === 'stop') return vscode.postMessage({ type: 'quick', op: 'stop' });
+  doUpload(a === 'slow' || a === 'old' ? a : undefined, a === 'boot');
+};
+wifiSending.act = (a) => a === 'stop' ? vscode.postMessage({ type: 'wifiUpload', op: 'stop' }) : document.querySelector<HTMLElement>('#wup-dlg [data-a=go]')?.click();
 const NOTHING: Prog = { step: 'build', steps: 1, percent: null, left: null, files: 0 };
 function drawQuick() {
   const box = document.querySelector<HTMLElement>('.sp-quick');
@@ -6089,7 +6095,11 @@ function drawQuick() {
     box.className = 'sp-quick going';
     inside(box, sending);
     if (sending.state === 'going') sending.finish(ok, t(ok ? 'Programme envoyé' : q.at === 'port' ? 'Aucune carte trouvée' : q.at === 'build' ? 'Le programme a une erreur' : 'L’envoi a échoué'),
-      ok ? `${q.port ?? ''} · ${q.again ? t('déjà compilé') : `${t('compilation')} ${s(q.buildMs)} s`}, ${t('envoi')} ${s(q.sendMs)} s` : [q.text || t('L’envoi a échoué.'), STUDIO ? '' : t('Tu peux réessayer, ou utiliser « Téléverser avec l’IDE ».')].filter(Boolean).join(' '));
+      ok ? `${q.port ?? ''} · ${q.again ? t('déjà compilé') : `${t('compilation')} ${s(q.buildMs)} s`}, ${t('envoi')} ${s(q.sendMs)} s` : [q.text || t('L’envoi a échoué.'), STUDIO ? '' : t('Tu peux réessayer, ou utiliser « Téléverser avec l’IDE ».')].filter(Boolean).join(' '), q.at === 'send' ? q.retry : q.at === 'port' ? { again: true } : undefined);
+  } else if (q.state === 'stopped') {
+    box.className = 'sp-quick going';
+    inside(box, sending);
+    if (sending.state === 'going') sending.finish('off', t('Envoi arrêté'), t(q.at === 'build' ? 'Rien n’a été envoyé : la carte garde son programme.' : 'Renvoie le programme quand tu veux : la carte n’est pas abîmée.'), { again: true });
   } else {
   box.className = 'sp-quick ' + (q.state === 'done' ? 'ok' : q.state === 'failed' || q.state === 'notready' ? 'bad' : ['build', 'send', 'preparing'].includes(q.state) ? 'busy' : '');
   box.innerHTML = {
@@ -6107,15 +6117,16 @@ function drawQuick() {
   ($('#upload') as HTMLButtonElement).disabled = q.state === 'build' || q.state === 'send';
 }
 let quickCheck: { verdict: Verdict; said?: string } | null = null;
-function doUpload() {
+function doUpload(how?: 'slow' | 'old', boot = false) {
   went.sent = true;
   if (quickState.state === 'nocli') return ideUpload();
   if (curStep !== 'envoyer') goStep('envoyer');
   if (quickState.state !== 'preparing') (quickProg = null), sending.start();
+  sending.boot = boot;
   quickState = { state: 'build' };
   quickCheck = null;
   drawQuick();
-  const m = quickMsg('send');
+  const m = { ...quickMsg('send'), how };
   quickKey = m.fqbn + m.big + m.code;
   vscode.postMessage(m);
 }
@@ -6727,6 +6738,7 @@ window.addEventListener('message', (event) => {
       quickState = msg;
       if (!['build', 'send'].includes(msg.state)) quickProg = null;
       if (msg.state === 'done') setStatus(t('Programme envoyé'), 'ok');
+      if (msg.state === 'stopped') setStatus(t('Envoi arrêté'), 'ok');
       if (msg.state === 'failed') setStatus(t('L’envoi a échoué.'), 'err');
       drawQuick();
       break;

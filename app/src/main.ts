@@ -1,6 +1,6 @@
 /* Blocs Studio: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
 import { lineTool, SentLog } from './sent';
-import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { spawn, type ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
@@ -11,11 +11,12 @@ import { pathToFileURL } from 'url';
 import { makeSession, Memento, type Host, type Session } from './vscode';
 import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards';
 import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uploadHelp';
-import { Track, Times, watching, filesMade, kindOf, making, Kind } from '../../src/progress';
+import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } from '../../src/progress';
 import { makeTools } from './tools';
 import { adopt, hashOf, prune } from './fast';
 import { Copies } from './backup';
 import { watchPorts } from '../../src/plugged';
+import { BoardMemory, choose, dropFresh, findPort, readChip, retryOf, stopTree, usable, withHow, type How as Way } from '../../src/boards';
 
 const URLS = ['https://espressif.github.io/arduino-esp32/package_esp32_index.json', 'https://arduino.esp8266.com/stable/package_esp8266com_index.json'];
 const ROOT = path.join(__dirname, '..'); // the app: out/, ui/, ext/
@@ -27,10 +28,11 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'blocs', privileges: { standard:
 
 let win: BrowserWindow, store: Memento, session: Session | undefined, folder: string | undefined;
 const data = (...p: string[]) => path.join(app.getPath('userData'), ...p);
+process.env.BLOCS_CARTES = data('cartes.json');
 const tell = (kind: string, d: unknown = {}) => win && !win.isDestroyed() && win.webContents.send('tell', kind, d);
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, fontSize: 14, cliPath: '', projects: '' };
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
@@ -79,7 +81,13 @@ const json = (text: string, dflt: any = {}) => {
 };
 
 /* ---------- ports: a board plugged in is seen at once ---------- */
-let ports: Port[] = [];
+let ports: Port[] = [], rawPorts: Port[] = [];
+const boardMemory = () => new BoardMemory(process.env.BLOCS_CARTES!); // the blocks read the same
+/** After a board was recognised: its name shows everywhere. */
+function tellPorts(added?: Port) {
+  ports = boardMemory().name(rawPorts);
+  tell('ports', { ports, added: added && ports.find((p) => p.address === added.address) });
+}
 let stopPorts: (() => void) | undefined;
 const portHears = new Set<(p: Port[], added?: Port) => void>();
 function followPorts() {
@@ -87,9 +95,10 @@ function followPorts() {
   const c = cliPath();
   if (!c) return;
   stopPorts = watchPorts(c, cliArgs(), (list, added) => {
-    ports = list;
-    tell('ports', { ports, added });
-    portHears.forEach((f) => f(list, added));
+    rawPorts = usable(list);
+    added = added && rawPorts.find((p) => p.address === added!.address);
+    tellPorts(added);
+    portHears.forEach((f) => f(rawPorts, added));
   });
 }
 
@@ -181,6 +190,26 @@ function inside(name: unknown): string {
 }
 
 /* ---------- compiling and sending the C++ ---------- */
+/** What the person can stop: the compiling or the sending asked for (not what is made ahead). */
+let child: ChildProcess | undefined, stopped = false;
+const begun = (p: ChildProcess) => { (child = p), p.on('close', () => child === p && (child = undefined)); if (stopped) stopTree(p); };
+interface Going { step?: string; left?: number | null; retry?: object; port?: string; percent?: number | null; done?: boolean; ok?: boolean; sent?: boolean; stopped?: boolean; nth?: number; of?: number }
+/** The icon of the task bar fills up; when the person is elsewhere, Windows says that it is over. */
+function onIcon(d: Going) {
+  if (!win || win.isDestroyed()) return;
+  if (!d.done) return win.setProgressBar(d.percent == null ? 2 : Math.max(0.02, d.percent / 100));
+  const away = !BrowserWindow.getFocusedWindow();
+  if (d.ok || d.stopped || !away) win.setProgressBar(-1);
+  else win.setProgressBar(1, { mode: 'error' }), win.once('focus', () => win.setProgressBar(-1));
+  if (!away || !d.sent || d.stopped || !setting('tellEnd') || (d.of ?? 1) > (d.nth ?? 1)) return;
+  win.flashFrame(true);
+  win.once('focus', () => win.flashFrame(false));
+  if (!Notification.isSupported()) return;
+  const n = new Notification({ title: d.ok ? 'Programme envoyé' : 'L’envoi a échoué', body: d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Blocs Studio pour voir quoi faire.' });
+  n.on('click', () => (win.isMinimized() && win.restore(), win.focus()));
+  n.show();
+}
+const work = (d: Going & object) => (tell('work', d), onIcon(d));
 const compiled = () => data('compile');
 const buildDir = (fqbn: string, debug = false) => path.join(compiled(), crypto.createHash('sha1').update(folder + fqbn + (debug ? 'debug' : '')).digest('hex').slice(0, 12));
 const okFqbn = (s: unknown): s is string => typeof s === 'string' && /^[\w.-]+:[\w.-]+:[\w.-]+(:[\w.=,-]+)?$/.test(s);
@@ -201,31 +230,33 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
   const mine = ++wanted, dir = folder, b = buildDir(fqbn, debug), hash = b + hashOf(dir);
   // a compilation ahead of an older text is of no use any more
   if (ahead && ahead.hash !== hash) ahead.p?.kill();
-  if (!quiet) tell('work', { step: 'build', percent: null, left: null });
+  if (!quiet) work({ step: 'build', percent: null, left: null });
   return inLine(async () => {
+    if (!quiet && stopped) return work({ done: true, ok: false, stopped: true }), { ok: false, stopped: true, text: '', diags: [] };
     if (quiet && mine !== wanted) return null; // a newer text is waiting
     const old = known.get(b), key = (debug ? 'debug ' : 'code ') + fqbn;
     going = undefined;
-    if (old?.hash === hash && !fresh && fs.existsSync(path.join(b, path.basename(dir) + '.ino.elf'))) return quiet || sends || tell('work', { done: true, ok: true }), { ...old.result, again: true };
+    if (old?.hash === hash && !fresh && fs.existsSync(path.join(b, path.basename(dir) + '.ino.elf'))) return quiet || sends || work({ done: true, ok: true }), { ...old.result, again: true };
     known.delete(b);
     if (!fs.existsSync(b)) prune(compiled(), 24), adopt(compiled(), b, dir, fqbn, debug); // the libraries compiled for another project serve again
     const first = !fs.existsSync(path.join(b, 'core')), since = Date.now() - 1000;
-    const track = new Track(times.of(key, first), fqbn.startsWith('esp32'), sends), show = (v: object) => !quiet && tell('work', v);
+    const track = new Track(times.of(key, first), fqbn.startsWith('esp32'), sends), show = (v: View) => !quiet && work(v);
     track.kind = kindOf(fqbn);
     if (sends) going = track;
     const me = (quiet ? (ahead = { hash }) : undefined) as typeof ahead;
     // ahead: slowly, the computer stays free
     const spare = quiet && !fqbn.startsWith('arduino:avr') ? ['--jobs', String(Math.max(1, os.cpus().length - 1))] : [];
     const r = await watching(track, show, () => cli(['compile', '--fqbn', fqbn, '--build-path', b, '--warnings', 'default', '--json', ...(debug ? ['--optimize-for-debug'] : []), ...spare, dir], undefined, undefined, (p) => {
-      if (!me) return;
+      if (!me) return quiet ? undefined : begun(p);
       me.p = p;
       try { os.setPriority(p.pid!, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: at the usual speed */ }
     }), () => track.made(making(b, since)));
     if (ahead === me) ahead = undefined;
+    if (!quiet && stopped) return dropFresh(b, Date.now() - 6000), work({ done: true, ok: false, stopped: true }), { ok: false, stopped: true, text: '', diags: [] };
     if (quiet && mine !== wanted && !r.ok) return null; // stopped by a newer text
     const j = json(r.out);
     if (r.ok && !quiet) times.keep(key, { build: track.elapsed, files: filesMade(b, since) }, first);
-    if (!quiet && !(sends && r.ok)) tell('work', { done: true, ok: r.ok }); // else the sending follows
+    if (!quiet && !(sends && r.ok)) work({ done: true, ok: r.ok }); // else the sending follows
     const diags = (j.builder_result?.diagnostics ?? []).map((d: any) => ({ severity: d.severity, message: String(d.message).split('\n')[0], file: path.basename(d.file ?? ''), here: path.dirname(d.file ?? '') === dir, line: d.line ?? 1, column: d.column ?? 1 }));
     const sizes = (j.builder_result?.executable_sections_size ?? []).map((s: any) => ({ name: s.name, size: s.size, max: s.max_size }));
     const libs = (j.builder_result?.used_libraries ?? []).filter((l: any) => l.location === 'user').map((l: any) => ({ name: l.name, version: l.version, dir: l.install_dir }));
@@ -239,14 +270,15 @@ const times = { get t() { return new Times(data('durees.json')); }, of(k: string
 /** The compilation just made for a sending: the same bar goes on. */
 let going: Track | undefined;
 /** A sending, with its percentage. */
-async function tracked(fqbn: string, job: (heard: (t: string) => void) => Promise<{ ok: boolean; out: string; err: string }>, o: { port?: string; nth?: number; of?: number; kind?: Kind; file?: boolean } = {}) {
+async function tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p: ChildProcess) => void) => Promise<{ ok: boolean; out: string; err: string }>, o: { port?: string; nth?: number; of?: number; kind?: Kind; file?: boolean } = {}) {
   const { kind, file, ...where } = o, key = (kind === 'wifi' ? 'wifi ' : 'code ') + fqbn, made = file ? undefined : going;
   going = undefined;
   const track = made ?? new Track(times.of(key, false), fqbn.startsWith('esp32') && kind !== 'wifi', true, fqbn.startsWith('esp') ? 15000 : 6000);
   (track.kind = kind ?? kindOf(fqbn)), (track.only = !!file);
   track.begin('send', !!made);
-  const r = await inLine(() => watching(track, (x) => tell('work', { ...x, ...where }), () => job((x) => track.heard(x))));
-  tell('work', { done: true, ok: r.ok, sent: true, ...where });
+  const r = await inLine(() => watching(track, (x) => work({ ...x, ...where }), () => job((x) => track.heard(x), begun)));
+  const halt = stopped && !r.ok;
+  work({ done: true, ok: r.ok, sent: true, ...(halt ? { stopped: true } : r.ok || file || kind === 'wifi' ? {} : { retry: retryOf(r.out + r.err, fqbn) }), ...where });
   if (r.ok) times.keep(key, { send: track.elapsed });
   return r;
 }
@@ -259,20 +291,25 @@ function keepSent(project: string, fqbn: string, t: Record<string, string>, elf?
   if (project === folder) tell('sent');
 }
 /** The same program to one board or to several, one after the other. */
-async function sendCode(fqbn: string, to: string[]) {
+async function sendCode(fqbn: string, to: string[], how?: Way) {
   const t = texts(), dir = folder!;
   const v = await verify(fqbn, { sends: true });
   if (!v || !v.ok) return v;
   const again = freePort(), sent: { port: string; ok: boolean; why: string }[] = [];
   let text = '';
   for (const port of to) {
+    if (stopped) break;
+    const p = rawPorts.find((x) => x.address === port), was = p && boardMemory().of(p), way = how ?? (was && fqbn.startsWith(was.fqbn) ? was.how : undefined), full = withHow(fqbn, way);
     if (to.length > 1) tell('progress', { id: 'envois', title: `Envoi ${sent.length + 1} sur ${to.length} : ${port}` });
-    const r = await tracked(fqbn, (h) => cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], h), { port, nth: sent.length + 1, of: to.length });
+    const r = await tracked(fqbn, (h, b) => cli(['upload', '-p', port, '--fqbn', full, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], h, undefined, b), { port, nth: sent.length + 1, of: to.length });
     text += r.out + r.err;
+    if (p && r.ok) boardMemory().learn(p, fqbn, { how: way }), tellPorts();
+    else if (p && !stopped && !boardMemory().name([p])[0].sure) boardMemory().forget(p), tellPorts();
     sent.push({ port, ok: r.ok, why: r.ok ? '' : explainFix(r.out + r.err)?.text ?? '' });
   }
   if (to.length > 1) tell('progress', { id: 'envois', done: true });
   again();
+  if (stopped) return { ...v, ok: false, stopped: true, text };
   const bad = sent.filter((x) => !x.ok);
   if (bad.length < sent.length) keepSent(dir, fqbn, t, path.join(buildDir(fqbn), path.basename(dir) + '.ino.elf'));
   return { ...v, ok: !bad.length, sent: !bad.length, text, boards: to.length > 1 ? sent : undefined, why: bad.map((x) => (to.length > 1 ? x.port + ' : ' : '') + x.why).join(' ').trim() };
@@ -439,7 +476,8 @@ const host: Host = {
     ['blocsStudio.saved', (project: unknown) => folder && fs.writeFileSync(path.join(folder, path.basename(folder) + '.blocs'), JSON.stringify(project))],
     // sent by the blocks
     ['blocsStudio.sent', (code: string, fqbn: string, build: string) => { if (!folder) return; let elf: string | undefined; try { elf = fs.readdirSync(build).find((f) => f.endsWith('.ino.elf')); } catch { /* compiled elsewhere */ } keepSent(folder, fqbn, { ...texts(), [main()]: String(code).replace(/\r\n/g, '\n') }, elf && path.join(build, elf)); }],
-    ['blocsStudio.ports', (f: (p: Port[], added?: Port) => void) => (portHears.add(f), f(ports), () => portHears.delete(f))],
+    ['blocsStudio.ports', (f: (p: Port[], added?: Port) => void) => (portHears.add(f), f(rawPorts), () => portHears.delete(f))],
+    ['blocsStudio.portsAgain', () => tellPorts()], ['blocsStudio.sending', (d: Going) => onIcon(d)],
   ]),
 };
 
@@ -506,7 +544,17 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     const home = await tools.dataDir();
     return sentLog().crash(folder, String(text).slice(0, 60000), (f, elf) => lineTool(home, f, elf));
   },
-  verify: (fqbn: string, quiet = false) => verify(fqbn, { quiet, fresh: !quiet }), send: (fqbn: string, to: string | string[]) => (okFqbn(fqbn) ? sendCode(fqbn, [to].flat().map(String).slice(0, 20)) : null),
+  verify: (fqbn: string, quiet = false) => verify(fqbn, { quiet, fresh: !quiet }), send: (fqbn: string, to: string | string[], how?: string) => (okFqbn(fqbn) ? sendCode(fqbn, [to].flat().map(String).slice(0, 20), how === 'slow' || how === 'old' ? how : undefined) : null),
+  stopWork: () => { (stopped = true), child && stopTree(child); },
+  /** Which port has this board: from what is known, else by asking the boards. Several: the window asks the person. */
+  whichPort: async (fqbn: string) => {
+    if (!okFqbn(fqbn)) return { ask: [] };
+    let left: Port[] = [];
+    const list = boardMemory().name(rawPorts), exe = choose(list, fqbn).port || !fqbn.startsWith('esp') ? '' : await tools.esptool().catch(() => '');
+    const port = await findPort(list, fqbn, { memory: boardMemory(), ask: async (l) => void (left = l), chip: exe ? async (p) => { const back = freePort(); return readChip(exe, p.address).finally(back); } : undefined });
+    if (exe) tellPorts();
+    return { port: port?.address, ask: left };
+  },
   boards: async () => (json((await cli(['board', 'listall', '--json'])).out).boards ?? []).map((b: any) => ({ name: b.name, fqbn: b.fqbn, of: b.platform?.release?.name ?? '' })),
   monitor: (port: string, baud: number) => startMonitor(String(port), Number(baud) || 9600), monitorStop: (port: string) => (stopMonitor(String(port)), tell('serial', { port, state: 'off' })),
   monitorSend: (port: string, text: string) => monitors.get(port)?.p.stdin?.write(String(text)),
@@ -648,6 +696,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('call', async (e, name: string, args: unknown[]) => {
     if (e.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(calls, name)) throw new Error('refusé');
+    if (['verify', 'send', 'otaSend', 'sendBin', 'debug'].includes(name) && !(name === 'verify' && args[1])) stopped = false; // a new work
     return calls[name](...args);
   });
   void win.loadURL('blocs://app/index.html');

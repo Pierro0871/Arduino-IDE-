@@ -172,6 +172,35 @@ const { sentPart, Track } = await load('src/progress.ts');
   assert.deepStrictEqual(say('wifi', 'Sending invitation to 192.168.1.4\n', 'Uploading: [===  ] 40% \n', 'Uploading: [=====] 100% \nWaiting for result...\n', 'Result: OK\n').map((v) => v.phase), ['connect', 'write', 'check', 'restart']);
 }
 
+// The right port among several, what is remembered of a board, what to try again
+{
+  const b = await load('src/boards.ts'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cartes-')), mem = new b.BoardMemory(path.join(dir, 'c.json'));
+  const bt = { address: 'COM5', name: 'Serial Port' }, c3 = { address: 'COM3', name: 'Serial Port (USB)', vid: '303a', pid: '1001', serial: 'DC:06:75:67:5D:4C' }, ch = { address: 'COM12', name: 'Serial Port (USB)', vid: '1a86', pid: '7523' }, uno = { address: 'COM9', name: 'Arduino Uno', vid: '2341', fqbn: 'arduino:avr:uno' };
+  assert.deepStrictEqual(b.usable([bt, c3, uno]), [c3, uno]);
+  const C3 = 'esp32:esp32:esp32c3:CDCOnBoot=cdc', E = 'esp32:esp32:esp32', no = async () => undefined;
+  assert(b.choose([c3, uno], 'arduino:avr:uno').port === uno && b.choose([c3, uno], C3).port === c3 && b.choose([c3, ch], 'arduino:avr:nano').port === ch && b.choose([c3, ch], E).ask.length === 2);
+  const asked = [], chip = async (p) => (asked.push(p.address), p.vid === '303a' ? 'esp32c3' : 'esp32');
+  assert((await b.findPort([{ ...c3 }, { ...ch }], E, { ask: no, chip, memory: mem })).address === 'COM12' && asked.length === 2);
+  let l = mem.name([c3, ch]);
+  assert(l[0].name === 'ESP32-C3' && l[0].sure && l[1].fqbn === E && !l[1].sure);
+  assert((await b.findPort(l, C3, { ask: no, chip, memory: mem })).address === 'COM3' && asked.length === 2); // remembered: nobody is asked again
+  assert(mem.name([{ ...c3, address: 'COM7' }, { ...ch, address: 'COM8' }]).map((p) => !!p.fqbn).join() === 'true,false'); // its number follows the C3, a CH340 has none
+  mem.learn(ch, 'arduino:avr:nano', { how: 'old' });
+  assert(mem.of(ch).how === 'old' && !mem.of(ch).chip);
+  mem.forget(ch);
+  assert(!mem.of(ch));
+  assert.deepStrictEqual(b.retryOf('Failed to connect to ESP32-C3: No serial data received.', C3), { again: true, boot: true, how: 'slow' });
+  assert(b.retryOf('stk500_getsync() not in sync', 'arduino:avr:nano').how === 'old' && b.retryOf('not in sync', 'arduino:avr:uno').how === undefined);
+  assert(b.withHow(C3, 'slow') === C3 + ',UploadSpeed=115200' && b.withHow('esp8266:esp8266:nodemcuv2', 'slow').endsWith(':baud=115200') && b.withHow('arduino:avr:nano', 'old') === 'arduino:avr:nano:cpu=atmega328old' && b.withHow('arduino:avr:uno', 'old') === 'arduino:avr:uno');
+  const { parsePorts } = await load('src/uploadHelp.ts');
+  assert(!parsePorts(JSON.stringify([{ port: { address: 'COM3', properties: { vid: '0x303A', pid: '0x1001', serialNumber: 'AB' } }, matching_boards: [{ name: 'ESP32 Family Device', fqbn: 'esp32:esp32:esp32_family' }] }]))[0].fqbn);
+  // stopped: what was just written goes, the rest stays
+  fs.writeFileSync(path.join(dir, 'a.o'), ''), fs.utimesSync(path.join(dir, 'a.o'), 1, 1), fs.writeFileSync(path.join(dir, 'b.o'), '');
+  b.dropFresh(dir, Date.now() - 6000);
+  assert(fs.existsSync(path.join(dir, 'a.o')) && !fs.existsSync(path.join(dir, 'b.o')));
+  fs.rmSync(dir, { recursive: true });
+}
+
 // After sending: the signs of life are added without touching the program, and what the board says is judged
 {
   const { withSigns, judge, withoutSigns } = await load('src/aftersend.ts');

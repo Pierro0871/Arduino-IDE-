@@ -5,6 +5,10 @@ export interface Port {
   name: string; // « Arduino Uno », or the kind of port when the board is not recognised
   fqbn?: string; // arduino:avr:uno… when arduino-cli recognises the board
   vid?: string; // the maker of its USB chip: 303a, 10c4, 1a86…
+  pid?: string;
+  serial?: string; // of its USB chip
+  chip?: string; // esp32c3… read on the board, now or before
+  sure?: boolean; // this very board was recognised, by its serial number
 }
 
 /** The output of « arduino-cli board list --format json » (old and new formats). */
@@ -12,8 +16,10 @@ export function parsePorts(stdout: string): Port[] {
   const data = JSON.parse(stdout);
   return (Array.isArray(data) ? data : data.detected_ports ?? []).map((d: any) => {
     const port = d.port ?? d;
-    const board = (d.matching_boards ?? d.boards ?? [])[0];
-    return { address: port.address, name: board?.name ?? port.protocol_label ?? '', ...(board?.fqbn ? { fqbn: board.fqbn } : {}), ...(port.properties?.vid ? { vid: String(port.properties.vid).replace(/^0x/i, '').toLowerCase() } : {}) };
+    const all = d.matching_boards ?? d.boards ?? [], hex = (x?: string) => String(x ?? '').replace(/^0x/i, '').toLowerCase(), vid = hex(port.properties?.vid), pid = hex(port.properties?.pid);
+    // every ESP32 with its own USB has the same numbers: the first name of the list means nothing
+    const vague = vid === '303a' && (all.length > 1 || /esp32_family/.test(all[0]?.fqbn ?? '')), board = vague ? undefined : all[0], serial = String(port.properties?.serialNumber ?? '');
+    return { address: port.address, name: board?.name ?? port.protocol_label ?? '', ...(board?.fqbn ? { fqbn: board.fqbn } : {}), ...(vid ? { vid } : {}), ...(pid ? { pid } : {}), ...(serial ? { serial } : {}) };
   });
 }
 

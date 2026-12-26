@@ -6,6 +6,9 @@ export interface Prog {
   phase?: Phase; phases?: Phase[]; where?: string; chip?: string; bytes?: [number, number]; rough?: boolean; late?: boolean; again?: boolean;
 }
 type T = (text: string) => string;
+/** What can be done after a failure (src/boards.ts). */
+export interface Retry { again: boolean; how?: 'slow' | 'old'; boot?: boolean }
+export type Act = 'stop' | 'again' | 'slow' | 'old' | 'boot';
 const NAMES: Record<Phase, string> = { build: 'Compiler', connect: 'Se connecter', write: 'Envoyer', check: 'Vérifier', restart: 'Redémarrer' };
 
 export function leftText(ms: number, t: T, rough = false) {
@@ -28,6 +31,10 @@ export function saying(p: Prog, t: T, port = '', ahead = false): string {
   if (phase === 'write') return t(p.bytes && p.bytes[0] > 0 ? 'J’envoie le programme sur la carte' : 'Je fais de la place dans la carte');
   return t(phase === 'check' ? 'Je vérifie que tout est bien arrivé' : 'La carte redémarre');
 }
+/** The board, its BOOT button held down by a finger, and what to do. */
+const bootHtml = (t: T) => `<div class="snd-boot"><svg viewBox="0 0 132 84" aria-hidden="true"><rect x="22" y="8" width="106" height="68" rx="7" class="pcb"/><rect x="4" y="32" width="26" height="20" rx="3" class="usb"/><rect x="66" y="16" width="40" height="28" rx="3" class="chip"/><path d="M72 16v-4h6v4M84 16v-4h6v4M96 16v-4h6v4" class="ant"/>
+    <g><rect x="36" y="56" width="15" height="13" rx="2" class="key"/><circle cx="43.500" cy="62.500" r="4" class="cap"/><text x="61" y="66">BOOT</text></g><g><rect x="94" y="56" width="15" height="13" rx="2" class="key"/><circle cx="101.500" cy="62.500" r="4" class="cap2"/><text x="112" y="53">RST</text></g><circle cx="43.500" cy="62.500" r="7" class="ring"/></svg>
+    <ol><li>${t('Garde le bouton BOOT de la carte enfoncé.')}</li><li>${t('Clique sur « Réessayer avec BOOT ».')}</li><li>${t('Lâche-le quand je te le dis.')}</li></ol></div>`;
 const ko = (n: number) => (n < 10240 ? (n / 1024).toFixed(1).replace('.', ',') : String(Math.round(n / 1024)));
 const secs = (ms: number) => (ms < 9950 ? (ms / 1000).toFixed(1).replace('.', ',') : String(Math.round(ms / 1000))) + ' s';
 
@@ -45,14 +52,26 @@ export class SendCard {
   private since = 0;
   private took: Partial<Record<Phase, number>> = {};
   private begun = 0;
-  state: 'idle' | 'going' | 'ok' | 'bad' = 'idle';
+  state: 'idle' | 'going' | 'ok' | 'bad' | 'off' = 'idle';
+  /** The person holds BOOT: told when to let go. */
+  boot = false;
+  act?: (a: Act) => void;
 
   constructor(doc: Document, private t: T) {
     this.el = doc.createElement('div');
     this.el.className = 'snd';
-    this.el.innerHTML = `<div class="snd-top"><div class="snd-say" aria-live="polite"></div><b class="snd-pc"></b></div>
+    this.el.innerHTML = `<div class="snd-top"><div class="snd-say" aria-live="polite"></div><b class="snd-pc"></b><button class="snd-stop" data-snd="stop" hidden>${t('Arrêter')}</button></div>
       <div class="snd-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
-      <div class="snd-foot"><span></span><span></span></div><ol class="snd-steps"></ol>`;
+      <div class="snd-foot"><span></span><span></span></div><div class="snd-ask" hidden><p>${t('La carte n’aura plus de programme complet. Elle n’est pas abîmée : il suffira de renvoyer.')}</p><button data-snd="yes">${t('Arrêter quand même')}</button><button data-snd="no">${t('Continuer')}</button></div><ol class="snd-steps"></ol><div class="snd-more"></div>`;
+    this.el.onclick = (e) => {
+      const a = (e.target as HTMLElement).closest<HTMLElement>('[data-snd]')?.dataset.snd;
+      if (!a) return;
+      const ask = this.q('.snd-ask');
+      if (a === 'no') ask.hidden = true;
+      else if (a === 'stop' && this.p?.step === 'send' && this.at !== 'connect') ask.hidden = !ask.hidden;
+      else if (a === 'stop' || a === 'yes') (ask.hidden = true), ((this.q('.snd-stop') as HTMLButtonElement).disabled = true), this.act?.('stop');
+      else this.act?.(a as Act);
+    };
   }
   private q = <E extends HTMLElement>(s: string) => this.el.querySelector<E>(s)!;
   private put(e: HTMLElement, text: string) { if (e.textContent !== text) e.textContent = text; }
@@ -71,7 +90,12 @@ export class SendCard {
     this.q('.snd-steps').replaceChildren();
     delete this.q('.snd-steps').dataset.list;
   }
-  private set(s: SendCard['state']) { this.el.dataset.state = this.state = s; }
+  private set(s: SendCard['state']) {
+    this.el.dataset.state = this.state = s;
+    const b = this.q('.snd-stop') as HTMLButtonElement;
+    (b.hidden = s !== 'going' || !this.act), (b.disabled = false), (this.q('.snd-ask').hidden = true);
+    if (s === 'going') this.q('.snd-more').replaceChildren();
+  }
   show(p: Prog, o: { port?: string; ahead?: boolean; before?: string } = {}) {
     if (this.state !== 'going') this.start();
     const now = performance.now(), phase = p.phase ?? (p.step === 'build' ? 'build' : 'write');
@@ -80,7 +104,10 @@ export class SendCard {
       (this.at = phase), (this.since = now);
     }
     this.p = p;
-    this.say((o.before ? o.before + ' · ' : '') + saying(p, this.t, o.port, o.ahead));
+    if (o.ahead) this.q('.snd-stop').hidden = true;
+    else if (this.act) this.q('.snd-stop').hidden = phase === 'check' || phase === 'restart'; // too late to stop anything
+    const boot = this.boot && phase === 'connect' ? this.t('Garde BOOT enfoncé…') : this.boot && phase === 'write' ? this.t('Tu peux lâcher BOOT, j’envoie le programme') : '';
+    this.say((o.before ? o.before + ' · ' : '') + (boot || saying(p, this.t, o.port, o.ahead)));
     this.steps(p.phases ?? ['build'], phase);
     const free = p.percent === null;
     this.q('.snd-bar').classList.toggle('unknown', free);
@@ -98,10 +125,14 @@ export class SendCard {
     this.go();
   }
   /** Finished: the bar goes to its end, or the step that failed is shown. */
-  finish(ok: boolean, title: string, text = '') {
+  finish(how: boolean | 'off', title: string, text = '', retry?: Retry) {
+    const ok = how === true;
     if (this.state === 'idle') this.start();
     if (this.at) this.took[this.at] ??= performance.now() - this.since;
-    this.set(ok ? 'ok' : 'bad');
+    this.set(how === 'off' ? 'off' : ok ? 'ok' : 'bad');
+    this.boot = false;
+    const t = this.t, key = (a: Act, text: string, main = false) => `<button data-snd="${a}"${main ? ' class="primary main"' : ''}>${text}</button>`;
+    this.q('.snd-more').innerHTML = !retry?.again ? '' : (retry.boot ? bootHtml(t) : '') + `<div class="snd-acts">${retry.boot ? key('boot', t('Réessayer avec BOOT'), true) : key('again', t(how === 'off' ? 'Recommencer' : 'Réessayer'), !retry.how || how === 'off')}${retry.how === 'slow' ? key('slow', t('Réessayer plus lentement'), !retry.boot) : retry.how === 'old' ? key('old', t('Essayer comme un ancien Nano'), true) : ''}</div>`;
     this.q('.snd-bar').classList.remove('unknown');
     this.say(title);
     const [a, b] = Array.from(this.q('.snd-foot').children);
@@ -120,7 +151,7 @@ export class SendCard {
     }
     const k = list.indexOf(now as Phase);
     list.forEach((x, i) => {
-      const li = ol.children[i] as HTMLElement, s = this.state === 'ok' || i < k ? 'done' : i > k ? 'todo' : this.state === 'bad' ? 'bad' : 'now';
+      const li = ol.children[i] as HTMLElement, s = this.state === 'ok' || i < k ? 'done' : i > k ? 'todo' : this.state === 'bad' || this.state === 'off' ? this.state : 'now';
       if (li.dataset.s !== s) (li.dataset.s = s), s === 'now' ? li.setAttribute('aria-current', 'step') : li.removeAttribute('aria-current');
       this.put(li.lastElementChild as HTMLElement, s !== 'done' ? '' : x === 'build' && this.p?.again ? this.t('déjà prêt') : this.took[x] ? secs(this.took[x]!) : '');
     });

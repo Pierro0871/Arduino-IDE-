@@ -24,6 +24,9 @@ Pour remplacer l’Arduino IDE :
 - **Autonomie** : durée estimée sur pile ou batterie, ce qui consomme le plus, veille ajoutée en un clic (Simuler, section Consommation).
 - **Deux cartes** : deux montages simulés ensemble, qui se parlent par ESP-NOW, fils série ou page web.
 - **Téléversement expliqué** : chaque étape est dite au moment où elle se fait (compiler, se connecter, envoyer, vérifier, redémarrer), avec une barre, le pourcentage et le temps restant.
+- **Port trouvé tout seul** : les ports Bluetooth et COM1 sont ignorés, la puce des ESP32 est lue, et chaque carte reconnue est retenue. Si plusieurs cartes conviennent, une seule question est posée.
+- **Arrêter, réessayer** : un envoi peut être arrêté sans abîmer la carte. Après un échec, un bouton réessaie plus lentement, avec le bouton BOOT montré en image, ou comme un ancien Nano.
+- **Prévenu à la fin** : l'icône de la barre des tâches se remplit, et Windows te dit quand c'est fini (réglable).
 - **Fenêtres séparées** : le code, le moniteur série ou la simulation dans leur propre fenêtre, sur un deuxième écran par exemple.
 - **Copies de sûreté** (Outils) : choisis un dossier, OneDrive ou une clé USB. Tes projets y sont copiés tout seuls, et un clic remet le projet à une date.
 - **Fiche du projet** (Fichier) : un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.
@@ -422,3 +425,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.5.0** : fichiers dans la mémoire de l’ESP32 (images, sons, pages web), vrai écran modifié en direct depuis le Studio d’écran, autonomie sur pile avec veille en un clic, deux cartes simulées ensemble (ESP-NOW, fils série, page web).
 - **4.6.0** : même carte et mêmes outils dans les blocs et dans le code, code, moniteur série et simulation dans leur propre fenêtre, copies de sûreté datées dans un dossier au choix, fiche du projet en PDF.
 - **4.7.0** : téléversement expliqué étape par étape, avec barre animée, pourcentage et temps restant dès la première fois, dans les blocs, dans le code et par Wi-Fi.
+- **4.8.0** : la carte. Le port se trouve tout seul (ports sans carte ignorés, puce lue, cartes retenues), un envoi s'arrête sans risque, un échec se réessaie en un clic (plus lentement, avec BOOT montré en image, ancien Nano), et Windows prévient quand c'est fini.

@@ -1,5 +1,5 @@
 /* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
-import { SendCard } from '../../webview/sendcard';
+import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
@@ -366,8 +366,23 @@ async function takeBoard(fqbn: string, chosen: boolean) {
   setFull(await call('fqbn', base));
 }
 const portText = (p: Port) => `${p.address}${p.name && p.name !== 'Serial Port' ? ' · ' + p.name.replace('Serial Port (USB)', 'USB') : ''}`;
-let portWanted = '', special = ''; // « wifi » or « many » instead of a port
-const portNow = () => (S.ports.some((p) => p.address === portWanted) ? portWanted : (S.ports.find((p) => p.fqbn && p.fqbn === board()) ?? S.ports[S.ports.length - 1])?.address ?? '');
+let portWanted = '', picked = '', special = ''; // `picked`: chosen by hand; // « wifi » or « many » instead of a port
+const has = (a: string) => S.ports.some((p) => p.address === a), model = (f: string) => f.split(':').slice(0, 3).join(':');
+/** The one chosen by hand, else the one of this board, else the last plugged in when it may be this board. */
+const portNow = () => {
+  if (has(picked)) return picked;
+  const mine = S.ports.filter((p) => p.fqbn && model(p.fqbn) === model(board())), free = S.ports.filter((p) => !p.fqbn);
+  if (mine.length) return (mine.find((p) => p.address === portWanted) ?? mine[0]).address;
+  return (S.ports.find((p) => p.address === portWanted && (!p.fqbn || !free.length)) ?? free[free.length - 1] ?? S.ports[S.ports.length - 1])?.address ?? '';
+};
+/** Just before sending: nothing is left to chance when several boards are plugged in. */
+async function portToSend(): Promise<string> {
+  if (has(picked) || S.ports.length < 2) return portNow();
+  const r: { port?: string; ask: Port[] } = await call('whichPort', board());
+  if (r.port) return (portWanted = r.port), drawPorts(), r.port;
+  const l = r.ask.length ? r.ask : S.ports;
+  return new Promise((ok) => modal(`<h2>Sur quelle carte ?</h2><p class="hint">Plusieurs cartes peuvent convenir. Ton choix sera retenu après l’envoi.</p><div class="pick">${l.map((p) => `<button data-v="${esc(p.address)}"><b>${esc(p.address)}</b><small>${esc(p.name.replace('Serial Port (USB)', 'carte USB'))}</small></button>`).join('')}</div><footer><button data-v="">Annuler</button></footer>`, (v) => (v && (portWanted = v), drawPorts(), ok(v || ''))));
+}
 function drawPorts() {
   const real = S.ports.map((p) => `<option value="${esc(p.address)}">${esc(portText(p))}</option>`).join(''), wifi = !!S.ota?.address && board().startsWith('esp32:');
   if (special === 'wifi' && !wifi) special = '';
@@ -385,7 +400,7 @@ $('#c-port').onchange = (e) => {
   const v = (e.target as HTMLSelectElement).value;
   special = v === 'wifi' ? v : '';
   if (v === 'many') tool('many');
-  else if (v !== 'wifi') portWanted = v;
+  else if (v !== 'wifi') picked = portWanted = v;
   drawPorts();
 };
 let busy = false;
@@ -423,7 +438,7 @@ function showResult(r: any, quiet: boolean, files: Files) {
   const sum = r.ok ? (r.sent ? 'Programme envoyé' : 'Aucune erreur') + (size ? ` · ${size}` : '') : errs.length ? `${errs.length} erreur${errs.length > 1 ? 's' : ''}` : r.sent === false ? 'L’envoi a échoué' : 'La compilation a échoué';
   $('#c-sum').textContent = sum;
   if (r.boards) shut(); // the list says it for each board
-  else if (card?.state === 'bad' && r.why) card.finish(false, 'L’envoi a échoué', r.why);
+  else if (card?.state === 'bad' && r.why) card.finish(false, 'L’envoi a échoué', r.why, retry);
   $('#c-out').className = r.ok ? 'good' : 'bad';
   if (!quiet) $('#c-text').textContent = (r.text ?? '').trim();
   if (!quiet && (!r.ok || rows.length)) $('#p-code').classList.remove('folded');
@@ -458,7 +473,7 @@ $('#c-list').onclick = async (e) => {
 };
 /** A compilation or a sending asked by the person: one at a time, with its result in the page. */
 /** The card of the work in progress: in the output of the code, or floating when another page is shown. */
-let card: SendCard | undefined, sentTo = '', idle = 0;
+let card: SendCard | undefined, sentTo = '', idle = 0, holdBoot = false, retry: Retry | undefined;
 const shut = () => { clearTimeout(idle), card?.el.remove(), (card = undefined), ($('#c-bar').hidden = $('#c-work').hidden = true), document.getElementById('work-float')?.remove(), $('#c-out').removeAttribute('data-work'); };
 function place() {
   const el = card!.el, open = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].pop(), code = seen('code') && !open;
@@ -472,10 +487,17 @@ function place() {
   const box = code ? $('#c-work') : document.getElementById('work-float')!;
   if (el.parentElement !== box) box.append(el);
 }
+function newCard() {
+  const c = new SendCard(document, (x) => x);
+  (c.boot = holdBoot), (holdBoot = false);
+  c.act = (a) => (a === 'stop' ? void call('stopWork') : void verify(false, true, a === 'slow' || a === 'old' ? a : undefined, a === 'boot'));
+  return c;
+}
 function work(d: any) {
   const port = S.ports.find((p) => p.address === d.port), many = d.of > 1 ? `Carte ${d.nth} sur ${d.of}` : '';
+  const again = !special;
   if (d.done && !card) return;
-  if (!card || (!d.done && card.state !== 'going')) shut(), (card = new SendCard(document, (x) => x)), card.start();
+  if (!card || (!d.done && card.state !== 'going')) shut(), (card = newCard()), card.start();
   if (d.port) sentTo = port ? port.address : d.port;
   place();
   clearTimeout(idle);
@@ -489,11 +511,13 @@ function work(d: any) {
   }
   $('#c-bar').hidden = true;
   const took = `${Math.max(1, Math.round(card.total / 1000))} s en tout`;
-  if (d.sent) card.finish(d.ok, d.ok ? (many ? `${many} : programme envoyé` : 'Programme envoyé') : many ? `${many} : l’envoi a échoué` : 'L’envoi a échoué', d.ok ? [sentTo, took].filter(Boolean).join(' · ') : 'L’étape en rouge n’a pas marché.');
+  if (d.stopped) card.finish('off', 'Arrêté', d.sent ? 'Renvoie le programme quand tu veux : la carte n’est pas abîmée.' : 'Rien n’a été envoyé : la carte garde son programme.');
+  else if (d.sent) card.finish(d.ok, d.ok ? (many ? `${many} : programme envoyé` : 'Programme envoyé') : many ? `${many} : l’envoi a échoué` : 'L’envoi a échoué', d.ok ? [sentTo, took].filter(Boolean).join(' · ') : 'L’étape en rouge n’a pas marché.', many || !again ? undefined : d.retry);
   else if (d.ok) card.finish(true, 'Aucune erreur', took);
   else return shut(); // the list of the errors takes its place
+  retry = again && !many ? d.retry : undefined;
   // a compiling is told by the title of the output; a sending stays to be read
-  idle = window.setTimeout(shut, d.sent ? (d.ok ? 9000 : 15000) : 1600);
+  idle = window.setTimeout(shut, d.stopped ? 5000 : d.sent ? (d.ok ? 9000 : 120000) : 1600);
 }
 async function job(f: () => Promise<any>, stay = false): Promise<any> {
   if (busy) return toast('warn', 'Attends la fin de ce qui est en cours.');
@@ -504,6 +528,7 @@ async function job(f: () => Promise<any>, stay = false): Promise<any> {
   (busy = true), document.body.classList.add('busy'), clearTimeout(checkTimer);
   try {
     const r = await f();
+    if (r?.stopped) return $('#c-sum').textContent = 'Arrêté', ($('#c-out').className = ''), r;
     if (r?.text !== undefined) showResult(r, false, files);
     return r;
   } catch { return undefined; } finally {
@@ -511,7 +536,7 @@ async function job(f: () => Promise<any>, stay = false): Promise<any> {
     if (card?.state === 'going') shut(); // stopped before its end
   }
 }
-async function verify(quiet = false, send = false) {
+async function verify(quiet = false, send = false, how?: 'slow' | 'old', boot = false) {
   if (busy) return;
   if (!board()) return quiet ? undefined : (toast('warn', 'Aucune carte installée : ouvre la page « Cartes ».'), go('cartes'));
   if (quiet) {
@@ -521,7 +546,10 @@ async function verify(quiet = false, send = false) {
   }
   if (send && special === 'wifi') return void (await job(() => call('otaSend', fq, S.ota!.address, S.ota!.password)));
   if (send && !portNow()) return toast('warn', 'Aucune carte trouvée : branche-la en USB. Si rien ne se passe, essaie un autre câble : certains ne font que charger.');
-  await job(() => (send ? call('send', fq, portNow()) : call('verify', fq, false)));
+  const to = send ? await portToSend() : '';
+  if (send && !to) return;
+  holdBoot = boot;
+  await job(() => (send ? call('send', fq, to, how) : call('verify', fq, false)));
 }
 $('#c-verify').onclick = () => void verify();
 $('#c-send').onclick = () => void verify(false, true);
@@ -913,7 +941,7 @@ function side() {
 $('#s-more').onclick = side;
 $('#s-go').onclick = () => (listening ? void call('monitorStop', mainPort) : void listen());
 $('#s-baud').onchange = () => void (listening && listen());
-$('#s-port').onchange = (e) => ((portWanted = (e.target as HTMLSelectElement).value), drawPorts(), listening && void listen());
+$('#s-port').onchange = (e) => ((picked = portWanted = (e.target as HTMLSelectElement).value), drawPorts(), listening && void listen());
 $('#s-view').onclick = (e) => { const w = (e.target as HTMLElement).dataset.w; if (!w) return; $('#s-body').className = w; $('#s-view').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === w)); drawPlot(); };
 $('#s-clear').onclick = () => ((lines = []), (half = ''), curves.clear(), drawLines(true), ($('#s-crash').hidden = true), drawPlot());
 $('#s-save').onclick = () => void call('saveText', 'moniteur.txt', lines.join('\r\n'));
@@ -1005,7 +1033,7 @@ async function welcome() {
 function drawSettings() {
   const s = S.settings, box = (k: string, t: string) => `<label class="big"><input type="checkbox" data-s="${k}"${s[k] ? ' checked' : ''}><span>${t}</span></label>`;
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
-    <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
+    <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     <label class="line">Taille du texte <input type="number" data-s="fontSize" min="10" max="28" value="${s.fontSize}"></label>
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Blocs Studio" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
@@ -1118,6 +1146,7 @@ studio.on((kind, d) => {
     S.ports = d.ports;
     drawPorts();
     if (d.added) {
+      if (d.added.address !== picked) picked = '';
       portWanted = d.added.address;
       drawPorts();
       toast('info', `Carte branchée : ${portText(d.added)}`);

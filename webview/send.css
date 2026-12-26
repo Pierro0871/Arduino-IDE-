@@ -6,6 +6,14 @@
 .snd-say { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; } .snd-say span { display: inline-block; animation: snd-say .32s cubic-bezier(.2, .8, .3, 1); }
 .snd-pc { flex: none; font-size: 24px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
 .snd[data-state=ok] :is(.snd-say, .snd-pc) { color: var(--good); } .snd[data-state=bad] .snd-say { color: var(--snd-bad); } .snd[data-state=bad] .snd-pc { color: var(--muted); }
+.snd[data-state=off] { --go: color-mix(in srgb, var(--fg) 45%, transparent); }
+.snd-top .snd-stop { flex: none; align-self: center; height: 28px; min-height: 0; padding: 0 12px; font-size: 12.5px; margin: 0; } .snd-top .snd-pc { margin-left: auto; } .snd-stop[hidden], .snd-ask[hidden] { display: none; }
+.snd-ask { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--snd-bad) 14%, transparent); animation: snd-in .25s; } .snd-ask p { flex: 1 1 240px; margin: 0; }
+.snd-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; } .snd-more:empty { display: none; }
+.snd-boot { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: color-mix(in srgb, var(--fg) 7%, transparent); } .snd-boot svg { flex: none; width: 164px; } .snd-boot ol { flex: 1 1 220px; margin: 0; padding-left: 20px; display: grid; gap: 5px; }
+.snd-boot .pcb { fill: #1d2b33; stroke: #51697a; } .snd-boot .usb { fill: #b8c0c6; } .snd-boot .chip { fill: #c9ced2; } .snd-boot .ant { fill: none; stroke: #d9b34a; stroke-width: 1.500; } .snd-boot .key { fill: #8e979d; } .snd-boot :is(.cap, .cap2) { fill: #15181a; } .snd-boot text { fill: #fff; font: 600 8px system-ui; text-anchor: middle; } .snd-boot text { transform: translate(4px, 0); }
+.snd-boot .cap { animation: snd-press 1.8s ease-in-out infinite; } .snd-boot .ring { fill: none; stroke: #ffb020; stroke-width: 2.500; transform-origin: 43.500px 62.500px; animation: snd-ring 1.8s ease-out infinite; }
+@keyframes snd-press { 0%, 100% { r: 4px; } 30%, 80% { r: 2.8px; fill: #ffb020; } } @keyframes snd-ring { 0%, 25% { transform: scale(.5); opacity: 0; } 35% { opacity: 1; } 90%, 100% { transform: scale(1.500); opacity: 0; } }
 .snd-bar { position: relative; height: 10px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--fg) 13%, transparent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .22); }
 .snd-bar i { position: absolute; inset: 0; border-radius: 99px; background: linear-gradient(180deg, color-mix(in srgb, var(--go), #fff 24%), var(--go)); transform: translateX(-100%); will-change: transform; transition: background .4s; overflow: hidden; }
 .snd[data-state=going] .snd-bar i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, .38) 50%, transparent 70%); animation: snd-light 2.2s ease-in-out infinite; }
@@ -20,7 +28,7 @@
 .snd-steps [data-s=done] i { background: var(--good); box-shadow: none; } .snd-steps [data-s=bad] i { background: var(--snd-bad); box-shadow: none; }
 .snd-steps [data-s=done] .yes, .snd-steps [data-s=bad] .no { stroke-dashoffset: 0; opacity: 1; } .snd-steps :is([data-s=done], [data-s=bad]) svg { stroke: color-mix(in srgb, var(--good) 22%, #000); } .snd-steps [data-s=bad] svg { stroke: #2a0d08; }
 .snd-steps [data-s=now] i { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 32%, transparent); } .snd-steps [data-s=now] i::after { content: ''; position: absolute; inset: 0; border: 2px solid transparent; border-top-color: var(--spin); border-right-color: var(--spin); border-radius: 50%; animation: snd-turn .9s linear infinite; }
-.snd-steps b { font-weight: 500; font-size: 12px; } .snd-steps [data-s=now] { color: var(--fg); } .snd-steps [data-s=now] b { font-weight: 600; } .snd-steps [data-s=bad] { color: var(--snd-bad); }
+.snd-steps b { font-weight: 500; font-size: 12px; } .snd-steps [data-s=now] { color: var(--fg); } .snd-steps [data-s=now] b { font-weight: 600; } .snd-steps [data-s=off] i { box-shadow: inset 0 0 0 7px color-mix(in srgb, var(--fg) 40%, transparent); } .snd-steps [data-s=bad] { color: var(--snd-bad); }
 .snd-steps small { min-height: 15px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
 @keyframes snd-in { from { opacity: 0; transform: translateY(8px); } }
 @keyframes snd-say { from { opacity: 0; transform: translateY(7px); } }
@@ -29,3 +37,4 @@
 @keyframes snd-turn { to { transform: rotate(1turn); } }
 [data-theme=light] .snd-steps :is([data-s=done], [data-s=bad]) svg, body:not(.dark) .snd-steps :is([data-s=done], [data-s=bad]) svg { stroke: #fff; } :root:not([data-theme=light]) body:not(.glass, .force-light) .snd-steps [data-s=done] svg { stroke: #0d2a1c; }
 @media (prefers-reduced-motion: reduce) { .snd, .snd *, .snd *::before, .snd *::after { animation: none !important; transition: none !important; } }
+:root .snd :is(.snd-acts, .snd-ask, .snd-top) button { border-radius: 99px; min-height: 30px; padding: 0 14px; } :root .snd button:not(.primary) { color: var(--fg); }
