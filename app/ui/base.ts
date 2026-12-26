@@ -7,7 +7,7 @@ export const call = (name: string, ...a: unknown[]) => studio.call(name, ...a).c
 export const $ = <T extends HTMLElement = HTMLElement>(q: string, from: ParentNode = document) => (from.querySelector<T>(q) ?? (from === document ? [...outs.values()].map((o) => o.w.document.querySelector<T>(q)).find(Boolean) : null))!;
 export const esc = (s: unknown) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 export interface Port { address: string; name: string; fqbn?: string; vid?: string }
-export const S: { name: string; folder: string; blocks: boolean; recents: { dir: string; name: string; at: number }[]; files: string[]; version: string; settings: any; ports: Port[]; noCli: boolean; ota?: { address: string; password: string }; board?: string } = {} as any;
+export const S: { name: string; folder: string; blocks: boolean; recents: { dir: string; name: string; at: number }[]; files: string[]; version: string; settings: any; ports: Port[]; noCli: boolean; ota?: { address: string; password: string }; board?: string; hiddenTips?: string[] } = {} as any;
 
 /* ---------- messages, choices, progress ---------- */
 export function toast(level: string, text: string, buttons: string[] = [], done?: (v?: string) => void) {

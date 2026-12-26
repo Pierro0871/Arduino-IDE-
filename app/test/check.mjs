@@ -219,4 +219,27 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual(E.outline('#include <Servo.h>\n#define N 4\n// ----- Sons -----\nServo bras;\nint k = 2;\nvoid a() {\n}\n').map((x) => [x.kind, x.name, x.more]), [['const', 'N', '4'], ['title', 'Sons', ''], ['object', 'bras', 'Servo'], ['var', 'k', '2'], ['fn', 'a', '2 lignes']]);
 }
 
+/* correcting C++: errors without compiling, advice, transformations, versions */
+{
+  const E = await together('ui/check', 'ui/refactor', 'ui/advice', 'ui/past', 'ui/smart'), names = new Set(['digitalWrite', 'delay', 'HIGH', 'LOW', 'pinMode', 'OUTPUT', 'Serial', 'n']);
+  const bad = (t) => E.check('int n = 0;\nvoid loop() {\n  ' + t + '\n}\n', names, true).map((e) => [e.line, e.message]);
+  assert.deepEqual(bad('n = 3\n  delay(3);'), [[4, "expected ';' before 'delay'"]]), assert.deepEqual(bad('delay(3;'), [[3, "expected ')' before ';' token"]]), assert.deepEqual(bad('digitalWirte(3, HIGH);'), [[3, "'digitalWirte' was not declared in this scope"]]);
+  for (const good of ['n = n +\n    2;', 'if (n)\n    delay(3);', '// n = 3\n  delay(3);', 'Serial.print("a;(");', 'for (int i = 0; i < 3; i++)\n    n++;', 'int t[] = {\n    1,\n    2\n  };', 'delay(\n    3\n  );', 'n = 3 // trois\n    + 4;', 'const char p[] = R"==(\n<a href="x>\\n)==";', 'n = 1\'000;\\n  Serial.print(\'"\');']) assert.deepEqual(bad(good), [], good);
+  const src = 'void setup() {\n}\nvoid loop() {\n  int k = 3;\n  tone(8, k);\n  k++;\n  noTone(8);\n  delay(k);\n}\n', f = E.extract(src, src.indexOf('tone(8, k)'), src.indexOf('noTone') + 10, 'bip', true), out = E.apply(src, f.changes);
+  assert(/bip\(k\);/.test(out) && /void bip\(int ?& ?k\)/.test(out), out);
+  assert.equal(typeof E.noDelay('void loop() {\n  delay(500);\n  tone(8, 9);\n}\n'), 'object');
+  E.setWiring({ board: 'Uno', esp: false, sda: 'A4', scl: 'A5', screens: [], pins: [] });
+  const tips = E.advise({ 'a.ino': 'int LED = 9;\nint vide = 2;\nvoid setup() {\n}\nvoid loop() {\n  digitalWrite(LED, HIGH);\n  Serial.println(1);\n}\n' });
+  assert.deepEqual(tips.map((a) => a.kind), ['oubli', 'oubli', 'memoire', 'inutile']);
+  assert.deepEqual(E.advise({ 'a.ino': 'const int LED = 9;\nvoid setup() {\n  pinMode(LED, OUTPUT);\n}\nvoid loop() {\n  digitalWrite(LED, HIGH);\n  delay(900);\n}\n' }), []);
+  assert.equal(E.backOne('void a() {\n  x();\n}\nvoid b() {\n}\n', '// la une\nvoid a() {\n  y();\n}\n', 'a'), '// la une\nvoid a() {\n  y();\n}\nvoid b() {\n}\n');
+  const { Versions, tooMany } = await load('src/versions.ts'), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vers-')), v = new Versions(dir), M = 60e3, T = 1.8e12;
+  v.keep('/p', 'a.ino', 'un', 'deux', T), v.keep('/p', 'a.ino', 'deux', 'trois', T + 9 * M), v.keep('/p', 'a.ino', 'trois', 'trois', T + 10 * M), v.keep('/p', 'a.ino', 'dehors', 'quatre', T + 20 * M);
+  assert.deepEqual(v.list('/p', 'a.ino').map((x) => v.read('/p', 'a.ino', x.at)), ['quatre', 'dehors', 'trois', 'deux', 'un']), assert.equal(v.list('/p', 'b.ino').length, 0);
+  let t = 'x'; for (let i = 0; i < 60; i++) v.keep('/p', 'c.ino', t, (t += '\ny' + i), T + i * M);
+  const n = v.list('/p', 'c.ino').length; assert(n > 8 && n < 40, 'steps while writing: ' + n), assert.equal(v.read('/p', 'c.ino', v.list('/p', 'c.ino')[0].at), t);
+  assert.deepEqual(tooMany([T, T - 1, T - 3 * 864e5 + 9, T - 3 * 864e5, T - 30 * 864e5], T), [T - 3 * 864e5]);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log('app check OK');

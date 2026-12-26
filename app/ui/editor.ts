@@ -8,7 +8,7 @@ import { cpp } from '@codemirror/lang-cpp';
 import { getIndentation, indentUnit } from '@codemirror/language';
 import { oneDark } from '@codemirror/theme-one-dark';
 import { acceptCompletion, completionStatus, snippetCompletion, startCompletion, type Completion, type CompletionContext, autocompletion } from '@codemirror/autocomplete';
-import { lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
+import { forEachDiagnostic, lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { API, MEANS, MEMBERS, PARAMS, PIECES, TYPES, WORDS } from './api';
 import { describe, lineOf, target, typeOf, wordAt, type Files, type Target } from './lang';
 import type { Sym } from '../src/cards';
@@ -18,11 +18,12 @@ import { addInclude, callAt, compared, headerOf, HEADERS, hasInclude, pinChoices
 import { endStops, nextStop, stops } from './stops';
 import { highlightUses } from './live';
 import { shape } from './outline';
+import { messages, selectionBar, type Changer } from './say';
 import { tuner, type Tuner } from './tune';
 
 let syms: Sym[] = [], others: () => string = () => '';
 /** What the window does for the editor. */
-export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown; fileOf(v: EditorView): string; cursor?(): void; tune?: Tuner }
+export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown; fileOf(v: EditorView): string; cursor?(): void; tune?: Tuner; changer?: Changer }
 let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '', set: () => false, fileOf: () => '' };
 export const setHooks = (h: Hooks) => (hooks = h);
 export const symbols = () => syms;
@@ -294,7 +295,7 @@ export function newState(text: string, o: { dark: boolean; size: number; changed
     extensions: [
       since, oldText, breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
       help, EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); return p !== null && jump(v, p) && (e.preventDefault(), true); } }),
-      ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste, highlightUses({ on: () => !!hooks.set('uses'), files: () => hooks.files(), file: (v) => hooks.fileOf(v) }), shape, hooks.tune ? tuner(hooks.tune) : [],
+      ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste, highlightUses({ on: () => !!hooks.set('uses'), files: () => hooks.files(), file: (v) => hooks.fileOf(v) }), shape, hooks.tune ? tuner(hooks.tune) : [], messages(() => !!hooks.set('lineErrors')), hooks.changer ? selectionBar(hooks.changer) : [],
       Prec.highest(keymap.of([
         { key: 'Tab', run: (v) => { const g = v.state.field(ghost, false), list = completionStatus(v.state) === 'active'; return nextStop(1)(v) || (g && !(list && g.text === ';') ? acceptGhost(v) : list && acceptCompletion(v)); }, shift: nextStop(-1) },
         { key: 'Ctrl-ArrowRight', run: acceptWord }, { key: 'Escape', run: (v) => endStops(v) || hideGhost(v) }, { key: 'Enter', run: (v) => completionStatus(v.state) !== 'active' && enter(v) },
@@ -308,12 +309,27 @@ export function newState(text: string, o: { dark: boolean; size: number; changed
 }
 export const restyle = (v: EditorView, dark: boolean, px: number) => v.dispatch({ effects: [look.reconfigure(dark ? oneDark : light), size.reconfigure(sized(px))] });
 export interface Mark { line: number; column: number; error: boolean; text: string; fix?: { label: string; run: () => void } }
-export function showMarks(v: EditorView, marks: Mark[]) {
+type Told = Diagnostic & { row?: string };
+function asked(v: EditorView, marks: Mark[], source?: string): Told[] {
   const d = v.state.doc;
-  v.dispatch(setDiagnostics(v.state, marks.filter((m) => m.line >= 1 && m.line <= d.lines).map((m): Diagnostic => {
+  return marks.filter((m) => m.line >= 1 && m.line <= d.lines).map((m): Told => {
     const l = d.line(m.line), from = Math.min(l.to, l.from + Math.max(0, m.column - 1)), word = /^\w+|^\S/.exec(d.sliceString(from, l.to))?.[0].length ?? 0;
-    return { from: word ? from : l.from + (/^\s*/.exec(l.text)?.[0].length ?? 0), to: word ? from + word : l.to, severity: m.error ? 'error' : 'warning', message: m.text, ...(m.fix ? { actions: [{ name: m.fix.label, apply: m.fix.run }] } : {}) };
-  }).sort((a, b) => a.from - b.from)));
+    return { from: word ? from : l.from + (/^\s*/.exec(l.text)?.[0].length ?? 0), to: word ? from + word : l.to, severity: m.error ? 'error' : 'warning', message: m.text, row: l.text, ...(source ? { source } : {}), ...(m.fix ? { actions: [{ name: m.fix.label, apply: m.fix.run }] } : {}) };
+  }).sort((a, b) => a.from - b.from);
+}
+export const showMarks = (v: EditorView, marks: Mark[]) => v.dispatch(setDiagnostics(v.state, asked(v, marks)));
+const QUICK = 'vite';
+/** The errors seen without compiling: they join those of the compiler whose line has not changed since. */
+export function quickMarks(v: EditorView, marks: Mark[]) {
+  const old: Told[] = [], now = asked(v, marks, QUICK), rows = new Set(marks.map((m) => m.line));
+  let quick = 0, stale = 0;
+  forEachDiagnostic(v.state, (d: Told, from, to) => {
+    const l = v.state.doc.lineAt(from);
+    if (d.source === QUICK) quick++;
+    else if (rows.has(l.number) || (d.row !== undefined && d.row !== l.text)) stale++;
+    else old.push({ ...d, from, to });
+  });
+  if (quick || stale || now.length) v.dispatch(setDiagnostics(v.state, [...old, ...now].sort((a, b) => a.from - b.from)));
 }
 export function goTo(v: EditorView, line: number, column = 1) {
   const l = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, line)));

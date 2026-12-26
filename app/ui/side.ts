@@ -1,5 +1,6 @@
 /* The panel beside the program: « Plan », all that it holds, or « Expliquer », the chosen lines in plain French. */
 import type { EditorView } from '@codemirror/view';
+import { advise, KINDS, type Advice } from './advice';
 import { coloured } from './bits';
 import { explain } from './explain';
 import { functionsOf, look, type Files } from './lang';
@@ -7,8 +8,8 @@ import { tellLine } from './live';
 import { outline, type Item } from './outline';
 import { theWiring } from './smart';
 
-type What = 'plan' | 'why';
-interface Host { box: HTMLElement; view(): EditorView | undefined; file(): string; files(): Files; icon(n: string, s?: number): string; go(file: string, pos: number): void; toggled(w: What | null): void }
+type What = 'plan' | 'why' | 'tips';
+interface Host { box: HTMLElement; view(): EditorView | undefined; file(): string; files(): Files; icon(n: string, s?: number): string; go(file: string, pos: number): void; toggled(w: What | null): void; fix(a: Advice): Promise<void>; hidden(): string[]; hide(id: string | null): void }
 let h: Host, what: What | null = null, timer = 0, find = '', items: (Item & { file: string })[] = [];
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const flat = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
@@ -16,9 +17,13 @@ const IC: Record<Item['kind'], string> = { title: 'list', const: 'lock', var: 'b
 export function setupSide(host: Host) {
   h = host;
   h.box.onclick = (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i], [data-l], [data-x]');
+    const b = (e.target as HTMLElement).closest<HTMLElement>('[data-fix], [data-no], [data-all], [data-go], [data-i], [data-l], [data-x]');
     if (!b) return;
     if (b.dataset.x) return showSide(null);
+    if (b.dataset.fix) { const a = tips[Number(b.dataset.fix)]; return void (a?.fix && h.fix(a).then(() => draw())); }
+    if (b.dataset.no) return h.hide(tips[Number(b.dataset.no)].id), draw(), counted();
+    if (b.dataset.all) return h.hide(null), draw(), counted();
+    if (b.dataset.go) { const a = tips[Number(b.dataset.go)], t = h.files()[a.file] ?? ''; return h.go(a.file, t.split('\n').slice(0, a.line - 1).reduce((n, l) => n + l.length + 1, 0)); }
     if (b.dataset.i) { const it = items[Number(b.dataset.i)]; return h.go(it.file, it.pos); }
     const v = h.view(); if (v) h.go(h.file(), v.state.doc.line(Math.min(v.state.doc.lines, Number(b.dataset.l))).from);
   };
@@ -40,9 +45,10 @@ export function showSide(w: What | null, turn = false) {
 export function drawSide() { if (what) clearTimeout(timer), (timer = window.setTimeout(() => what && draw(), 250)); }
 /** The cursor has moved: the function where it is, in the plan; the lines told, in the explanation. */
 export function sideCursor() { if (what === 'plan') here(); else if (what === 'why') drawSide(); }
+export const sideIs = () => what;
 const chosen = () => { const m = h.view()?.state.selection.main; return m && !m.empty && h.view()!.state.doc.lineAt(m.from).number !== h.view()!.state.doc.lineAt(m.to).number || (m && m.to - m.from > 8) ? { from: h.view()!.state.doc.lineAt(m!.from).from, to: h.view()!.state.doc.lineAt(m!.to).to } : null; };
 function draw(first = false) {
-  if (what === 'plan') plan(first); else why();
+  if (what === 'plan') plan(first); else if (what === 'tips') tip(); else why();
 }
 function plan(first: boolean) {
   const files = h.files(), many = Object.keys(files).length > 1;
@@ -66,6 +72,23 @@ function here() {
   let on = -1;
   items.forEach((x, i) => { if (x.file === f && x.kind !== 'title' && x.pos <= p + 80 && p <= x.end && (v!.state.doc.lineAt(Math.min(x.pos, v!.state.doc.length)).from <= p)) on = i; });
   h.box.querySelectorAll<HTMLElement>('[data-i]').forEach((b) => b.classList.toggle('on', Number(b.dataset.i) === on));
+}
+let tips: Advice[] = [], told: Files | null = null, count: ((n: number) => void) | null = null;
+const same = (a: Files, b: Files) => { const k = Object.keys(a); return k.length === Object.keys(b).length && k.every((x) => a[x] === b[x]); };
+export const onTips = (f: (n: number) => void) => (count = f);
+/** How many, on the button; looked for when the person stops writing. */
+export function counted() {
+  const f = h.files();
+  if (!told || !same(told, f)) { try { tips = advise(f); } catch { tips = []; } told = f; }
+  const no = h.hidden(), l = tips.filter((a) => !no.includes(a.id));
+  count?.(l.length);
+  return l;
+}
+function tip() {
+  const l = counted(), hid = tips.length - l.length;
+  let last = '';
+  const html = `<header><b>Conseils</b><button data-x="1" title="Fermer" aria-label="Fermer">×</button></header><div class="sl">${l.map((a) => { const i = tips.indexOf(a), k = KINDS[a.kind]; return `${k !== last ? `<h3>${(last = k)}</h3>` : ''}<article class="k-${a.kind}"><button data-go="${i}"><b>${esc(a.title)}</b><small>${Object.keys(told!).length > 1 ? esc(a.file) + ', ' : ''}ligne ${a.line}</small><span>${esc(a.why)}</span></button><div class="row">${a.fix ? `<button data-fix="${i}" class="main">${esc(a.fix.label)}</button>` : ''}<button data-no="${i}" title="Ne plus montrer ce conseil dans ce projet">Ignorer</button></div></article>`; }).join('') || '<p class="hint">Rien à dire : ton programme est propre.</p>'}</div>${hid ? `<button data-all="1">Montrer les conseils ignorés (${hid})</button>` : ''}`;
+  if (h.box.innerHTML !== html) { const top = h.box.querySelector('.sl')?.scrollTop ?? 0; h.box.innerHTML = html; h.box.querySelector('.sl')!.scrollTop = top; }
 }
 function why() {
   const v = h.view();

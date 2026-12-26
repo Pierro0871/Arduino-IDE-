@@ -17,6 +17,7 @@ import { Install, got, planIn, size } from './install';
 import { Journal, reportText, secretsIn } from './journal';
 import { adopt, hashOf, prune } from './fast';
 import { Copies } from './backup';
+import { Versions } from './versions';
 import { watchPorts } from '../../src/plugged';
 import { BoardMemory, choose, dropFresh, findPort, readChip, retryOf, stopTree, usable, withHow, type How as Way } from '../../src/boards';
 
@@ -39,7 +40,7 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, fontSize: 14, cliPath: '', projects: '' };
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
@@ -294,6 +295,7 @@ async function tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p
 /** The text of every file of the project, as it is on the disk. */
 const texts = () => Object.fromEntries(files().map((f) => [f, fs.readFileSync(path.join(folder!, f), 'utf8').replace(/\r\n/g, '\n')]));
 const sentLog = () => new SentLog(data('envois'));
+const versions = () => new Versions(data('versions'));
 /** What the board has now: the window shows what changed since. */
 function keepSent(project: string, fqbn: string, t: Record<string, string>, elf?: string) {
   try { sentLog().keep(project, fqbn, t, elf); } catch { return; /* full disk… */ }
@@ -539,7 +541,15 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     openFolder(to);
   },
   files, read: (n: string) => fs.readFileSync(inside(n), 'utf8'),
-  write: (n: string, text: string) => fs.writeFileSync(inside(n), String(text)),
+  write: (n: string, text: string) => {
+    const p = inside(n);
+    let was: string | undefined;
+    try { was = fs.readFileSync(p, 'utf8').replace(/\r\n/g, '\n'); } catch { /* a new file */ }
+    fs.writeFileSync(p, String(text));
+    if (/\.(ino|h|hpp|c|cpp)$/i.test(n)) try { versions().keep(folder!, n, was, String(text)); } catch { /* full disk: the program itself is written */ }
+  },
+  pastList: (n: string) => versions().list(folder!, n),
+  pastRead: (n: string, at: number) => versions().read(folder!, n, Number(at)),
   create: (n: string) => {
     const p = inside(n);
     if (fs.existsSync(p)) throw new Error('Ce fichier existe déjà.');

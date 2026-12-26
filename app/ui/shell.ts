@@ -1,15 +1,18 @@
 /* The window of Arduino IDE ++: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
 import { setupMotion } from '../../webview/motion';
 import { redrawBits, setupBits, showBits } from './bits';
-import { setWiring } from './smart';
+import { HEADERS, setWiring } from './smart';
 import { hideLive, showLive, type Value } from './live';
 import { trace, type Traced } from './trace';
-import { drawSide, setupSide, showSide, sideCursor } from './side';
+import { counted, drawSide, onTips, setupSide, showSide, sideCursor } from './side';
+import { check } from './check';
+import { doOption, optionsAt, type Changer } from './say';
+import { showPast } from './past';
 import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
-import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidyView, type Mark } from './editor';
+import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, quickMarks, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidyView, type Mark } from './editor';
 import { API, MEANS, MEMBERS, TYPES, WORDS } from './api';
 import { badName, findAll, globalsOf, look, put, target, usesOf, functionsOf, type Files, type Hit } from './lang';
 import { fixOf, traps, TRAP, type Fix } from './fixes';
@@ -166,7 +169,7 @@ async function menu(what: string) {
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
-  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
+  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-tips" title="Ce qui peut être mieux dans ce programme, avec la correction">${icon('check', 15)}Conseils<i hidden></i></button><button id="c-past" title="Toutes les versions de ce fichier (Ctrl+Maj+H)" aria-label="Historique du fichier">${icon('clock', 15)}</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
@@ -199,7 +202,8 @@ function changed(u: ViewUpdate) {
   drawSince(), beside && drawSim(), beside && drawLive(), drawSide();
   clearTimeout(saveTimer), clearTimeout(checkTimer), clearTimeout(symTimer);
   saveTimer = window.setTimeout(() => void saveNow(), 800);
-  symTimer = window.setTimeout(() => void loadSymbols(), 1500);
+  symTimer = window.setTimeout(() => void loadSymbols().then(() => seen('code') && counted()), 1500);
+  clearTimeout(quickTimer), (quickTimer = window.setTimeout(() => (quick(), (quickTimer = window.setTimeout(() => quick(true), 1300))), 450));
   // the errors are looked for while typing on the small boards; the others compile too slowly
   if (/^arduino:avr/.test(board()) ? S.settings.liveCheck : S.settings.prepare && board()) checkTimer = window.setTimeout(() => !debugging() && void verify(true), /^arduino:avr/.test(board()) ? 1800 : 4000);
 }
@@ -213,6 +217,30 @@ async function saveFile(f: string) {
   await call('write', f, t);
   saved.set(f, t as string);
 }
+let quickTimer = 0;
+const allowed = new Set<string>(); // the compiler accepts these lines: nothing to say of them
+const namesOf = (files: Files) => new Set([...Object.values(files).flatMap((t) => look(t).decls.map((d) => d.name)), ...API.map((a) => a[0]), ...WORDS, ...TYPES, 'boolean', ...Object.keys(MEMBERS), ...symbols().map((x) => x.name)]);
+const quickErrors = (files: Files, f: string) => check(files[f], new Set([...namesOf(files), ...Object.keys(HEADERS)]), symbols().length > 0 || !/^\s*#\s*include\s*[<"](?!Arduino)/m.test(Object.values(files).join('\n')));
+const rowOf = (t: string, line: number) => t.split('\n')[line - 1]?.trim() ?? '';
+/** What is surely wrong, without compiling: on every board, half a second after the last key. The line being written is left alone a little longer. */
+function quick(all = false) {
+  if (!S.settings.quickCheck || busy || (beside && simOn === 'build')) return;
+  const files = filesNow();
+  for (const [v, f] of [[ed, cur], [ed2, cur2]] as const) {
+    if (!v || !CPP.test(f) || files[f] === undefined) continue;
+    const text = files[f], at = v.state.doc.lineAt(v.state.selection.main.head).number;
+    let l: Mark[] = [];
+    try { l = quickErrors(files, f).filter((e) => !allowed.has(e.message + rowOf(text, e.line))).slice(0, 12).map((e) => {
+      const fix = fixOf(e, text, namesOf(files)), line = placeOf(e, fix, text);
+      return { line, column: line === e.line ? e.column : 1e6, error: !TRAP[e.message], text: TRAP[e.message] ?? short(e.message, fix) ?? said({ ...e, severity: 'ERROR', file: f, here: true }), ...(fix ? { fix: { label: fix.label, run: () => { if (v.state.doc.toString() === text) v.dispatch({ changes: { from: fix.from, to: fix.to, insert: fix.insert }, userEvent: 'fix' }); } } } : {}) };
+    }).filter((m) => all || m.line !== at || !v.hasFocus); } catch { /* a text that the check does not understand */ }
+    quickMarks(v, l);
+  }
+}
+/** At the end of a line there is little room: what is wrong, and what is meant. */
+const short = (m: string, fix: Fix | null) => { const w = /^'(\w+)' was not declared/.exec(m)?.[1]; return fix && /^expected ';'/.test(m) ? 'Il manque un point-virgule « ; » au bout de cette ligne.' : fix && w && /^\w+$/.test(fix.insert) ? `« ${w} » n’existe pas : c’est sans doute « ${fix.insert} ».` : undefined; };
+/** A missing semicolon is told on its own line, not on the next one. */
+const placeOf = (e: { line: number; message: string }, fix: Fix | null, text: string) => (fix && !fix.insert.includes('}') && /^expected '[;)]/.test(e.message) ? text.slice(0, fix.from).split('\n').length : e.line);
 let incl = '';
 async function loadSymbols() {
   const all = S.files.map((f) => textOf(f) ?? '').join('\n'), now = (all.match(/^\s*#include.*$/gm) ?? []).join('\n');
@@ -430,11 +458,12 @@ function showResult(r: any, quiet: boolean, files: Files) {
   const diags: Diag[] = r.diags ?? [], errs = diags.filter((d) => d.severity !== 'WARNING' && d.severity !== 'NOTE');
   // what compiles but surely is a mistake
   const odd: Diag[] = Object.entries(files).flatMap(([file, t]) => traps(t).map((e) => ({ ...e, severity: 'WARNING', file, here: true })));
-  const names = new Set([...Object.values(files).flatMap((t) => look(t).decls.map((d) => d.name)), ...API.map((a) => a[0]), ...WORDS, ...TYPES, 'boolean', ...Object.keys(MEMBERS), ...symbols().map((x) => x.name)]);
+  const names = namesOf(files);
+  if (r.ok && !diags.some((d) => d.severity !== 'WARNING' && d.severity !== 'NOTE')) for (const f of Object.keys(files)) if (CPP.test(f)) for (const e of quickErrors(files, f)) if (!TRAP[e.message]) allowed.add(e.message + rowOf(files[f], e.line));
   marks.clear(), (fixes = []), (based = files);
   const rows = [...errs, ...odd, ...diags.filter((d) => d.severity === 'WARNING' && d.here)].slice(0, 30).map((d) => {
     const fix = d.here && files[d.file] !== undefined ? fixOf(d, files[d.file], names) : null, n = fix && !fixes.some((x) => x.file === d.file && x.fix.from === fix.from && x.fix.label === fix.label) ? fixes.push({ file: d.file, fix }) - 1 : -1, one = n < 0 ? undefined : fixes[n];
-    if (d.here) marks.set(d.file, [...(marks.get(d.file) ?? []), { line: d.line, column: d.column, error: d.severity !== 'WARNING', text: said(d), ...(one ? { fix: { label: one.fix.label, run: () => void repair([one]) } } : {}) }]);
+    if (d.here) marks.set(d.file, [...(marks.get(d.file) ?? []), { line: placeOf(d, fix, files[d.file] ?? ''), column: placeOf(d, fix, files[d.file] ?? '') === d.line ? d.column : 1e6, error: d.severity !== 'WARNING', text: short(d.message, fix) ?? said(d), ...(one ? { fix: { label: one.fix.label, run: () => void repair([one]) } } : {}) }]);
     return `<div><button data-f="${esc(d.here ? d.file : '')}" data-l="${d.line}" data-c="${d.column}" class="${d.severity === 'WARNING' ? 'warn' : 'err'}">${icon('warn', 14)}<span>${esc(said(d))}</span><small>${esc(d.file)} ligne ${d.line}</small></button>${one ? `<button class="fix" data-fix="${n}">${icon('check', 13)}${esc(one.fix.label)}</button>` : ''}</div>`;
   });
   if (ed) showMarks(ed, marks.get(cur) ?? []);
@@ -569,7 +598,17 @@ setupBits({
   box: $('#c-bits'), view: () => ed, icon, load: () => call('remember', 'morceaux'), save: (l) => void call('remember', 'morceaux', l), ask: askName, toast: (t) => toast('info', t), toggled: (on) => ($('#c-bitb').classList.toggle('on', on), on && showSide(null)),
   ino: async () => { if (!cur.endsWith('.ino')) await openFile(S.files.find((f) => f.endsWith('.ino')) ?? cur); return ed; },
 });
-setupSide({ box: $('#c-side'), view: () => ed, file: () => cur, files: filesNow, icon, go: (f, p) => void jumpTo(f, p), toggled: (w) => ($('#c-plan').classList.toggle('on', w === 'plan'), $('#c-why').classList.toggle('on', w === 'why'), w && void showBits(false)) });
+setupSide({ box: $('#c-side'), view: () => ed, file: () => cur, files: filesNow, icon, go: (f, p) => void jumpTo(f, p), toggled: (w) => ($('#c-plan').classList.toggle('on', w === 'plan'), $('#c-why').classList.toggle('on', w === 'why'), $('#c-tips').classList.toggle('on', w === 'tips'), w && void showBits(false)),
+  fix: async (a) => { await change(a.file, a.fix!.changes); toast('info', `${a.fix!.label} : fait. Ctrl+Z pour annuler.`); }, hidden: () => S.hiddenTips ?? [], hide: (id) => { S.hiddenTips = id ? [...(S.hiddenTips ?? []), id] : []; void call('remember', 'conseils:' + S.folder, S.hiddenTips); } });
+onTips((n) => { const i = $('#c-tips i'); i.hidden = !n, (i.textContent = String(n)); });
+$('#c-tips').onclick = () => showSide('tips', true);
+const past = () => showPast({ files: S.files.filter((f) => CPP.test(f)), file: cur, icon, list: (f) => call('pastList', f), read: (f, at) => call('pastRead', f, at), now: (f) => textOf(f) ?? disk.get(f) ?? '', modal: (html) => modal(html, () => {}), put: async (f, text, what) => {
+  // the smallest changes: the cursor and the marks stay in place, and Ctrl+Z undoes
+  const now = textOf(f) ?? disk.get(f) ?? '', a = now.split('\n'), b = text.split('\n'), at = (n: number) => a.slice(0, n).reduce((x, l) => x + l.length + 1, 0);
+  await change(f, diff(a, b).map((k) => { const end = k.a1 >= a.length, from = Math.min(now.length, at(k.a0)), to = end ? now.length : at(k.a1), ins = b.slice(k.b0, k.b1).join('\n'); return end && k.a0 > 0 && k.b0 === k.b1 ? { from: from - 1, to, insert: '' } : { from, to, insert: (from === now.length && k.a0 >= a.length ? '\n' : '') + ins + (!end && k.b1 > k.b0 ? '\n' : '') }; }));
+  await saveNow(), toast('info', what + '. Ctrl+Z pour annuler.');
+} });
+$('#c-past').onclick = async () => { await saveNow(), await readAll(), await past(); };
 $('#c-plan').onclick = () => showSide('plan', true);
 $('#c-why').onclick = () => showSide('why', true);
 $('#c-bitb').onclick = () => void showBits();
@@ -613,6 +652,7 @@ let sentNow: Sent | undefined;
 const when = (at: number) => { const d = new Date(at), h = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? `à ${h}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${h}`; };
 const baseOfFile = (f: string) => (sentNow ? sentNow.files[f] ?? '' : null);
 async function loadSent() {
+  S.hiddenTips = (await call('remember', 'conseils:' + S.folder)) ?? [];
   sentNow = ((await call('sentList')) as Sent[])[0];
   if (ed) setSince(ed, baseOfFile(cur));
   if (ed2) setSince(ed2, baseOfFile(cur2));
@@ -777,7 +817,36 @@ $('#c-opt').onclick = () => tool('options');
 /* ---------- debugger ---------- */
 let stopLine: { file: string; line: number } | null = null;
 const allBreaks = () => S.files.flatMap((f) => { const st = stateOf(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
-setHooks({ tune, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
+const changer: Changer = { on: () => !!S.settings.selBar, ino: (v) => /\.ino$/i.test(v === ed2 ? cur2 : cur), explain: () => showSide('why'), toast: (t) => toast('info', t) };
+/** Right click, or Alt+Entrée: what can be done here. */
+function codeMenu(v: EditorView, x: number, y: number) {
+  $('#menu')?.remove();
+  const m = document.createElement('div'), sel = v.state.selection.main, text = v.state.sliceDoc(sel.from, sel.to), word = v.state.wordAt(sel.head), l = optionsAt(v, changer), own = word && CPP.test(cur) && target(filesNow(), cur, word.from);
+  const items: [string, string, string, () => void][] = [
+    ...l.map((o): [string, string, string, () => void] => ['wand', o.label, o.hint ?? '', () => doOption(v, o, changer)]),
+    ['bulb', sel.empty ? 'Expliquer cette fonction' : 'Expliquer ces lignes', 'Ctrl+Maj+E', () => showSide('why')],
+    ...(own ? [['fork', 'Aller où c’est créé', 'F12', () => void jumpTo(own.file, own.decl.from)], ['pencil', `Renommer « ${own.decl.name} »`, 'F2', () => void rename(word!.from)]] as [string, string, string, () => void][] : []),
+    ...(sel.empty ? [] : [['copy', 'Copier', 'Ctrl+C', () => void navigator.clipboard.writeText(text)], ['trash', 'Couper', 'Ctrl+X', () => { void navigator.clipboard.writeText(text); v.dispatch({ changes: { from: sel.from, to: sel.to }, userEvent: 'delete.cut' }); }]] as [string, string, string, () => void][]),
+    ['tidy', 'Ranger tout le fichier', 'Ctrl+T', tidyNow],
+  ];
+  m.id = 'menu', m.className = 'does';
+  m.innerHTML = items.map(([ic, t, k], i) => `${i === l.length && l.length ? '<hr>' : ''}<button data-i="${i}">${icon(ic, 15)}<span>${esc(t)}</span><small>${esc(k)}</small></button>`).join('');
+  where().body.append(m);
+  const win = where().defaultView ?? window;
+  m.style.cssText = `left:${Math.max(6, Math.min(x, win.innerWidth - m.offsetWidth - 8))}px;top:${Math.max(6, Math.min(y, win.innerHeight - m.offsetHeight - 8))}px;bottom:auto`;
+  m.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) m.remove(), v.focus(), items[Number(b.dataset.i)][3](); };
+  m.onkeydown = (e) => { const all = [...m.querySelectorAll('button')], k = all.indexOf(where().activeElement as HTMLButtonElement); if (e.key === 'ArrowDown' || e.key === 'ArrowUp') e.preventDefault(), all[(k + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length].focus(); if (e.key === 'Escape') m.remove(), v.focus(); };
+  m.querySelector('button')!.focus();
+}
+for (const id of ['#c-ed', '#c-ed2']) $(id).addEventListener('contextmenu', (e) => {
+  const v = id === '#c-ed' ? ed : ed2, p = v?.posAtCoords({ x: e.clientX, y: e.clientY });
+  if (!v || p === null || p === undefined || !(e.target as HTMLElement).closest('.cm-content')) return;
+  e.preventDefault();
+  const m = v.state.selection.main;
+  if (p < m.from || p > m.to || m.empty) v.dispatch({ selection: { anchor: p } });
+  codeMenu(v, e.clientX, e.clientY);
+});
+setHooks({ tune, changer, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
   can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
@@ -1115,7 +1184,7 @@ function drawSettings() {
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
-    ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
+    ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('lineErrors', '<b>Écrire les erreurs au bout de la ligne</b> Avec le bouton « Réparer » quand c’est possible.')}${box('quickCheck', '<b>Chercher les erreurs évidentes sans compiler</b> Point-virgule oublié, parenthèse, faute de frappe : une demi-seconde après la dernière touche, sur toutes les cartes.')}${box('selBar', '<b>Proposer des transformations quand je choisis des lignes</b> Aussi avec un clic droit ou Alt+Entrée.')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
     <label class="line">Taille du texte <input type="number" data-s="fontSize" min="10" max="28" value="${s.fontSize}"></label>
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
@@ -1163,10 +1232,12 @@ function keys(e: KeyboardEvent) {
   const page = outOf(e)?.page ?? pageNow();
   if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
   if (page === 'code' && !e.ctrlKey && !e.altKey && !$('dialog') && debugKey(e)) return void (e.preventDefault(), e.stopPropagation());
+  if (page === 'code' && e.altKey && !e.ctrlKey && e.key === 'Enter' && ed?.hasFocus) { const c = ed.coordsAtPos(ed.state.selection.main.head); return e.preventDefault(), e.stopPropagation(), c ? codeMenu(ed, c.left, c.bottom + 4) : undefined; }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase(), n = /^Digit([1-6])$/.exec(e.code)?.[1], stop = () => (e.preventDefault(), e.stopPropagation());
   if (n) return stop(), void go(PAGES[Number(n) - 1][0]);
   if (e.shiftKey && k === 'o' && page === 'code') return stop(), void functions();
+  if (e.shiftKey && page === 'code' && k === 'h' && !$('dialog')) return stop(), $('#c-past').click();
   if (e.shiftKey && page === 'code' && (k === 'e' || k === 'p') && !$('dialog')) return stop(), showSide(k === 'e' ? 'why' : 'plan', true);
   if (e.shiftKey) return k === 'f' ? (stop(), void ($('dialog') || search())) : undefined;
   if (k === 'e' && !$('dialog')) return stop(), void saveNow().then(examples);

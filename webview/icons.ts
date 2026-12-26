@@ -75,6 +75,7 @@ const P: Record<string, string> = {
   glyph: '<rect x="4" y="3" width="12" height="14" rx="1"/><path d="M7 6h2M11 6h2M7 9h6M7 12h2M11 12h2"/>',
   library: '<rect x="3" y="3" width="4" height="14" rx=".5"/><rect x="8" y="3" width="4" height="14" rx=".5"/><path d="M13.5 4.5l3.5 1-3 11.5-3.5-1z"/>',
   trash: '<path d="M4 6h12M8 6V4h4v2M5.5 6l1 11h7l1-11"/>',
+  wand: '<path d="M4 16l8.5-8.5M11 6l3 3M15 3v3M13.5 4.5h3M16.5 10v2.4M15.3 11.2h2.4"/>',
   tidy: '<path d="M3 5h14M3 10h9M3 15h12"/>',
   test: '<path d="M7 3v5a3 3 0 0 0 6 0V3M10 11v2.5a3.5 3.5 0 0 0 7 0V12"/><circle cx="17" cy="10.5" r="1.5"/>',
   chart: '<path d="M3 17h14"/><rect x="4.5" y="10" width="3" height="6"/><rect x="9" y="6" width="3" height="10"/><rect x="13.5" y="8" width="3" height="8"/>',
