@@ -23,6 +23,7 @@ Pour remplacer l’Arduino IDE :
 - **Vrai écran en direct** : dans le Studio d’écran, « Vrai écran » relie la carte branchée. Déplacer un texte le déplace aussi sur le vrai écran.
 - **Autonomie** : durée estimée sur pile ou batterie, ce qui consomme le plus, veille ajoutée en un clic (Simuler, section Consommation).
 - **Deux cartes** : deux montages simulés ensemble, qui se parlent par ESP-NOW, fils série ou page web.
+- **Téléversement expliqué** : chaque étape est dite au moment où elle se fait (compiler, se connecter, envoyer, vérifier, redémarrer), avec une barre, le pourcentage et le temps restant.
 - **Fenêtres séparées** : le code, le moniteur série ou la simulation dans leur propre fenêtre, sur un deuxième écran par exemple.
 - **Copies de sûreté** (Outils) : choisis un dossier, OneDrive ou une clé USB. Tes projets y sont copiés tout seuls, et un clic remet le projet à une date.
 - **Fiche du projet** (Fichier) : un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.
@@ -420,3 +421,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.4.0** : simuler depuis la page Code avec le montage à côté, deux fichiers côte à côte, liste des fonctions et retour en arrière, lignes changées depuis le dernier envoi et retour à une version envoyée, moniteur série avec filtre, erreurs en couleur, commandes en un clic et ligne retrouvée après un plantage d’ESP32.
 - **4.5.0** : fichiers dans la mémoire de l’ESP32 (images, sons, pages web), vrai écran modifié en direct depuis le Studio d’écran, autonomie sur pile avec veille en un clic, deux cartes simulées ensemble (ESP-NOW, fils série, page web).
 - **4.6.0** : même carte et mêmes outils dans les blocs et dans le code, code, moniteur série et simulation dans leur propre fenêtre, copies de sûreté datées dans un dossier au choix, fiche du projet en PDF.
+- **4.7.0** : téléversement expliqué étape par étape, avec barre animée, pourcentage et temps restant dès la première fois, dans les blocs, dans le code et par Wi-Fi.

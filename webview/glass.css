@@ -124,3 +124,4 @@
 /* Blocs Studio draws the light itself, behind this page */
 :root[data-studio="1"]:has(body.glass), :root[data-studio="1"] body.glass { background: transparent; }
 @media (prefers-reduced-transparency: reduce) { :root body.glass { --panel: var(--solid); --float: var(--solid); --blur: blur(0); --lens: ; } }
+:root body.glass .sp-quick.going > .snd { border: 0; border-radius: 22px; box-shadow: var(--rim), 0 12px 36px var(--drop); }

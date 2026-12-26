@@ -11,7 +11,7 @@ import { pathToFileURL } from 'url';
 import { makeSession, Memento, type Host, type Session } from './vscode';
 import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards';
 import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uploadHelp';
-import { Track, Times, watching, filesMade } from '../../src/progress';
+import { Track, Times, watching, filesMade, kindOf, making, Kind } from '../../src/progress';
 import { makeTools } from './tools';
 import { adopt, hashOf, prune } from './fast';
 import { Copies } from './backup';
@@ -205,11 +205,14 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
   return inLine(async () => {
     if (quiet && mine !== wanted) return null; // a newer text is waiting
     const old = known.get(b), key = (debug ? 'debug ' : 'code ') + fqbn;
-    if (old?.hash === hash && !fresh && fs.existsSync(path.join(b, path.basename(dir) + '.ino.elf'))) return quiet || tell('work', { done: true }), { ...old.result, again: true };
+    going = undefined;
+    if (old?.hash === hash && !fresh && fs.existsSync(path.join(b, path.basename(dir) + '.ino.elf'))) return quiet || sends || tell('work', { done: true, ok: true }), { ...old.result, again: true };
     known.delete(b);
     if (!fs.existsSync(b)) prune(compiled(), 24), adopt(compiled(), b, dir, fqbn, debug); // the libraries compiled for another project serve again
     const first = !fs.existsSync(path.join(b, 'core')), since = Date.now() - 1000;
     const track = new Track(times.of(key, first), fqbn.startsWith('esp32'), sends), show = (v: object) => !quiet && tell('work', v);
+    track.kind = kindOf(fqbn);
+    if (sends) going = track;
     const me = (quiet ? (ahead = { hash }) : undefined) as typeof ahead;
     // ahead: slowly, the computer stays free
     const spare = quiet && !fqbn.startsWith('arduino:avr') ? ['--jobs', String(Math.max(1, os.cpus().length - 1))] : [];
@@ -217,12 +220,12 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
       if (!me) return;
       me.p = p;
       try { os.setPriority(p.pid!, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: at the usual speed */ }
-    }), () => track.made(filesMade(b, since)));
+    }), () => track.made(making(b, since)));
     if (ahead === me) ahead = undefined;
     if (quiet && mine !== wanted && !r.ok) return null; // stopped by a newer text
     const j = json(r.out);
     if (r.ok && !quiet) times.keep(key, { build: track.elapsed, files: filesMade(b, since) }, first);
-    if (!quiet) tell('work', { done: true });
+    if (!quiet && !(sends && r.ok)) tell('work', { done: true, ok: r.ok }); // else the sending follows
     const diags = (j.builder_result?.diagnostics ?? []).map((d: any) => ({ severity: d.severity, message: String(d.message).split('\n')[0], file: path.basename(d.file ?? ''), here: path.dirname(d.file ?? '') === dir, line: d.line ?? 1, column: d.column ?? 1 }));
     const sizes = (j.builder_result?.executable_sections_size ?? []).map((s: any) => ({ name: s.name, size: s.size, max: s.max_size }));
     const libs = (j.builder_result?.used_libraries ?? []).filter((l: any) => l.location === 'user').map((l: any) => ({ name: l.name, version: l.version, dir: l.install_dir }));
@@ -233,13 +236,18 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
   });
 }
 const times = { get t() { return new Times(data('durees.json')); }, of(k: string, f: boolean) { return this.t.of(k, f); }, keep(k: string, p: object, f?: boolean) { this.t.keep(k, p, f); } };
+/** The compilation just made for a sending: the same bar goes on. */
+let going: Track | undefined;
 /** A sending, with its percentage. */
-async function tracked(fqbn: string, job: (heard: (t: string) => void) => Promise<{ ok: boolean; out: string; err: string }>) {
-  const track = new Track(times.of('code ' + fqbn, false), fqbn.startsWith('esp32'), true);
-  track.begin('send');
-  const r = await inLine(() => watching(track, (x) => tell('work', x), () => job((x) => track.heard(x))));
-  tell('work', { done: true });
-  if (r.ok) times.keep('code ' + fqbn, { send: track.elapsed });
+async function tracked(fqbn: string, job: (heard: (t: string) => void) => Promise<{ ok: boolean; out: string; err: string }>, o: { port?: string; nth?: number; of?: number; kind?: Kind; file?: boolean } = {}) {
+  const { kind, file, ...where } = o, key = (kind === 'wifi' ? 'wifi ' : 'code ') + fqbn, made = file ? undefined : going;
+  going = undefined;
+  const track = made ?? new Track(times.of(key, false), fqbn.startsWith('esp32') && kind !== 'wifi', true, fqbn.startsWith('esp') ? 15000 : 6000);
+  (track.kind = kind ?? kindOf(fqbn)), (track.only = !!file);
+  track.begin('send', !!made);
+  const r = await inLine(() => watching(track, (x) => tell('work', { ...x, ...where }), () => job((x) => track.heard(x))));
+  tell('work', { done: true, ok: r.ok, sent: true, ...where });
+  if (r.ok) times.keep(key, { send: track.elapsed });
   return r;
 }
 /** The text of every file of the project, as it is on the disk. */
@@ -259,7 +267,7 @@ async function sendCode(fqbn: string, to: string[]) {
   let text = '';
   for (const port of to) {
     if (to.length > 1) tell('progress', { id: 'envois', title: `Envoi ${sent.length + 1} sur ${to.length} : ${port}` });
-    const r = await tracked(fqbn, (h) => cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], h));
+    const r = await tracked(fqbn, (h) => cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], h), { port, nth: sent.length + 1, of: to.length });
     text += r.out + r.err;
     sent.push({ port, ok: r.ok, why: r.ok ? '' : explainFix(r.out + r.err)?.text ?? '' });
   }

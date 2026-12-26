@@ -4,7 +4,7 @@ import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { Port } from './uploadHelp';
-import { filesMade, Times, Track, View, watching } from './progress';
+import { filesMade, kindOf, making, Times, Track, View, watching } from './progress';
 
 export interface Ran { ok: boolean; out: string; err: string }
 export interface QuickTools {
@@ -29,7 +29,11 @@ export class QuickUpload {
     this.times = new Times(path.join(tools.dir, 'durees.json'));
   }
   private tell = (v: View) => this.tools.progress?.(v);
-  private newTrack = (fqbn: string, first = false) => (this.track = new Track(this.times.of(fqbn, first), fqbn.startsWith('esp32'), this.sending, fqbn.startsWith('esp') ? 15000 : 6000));
+  private newTrack(fqbn: string, first = false) {
+    this.track = new Track(this.times.of(fqbn, first), fqbn.startsWith('esp32'), this.sending, fqbn.startsWith('esp') ? 15000 : 6000);
+    this.track.kind = kindOf(fqbn);
+    return this.track;
+  }
 
   buildOf(fqbn: string) { return this.folders(fqbn).build; }
   private folders(fqbn: string) {
@@ -58,7 +62,7 @@ export class QuickUpload {
     fs.mkdirSync(f.sketch, { recursive: true });
     fs.writeFileSync(path.join(f.sketch, NAME + '.ino'), code);
     const first = !fs.existsSync(path.join(f.build, 'core')), track = this.newTrack(fqbn, first), since = Date.now() - 1000;
-    const r = await watching(track, this.tell, () => this.tools.run(['compile', '--fqbn', fqbn, '--build-path', f.build, f.sketch]), () => track.made(filesMade(f.build, since)));
+    const r = await watching(track, this.tell, () => this.tools.run(['compile', '--fqbn', fqbn, '--build-path', f.build, f.sketch]), () => track.made(making(f.build, since)));
     if (r.ok) fs.writeFileSync(f.key, key), this.times.keep(fqbn, { build: track.elapsed, files: filesMade(f.build, since) }, first);
     return { ...r, again: false };
   }
@@ -66,7 +70,7 @@ export class QuickUpload {
     const t0 = Date.now();
     tell('build', '');
     this.sending = true;
-    if (this.track) this.track.sends = true; // already compiling: the sending comes after
+    this.track?.toSend(); // already compiling: the sending comes after
     const made = await this.prepare(code, fqbn).finally(() => (this.sending = false));
     const buildMs = Date.now() - t0;
     if (!made) return { ok: false, at: 'build', text: '', buildMs, sendMs: 0, again: false };
@@ -84,6 +88,7 @@ export class QuickUpload {
     const go = (p: Port) => {
       tell('send', p.address);
       const track = made.again || !this.track ? this.newTrack(fqbn) : this.track;
+      track.sends = true;
       track.begin('send', !made.again);
       // avrdude only shows its progress when asked for the details
       const say = fqbn.startsWith('arduino:') ? ['--verbose'] : [];

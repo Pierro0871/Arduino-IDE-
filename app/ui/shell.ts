@@ -1,4 +1,5 @@
 /* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
+import { SendCard } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
@@ -160,7 +161,7 @@ $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compil
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
   <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
-  <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
+  <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
 const states = new Map<string, EditorState>(), saved = new Map<string, string>(), marks = new Map<string, Mark[]>();
@@ -421,6 +422,8 @@ function showResult(r: any, quiet: boolean, files: Files) {
   const size = (r.sizes ?? []).map((s: any) => `${s.name === 'text' ? 'programme' : 'mémoire vive'} ${s.max ? Math.round((100 * s.size) / s.max) + ' %' : s.size + ' o'}`).join(', ');
   const sum = r.ok ? (r.sent ? 'Programme envoyé' : 'Aucune erreur') + (size ? ` · ${size}` : '') : errs.length ? `${errs.length} erreur${errs.length > 1 ? 's' : ''}` : r.sent === false ? 'L’envoi a échoué' : 'La compilation a échoué';
   $('#c-sum').textContent = sum;
+  if (r.boards) shut(); // the list says it for each board
+  else if (card?.state === 'bad' && r.why) card.finish(false, 'L’envoi a échoué', r.why);
   $('#c-out').className = r.ok ? 'good' : 'bad';
   if (!quiet) $('#c-text').textContent = (r.text ?? '').trim();
   if (!quiet && (!r.ok || rows.length)) $('#p-code').classList.remove('folded');
@@ -454,6 +457,44 @@ $('#c-list').onclick = async (e) => {
   goTo(ed!, Number(b.dataset.l), Number(b.dataset.c));
 };
 /** A compilation or a sending asked by the person: one at a time, with its result in the page. */
+/** The card of the work in progress: in the output of the code, or floating when another page is shown. */
+let card: SendCard | undefined, sentTo = '', idle = 0;
+const shut = () => { clearTimeout(idle), card?.el.remove(), (card = undefined), ($('#c-bar').hidden = $('#c-work').hidden = true), document.getElementById('work-float')?.remove(), $('#c-out').removeAttribute('data-work'); };
+function place() {
+  const el = card!.el, open = [...document.querySelectorAll<HTMLDialogElement>('dialog[open]')].pop(), code = seen('code') && !open;
+  $('#c-work').hidden = !code, $('#c-out').toggleAttribute('data-work', code);
+  if (code) document.getElementById('work-float')?.remove();
+  else if (!document.getElementById('work-float') || (open && !open.contains(el))) {
+    document.getElementById('work-float')?.remove();
+    const f = document.createElement('div');
+    (f.id = 'work-float'), f.classList.toggle('in', !!open), (open ?? document.body).append(f);
+  }
+  const box = code ? $('#c-work') : document.getElementById('work-float')!;
+  if (el.parentElement !== box) box.append(el);
+}
+function work(d: any) {
+  const port = S.ports.find((p) => p.address === d.port), many = d.of > 1 ? `Carte ${d.nth} sur ${d.of}` : '';
+  if (d.done && !card) return;
+  if (!card || (!d.done && card.state !== 'going')) shut(), (card = new SendCard(document, (x) => x)), card.start();
+  if (d.port) sentTo = port ? port.address : d.port;
+  place();
+  clearTimeout(idle);
+  if (!d.done) {
+    card.show(d, { port: d.port, before: many });
+    $('#c-sum').textContent = `${d.step === 'build' ? 'Compilation' : 'Envoi sur la carte'}${d.percent !== null && $('#p-code').classList.contains('folded') ? ` ${d.percent} %` : ''}`; // the card says it when it is there
+    $('#c-bar').hidden = false;
+    $('i', $('#c-bar')).style.width = (d.percent ?? 0) + '%';
+    idle = window.setTimeout(shut, 20000); // nothing more is said
+    return;
+  }
+  $('#c-bar').hidden = true;
+  const took = `${Math.max(1, Math.round(card.total / 1000))} s en tout`;
+  if (d.sent) card.finish(d.ok, d.ok ? (many ? `${many} : programme envoyé` : 'Programme envoyé') : many ? `${many} : l’envoi a échoué` : 'L’envoi a échoué', d.ok ? [sentTo, took].filter(Boolean).join(' · ') : 'L’étape en rouge n’a pas marché.');
+  else if (d.ok) card.finish(true, 'Aucune erreur', took);
+  else return shut(); // the list of the errors takes its place
+  // a compiling is told by the title of the output; a sending stays to be read
+  idle = window.setTimeout(shut, d.sent ? (d.ok ? 9000 : 15000) : 1600);
+}
 async function job(f: () => Promise<any>, stay = false): Promise<any> {
   if (busy) return toast('warn', 'Attends la fin de ce qui est en cours.');
   if (!seen('code') && !stay) await go('code');
@@ -467,6 +508,7 @@ async function job(f: () => Promise<any>, stay = false): Promise<any> {
     return r;
   } catch { return undefined; } finally {
     (busy = false), document.body.classList.remove('busy');
+    if (card?.state === 'going') shut(); // stopped before its end
   }
 }
 async function verify(quiet = false, send = false) {
@@ -1071,12 +1113,7 @@ studio.on((kind, d) => {
     if (d.clear) p.textContent = '';
     if (d.text) (p.textContent += d.text), (p.scrollTop = p.scrollHeight);
   } else if (kind === 'work') {
-    const b = $('#c-bar');
-    b.hidden = !!d.done;
-    if (d.done) return;
-    $('#c-sum').textContent = `${d.step === 'build' ? 'Compilation' : 'Envoi sur la carte'}${d.percent === null ? (d.files ? ` · ${d.files} fichiers` : '…') : ` ${d.percent} %`}${d.left ? ` · ≈ ${Math.max(1, Math.round(d.left / 1000))} s` : ''}`;
-    $('i', b).style.width = (d.percent ?? 100) + '%';
-    $('i', b).className = d.percent === null ? 'any' : '';
+    work(d);
   } else if (kind === 'ports') {
     S.ports = d.ports;
     drawPorts();

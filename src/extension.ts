@@ -497,7 +497,9 @@ async function wifiUpload(context: vscode.ExtensionContext, webview: vscode.Webv
   const fqbn = withRoom(model, code, msg.big === true, true);
   tell('busy', 'Compilation…');
   const times = new Times(path.join(context.globalStorageUri.fsPath, 'rapide', 'durees.json')), key = 'wifi ' + fqbn;
-  const track = new Track(times.of(key), false, true, 20000), show = (v: object) => void webview.postMessage({ type: 'wifiProgress', ...v });
+  const track = new Track(times.of(key), false, true, 20000);
+  track.kind = 'wifi';
+  const show = (v: object) => void webview.postMessage({ type: 'wifiProgress', ...v });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-ota-'));
   try {
     const made = await watching(track, show, () => cliRun(cli, ['compile', '--fqbn', fqbn, '--output-dir', dir, folder]));

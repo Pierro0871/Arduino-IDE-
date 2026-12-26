@@ -24,7 +24,7 @@ export interface Ctx {
   verify(fqbn: string, o?: { quiet?: boolean; sends?: boolean; debug?: boolean; fresh?: boolean }): Promise<any>;
   buildDir(fqbn: string, debug?: boolean): string;
   /** Shows how far a long job is, in the output of the C++ page. */
-  tracked(fqbn: string, job: (heard: (t: string) => void) => Promise<Run>): Promise<Run>;
+  tracked(fqbn: string, job: (heard: (t: string) => void) => Promise<Run>, o?: { port?: string; kind?: 'wifi'; file?: boolean }): Promise<Run>;
   freePort(): () => void;
   newProject(name: string, files: Record<string, string>, main: string): string;
   open(dir: string): void;
@@ -297,7 +297,7 @@ export function makeTools(c: Ctx) {
     const testing = process.env.BLOCS_GDB; // the tests: a simulated board
     if (!testing) {
       say('Envoi sur la carte');
-      const back = c.freePort(), r = await c.tracked(fqbn, (h) => c.cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', dir, c.folder()!], h));
+      const back = c.freePort(), r = await c.tracked(fqbn, (h) => c.cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', dir, c.folder()!], h), { port });
       back();
       if (!r.ok) return fail(explainFix(r.out + r.err)?.text ?? 'L’envoi a échoué : ' + last(r));
       if (!on()) return;
@@ -373,7 +373,7 @@ export function makeTools(c: Ctx) {
         const bin = whatIs(f, fs.readFileSync(f)), no = notFor(bin, fqbn);
         if (no) throw new Error(no);
         const back = c.freePort(), esp = bin.kind !== 'hex' ? await esptool() : '';
-        const r = await c.tracked(fqbn, (h) => (esp ? run(esp, ['--port', port, '--baud', '460800', 'write_flash', bin.kind === 'app' ? '0x10000' : '0x0', f], h) : c.cli(['upload', '-p', port, '--fqbn', full(fqbn), '--input-file', f, '--verbose'], h))).finally(back);
+        const r = await c.tracked(fqbn, (h) => (esp ? run(esp, ['--port', port, '--baud', '460800', 'write_flash', bin.kind === 'app' ? '0x10000' : '0x0', f], h) : c.cli(['upload', '-p', port, '--fqbn', full(fqbn), '--input-file', f, '--verbose'], h)), { port, file: true }).finally(back);
         return { ok: r.ok, sent: r.ok, text: r.out + r.err, why: r.ok ? '' : explainFix(r.out + r.err)?.text ?? '', name: path.basename(f) };
       },
       /* examples */
@@ -442,7 +442,7 @@ export function makeTools(c: Ctx) {
         const home = path.join((await places()).data, 'packages', 'esp32', 'hardware', 'esp32'), tool = path.join(home, newest(home) ?? '', 'tools', WIN ? 'espota.exe' : 'espota.py');
         if (!fs.existsSync(tool)) throw new Error('L’outil d’envoi par Wi-Fi manque : mets à jour « ESP32 » dans la page Cartes.');
         const args = otaArgs(address, 3232, password, path.join(c.buildDir(fqbn), path.basename(c.folder()!) + '.ino.bin'));
-        const r = await c.tracked(fqbn, (h) => (WIN ? run(tool, args, h) : run('python3', [tool, ...args], h)));
+        const r = await c.tracked(fqbn, (h) => (WIN ? run(tool, args, h) : run('python3', [tool, ...args], h)), { kind: 'wifi' });
         if (r.ok) c.put('ota:' + c.folder(), { address, password }), c.sent(dir, fqbn, t, path.join(c.buildDir(fqbn), path.basename(dir) + '.ino.elf'));
         return { ...v, ok: r.ok, sent: r.ok, text: (r.out + r.err).split(password || '\0').join('•••'), why: r.ok ? '' : otaWhy(r.out + r.err).replace(/ Le détail.*/, '') };
       },

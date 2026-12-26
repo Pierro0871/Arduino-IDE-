@@ -1,0 +1,31 @@
+/* The card of an upload (webview/sendcard.ts): in the blocks and in the app */
+.snd { --snd-bad: #c0392b; --go: var(--primary); --spin: var(--primary); display: grid; gap: 9px; min-width: 0; font-size: 13px; line-height: 1.35; animation: snd-in .35s cubic-bezier(.2, .8, .3, 1); }
+.snd[data-state=ok] { --go: var(--good); } .snd[data-state=bad] { --go: var(--snd-bad); }
+:root[data-theme=dark] .snd, :root:not([data-theme]) body:is(.dark, .vscode-dark):not(.force-light) .snd { --snd-bad: #ff8a7a; --spin: color-mix(in srgb, var(--primary), #fff 38%); }
+.snd-top { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; }
+.snd-say { min-width: 0; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; } .snd-say span { display: inline-block; animation: snd-say .32s cubic-bezier(.2, .8, .3, 1); }
+.snd-pc { flex: none; font-size: 24px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.snd[data-state=ok] :is(.snd-say, .snd-pc) { color: var(--good); } .snd[data-state=bad] .snd-say { color: var(--snd-bad); } .snd[data-state=bad] .snd-pc { color: var(--muted); }
+.snd-bar { position: relative; height: 10px; border-radius: 99px; overflow: hidden; background: color-mix(in srgb, var(--fg) 13%, transparent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .22); }
+.snd-bar i { position: absolute; inset: 0; border-radius: 99px; background: linear-gradient(180deg, color-mix(in srgb, var(--go), #fff 24%), var(--go)); transform: translateX(-100%); will-change: transform; transition: background .4s; overflow: hidden; }
+.snd[data-state=going] .snd-bar i::after { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, transparent 30%, rgba(255, 255, 255, .38) 50%, transparent 70%); animation: snd-light 2.2s ease-in-out infinite; }
+.snd-bar.unknown i { width: 34%; animation: snd-wait 1.5s ease-in-out infinite alternate; }
+.snd-foot { display: flex; justify-content: space-between; gap: 12px; min-height: 18px; color: var(--muted); font-variant-numeric: tabular-nums; } .snd-foot span + span { white-space: nowrap; }
+.snd-steps { list-style: none; display: flex; margin: 5px 0 0; padding: 0; } .snd-steps[hidden] { display: none; }
+.snd-steps li { flex: 1; min-width: 0; margin: 0; padding: 0; position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; text-align: center; color: var(--muted); transition: color .3s; }
+.snd-steps li + li::before, .snd-steps li + li::after { content: ''; position: absolute; top: 10px; right: calc(50% + 15px); width: calc(100% - 30px); height: 2px; border-radius: 2px; background: color-mix(in srgb, var(--fg) 16%, transparent); }
+.snd-steps li + li::after { background: var(--good); transform: scaleX(0); transform-origin: left; transition: transform .45s cubic-bezier(.4, 0, .2, 1); } .snd-steps li + li:is([data-s=now], [data-s=done], [data-s=bad])::after { transform: none; }
+.snd-steps i { position: relative; width: 22px; height: 22px; border-radius: 50%; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--fg) 24%, transparent); transition: background-color .3s, box-shadow .3s; }
+.snd-steps svg { display: block; width: 22px; height: 22px; fill: none; stroke: #fff; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; } .snd-steps path { stroke-dasharray: 1; stroke-dashoffset: 1; opacity: 0; transition: stroke-dashoffset .35s .12s ease-out, opacity .1s .1s; }
+.snd-steps [data-s=done] i { background: var(--good); box-shadow: none; } .snd-steps [data-s=bad] i { background: var(--snd-bad); box-shadow: none; }
+.snd-steps [data-s=done] .yes, .snd-steps [data-s=bad] .no { stroke-dashoffset: 0; opacity: 1; } .snd-steps :is([data-s=done], [data-s=bad]) svg { stroke: color-mix(in srgb, var(--good) 22%, #000); } .snd-steps [data-s=bad] svg { stroke: #2a0d08; }
+.snd-steps [data-s=now] i { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--primary) 32%, transparent); } .snd-steps [data-s=now] i::after { content: ''; position: absolute; inset: 0; border: 2px solid transparent; border-top-color: var(--spin); border-right-color: var(--spin); border-radius: 50%; animation: snd-turn .9s linear infinite; }
+.snd-steps b { font-weight: 500; font-size: 12px; } .snd-steps [data-s=now] { color: var(--fg); } .snd-steps [data-s=now] b { font-weight: 600; } .snd-steps [data-s=bad] { color: var(--snd-bad); }
+.snd-steps small { min-height: 15px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+@keyframes snd-in { from { opacity: 0; transform: translateY(8px); } }
+@keyframes snd-say { from { opacity: 0; transform: translateY(7px); } }
+@keyframes snd-light { from { transform: translateX(-70%); } to { transform: translateX(70%); } }
+@keyframes snd-wait { from { transform: translateX(0); } to { transform: translateX(194%); } }
+@keyframes snd-turn { to { transform: rotate(1turn); } }
+[data-theme=light] .snd-steps :is([data-s=done], [data-s=bad]) svg, body:not(.dark) .snd-steps :is([data-s=done], [data-s=bad]) svg { stroke: #fff; } :root:not([data-theme=light]) body:not(.glass, .force-light) .snd-steps [data-s=done] svg { stroke: #0d2a1c; }
+@media (prefers-reduced-motion: reduce) { .snd, .snd *, .snd *::before, .snd *::after { animation: none !important; transition: none !important; } }

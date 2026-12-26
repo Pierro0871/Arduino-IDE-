@@ -163,7 +163,13 @@ const { sentPart, Track } = await load('src/progress.ts');
   for (let k = 0; k <= 100; k += 5, now += 500) tr.heard(`Writing at 0x00010000... (${k} %)\n`), see();
   assert(see().percent > 95 && see().left < 2000);
   const none = new Track({}, true, true, 15000, () => now).look();
-  assert(none.percent === null && none.left === null);
+  assert(none.percent === 0 && none.left > 0 && none.rough); // the first time: a guess
+  const say = (kind, ...texts) => { const x = new Track({}, kind === 'esp', true, 9000, () => now); (x.kind = kind), x.begin('send'); return texts.map((a) => (x.heard(a), x.look())); };
+  const esp = say('esp', 'Connecting....\n', 'Chip is ESP32-C3 (QFN32)\n', 'Compressed 18000 bytes to 13000...\nWriting at 0x00000000... (100 %)\nHash of data verified.\n', 'Compressed 300000 bytes to 200000...\nWriting at 0x00010000... (50 %)\n', 'Writing at 0x0005c3e2... (100 %)\nWrote 300000 bytes\nHash of data verified.\n', '\nLeaving...\nHard resetting via RTS pin...\n');
+  assert.deepStrictEqual(esp.map((v) => v.phase), ['connect', 'connect', 'write', 'write', 'check', 'restart']);
+  assert(esp[1].chip === 'ESP32-C3' && esp[3].bytes.join() === '100000,200000' && esp[0].phases.join() === 'build,connect,write,check,restart');
+  assert.deepStrictEqual(say('avr', 'avrdude: AVR device initialized\n', 'avrdude: writing flash (924 bytes):\nWriting | #####', '#'.repeat(45) + ' | 100% 0.2s\n', 'avrdude done.  Thank you.\n').map((v) => v.phase), ['connect', 'write', 'write', 'restart']);
+  assert.deepStrictEqual(say('wifi', 'Sending invitation to 192.168.1.4\n', 'Uploading: [===  ] 40% \n', 'Uploading: [=====] 100% \nWaiting for result...\n', 'Result: OK\n').map((v) => v.phase), ['connect', 'write', 'check', 'restart']);
 }
 
 // After sending: the signs of life are added without touching the program, and what the board says is judged
