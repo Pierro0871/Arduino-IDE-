@@ -143,23 +143,38 @@ export function makeTools(c: Ctx) {
       if (t && (await g.cmd('-thread-select ' + t.id)).ok) (l = (await g.cmd('-stack-list-frames 0 11')).data.stack ?? []), (at = l.find((f) => mine(f.file ?? f.fullname)));
     }
     if (at) await g.cmd('-stack-select-frame ' + at.level);
-    const vars = at ? ((await g.cmd('-stack-list-variables --all-values')).data.variables ?? []).map((v: any) => ({ name: v.name, value: plain(v.value) })) : [];
+    const vars = at ? ((await g.cmd('-stack-list-variables --all-values')).data.variables ?? []).map((v: any) => ({ name: v.name, value: plain(v.value) })).filter((v: any) => !/@entry$/.test(v.name)) : [];
     const globals: { name: string; value: string }[] = [];
     for (const n of names) { const v = await value(n); if (v !== null) globals.push({ name: n, value: v }); }
     const seenAt: { name: string; value: string }[] = [];
     for (const n of watches) seenAt.push({ name: n, value: (await value(n)) ?? 'inconnu ici' });
     c.tell('debug', { state: 'stopped', file: at && path.basename(at.file ?? at.fullname), line: at && Number(at.line), func: at?.func, deep: !!at && at.level !== '0', crash: s.signal && !/^(0|SIGINT|SIGTRAP)$/.test(s.signal) ? s.signal : undefined, vars, globals, watches: seenAt, stack: l.filter((f) => mine(f.file ?? f.fullname)).map((f) => ({ func: f.func, file: path.basename(f.file ?? f.fullname), line: Number(f.line) })) });
   }
-  let stepping = false;
+  let stepping: '' | 'next' | 'step' | 'finish' = '', leaving = false, hops = 0, from = ''; // from: the line where the step began
   async function stopped(s: Stop) {
     onStop?.();
     if (quietStop || !gdb) return;
     // the end of loop(): the next line of the program is the first one of loop()
-    if (stepping && !mine(s.file) && s.reason !== 'breakpoint-hit') {
-      stepping = false;
+    const back = leaving && (s.reason !== 'breakpoint-hit' || `${s.func}:${s.line}` === from), crash = !!s.signal && !/^(0|SIGINT|SIGTRAP)$/.test(s.signal);
+    leaving = false;
+    if (stepping && back && mine(s.file) && `${s.func}:${s.line}` === from) return void gdb.cmd('-exec-' + stepping); // the rest of the same line
+    if (stepping && !mine(s.file) && !crash && (back || s.reason !== 'breakpoint-hit')) {
+      // inside a function of the system: out of it at once (« skip -gfi » of gdb also skips the functions of the program)
+      if (hops++ < 40) {
+        const l = ((await gdb.cmd('-stack-list-frames 0 11')).data.stack ?? []) as any[], k = l.findIndex((f) => mine(f.file ?? f.fullname));
+        if (k > 0 && (await gdb.cmd('-stack-select-frame ' + (k - 1))).ok && (await gdb.cmd('-exec-finish')).ok) return void (leaving = true);
+        // a function of the chip itself, unknown to gdb: the address where it goes back
+        if (k < 0 && !s.file) {
+          const b = (await gdb.cmd('-break-insert -t -h *$ra')).data.bkpt;
+          if (mine(b?.file ?? b?.fullname)) return (leaving = true), void gdb.cmd('-exec-continue');
+          if (b) await gdb.cmd('-break-delete ' + b.number);
+        }
+      }
+      stepping = '';
       if ((await gdb.cmd('-break-insert -t -h loop')).ok) return void gdb.cmd('-exec-continue');
     }
-    stepping = false;
+    stepping = '';
+    from = `${s.func}:${s.line}`;
     await show(s);
   }
   /** Runs something while the board is stopped, then lets it go on. */
@@ -189,8 +204,6 @@ export function makeTools(c: Ctx) {
     say('Lecture du programme');
     const g = (gdb = new Gdb(path.join(info.toolchain_path, info.toolchain_prefix + '-gdb'), [elf], (x) => void stopped(x), () => { if (!quietStop) c.tell('debug', { state: 'running' }); }, (why) => { if (gdb === g) fail('Le débogueur s’est arrêté. ' + why.trim().split('\n').pop()); }));
     for (const x of ['mi-async on', 'trust-readonly-sections on', 'backtrace limit 12', 'print elements 80', 'breakpoint pending off']) await g.cmd('-gdb-set ' + x);
-    // the libraries are not visited line by line
-    await g.cmd('skip -gfi */packages/*'), await g.cmd('skip -gfi */libraries/*'), await g.cmd('skip -gfi */esp-idf/*');
     // reading the names of the system takes a few seconds: during the sending, not at the first stop
     const warm = (async () => { for (const x of ['vPortTaskWrapper', 'loopTask', 'println']) await g.cmd('info scope ' + x, 60000); })();
     const testing = process.env.BLOCS_GDB; // the tests: a simulated board
@@ -356,9 +369,9 @@ export function makeTools(c: Ctx) {
         if (what === 'restart') { quietStop = true; await g.cmd('monitor reset halt'), await g.cmd('maintenance flush register-cache'); quietStop = false; return void (await g.cmd('-exec-continue')); }
         const x = ({ continue: '-exec-continue', next: '-exec-next', step: '-exec-step', finish: '-exec-finish' } as Record<string, string>)[what];
         if (!x) return;
-        stepping = what !== 'continue';
+        stepping = what === 'continue' ? '' : what as 'next', hops = 0, leaving = false;
         const r = await g.cmd(x);
-        if (!r.ok) (stepping = false), c.tell('toast', { level: 'warn', text: 'Impossible ici : ' + r.data.msg });
+        if (!r.ok) (stepping = ''), c.tell('toast', { level: 'warn', text: 'Impossible ici : ' + r.data.msg });
       },
       debugSet: async (name: string, v: string) => {
         if (!gdb || gdb.running) return;

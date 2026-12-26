@@ -8,6 +8,7 @@ export interface Project {
   workspace: any;
   circuit: Part[] | Circuit | any[];
   drawings?: Drawing[];
+  libs?: unknown[]; // libraries turned into blocks
   lcdAnims?: LcdAnim[];
   web?: any; // the web page of the ESP32
   screenTests?: any; // the tests of the screen

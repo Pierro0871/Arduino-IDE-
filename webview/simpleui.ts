@@ -14,12 +14,12 @@ comp_sd_csv comp_sd_delete comp_sd_exists comp_touch_xy comp_rfid_uid comp_bt_nu
 comp_lcd_scroll comp_lcd_clear_line comp_lcd_icon comp_lcd_cursor comp_lcd_menu comp_scr_splash comp_scr_night comp_scr_text comp_scr_font comp_scr_transition comp_scr_chart comp_scr_blink comp_scr_message_off comp_scr_message_on comp_scr_ask comp_scr_ask_keys comp_scr_read comp_scr_log qr_wifi qr_page comp_scr_show comp_scr_sleep comp_scr_setting comp_scr_anim comp_scr_film comp_scr_symbol comp_scr_bgfx
 comp_tm_anim comp_tm_clock comp_tm_bright comp_seg_draw comp_seg_anim comp_seg_chrono comp_seg_pause comp_seg_end comp_seg_time comp_seg_off comp_seg_set_num comp_seg_date comp_lcd_contrast comp_lcd_dim
 comp_oled_pattern comp_oled_brightness comp_oled_pixel comp_oled_line comp_oled_graph`.split(/\s+/));
-const PRO_CATS = new Set(['BIBLIO', 'LISTES']);
+const PRO_CATS = new Set(['BIBLIO', 'LIBS', 'LISTES']);
 state.hidden = (type) => state.simple && PRO_BLOCKS.has(type);
 
 /** Menu entries left out (their French text). */
 const PRO_MENUS = new Set(['Assistant de projet…', 'Versions précédentes…', 'Écrire dans le sketch', 'Ouvrir dans Wokwi', 'Ouvrir dans Tinkercad', 'Copier le montage pour Wokwi (diagram.json)', 'Tableau de bord (écran couleur)…', 'Ajouter une étiquette…', 'Ajouter un cadre…', 'Bibliothèque de composants…', 'Mesurer',
-  'Sprites', 'Éditeur de page', 'Animations LCD', 'Caractères LCD', 'Mes polices', 'Machine à états…', 'Nouvelle fonction…', 'C++ à côté des blocs', 'Écrire en C++ (mode code)', 'Pas à pas', 'Vérifier l’écran tout seul…', 'Scénarios (enregistrer, rejouer)…', 'Enlever tous les points d’arrêt', 'Mémoire de la carte…',
+  'Sprites', 'Éditeur de page', 'Animations LCD', 'Caractères LCD', 'Mes polices', 'Machine à états…', 'Nouvelle fonction…', 'Blocs d’une bibliothèque…', 'Transformer du C++ en blocs…', 'Déboguer bloc par bloc (ESP32-S3, C3)', 'C++ à côté des blocs', 'Écrire en C++ (mode code)', 'Pas à pas', 'Vérifier l’écran tout seul…', 'Scénarios (enregistrer, rejouer)…', 'Enlever tous les points d’arrêt', 'Mémoire de la carte…',
   'Comparer carte et simulation…', 'Étalonner les capteurs…', 'Téléverser par Wi-Fi (ESP32)…', 'Bibliothèques Arduino…', 'Espace de travail', 'Câblage', 'Schéma']);
 export function simpleMenu<T extends { label: string } | '-'>(items: T[]): T[] {
   if (!state.simple) return items;

@@ -131,7 +131,7 @@ const EN: Record<string, string> = {
   'temps restant du minuteur %1 (secondes)': 'time left on timer %1 (seconds)',
   'code C++ %1': 'C++ code %1',
   'Une ligne de C++ écrite telle quelle dans le programme.': 'A line of C++ written as is in the program.',
-  'fonction C++ %1 (gardée telle quelle)': 'C++ function %1 (kept as is)',
+  'C++ gardé tel quel : %1': 'C++ kept as is: %1',
   'Une fonction recopiée telle quelle depuis le code importé.': 'A function copied as is from the imported code.',
   // dropdowns
   'allumer': 'turn on', 'éteindre': 'turn off', '13 (intégrée)': '13 (built-in)', 'sortie': 'output', 'entrée (bouton)': 'input (button)',

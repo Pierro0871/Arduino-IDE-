@@ -63,7 +63,7 @@ Blockly.blockRendering.register('blocs', Renderer);
 
 /** Picture of a category, by what it holds (its name changes with the language). */
 const PICS: Record<string, string> = {
-  MONTAGE: 'board', MODELES: 'library', BIBLIO: 'book', TEXTES: 'glyph', VARIABLE: 'box', LISTES: 'list', PROCEDURE: 'fn',
+  MONTAGE: 'board', MODELES: 'library', BIBLIO: 'glyph', LIBS: 'book', TEXTES: 'glyph', VARIABLE: 'box', LISTES: 'list', PROCEDURE: 'fn',
   arduino_led: 'bulb', arduino_button: 'press', event_every: 'clock', arduino_tone_duration: 'note', arduino_display_setup: 'digits', arduino_serial_print: 'code', wifi_connect: 'wifi',
   controls_if: 'fork', controls_repeat_ext: 'sync', math_number: 'calc', test_egal: 'check',
 };

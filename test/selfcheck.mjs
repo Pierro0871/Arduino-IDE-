@@ -68,6 +68,26 @@ assert.strictEqual(im.codeToBlocks('void setup(){ pinMode(13, OUTPUT);} void loo
 assert.strictEqual(im.codeToBlocks('int x=0;\nvoid setup(){}\nvoid loop(){ switch(x){ case 1: x=2; break; case 2: x=3; break; default: x=0; } }').untranslated, 0);
 const withConst = JSON.stringify(im.codeToBlocks('const int LED = 9;\nvoid setup(){ pinMode(LED, OUTPUT);}\nvoid loop(){ analogWrite(LED, 128); }').workspace);
 assert(withConst.includes('arduino_analog_write') && !withConst.includes('arduino_raw'));
+// the servo of the program becomes a part, the variables keep their C++ type, what has no block is listed with its line
+const big = im.codeToBlocks('#include <Servo.h>\nServo bras;\nunsigned long debut = 0;\nint n;\nvoid setup(){ bras.attach(9); TCCR1B = 0; }\nvoid loop(){ bras.write(90); n++; debut = millis(); }', { parts: true });
+assert.deepStrictEqual(big.parts, [{ type: 'servo', name: 'bras', pin: '9' }]);
+assert(JSON.stringify(big.workspace).includes('"PART":"@0"') && JSON.stringify(big.workspace).includes('imp_unsigned-long:debut'));
+assert.deepStrictEqual(big.left.map((l) => [l.code, l.line]), [['TCCR1B = 0;', 5]]);
+// C++ beside the blocks: the words that can be changed, the block of a line
+const cl = await load('webview/codewords.ts');
+assert.strictEqual(cl.lineHtml('delay(500); // 3 fois "x"').match(/class="cw"/g).length, 1);
+assert(cl.lineHtml('digitalWrite(D8, HIGH);').includes('>HIGH</i>') && !cl.lineHtml('digitalWrite(D8, HIGH);').includes('>8<'));
+assert.strictEqual(cl.blockAt(new Map([['si', [2, 6]], ['led', [3, 3]]]), 3), 'led');
+
+// An installed library → what its blocks need
+const la = await load('src/libapi.ts'), libDir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-lib-'));
+fs.writeFileSync(path.join(libDir, 'Ecran.h'), '#define ECRAN_BLANC 1\nclass Ecran : public Print {\n public:\n  Ecran(int cs, int dc, int rst = -1);\n  Ecran(int rst = -1);\n  bool begin(uint8_t adresse = 0x3C);\n  void texte(const char *t, int x);\n  float mesure() const { if (a) { return 1; } return 0; }\n private:\n  void secret();\n  int a;\n};\nextern Ecran ECRAN;\n');
+const api = la.apiOf('Ecran', libDir);
+assert.strictEqual(api.classes[0].ready, 'ECRAN');
+assert.deepStrictEqual(api.classes[0].methods.map((m) => m.name), ['begin', 'texte', 'mesure', 'print', 'println']);
+assert.deepStrictEqual(api.classes[0].ctors[0].map((p) => p.n), ['cs', 'dc', 'rst']);
+assert.deepStrictEqual(api.classes[0].methods[1].ps, [{ n: 't', t: 'const char*' }, { n: 'x', t: 'int' }]);
+fs.rmSync(libDir, { recursive: true });
 
 // Simulator: the real Servo library moves two servos on Uno and Mega (pulses of 0.54 to 2.4 ms on D6 and D7)
 const simEntry = path.join(process.cwd(), 'test', '.sim-entry.ts');

@@ -16,7 +16,8 @@ Pour remplacer l’Arduino IDE :
 
 - **Cartes** : options de la carte avec les réglages conseillés, envoi par Wi-Fi (ESP32), même programme sur plusieurs cartes, fichiers `.bin` et `.hex`, aide pas à pas quand une carte ne répond plus.
 - **Éditeur** : explication de chaque mot au survol, `F2` pour renommer partout, `Ctrl+Maj+F` pour chercher dans tous les fichiers, erreurs réparées en un clic.
-- **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables.
+- **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables. Il marche aussi sur les blocs : « Bloc suivant » allume le bloc que la carte va faire.
+- **Blocs et C++** : côte à côte, change un nombre d’un côté ou de l’autre. Un programme C++ devient des blocs, et les fonctions d’une bibliothèque installée aussi.
 - **Projets** : exemples Arduino et ceux de chaque bibliothèque, bibliothèques `.zip`, projets de l’Arduino IDE ouverts à leur place, projet complet dans un seul fichier.
 
 Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exister, avec les mêmes fonctions.
@@ -405,3 +406,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.0.0** : **Blocs Studio**, le logiciel Windows indépendant. Aussi : contrôle après l’envoi, carte reconnue seule, dépanneur pour chaque composant, câblage un fil à la fois, bouton « Réparer », menus illustrés pour les écrans couleur, recherche partout (Ctrl+K).
 - **4.1.0** : nouveau design « effet verre » (liquid glass) dans l'extension et Blocs Studio, en sombre et en clair. Le réglage est dans Préférences.
 - **4.2.0** : Blocs Studio remplace l’Arduino IDE. Options de la carte, envoi par Wi-Fi, dépannage d’une carte bloquée, fichiers .bin et .hex, plusieurs cartes à la fois, aide sur chaque mot, renommer partout, erreurs réparées en un clic, débogueur pour ESP32-S3 et C3, exemples, bibliothèques .zip, projets de l’IDE, projet complet en un fichier, cartes Uno sans Internet, compilation ESP32 plus rapide.
+- **4.3.0** : blocs et C++ liés (cliquer, changer un nombre ou un texte dans le C++ change le bloc), import du C++ plus complet avec la liste de ce qui reste, débogueur bloc par bloc sur ESP32-S3 et C3, blocs créés à partir d’une bibliothèque installée.

@@ -9,11 +9,8 @@ import { lang, t, translateBlockJson } from './i18n';
 import { symbolOptions } from './film';
 const defineBlocks = (defs: any[]) => Blockly.defineBlocksWithJsonArray(translateBlockJson(defs));
 
-export const LIST_TYPE = 'Liste';
-export const TEXT_TYPE = 'Texte';
-export const TEXT_LIST_TYPE = 'ListeTexte';
-export const TEXT_LIST_SIZE = 16;
-export const LIST_SIZE = 32;
+import { LIST_SIZE, LIST_TYPE, TEXT_LIST_SIZE, TEXT_LIST_TYPE, TEXT_TYPE } from './blocktypes';
+export { LIST_SIZE, LIST_TYPE, TEXT_LIST_SIZE, TEXT_LIST_TYPE, TEXT_TYPE };
 
 const DIGITAL_PINS: [string, string][] = [];
 /** The pins for an LED, each with the name of the LED wired on it (« 9 · Alarme »), so the LED is found by its name. */
@@ -319,6 +316,7 @@ export const toolbox = translateBlockJson({
     { kind: 'category', name: 'Mon montage', colour: HUES.comp, custom: 'MONTAGE' },
     { kind: 'category', name: 'Modèles', colour: HUES.model, custom: 'MODELES' },
     { kind: 'category', name: 'Ma bibliothèque', colour: HUES.list, custom: 'BIBLIO' },
+    { kind: 'category', name: 'Bibliothèques', colour: HUES.cpp, custom: 'LIBS' },
     { kind: 'sep' },
     {
       kind: 'category', name: 'Sorties', colour: C_OUT, contents: [
@@ -1147,7 +1145,11 @@ defineBlocks([
     previousStatement: null, nextStatement: null, colour: HUES.cpp, tooltip: 'Une ligne de C++ écrite telle quelle dans le programme.',
   },
   {
-    type: 'arduino_raw_def', message0: 'fonction C++ %1 (gardée telle quelle)', args0: [{ type: 'field_label_serializable', name: 'TITLE', text: '' }],
+    type: 'arduino_raw_value', message0: 'valeur C++ %1', args0: [{ type: 'field_input', name: 'CODE', text: '0' }],
+    output: null, colour: HUES.cpp, tooltip: 'Une valeur écrite en C++ : une case de tableau, la fonction d’une bibliothèque…',
+  },
+  {
+    type: 'arduino_raw_def', message0: 'C++ gardé tel quel : %1', args0: [{ type: 'field_label_serializable', name: 'TITLE', text: '' }],
     colour: HUES.cpp, tooltip: 'Une fonction recopiée telle quelle depuis le code importé.',
   },
 ]);

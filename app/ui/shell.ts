@@ -48,6 +48,7 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
+  if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (!e.data?.blocs) return;
   for (const [view, f] of frames) if (e.source === f.contentWindow) return void call('toExtension', view, e.data.m);
 });
@@ -114,7 +115,7 @@ async function menu(what: string) {
 /* ---------- C++ ---------- */
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
-  <button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
+  <button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
   <div class="tabs" role="tablist"></div><div id="c-row"><div id="c-ed"></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-list"></div><pre id="c-text"></pre></div>`;
 let ed: EditorView | undefined, cur = '';
@@ -312,9 +313,9 @@ $('#c-list').onclick = async (e) => {
   goTo(ed!, Number(b.dataset.l), Number(b.dataset.c));
 };
 /** A compilation or a sending asked by the person: one at a time, with its result in the page. */
-async function job(f: () => Promise<any>): Promise<any> {
+async function job(f: () => Promise<any>, stay = false): Promise<any> {
   if (busy) return toast('warn', 'Attends la fin de ce qui est en cours.');
-  if (page !== 'code') await go('code');
+  if (page !== 'code' && !stay) await go('code');
   await saveNow();
   await readAll();
   const files = filesNow();
@@ -345,6 +346,17 @@ $('#c-copy').onclick = () => void navigator.clipboard.writeText($('#c-text').tex
 $('#c-fold').onclick = () => $('#p-code').classList.toggle('folded');
 const tidyNow = () => { if (!ed) return; const t = ed.state.doc.toString(), n = tidy(t); if (n !== t) { const l = ed.state.doc.lineAt(ed.state.selection.main.head).number; ed.dispatch({ changes: { from: 0, to: t.length, insert: n } }); goTo(ed, l); } };
 $('#c-tidy').onclick = tidyNow;
+$('#c-toblocks').onclick = async () => {
+  await saveNow();
+  const code = await call('read', S.name + '.ino');
+  if (!/\bloop\s*\(/.test(code)) return toast('warn', 'Il faut un programme avec setup() et loop().');
+  if (!(await confirm_('Transformer ce programme en blocs ? Les blocs actuels du projet seront remplacés (Ctrl+Z dans les blocs les fait revenir).', 'Transformer'))) return;
+  const fresh = !frames.has('blocsArduino');
+  await go('blocs');
+  // a page of blocks that opens needs a moment before it listens
+  if (fresh) await new Promise((ok) => setTimeout(ok, 3000));
+  sendTo('blocsArduino', { type: 'importCode', code });
+};
 $('#c-blocks').onclick = async () => {
   if (!(await confirm_('Remplacer ce programme par celui des blocs ? Ce que tu as tapé ici sera perdu.', 'Remplacer'))) return;
   await call('write', S.name + '.ino', '');
@@ -418,6 +430,32 @@ setupDebug({
   },
   start: () => job(async () => { await call('debugBreaks', allBreaks()); return call('debug', fq, portNow()); }),
 });
+/** The debugger asked by the blocks: they know their lines, the board and its port are here. */
+let byBlocks = false, starting = false;
+/** The options that the board of the blocks needs (flash of the C3 SuperMini…), and those that the person chose. */
+async function fullOf(f: string) {
+  const opts = (x: string) => Object.fromEntries((x.split(':')[3] ?? '').split(',').filter(Boolean).map((o) => o.split('=') as [string, string])), all = { ...opts(await call('fqbn', baseOf(f))), ...opts(f) };
+  return baseOf(f) + (Object.keys(all).length ? ':' + Object.entries(all).map((o) => o.join('=')).join(',') : '');
+}
+async function blockDebug(m: any) {
+  const file = S.name + '.ino', lines = (l: number[]) => l.map((line) => ({ file, line }));
+  if (m.op === 'do') return call('debugDo', m.what);
+  if (m.op === 'stop') return call('debugStop');
+  if (m.op === 'breaks') return call('debugBreaks', lines(m.breaks));
+  if (m.op === 'set') return call('debugSet', m.name, m.value).catch(() => call('debugDo', 'refresh'));
+  const no = (error: string) => sendTo('blocsArduino', { type: 'debugState', d: { state: 'off', error } });
+  if (busy) return no('Attends la fin de ce qui est en cours.');
+  if (!portNow()) return no('Branche d’abord la carte en USB.');
+  byBlocks = starting = true;
+  try {
+    await job(async () => {
+      await call('debugBreaks', lines(m.breaks)), await call('debugNames', m.names, []);
+      const r = await call('debug', await fullOf(m.fqbn), portNow());
+      if (r && !r.ok && byBlocks) no(r.text?.split('\n')[0] || 'Le programme ne se compile pas : regarde la page Code.'), (byBlocks = false), void go('code');
+      return r;
+    }, true);
+  } catch { no('Le débogueur n’a pas démarré.'), (byBlocks = false); } finally { starting = false; }
+}
 $('#c-debug').onclick = () => (debugging() ? void act('close') : void startDebug());
 setShell({
   board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), search: () => void search(),
@@ -721,7 +759,7 @@ studio.on((kind, d) => {
     if (d.text !== undefined) return serialText(d.text);
     drawSerial(d.state === 'off' ? '' : d.state);
     if (d.error) toast('error', d.error);
-  } else if (kind === 'debug') told(d);
+  } else if (kind === 'debug') { if (starting && d.state !== 'off') starting = false; told(d); if (byBlocks && !starting) sendTo('blocsArduino', { type: 'debugState', d }), d.state === 'off' && (byBlocks = false); }
   else if (kind === 'zip') void zip(d.file);
   else if (kind === 'pack') setTimeout(() => unpack(d), 600);
   else if (kind === 'card') {

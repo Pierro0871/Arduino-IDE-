@@ -6,7 +6,7 @@ import { icon } from './icons';
 /** Editors that take the whole window. */
 const FULL = ['drawings', 'sprite-dlg', 'page-dlg', 'menu-dlg', 'lcd-dlg', 'glyph-dlg', 'font-dlg', 'dash-dlg', 'seg-dlg', 'web-dlg', 'sm-dlg'];
 /** Windows that open at the right, over the panels: always the same place. */
-const SIDE = ['hist-dlg', 'prefs-dlg', 'share-dlg', 'board-dlg', 'cal-dlg', 'cmp-dlg', 'mem-dlg', 'mir-dlg', 'spd-dlg', 'scrfix-dlg', 'test-dlg', 'st-dlg', 'scn-dlg', 'ba-dlg', 'wup-dlg', 'explain-dlg', 'why-dlg', 'lib-dlg', 'tidy-dlg', 'rep-dlg', 'ideas', 'curve-dlg', 'custom-dlg', 'swap-dlg', 'sd-dlg'];
+const SIDE = ['imp-dlg', 'hist-dlg', 'prefs-dlg', 'share-dlg', 'board-dlg', 'cal-dlg', 'cmp-dlg', 'mem-dlg', 'mir-dlg', 'spd-dlg', 'scrfix-dlg', 'test-dlg', 'st-dlg', 'scn-dlg', 'ba-dlg', 'wup-dlg', 'explain-dlg', 'why-dlg', 'lib-dlg', 'tidy-dlg', 'rep-dlg', 'ideas', 'curve-dlg', 'custom-dlg', 'swap-dlg', 'sd-dlg'];
 /** Signs used as icons in the buttons, and the drawn icon that replaces each. */
 const SIGNS: Record<string, string> = { '✏': 'pencil', '⌫': 'eraser', '╱': 'line', '▭': 'rect', '◯': 'circle', '🪣': 'fill', '🖌': 'brush', '▦': 'pattern', '📥': 'export', '↶': 'undo', '↷': 'redo', '🗑': 'trash', '📋': 'menu', '📄': 'page', '➕': 'plus', '▬': 'bar', '☺': 'smile', '?': 'help' };
 const LEAD = /^(?:(?![▶⏸⏹])[\p{Extended_Pictographic}▭▦ƒ↕]\uFE0F?\s*)+(?=\S)/u;

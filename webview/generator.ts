@@ -1,3 +1,4 @@
+import { kindOf, objectOf, type LibCall, type Par } from './libblocks';
 import { lookIcons, lookTools, menuLookCode, partCpp } from './menulook';
 import { fastTft } from './fasttft';
 import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
@@ -48,6 +49,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
   setups: Map<string, string> = new Map();
   mainSetup = '';
   mainLoop = '';
+  serialSpeed = ''; // « Serial.begin(115200); » written in C++
   events: string[] = [];
   sequences = 0; // « en même temps que le reste » blocks already written
   melodies = new Map<string, string>(); // notes → name of the table
@@ -97,6 +99,7 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     this.stepVars = [];
     this.mainSetup = '';
     this.mainLoop = '';
+    this.serialSpeed = '';
     if (!this.nameDB_) this.nameDB_ = new Blockly.Names(this.RESERVED_WORDS_);
     else this.nameDB_.reset();
     this.nameDB_.setVariableMap(workspace.getVariableMap());
@@ -108,16 +111,18 @@ class ArduinoGenerator extends Blockly.CodeGenerator {
     for (const v of workspace.getAllVariables()) {
       const name = this.nameDB_.getName(v.getId(), Blockly.Names.NameType.VARIABLE);
       const isText = v.type === TEXT_TYPE || this.textVars.has(v.getId());
+      const own = cType(v.getId());
       this.stepVars.push({ name, type: isText ? TEXT_TYPE : v.type, label: v.name });
       if (v.type === LIST_TYPE) decl.push(`float ${name}[${LIST_SIZE}];`);
       else if (isText) decl.push(`String ${name} = "";`);
       else if (v.type === TEXT_LIST_TYPE) decl.push(`String ${name}[${TEXT_LIST_SIZE}];`);
-      else decl.push(`float ${name} = 0;`);
+      else decl.push(`${own ?? 'float'} ${name} = 0;`);
     }
     if (decl.length) this.definitions.set('variables', decl.join('\n'));
   }
 
   finish(_code: string): string {
+    if (this.serialSpeed) this.setups.set('serial', this.serialSpeed);
     if (this.events.length) {
       const two = screenIndex(this).length > 1;
       // Events are checked at each turn of loop() and while waiting (attendre replaces delay).
@@ -239,7 +244,10 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
         const end = text.indexOf('\u0002', i);
         const id = text.slice(i + 1, end);
         if (ch === '\u0001') open.set(id, line);
-        else this.lineMap.set(id, [open.get(id) ?? line, line]);
+        else {
+          const from = open.get(id) ?? line;
+          this.lineMap.set(id, [from, line > from && out.endsWith('\n') ? line - 1 : line]); // the end of the line is not the next line
+        }
         i = end;
         continue;
       }
@@ -321,6 +329,18 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
   }
 }
 
+/** A variable that comes from imported C++ keeps its type: its id says it (« imp_unsigned-long:debut »). */
+export const cType = (id: string): string | null => /^imp_((?:unsigned-)?(?:long|int|char)|float|bool|byte|word|size_t|u?int(?:8|16|32)_t):/.exec(id)?.[1].replace('-', ' ') ?? null;
+/** A value that is a whole number for sure. */
+function whole(b: Blockly.Block | null): boolean {
+  if (!b) return false;
+  if (b.type === 'math_number') return Number.isInteger(Number(b.getFieldValue('NUM')));
+  if (b.type === 'variables_get') { const c = cType(b.getFieldValue('VAR')); return !!c && c !== 'float'; }
+  if (b.type === 'math_arithmetic') return ['ADD', 'MINUS', 'MULTIPLY'].includes(b.getFieldValue('OP')) && whole(b.getInputTargetBlock('A')) && whole(b.getInputTargetBlock('B'));
+  if (b.type === 'math_modulo') return whole(b.getInputTargetBlock('DIVIDEND')) && whole(b.getInputTargetBlock('DIVISOR'));
+  return ['arduino_analog_read', 'math_map', 'math_random_int'].includes(b.type);
+}
+
 /** A condition (or a part of one) of a « si » or a « tant que », or a number compared there. */
 function watched(b: Blockly.Block): 'test' | 'number' | null {
   if (['logic_boolean', 'math_number', 'text'].includes(b.type)) return null;
@@ -353,7 +373,7 @@ const returnsText = (ws: Blockly.Workspace, name: string, vars: Set<string>): bo
 };
 /** A text goes from variable to variable and into the parameters of functions: looked at again until nothing changes. */
 function findTextVars(ws: Blockly.Workspace): Set<string> {
-  const vars = new Set<string>();
+  const vars = new Set<string>(ws.getAllVariables().map((v) => v.getId()).filter((id) => id.startsWith('imp_String:')));
   const blocks = ws.getAllBlocks(false).filter((b) => b.isEnabled());
   const sets = blocks.filter((b) => b.type === 'variables_set');
   const calls = blocks.filter((b) => b.type === 'procedures_callnoreturn' || b.type === 'procedures_callreturn');
@@ -378,6 +398,7 @@ const useNumberIn = (g: Gen) => g.definitions.set('versNombre', `// "2,5" → 2.
 float versNombre(String s) { s.replace(',', '.'); s.trim(); return s.toFloat(); }`);
 
 export const arduino = new ArduinoGenerator();
+export const reservedName = (n: string): boolean => (arduino as any).RESERVED_WORDS_.split(',').some((w: string) => w.toLowerCase() === n.toLowerCase());
 
 const f = arduino.forBlock as Record<string, (b: Blockly.Block, g: Gen) => string | Val | null>;
 
@@ -491,7 +512,12 @@ void dormir(float secondes) {
 }`);
   return `dormir(${sec});\n`;
 };
-f['arduino_millis'] = () => ['(float)millis()', Order.PREFIX];
+f['arduino_millis'] = (b) => {
+  // next to a variable that counts in « unsigned long », the exact time (a float loses the milliseconds after 4 hours)
+  const p = b.getParent(), exact = (x: Blockly.Block | null) => x?.type === 'variables_get' && cType(x.getFieldValue('VAR')) === 'unsigned long';
+  if (p?.type === 'variables_set' && cType(p.getFieldValue('VAR')) === 'unsigned long' || (p?.type === 'math_arithmetic' || p?.type === 'logic_compare') && [p.getInputTargetBlock('A'), p.getInputTargetBlock('B')].some(exact)) return ['millis()', Order.POSTFIX];
+  return ['(float)millis()', Order.PREFIX];
+};
 f['arduino_random_seed'] = () => `randomSeed(analogRead(${chip() === '8266' ? 'A0' : 'A5'}) + micros());\n`;
 f['arduino_tone'] = (b, g) => `tone(${rawPin(b, 'PIN')}, ${g.value(b, 'FREQ', Order.NONE, '440')});\n`;
 f['arduino_tone_duration'] = (b, g) => {
@@ -659,8 +685,9 @@ f['math_arithmetic'] = (b, g) => {
 };
 f['math_random_int'] = (b, g) =>
   [`random(${g.value(b, 'FROM', Order.NONE)}, ${g.value(b, 'TO', Order.ADDITIVE)} + 1)`, Order.POSTFIX];
-f['math_modulo'] = (b, g) =>
-  [`fmod(${g.value(b, 'DIVIDEND', Order.NONE)}, ${g.value(b, 'DIVISOR', Order.NONE)})`, Order.POSTFIX];
+f['math_modulo'] = (b, g) => whole(b)
+  ? [`${g.value(b, 'DIVIDEND', Order.MULTIPLICATIVE)} % ${g.value(b, 'DIVISOR', Order.PREFIX)}`, Order.MULTIPLICATIVE]
+  : [`fmod(${g.value(b, 'DIVIDEND', Order.NONE)}, ${g.value(b, 'DIVISOR', Order.NONE)})`, Order.POSTFIX];
 f['math_single'] = (b, g) => {
   const x = g.value(b, 'NUM', Order.NONE);
   const fn: Record<string, string> = {
@@ -718,8 +745,8 @@ f['math_change'] = (b, g) => {
 /* ---- Fonctions ---- */
 function procedureDef(b: Blockly.Block, g: Gen) {
   const name = g.getProcedureName(b.getFieldValue('NAME'));
-  const args = (b as any).getVarModels().map((v: Blockly.VariableModel) => (g.textVars.has(v.getId()) ? 'String ' : 'float ') + g.getVariableName(v.getId()));
-  const type = b.type !== 'procedures_defreturn' ? 'void' : returnsText(b.workspace, b.getFieldValue('NAME'), g.textVars) ? 'String' : 'float';
+  const args = (b as any).getVarModels().map((v: Blockly.VariableModel) => (g.textVars.has(v.getId()) ? 'String ' : (cType(v.getId()) ?? 'float') + ' ') + g.getVariableName(v.getId()));
+  const type = b.type !== 'procedures_defreturn' ? 'void' : returnsText(b.workspace, b.getFieldValue('NAME'), g.textVars) ? 'String' : cType('imp_' + String(b.data ?? '').replace(/^c:/, '').replace(' ', '-') + ':') ?? 'float';
   const ret = type === 'void' ? '' : type === 'String' ? asText(b, g, 'RETURN') : g.value(b, 'RETURN', Order.NONE);
   let body = g.statementToCode(b, 'STACK');
   if (type !== 'void') body += `${g.INDENT}return ${ret};\n`;
@@ -765,7 +792,9 @@ String texte(double x) {
   if (s.endsWith("0")) s.remove(s.length() - 1);
   s.replace('.', ',');
   return s;
-}`,
+}${g.ws?.getAllVariables().some((v) => /^(?!float)/.test(cType(v.getId()) ?? 'float')) ? `
+// les nombres entiers, sans rien perdre même quand ils sont très grands
+${['int', 'unsigned int', 'long', 'unsigned long', 'byte', 'bool'].map((k) => `String texte(${k} n) { return String(n); }`).join('\n')}` : ''}`,
   );
 }
 
@@ -1032,6 +1061,19 @@ f['comp_servo'] = (b, g) => {
 Servo servos[17];
 void servoAttach(uint8_t broche) { servos[broche].attach(broche, 544, 2400); }
 void servoWrite(uint8_t broche, float angle) { servos[broche].write((int)constrain(angle, 0, 180)); }`);
+  // the library « Servo » in the program too: it takes the same timer, so the blocks go through it
+  else if (!espCode() && b.workspace.getAllBlocks(false).some((x) => /^lib_/.test(x.type) && (x.saveExtraState?.() as any)?.header === 'Servo.h')) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde (par la bibliothèque Servo)
+#include <Servo.h>
+Servo servos[MAX_SERVOS];
+uint8_t servoBroches[MAX_SERVOS], servoNombre = 0;
+void servoAttach(uint8_t broche) {
+  if (servoNombre >= MAX_SERVOS) return;
+  servoBroches[servoNombre] = broche;
+  servos[servoNombre++].attach(broche, 544, 2400);
+}
+void servoWrite(uint8_t broche, float angle) {
+  for (uint8_t i = 0; i < servoNombre; i++) if (servoBroches[i] == broche) servos[i].write((int)constrain(angle, 0, 180));
+}`);
   else if (espCode()) g.definitions.set('servo', `// Servomoteurs : impulsion de 0,5 à 2,4 ms, 50 fois par seconde (le PWM de l'ESP32 s'en charge)
 #if ESP_ARDUINO_VERSION_MAJOR < 3
 uint8_t servoCanal[40], servoSuivant = 15;  // en partant de la fin : tone() et analogWrite() prennent les premiers
@@ -3444,17 +3486,52 @@ f['timer_done'] = (b, g) => (useChrono(g), [`(minuteurReste(${b.getFieldValue('N
 f['timer_left'] = (b, g) => (useChrono(g), [`minuteurReste(${b.getFieldValue('N')})`, Order.POSTFIX]);
 
 /* ---- C++ gardé tel quel ---- */
-f['arduino_raw'] = (b) => String(b.getFieldValue('CODE') ?? '') + '\n';
+f['arduino_raw'] = (b, g) => {
+  const code = String(b.getFieldValue('CODE') ?? '');
+  // the speed of the serial link is set once, before everything else
+  if (/^\s*Serial\.begin\(\s*\w+\s*\);\s*$/.test(code)) return (g.serialSpeed = code.trim()), '';
+  return code + '\n';
+};
+f['arduino_raw_value'] = (b) => {
+  const code = String(b.getFieldValue('CODE') ?? '').trim() || '0';
+  return [code, /^[\w.]+$|^'.*'$|^\w[\w.]*[([][^()[\]]*[)\]]$/.test(code) ? Order.ATOMIC : Order.NONE];
+};
 f['arduino_raw_def'] = (b, g) => {
   const code = String(b.data ?? '');
-  if (!code.includes('{')) {
-    g.definitions.set('raw:' + b.id, code); // #include, global objects: at the top
+  const sig = /^[^{;=#]*\)\s*(?=\{)/.exec(code)?.[0].trim();
+  if (!sig) {
+    g.definitions.set('raw:' + b.id, code); // #include, tables, structures, global objects: at the top
     return null;
   }
-  const sig = /^[^{]*/.exec(code)?.[0].trim();
-  if (sig) g.prototypes.set('raw:' + b.id, sig + ';');
+  g.prototypes.set('raw:' + b.id, sig + ';');
   g.functions.set('raw:' + b.id, code);
   return null;
+};
+
+/* ---- Blocs d'une bibliothèque installée (libblocks.ts) ---- */
+const libArgs = (b: Blockly.Block, g: Gen, ps: Par[], top = false) => ps.map((p, k) => {
+  const k0 = kindOf(p.t), v = g.value(b, 'P' + k, Order.NONE, p.d ?? (k0 === 'text' ? '""' : '0'));
+  if (k0 !== 'text' || top || /^"(?:[^"\\]|\\.)*"$|^F\(/.test(v)) return v;
+  useTexte(g);
+  return /String/.test(p.t) ? `texte(${v})` : `texte(${v}).c_str()`;
+}).join(', ');
+const libHead = (a: LibCall, g: Gen) => g.definitions.set('lib:' + a.header, `#include <${a.header}>`);
+const libName = (b: Blockly.Block, g: Gen): string => (g as any).nameDB_.getName(String(b.getFieldValue('NAME')), 'LIB');
+f['lib_new'] = (b, g) => {
+  const a = (b as any).api as LibCall | undefined;
+  if (!a) return null;
+  libHead(a, g);
+  const args = libArgs(b, g, a.ps, true);
+  g.definitions.set('obj:' + b.id, `${a.cls} ${libName(b, g)}${args ? `(${args})` : ''};`);
+  return null;
+};
+f['lib_call'] = (b, g) => {
+  const a = (b as any).api as LibCall | undefined, obj = a?.ready ?? (objectOf(b) ? libName(objectOf(b)!, g) : '');
+  if (!a?.m) return b.outputConnection ? ['0', Order.ATOMIC] : '';
+  if (!obj) return b.outputConnection ? [`0 /* ⚠ pose d'abord le bloc « créer ${a.cls} » */`, Order.ATOMIC] : `// ⚠ pose d'abord le bloc « créer … = ${a.cls} »\n`;
+  libHead(a, g);
+  const code = `${obj}.${a.m.name}(${libArgs(b, g, a.ps)})`;
+  return b.outputConnection ? [code, Order.POSTFIX] : code + ';\n';
 };
 
 /* ---- Textes et listes de textes ---- */

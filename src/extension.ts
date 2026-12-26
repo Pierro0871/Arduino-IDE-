@@ -15,6 +15,7 @@ import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindow
 import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
+import { apiOf } from './libapi';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
 /** Blocs Studio: the same extension, in our own app (app/) instead of the Arduino IDE. */
@@ -722,6 +723,7 @@ function run(cmd: string, args: string[], onLine?: (line: string) => void, giveU
 }
 
 /** The libraries installed, the newer versions, and the space they take. */
+let libDirs: Lib[] = []; // the installed libraries, for their blocks
 async function sendLibs(webview: vscode.Webview, refreshIndex = false) {
   const cli = findCli();
   if (!cli) return void webview.postMessage({ type: 'libs', noCli: true });
@@ -1139,6 +1141,26 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
           webview.postMessage({ type: 'compileError', message: (e as Error).message });
         }
         break;
+      case 'libApiList':
+      case 'libApi': {
+        // blocks made from an installed library
+        const cli = findCli(), one = msg.type === 'libApi';
+        const none = (error: string) => webview.postMessage(one ? { type: 'libApi', api: null } : { type: 'libApiList', items: [], error });
+        if (!cli) { none('arduino-cli est introuvable : la liste des bibliothèques ne peut pas être lue.'); break; }
+        if (!one || !libDirs.length) {
+          const [mine, core] = await Promise.all([cliRun(cli, ['lib', 'list', '--format', 'json']), OUR_BOARDS.test(msg.fqbn) ? cliRun(cli, ['lib', 'list', '--fqbn', msg.fqbn, '--format', 'json']) : null]);
+          const read = (o: { out: string } | null) => { try { return o ? parseLibList(o.out) : []; } catch { return []; } };
+          libDirs = [...read(mine), ...read(core).filter((l) => !read(mine).some((x) => x.name === l.name))].filter((l) => l.dir).sort((a, b) => Number(b.user) - Number(a.user) || a.name.localeCompare(b.name));
+        }
+        if (!one) { webview.postMessage({ type: 'libApiList', items: libDirs.map(({ name, version, user }) => ({ name, version, user })), ...(libDirs.length ? {} : { error: 'Aucune bibliothèque installée sur cet ordinateur.' }) }); break; }
+        const lib = libDirs.find((l) => l.name === msg.name);
+        try {
+          webview.postMessage({ type: 'libApi', api: lib ? apiOf(lib.name, lib.dir!, libDirs.map((l) => l.dir!)) : null });
+        } catch {
+          none('');
+        }
+        break;
+      }
       case 'writeSketch':
         if (await writeSketch(msg.code, false, msg.quiet === true)) webview.postMessage({ type: 'written' });
         break;

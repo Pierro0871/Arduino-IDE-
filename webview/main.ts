@@ -52,7 +52,7 @@ import { openHome, type Page as HomePage } from './home';
 import { openSpriteEditor } from './sprites';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
-import { arduino } from './generator';
+import { arduino, reservedName } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Pca9685, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
@@ -61,7 +61,11 @@ import {
 } from './circuit';
 import { toWokwiDiagram, wokwiMissing } from './wokwi';
 import { blocksPng, circuitPng } from './export';
-import { codeToBlocks } from './importer';
+import { codeToBlocks, type Imported } from './importer';
+import { initCodeLink } from './codelink';
+import { blockAt, lineHtml } from './codewords';
+import { libBlocksFlyout, libPicks, newBlock, pickLibrary, setLibPicks } from './libblocks';
+import { blockDebugging, breaksChanged, heardDebug, initBlockDebug, startBlockDebug, stopBlockDebug } from './blockdebug';
 import { libraryNeeds, LibNeed } from './libraries';
 import { TUTORIALS, startTutorial } from './tutorials';
 import { diagnose } from './troubleshoot';
@@ -165,7 +169,7 @@ app.innerHTML = `
 <div id="main">
   <div id="center">
   <div id="blockly"></div>
-  <div id="code-pane" hidden><div class="code-pane-head"><b>C++ en direct</b><span class="hint">clique une ligne pour trouver son bloc</span><button id="code-pane-close" title="Fermer">✕</button></div></div>
+  <div id="code-pane" hidden><div class="code-pane-head"><b>C++ en direct</b><span class="hint">clique un nombre ou un texte pour le changer</span><button id="code-pane-close" title="Fermer">✕</button></div></div>
   <textarea id="code-edit" hidden spellcheck="false" aria-label="Code C++ du programme"></textarea>
   </div>
   <div id="splitter" title="Glisser pour redimensionner"></div>
@@ -797,7 +801,27 @@ let selectedBlock: string | null = null;
 function refreshCode() {
   lastCode = generate();
   const pre = $('#code');
-  pre.innerHTML = lastCode.split('\n').map((l, i) => `<span data-l="${i}">${esc(l) || ' '}</span>`).join('\n');
+  // the functions that the app adds by itself are folded: the program of the user is what matters here
+  const lines = lastCode.split('\n'), html = (from: number, to: number) => lines.slice(from, to).map((l, i) => `<span data-l="${from + i}">${(codeOverride === null ? lineHtml(l) : esc(l)) || ' '}</span>`).join('\n');
+  const own = new Set<number>();
+  for (const [a, b] of arduino.lineMap.values()) for (let i = a; i <= b; i++) own.add(i);
+  const names = new Set(arduino.stepVars.map((v) => v.name)), runs: { from: number; to: number; app: boolean }[] = [];
+  for (let i = 0; i < lines.length; ) {
+    let e = i, depth = 0, mine = codeOverride !== null || i < 2;
+    // a paragraph: up to an empty line outside the braces
+    for (; e < lines.length; e++) {
+      const l = lines[e];
+      if (!l.trim() && !depth && e > i) break;
+      depth += (l.match(/\{/g)?.length ?? 0) - (l.match(/\}/g)?.length ?? 0);
+      if (depth < 0) depth = 0;
+      if (own.has(e) || /^void (setup|loop)\(\)/.test(l) || names.has(/^(?=\w)[\w ]*?(\w+)(\[\d+\])? *(=|;)/.exec(l)?.[1] ?? '') || /^struct \w+;$/.test(l)) mine = true;
+    }
+    const last = runs[runs.length - 1];
+    if (last && last.app === !mine) last.to = e;
+    else runs.push({ from: i, to: e, app: !mine });
+    i = e;
+  }
+  pre.innerHTML = runs.map((r) => (r.app && r.to - r.from > 4 ? `<span class="code-app"><button data-fold>${esc(t('Fonctions ajoutées par l’appli'))} · ${r.to - r.from} ${esc(t('lignes'))}</button><span class="code-in">\n${html(r.from, r.to)}</span></span>` : html(r.from, r.to))).join('\n');
   highlightBlock(selectedBlock);
 }
 
@@ -817,7 +841,10 @@ function highlightBlock(id: string | null) {
 ws.addChangeListener((e: any) => {
   if (e.type === Blockly.Events.SELECTED) highlightBlock(e.newElementId ?? null);
 });
+initCodeLink($('#code'), { ws, generate: () => generate(), lines: () => arduino.lineMap, say: setStatus, t, locked: () => codeOverride !== null });
 $('#code').addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).tagName === 'INPUT') return;
+  if ((e.target as HTMLElement).closest('[data-fold]')) return void $('#code').classList.toggle('all');
   const span = (e.target as HTMLElement).closest('span[data-l]') as HTMLElement | null;
   if (!span) return;
   const l = Number(span.dataset.l);
@@ -937,6 +964,25 @@ Blockly.ContextMenuRegistry.registry.register({
   },
   weight: -9,
 });
+const chooseLibrary = () => pickLibrary({
+  ask: (lib) => vscode.postMessage(lib ? { type: 'libApi', name: lib } : { type: 'libApiList', fqbn: board.fqbn }),
+  done: (p, isNew) => {
+    // the object is needed once: it is put in the program at once
+    if (isNew && !p.ready && !ws.getBlocksByType('lib_new', false).some((b) => (b as any).api?.cls === p.cls)) {
+      const b = Blockly.serialization.blocks.append(newBlock(p) as any, ws) as Blockly.BlockSvg, r = ws.getMetricsManager().getContentMetrics(true);
+      b.moveBy(r.left + 20 - b.getRelativeToSurfaceXY().x, r.top + r.height + 30 - b.getRelativeToSurfaceXY().y);
+      setStatus(`${p.cls} : ${t('le bloc « créer » est posé. Ses fonctions sont dans « Bibliothèques ».')}`, 'ok');
+    } else setStatus(t('Les blocs sont dans « Bibliothèques »'), 'ok');
+    scheduleSave();
+    ws.refreshToolboxSelection();
+    const cat = (ws.getToolbox() as any)?.getToolboxItems().find((i: any) => i.toolboxItemDef_?.custom === 'LIBS');
+    if (cat) (ws.getToolbox() as any).setSelectedItem(cat);
+  },
+  removed: () => (scheduleSave(), ws.refreshToolboxSelection()),
+  manage: () => $('#libs-open').click(),
+});
+ws.registerButtonCallback('LIBPICK', chooseLibrary);
+ws.registerToolboxCategoryCallback('LIBS', (w) => libBlocksFlyout(w));
 ws.registerButtonCallback('BIBLIO', () =>
   manageLibrary(() => ws.refreshToolboxSelection(), (name, content) => vscode.postMessage({ type: 'saveFile', name, content })),
 );
@@ -1187,9 +1233,37 @@ function toggleBreakpoint(id: string) {
   if (on) breakpoints.add(id);
   paintBreakpoints();
   scheduleSave();
+  if (blockDebugging()) return void (breaksChanged(), setStatus(on ? t('La carte s’arrêtera sur ce bloc') : t('Point d’arrêt enlevé'), 'ok'));
   setStatus(on ? t('Point d’arrêt posé : lance la simulation, elle se mettra en pause sur ce bloc') : t('Point d’arrêt enlevé'), 'ok');
 }
 const isStep = (b?: Blockly.Block | null) => !!b && !b.isInFlyout && !b.outputConnection && (!!b.previousConnection || !!b.nextConnection);
+/* ---- The real board stops on the blocks (Blocs Studio, ESP32-S3 and C3) ---- */
+const canDebug = () => STUDIO && /^esp32:esp32:esp32(s3|c3)/.test(board.fqbn);
+const callsFunction = (b: Blockly.Block | null): boolean => !!b && (/^procedures_call/.test(b.type) || b.inputList.some((i) => i.connection?.type === Blockly.ConnectionType.INPUT_VALUE && callsFunction(i.connection.targetBlock())));
+let debugWaits = false; // the program must be in the project first
+initBlockDebug({
+  blockOf: (l) => blockAt(arduino.lineMap, l),
+  breaks: () => [...breakpoints].flatMap((id) => (arduino.lineMap.has(id) ? [arduino.lineMap.get(id)![0] + 1] : [])),
+  names: () => arduino.stepVars.filter((v) => v.type !== LIST_TYPE).map((v) => ({ name: v.name, label: v.label ?? v.name })),
+  first: () => {
+    const p = ws.getBlocksByType('arduino_programme', false)[0], b = p?.getInputTargetBlock('SETUP') ?? p?.getInputTargetBlock('LOOP') ?? p?.inputList.map((i) => i.connection?.targetBlock()).find(Boolean);
+    return b && arduino.lineMap.has(b.id) ? arduino.lineMap.get(b.id)![0] + 1 : null;
+  },
+  fqbn: () => board.fqbn,
+  mine: (func) => /^(setup|loop)$/.test(func) || ws.getAllBlocks(false).some((b) => /^procedures_def/.test(b.type) && arduino.getProcedureName(String(b.getFieldValue('NAME'))) === func),
+  enters: (id) => callsFunction(ws.getBlockById(id)),
+  light: (id) => { ws.highlightBlock(id); if (id) ws.centerOnBlock(id); },
+  tell: (m) => window.parent.postMessage({ shell: 'debug', ...m }, '*'),
+  say: setStatus,
+});
+function debugBlocks() {
+  if (blockDebugging()) return stopBlockDebug();
+  if (codeOverride !== null) return setStatus(t('Le débogueur suit les blocs : reviens aux blocs pour l’utiliser.'), 'busy');
+  if (runner) stopSim();
+  goStep('programmer');
+  debugWaits = true;
+  vscode.postMessage({ type: 'writeSketch', code: generate() });
+}
 Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_why',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
@@ -1201,7 +1275,7 @@ Blockly.ContextMenuRegistry.registry.register({
 Blockly.ContextMenuRegistry.registry.register({
   id: 'blocs_breakpoint',
   scopeType: Blockly.ContextMenuRegistry.ScopeType.BLOCK,
-  displayText: (scope) => '🔴 ' + (breakpoints.has(scope.block!.id) ? t('Enlever le point d’arrêt') : t('Arrêter la simulation ici')),
+  displayText: (scope) => '🔴 ' + (breakpoints.has(scope.block!.id) ? t('Enlever le point d’arrêt') : t('Arrêter ici (simulation et débogueur)')),
   preconditionFn: (scope) => (isStep(scope.block) ? 'enabled' : 'hidden'),
   callback: (scope) => scope.block && toggleBreakpoint(scope.block.id),
   weight: -12,
@@ -1427,19 +1501,70 @@ function setCodeMode(on: boolean) {
   modeCodeBtn.classList.toggle('on', on);
   refreshCode();
 }
-/** The code written in « mode code » becomes blocks again; what cannot be turned into blocks stays as C++. */
+/** A program in C++ becomes the blocks of the project; its servos and its LCD join the circuit. What has no block stays in C++. */
+function importCode(src: string): Imported & { added: string[] } {
+  const opts = new Map<string, Set<string>>(), TYPE = { digital: 'arduino_led', pwm: 'arduino_analog_write', analog: 'arduino_analog_read' };
+  const bench = new Blockly.Workspace();
+  const has = (kind: keyof typeof TYPE, pin: string) => {
+    if (!opts.has(kind)) opts.set(kind, new Set((bench.newBlock(TYPE[kind]).getField('PIN') as Blockly.FieldDropdown).getOptions(false).map((o) => String(o[1]))));
+    return opts.get(kind)!.has(pin);
+  };
+  let made: Imported;
+  try {
+    made = codeToBlocks(src, { pin: has, reserved: reservedName, parts: true });
+  } finally {
+    bench.dispose();
+  }
+  const taken = new Set<string>(), added: string[] = [];
+  const ids = made.parts.map((p) => {
+    const pin = p.pin === undefined ? undefined : /^A\d+$/.test(p.pin) ? 14 + Number(p.pin.slice(1)) : Number(p.pin);
+    const have = ed.circuit.parts.find((x) => x.type === p.type && !taken.has(x.id) && (p.type === 'lcd' || state.sim?.servos.some((v) => v.id === x.id && v.pin === pin)));
+    const part = have ?? ed.addFunction(p.type, Number.isFinite(pin) ? pin : undefined, undefined, ed.autoWire, p.rows === 4 ? { rows: 4 } : {});
+    if (!have) added.push(partLabel(ed.circuit, part));
+    taken.add(part.id);
+    return part.id;
+  });
+  state.circuit = ed.circuit;
+  loading = true;
+  try {
+    const text = JSON.stringify(made.workspace, (k, v) => (k === 'PART' && typeof v === 'string' && /^@\d+$/.test(v) ? ids[Number(v.slice(1))] ?? v : v));
+    Blockly.Events.setGroup(true);
+    ws.clear();
+    Blockly.serialization.workspaces.load(JSON.parse(text), ws, { recordUndo: true });
+    spreadBlocks(ws);
+  } finally {
+    Blockly.Events.setGroup(false);
+    loading = false;
+  }
+  refreshCode();
+  runChecks();
+  scheduleSave();
+  return { ...made, added };
+}
+/** What was done, and the list of what stayed in C++: a click goes to the block. */
+function importReport(r: Imported & { added: string[] }) {
+  document.getElementById('imp-dlg')?.remove();
+  const parts = r.added.length ? ` ${t('Ajouté au montage :')} ${r.added.join(', ')}.` : '';
+  if (!r.left.length) return setStatus(t('Tout le programme est en blocs.') + parts, 'ok');
+  const n = r.left.length;
+  setStatus(`${t('Programme en blocs')} · ${n} ${t(n > 1 ? 'morceaux gardés en C++' : 'morceau gardé en C++')}.${parts}`, 'busy');
+  const box = document.createElement('div');
+  box.id = 'imp-dlg';
+  box.innerHTML = `<div class="dr-panel" role="dialog" aria-label="${esc(t('Ce qui est resté en C++'))}" style="width:min(520px,94vw)"><div class="dr-head"><b>${esc(t('Ce qui est resté en C++'))}</b><button data-a="close" title="${esc(t('Fermer'))}">✕</button></div>
+    <p class="hint">${esc(t('Le programme fait la même chose qu’avant. Ces morceaux n’ont pas de bloc : ils sont gardés tels quels, dans des blocs gris. Clique pour en voir un.'))}${esc(parts)}</p>
+    <div class="imp-l">${r.left.map((l) => `<button data-id="${esc(l.id)}"><code>${esc(l.code.split('\n')[0].slice(0, 90))}${l.code.includes('\n') ? ' …' : ''}</code><span>${esc(t('ligne'))} ${l.line} · ${esc(t(l.why))}</span></button>`).join('')}</div></div>`;
+  document.body.append(box);
+  box.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (b?.dataset.a === 'close' || e.target === box) return box.remove();
+    const blk = b?.dataset.id ? (ws.getBlockById(b.dataset.id) as Blockly.BlockSvg | null) : null;
+    if (blk) Blockly.common.setSelected(blk), ws.centerOnBlock(blk.id);
+  };
+}
+/** The code written in « mode code » becomes blocks again. */
 function takeCodeIntoBlocks(src: string) {
   try {
-    const { workspace, untranslated } = codeToBlocks(src);
-    loading = true;
-    ws.clear();
-    Blockly.serialization.workspaces.load(workspace, ws);
-    spreadBlocks(ws);
-    loading = false;
-    refreshCode();
-    runChecks();
-    scheduleSave();
-    setStatus(untranslated ? `Code repris dans les blocs : ${untranslated} morceau(x) gardé(s) en C++` : 'Code repris dans les blocs', untranslated ? 'busy' : 'ok');
+    importReport(importCode(src));
   } catch (e) {
     loading = false;
     setStatus('Code non repris dans les blocs : ' + (e as Error).message, 'err');
@@ -3224,6 +3349,7 @@ function loadProject(p: Project | undefined | null) {
   state.swatches = Array.isArray(project.swatches) ? project.swatches.filter((s) => /^0x[0-9A-F]{4}$/.test(s?.c)) : [];
   state.layers = project.layers && typeof project.layers === 'object' ? project.layers : {};
   state.light = !!project.light;
+  setLibPicks(project.libs);
   machine = project.machine && Array.isArray(project.machine.states) ? project.machine : null;
   dashboard = project.dashboard && Array.isArray(project.dashboard.widgets) ? project.dashboard : null;
   state.lcdGlyphs = Array.isArray(project.lcdGlyphs) && project.lcdGlyphs.length === 8 ? project.lcdGlyphs : Array.from({ length: 8 }, () => Array(8).fill(0));
@@ -5875,19 +6001,12 @@ exportSel.onchange = async () => {
 $('#import-open').onclick = () => ($('#import').hidden = !$('#import').hidden);
 $('#import-cancel').onclick = () => ($('#import').hidden = true);
 $('#import-go').onclick = () => {
-  const src = $<HTMLTextAreaElement>('#import-src').value;
   try {
-    const { workspace, untranslated } = codeToBlocks(src);
-    loading = true;
-    ws.clear();
-    Blockly.serialization.workspaces.load(workspace, ws);
-    spreadBlocks(ws);
-    loading = false;
-    refreshCode();
-    runChecks();
-    scheduleSave();
+    const r = importCode($<HTMLTextAreaElement>('#import-src').value);
     $('#import').hidden = true;
-    setStatus(untranslated ? `Code transformé : ${untranslated} morceau(x) gardé(s) en C++` : 'Code transformé en blocs', untranslated ? 'busy' : 'ok');
+    $('#import-msg').textContent = '';
+    goStep('programmer');
+    importReport(r);
   } catch (e) {
     loading = false;
     $('#import-msg').textContent = 'Impossible de lire ce code : ' + (e as Error).message;
@@ -6241,7 +6360,7 @@ $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
+  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(libPicks().length ? { libs: libPicks() } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -6349,6 +6468,15 @@ window.addEventListener('message', (event) => {
       break;
     case 'written': // the sketch has the program of the blocks
       if (doc.sketch) markSaved();
+      if (debugWaits) (debugWaits = false), startBlockDebug();
+      break;
+    case 'debugState':
+      heardDebug(msg.d);
+      break;
+    case 'importCode': // the app: the program of the page « Code » becomes blocks
+      document.getElementById('home')?.remove();
+      goStep('programmer');
+      takeCodeIntoBlocks(String(msg.code));
       break;
     case 'gallery':
       // the home page asked for the recent projects: they go there, not in the projects window
@@ -6718,9 +6846,9 @@ window.addEventListener('keydown', (e) => {
       { label: 'Tout effacer…', run: click('c-clear') },
     ]],
     ['Blocs', [
-      { label: 'Chercher un bloc', key: 'Ctrl+F', run: soon(focusBlockSearch) }, { label: 'Nouvelle fonction…', run: click('new-fn') }, { label: 'Machine à états…', run: soon(machineEditor) }, { label: 'Éditeur de mélodie…', run: soon(() => editMelody(null)) }, '-',
+      { label: 'Chercher un bloc', key: 'Ctrl+F', run: soon(focusBlockSearch) }, { label: 'Nouvelle fonction…', run: click('new-fn') }, { label: 'Blocs d’une bibliothèque…', run: soon(chooseLibrary) }, { label: 'Machine à états…', run: soon(machineEditor) }, { label: 'Éditeur de mélodie…', run: soon(() => editMelody(null)) }, '-',
       { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Lire mon programme', run: soon(openReader) }, '-',
-      { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden }, { label: 'Écrire en C++ (mode code)', run: click('mode-code') },
+      { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden }, { label: 'Écrire en C++ (mode code)', run: click('mode-code') }, { label: 'Transformer du C++ en blocs…', run: () => { tab('code')(); $('#import').hidden = false; $('#import-src').focus(); } },
     ]],
     ['Écrans', [
       { label: 'Studio d’écran', run: later('open-studio') }, { label: 'Modèles d’écran', run: later('open-models') }, { label: 'Effets tout prêts', run: () => setTimeout(() => effects()) }, '-',
@@ -6743,7 +6871,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Modèle de carte', sub: fromSelect('board') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
       { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: soon(wifiUploadDialog) }, { label: 'Écrire dans le sketch', run: click('write') }, '-',
       { label: 'Carte en direct', run: click('board-live') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Tester ma carte…', run: click('board-test') },
-      { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, '-',
+      ...(STUDIO ? [{ label: 'Déboguer bloc par bloc (ESP32-S3, C3)', run: soon(debugBlocks), off: () => !canDebug() }] : []), { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, '-',
       { label: 'Bibliothèques Arduino…', run: click('libs-open') },
     ]],
     ['Fenêtre', [
@@ -7083,7 +7211,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (curStep === 'envoyer') {
       head_('upload', ($('#board') as HTMLSelectElement).selectedOptions[0]?.textContent ?? '');
-      ctx.insertAdjacentHTML('beforeend', go('board-check', 'usb', 'Chercher ma carte') + go('board-test', 'test', 'Tester ma carte') + go('board-live', 'pulse', 'Carte en direct'));
+      ctx.insertAdjacentHTML('beforeend', go('board-check', 'usb', 'Chercher ma carte') + go('board-test', 'test', 'Tester ma carte') + go('board-live', 'pulse', 'Carte en direct') + (canDebug() ? go('=debug', 'step', 'Déboguer bloc par bloc') : ''));
       return;
     }
     const sel = ed.selection;
@@ -7119,6 +7247,7 @@ window.addEventListener('keydown', (e) => {
     if (!b) return;
     const sel = ed.selection, id = b.dataset.click;
     if (id === '=search') return void setTimeout(focusBlockSearch, 0);
+    if (id === '=debug') return void setTimeout(debugBlocks, 0);
     if (id) return document.getElementById(id)?.click();
     if (b.dataset.b) return $('#block-insp').querySelector<HTMLElement>(`[data-a=${b.dataset.b}]`)?.click();
     if (b.dataset.c && sel?.wire) {
