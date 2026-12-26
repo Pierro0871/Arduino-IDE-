@@ -502,7 +502,7 @@ function folderIn(dir: string): Record<string, string> {
   return left > 0 ? out : {};
 }
 /** Beside the program, never in it: a small task of its own accepts the programs sent by Wi-Fi, even when loop() is busy. */
-export const otaCode = (ssid: string, key: string, name: string, password: string) => `// Écrit par Blocs Studio : ta carte accepte les programmes par Wi-Fi.
+export const otaCode = (ssid: string, key: string, name: string, password: string) => `// Écrit par Arduino IDE ++ : ta carte accepte les programmes par Wi-Fi.
 // Ce fichier travaille tout seul, à côté de ton programme. Pour l'enlever : Outils > Envoi par Wi-Fi.
 #define ENVOI_RESEAU ${JSON.stringify(ssid)}
 #define ENVOI_CLE ${JSON.stringify(key)}

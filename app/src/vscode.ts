@@ -49,7 +49,7 @@ export function makeSession(host: Host, store: Memento, extensionPath: string, s
     version: host.version, Uri, Range, WorkspaceEdit,
     ViewColumn: { Active: 1 }, StatusBarAlignment: { Left: 1, Right: 2 }, ProgressLocation: { Window: 10, Notification: 15 },
     env: {
-      appName: 'Blocs Studio', appRoot: extensionPath,
+      appName: 'Arduino IDE ++', appRoot: extensionPath,
       clipboard: { writeText: async (s: string) => clipboard.writeText(s) },
       openExternal: async (u: Uri) => (/^(https?|mailto):/.test(String(u)) ? (await shell.openExternal(String(u)), true) : false),
     },

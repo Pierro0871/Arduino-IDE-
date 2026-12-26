@@ -1,10 +1,12 @@
-/* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
+/* The window of Arduino IDE ++: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
 import { setupMotion } from '../../webview/motion';
+import { redrawBits, setupBits, showBits } from './bits';
+import { setWiring } from './smart';
 import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
-import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidy, type Mark } from './editor';
+import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidyView, type Mark } from './editor';
 import { API, MEANS, MEMBERS, TYPES, WORDS } from './api';
 import { badName, findAll, globalsOf, look, put, target, usesOf, functionsOf, type Files, type Hit } from './lang';
 import { fixOf, traps, TRAP, type Fix } from './fixes';
@@ -90,7 +92,7 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
-  if (/^(board|tool|out|ota)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
+  if (/^(board|tool|out|ota|pins)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
   if (!e.data?.blocs) return;
@@ -160,8 +162,8 @@ async function menu(what: string) {
 /* ---------- C++ ---------- */
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
-  ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
-  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
+  ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
+  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
@@ -343,6 +345,7 @@ const kin = (f: string) => { const [a, , c = ''] = f.split(':'); return a === 'a
 let blocksBoard = '', askedOf = '';
 async function fromBlocks(m: any) {
   if (m.shell === 'out') return void detach(m.page);
+  if (m.shell === 'pins') return setWiring(m), redrawBits();
   if (m.shell === 'ota') return void ((S.ota = { address: String(m.address), password: String(m.password) }), call('remember', 'ota:' + S.folder, S.ota), drawPorts());
   if (m.shell === 'tool') {
     if (!boardList?.length) await loadBoards();
@@ -556,7 +559,12 @@ $('#c-verify').onclick = () => void verify();
 $('#c-send').onclick = () => void verify(false, true);
 $('#c-copy').onclick = () => void navigator.clipboard.writeText($('#c-text').textContent ?? '').then(() => toast('info', 'Copié'));
 $('#c-fold').onclick = () => $('#p-code').classList.toggle('folded');
-const tidyNow = () => { if (!ed) return; const t = ed.state.doc.toString(), n = tidy(t); if (n !== t) { const l = ed.state.doc.lineAt(ed.state.selection.main.head).number; ed.dispatch({ changes: { from: 0, to: t.length, insert: n } }); goTo(ed, l); } };
+const tidyNow = () => { if (ed && CPP.test(cur)) tidyView(ed); };
+setupBits({
+  box: $('#c-bits'), view: () => ed, icon, load: () => call('remember', 'morceaux'), save: (l) => void call('remember', 'morceaux', l), ask: askName, toast: (t) => toast('info', t), toggled: (on) => $('#c-bitb').classList.toggle('on', on),
+  ino: async () => { if (!cur.endsWith('.ino')) await openFile(S.files.find((f) => f.endsWith('.ino')) ?? cur); return ed; },
+});
+$('#c-bitb').onclick = () => void showBits();
 $('#c-tidy').onclick = tidyNow;
 $('#c-toblocks').onclick = async () => {
   await saveNow();
@@ -724,7 +732,7 @@ $('#c-opt').onclick = () => tool('options');
 /* ---------- debugger ---------- */
 let stopLine: { file: string; line: number } | null = null;
 const allBreaks = () => S.files.flatMap((f) => { const st = stateOf(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
-setHooks({ since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
+setHooks({ set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
   can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
@@ -880,7 +888,7 @@ async function tellCrash() {
   // the program may have changed since it was sent
   await readAll();
   const lineNow = (s: { file: string; line: number }) => { const a = c.files?.[s.file], b = textOf(s.file) ?? disk.get(s.file); return a === undefined || b === undefined ? s.line : moved(diff(a.split('\n'), b.split('\n')), s.line); };
-  box.innerHTML = `${icon('warn', 20)}<div><b>${esc(c.title)}</b>${crashTimes > 1 ? ` <small>${crashTimes} fois</small>` : ''}<p>${esc(c.why)}</p>${at ? `<p>${c.unsure ? 'Le plus probable : ' : ''}<code>${esc((c.files?.[at.file] ?? '').split('\n')[at.line - 1]?.trim().slice(0, 90))}</code></p>` : c.id ? '<p class="hint">La ligne n’a pas pu être retrouvée.</p>' : '<p class="hint">Envoie le programme depuis Blocs Studio pour que la ligne soit retrouvée.</p>'}</div>${at ? `<button class="main" data-go="0">Voir la ligne ${lineNow(at)}</button>` : ''}${c.steps.slice(1, 4).map((s: any, i: number) => `<button data-go="${i + 1}" title="${esc(s.file)}">${esc(s.func)}, ligne ${lineNow(s)}</button>`).join('')}<button data-x title="Fermer" aria-label="Fermer">${icon('close', 14)}</button>`;
+  box.innerHTML = `${icon('warn', 20)}<div><b>${esc(c.title)}</b>${crashTimes > 1 ? ` <small>${crashTimes} fois</small>` : ''}<p>${esc(c.why)}</p>${at ? `<p>${c.unsure ? 'Le plus probable : ' : ''}<code>${esc((c.files?.[at.file] ?? '').split('\n')[at.line - 1]?.trim().slice(0, 90))}</code></p>` : c.id ? '<p class="hint">La ligne n’a pas pu être retrouvée.</p>' : '<p class="hint">Envoie le programme depuis Arduino IDE ++ pour que la ligne soit retrouvée.</p>'}</div>${at ? `<button class="main" data-go="0">Voir la ligne ${lineNow(at)}</button>` : ''}${c.steps.slice(1, 4).map((s: any, i: number) => `<button data-go="${i + 1}" title="${esc(s.file)}">${esc(s.func)}, ligne ${lineNow(s)}</button>`).join('')}<button data-x title="Fermer" aria-label="Fermer">${icon('close', 14)}</button>`;
   box.hidden = false;
   box.onclick = async (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
@@ -1040,7 +1048,7 @@ $('#k-list').onclick = async (e) => {
 async function welcome() {
   if (S.noCli || (await call('installed')).includes('arduino:avr') || (await call('remember', 'welcomed'))) return;
   const local = await call('offline');
-  const d = modal(`<h2>Bienvenue dans Blocs Studio</h2><p>Coche tes cartes : elles s’installent une seule fois.${local ? '' : ' Il faut Internet.'}</p>
+  const d = modal(`<h2>Bienvenue dans Arduino IDE ++</h2><p>Coche tes cartes : elles s’installent une seule fois.${local ? '' : ' Il faut Internet.'}</p>
     <label class="big"><input type="checkbox" value="arduino:avr" checked><span><b>Arduino</b> Uno, Nano, Mega. Nécessaire aussi pour la simulation.${local ? ' Déjà dans l’appli : pas besoin d’Internet.' : ''}</span></label>
     <label class="big"><input type="checkbox" value="esp32:esp32"><span><b>ESP32</b> ESP32, S3, C3. Gros téléchargement : tu peux continuer à utiliser l’appli pendant ce temps.</span></label>
     <label class="big"><input type="checkbox" value="esp8266:esp8266"><span><b>ESP8266</b> NodeMCU, Wemos D1</span></label>
@@ -1061,8 +1069,9 @@ function drawSettings() {
   const s = S.settings, box = (k: string, t: string) => `<label class="big"><input type="checkbox" data-s="${k}"${s[k] ? ' checked' : ''}><span>${t}</span></label>`;
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
+    ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
     <label class="line">Taille du texte <input type="number" data-s="fontSize" min="10" max="28" value="${s.fontSize}"></label>
-    <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Blocs Studio" readonly><button id="g-dir">Changer…</button></label>
+    <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
     <h2>Cartes</h2><label class="col">Adresses des autres cartes, une par ligne<textarea data-s="urls" rows="4" spellcheck="false">${esc(s.urls.join('\n'))}</textarea></label>
     <h2>Appli</h2>${box('autoUpdate', '<b>Chercher une nouvelle version au démarrage</b>')}
@@ -1120,7 +1129,7 @@ function keys(e: KeyboardEvent) {
   else if (k === 'u') stop(), void verify(false, true);
   else if (k === 't') stop(), tidyNow();
 
-  else if (k === 's') stop(), void saveNow().then(() => toast('info', 'Enregistré'));
+  else if (k === 's') stop(), S.settings.formatSave && page === 'code' && tidyNow(), void saveNow().then(() => toast('info', 'Enregistré'));
 }
 document.addEventListener('keydown', keys);
 $('#rail').addEventListener('click', (e) => { const p = (e.target as HTMLElement).closest<HTMLElement>('[data-page]')?.dataset.page as Page; if (p) void go(p); });
@@ -1134,7 +1143,7 @@ studio.on((kind, d) => {
   if (kind === 'project') {
     begun = Date.now();
     Object.assign(S, d);
-    document.title = `${S.name} — Blocs Studio`;
+    document.title = `${S.name} — Arduino IDE ++`;
     $('#b-name').textContent = S.name;
     for (const f of frames.values()) f.remove();
     (beside = false), $('#pages').classList.remove('beside', 'closing'), outs.forEach((o) => (o.w.document.title = o.w.document.title.replace(/— .*$/, '— ' + S.name))), (askedOf = ''), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
@@ -1204,7 +1213,7 @@ void go('blocs');
 void call('start').then((r) => {
   Object.assign(S, r);
   drawPorts();
-  document.title = `${S.name} — Blocs Studio`;
+  document.title = `${S.name} — Arduino IDE ++`;
   $('#b-name').textContent = S.name;
   if (S.noCli) toast('warn', 'arduino-cli n’est pas à côté de l’appli : la simulation et l’envoi utilisent celui de l’Arduino IDE s’il est installé.');
   void loadBoards();

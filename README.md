@@ -4,11 +4,11 @@ Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **b
 
 **📘 [Le guide complet en PDF](docs/Blocs-Arduino-guide.pdf)** : toutes les fonctions, 10 tutos en images, des liens cliquables partout.
 
-## Blocs Studio : le logiciel indépendant (Windows)
+## Arduino IDE ++ : le logiciel indépendant (Windows)
 
-Blocs Studio contient tout Blocs Arduino, sans l’Arduino IDE : les blocs, le montage, la simulation, un éditeur C++, le moniteur et le traceur série, les cartes et les bibliothèques.
+Arduino IDE ++ (avant : Blocs Studio) contient tout Blocs Arduino, sans l’Arduino IDE : les blocs, le montage, la simulation, un éditeur C++, le moniteur et le traceur série, les cartes et les bibliothèques.
 
-1. Télécharge `Blocs-Studio-Installation-….exe` dans la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest), puis ouvre-le.
+1. Télécharge `Arduino-IDE-plus-plus-Installation-….exe` dans la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest), puis ouvre-le.
 2. Windows peut afficher « éditeur inconnu » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
 3. Au premier lancement, coche tes cartes. Uno, Nano et Mega sont dans l’installateur, avec les bibliothèques des blocs : pas besoin d’Internet. Les ESP32 se téléchargent.
 
@@ -393,6 +393,10 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - Simulation : une barre de temps sous le montage permet de revenir jusqu'à 2 minutes en arrière, image par image (LED, écrans, moteurs, variables, broches, moniteur). Les appuis, les LED et les messages y sont dessinés ; un clic sur une variable ou une broche la suit d'un changement à l'autre, et ▶ rejoue le passé, au ralenti si besoin.
 - Appli, installer une carte : les étapes, le pourcentage, la vitesse et le temps restant sont affichés. Si Internet coupe, l'installation reprend toute seule, exactement où elle s'était arrêtée, même après avoir fermé l'appli.
 - Appli, « Signaler un problème… » (Outils ou Réglages) : prépare un fichier avec le journal et les réglages, sans mot de passe, sans nom de Wi-Fi et sans ton nom d'utilisateur. Tu le lis avant de l'envoyer.
+- Code, complétion : entre les parenthèses, l'appli propose les broches de ta carte avec ce qui est branché dessus (« 9 · LED rouge »), puis les valeurs possibles de chaque réglage. Choisir un objet de bibliothèque ajoute son `#include`.
+- Code, suite en gris : l'appli devine la fin de la ligne ou du bloc. Tab l'accepte, Ctrl+→ prend un mot, Échap l'enlève. Rien ne sort de ton ordinateur.
+- Code, mise en forme : à chaque Entrée, les espaces, les décalages et les accolades se rangent. Le texte collé aussi, sans les numéros de ligne des pages web. Tout se règle dans Réglages.
+- Code, « Morceaux » : 26 bouts de programme avec aperçu (bouton sans rebond, minuterie, écran, Wi-Fi…). Chaque partie va au bon endroit, avec les broches de ton montage ; Tab passe d'une case à l'autre. Tu peux garder les tiens.
 - Groupes de blocs : clic droit « Ranger dans un groupe… » (ou plusieurs blocs choisis, puis « Grouper… ») donne un nom et une couleur à une suite de blocs ; double-clic pour replier. Le code reste le même. Le panneau Calques montre le plan du programme, cliquable, et une carte miniature.
 - Mes blocs : un bloc créé avec « Transformer en un seul bloc… » a sa couleur et ses réglages ; gardé dans « Ma bibliothèque », il se pose dans tous les projets et apporte ses composants.
 - ESP32 : le code tapé à la main (mode code) se simule aussi : broches, PWM, Wi-Fi, Serial.printf, servomoteurs, interruptions, mise en veille. Ce que la simulation ne sait pas jouer est annoncé.
@@ -437,3 +441,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.9.0** : les écrans. Une photo se dépose, se cadre et s'affiche sur un écran OLED ou couleur, avec la mémoire visible avant l'ajout. Le vrai écran se règle en cliquant sur ce qu'on voit. Changer d'écran refait aussi les photos et les dessins, avec un aperçu avant et après. Plus d'accents et de signes partout, et une alerte quand un signe manque. La simulation joue enfin les programmes de plus de 64 Ko.
 - **4.10.0** : les blocs. Un grand programme se range en groupes nommés et colorés, avec un plan cliquable. Une suite de blocs devient « mon bloc », avec ses réglages, réutilisable dans tous les projets. La simulation se revoit sur 2 minutes, avec les appuis, les LED, les broches et la courbe d'une variable. Les scénarios vérifient aussi les LED, les écrans et les moteurs, et se rejouent tous d'un clic.
 - **4.11.0** : l'appli. Le programme des blocs se relit 2 fois plus vite à l'ouverture, et les gros projets répondent plus vite. Les fenêtres, les menus et les pages s'ouvrent et se ferment en douceur. L'installation d'une carte montre ses étapes, la vitesse et le temps restant, et reprend toute seule si Internet coupe. Un bouton prépare un rapport de problème sans rien de privé.
+- **4.12.0** : le logiciel s'appelle maintenant **Arduino IDE ++** (avant : Blocs Studio ; tes projets et tes réglages restent). Écrire du C++ devient agréable : les broches de ton montage proposées, les bonnes valeurs, le `#include` ajouté tout seul, la suite probable en gris (Tab), la mise en forme pendant que tu tapes, et 26 morceaux de programme prêts à remplir.

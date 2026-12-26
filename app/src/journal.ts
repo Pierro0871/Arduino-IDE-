@@ -44,7 +44,7 @@ export class Journal {
 }
 export function reportText(o: { say: string; facts: [string, string][]; settings: Record<string, unknown>; journal: string; project?: Record<string, string>; home: string; secrets: Iterable<string> }): string {
   const part = (t: string, s: string) => `\n===== ${t} =====\n${s.trim() || '(rien)'}\n`;
-  const text = ['Blocs Studio : rapport de problème', part('Ce qui se passe', o.say), part('Ordinateur et appli', o.facts.map(([k, v]) => `${k} : ${v}`).join('\n')),
+  const text = ['Arduino IDE ++ : rapport de problème', part('Ce qui se passe', o.say), part('Ordinateur et appli', o.facts.map(([k, v]) => `${k} : ${v}`).join('\n')),
     part('Réglages', Object.entries(o.settings).map(([k, v]) => `${k} : ${SECRET.test(k) ? HIDDEN : JSON.stringify(v)}`).join('\n')), part('Journal', o.journal),
     ...Object.entries(o.project ?? {}).map(([f, t]) => part(f, t))].join('');
   return clean(text, o.home, o.secrets);

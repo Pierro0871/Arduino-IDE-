@@ -121,7 +121,7 @@
 :root body.glass.dark { --good: #62d9a0; } :root body.glass:not(.dark) { --good: #19754a; }
 :root body.glass :is(#status.ok, #checks-count.good, #checks .ok .ico, .defi-res .ok, #tests-out li.ok, .wiring tr.ok td:last-child, .wc-status.ok, .wc-plug .wc-ico, .wc-ok) { color: var(--good) !important; } :root body.glass.dark .wiring tr.ko td:last-child { color: #ff9d92; }
 
-/* Blocs Studio draws the light itself, behind this page */
+/* Arduino IDE ++ draws the light itself, behind this page */
 :root[data-studio="1"]:has(body.glass), :root[data-studio="1"] body.glass { background: transparent; }
 @media (prefers-reduced-transparency: reduce) { :root body.glass { --panel: var(--solid); --float: var(--solid); --blur: blur(0); --lens: ; } }
 :root body.glass .sp-quick.going > .snd { border: 0; border-radius: 22px; box-shadow: var(--rim), 0 12px 36px var(--drop); }

@@ -23,7 +23,7 @@ const NAMES: Record<string, [string, string]> = {
   CPUFreq: ['Vitesse du processeur', 'Moins vite, la carte consomme et chauffe moins.'], xtal: ['Vitesse du processeur', ''],
   EraseFlash: ['Tout effacer avant l’envoi', 'Efface aussi les réglages gardés par la carte (mot de passe Wi-Fi, scores).'], wipe: ['Effacer avant l’envoi', ''],
   DebugLevel: ['Messages de la carte', 'Les messages internes de l’ESP32 dans le moniteur série.'], dbg: ['Port des messages internes', ''], lvl: ['Messages internes', ''],
-  FlashFreq: ['Vitesse de la mémoire', ''], LoopCore: ['Cœur du programme', ''], EventsCore: ['Cœur du Wi-Fi et des événements', ''], JTAGAdapter: ['Sonde de débogage', 'Le débogueur de Blocs Studio n’en a pas besoin.'],
+  FlashFreq: ['Vitesse de la mémoire', ''], LoopCore: ['Cœur du programme', ''], EventsCore: ['Cœur du Wi-Fi et des événements', ''], JTAGAdapter: ['Sonde de débogage', 'Le débogueur de Arduino IDE ++ n’en a pas besoin.'],
   UploadMode: ['Chemin de l’envoi', ''], MSCOnBoot: ['Clé USB au démarrage', ''], DFUOnBoot: ['Mode DFU au démarrage', ''], ZigbeeMode: ['Zigbee', ''], eesz: ['Partage de la mémoire', 'La place des fichiers et celle de l’envoi par Wi-Fi.'],
 };
 const FIRST = ['cpu', 'CDCOnBoot', 'FlashSize', 'PartitionScheme', 'PSRAM', 'UploadSpeed', 'baud', 'eesz', 'FlashMode', 'USBMode', 'CPUFreq', 'xtal', 'EraseFlash', 'wipe'];

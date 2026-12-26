@@ -9,6 +9,8 @@ import * as esbuild from 'esbuild';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url))), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-check-'));
 const load = async (f) => { const outfile = path.join(tmp, f.replace(/\W/g, '_') + '.cjs'); await esbuild.build({ entryPoints: [path.join(here, f)], bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' }); return createRequire(import.meta.url)(outfile); };
+/** Several files that share what they keep in memory. */
+const together = async (...l) => { const outfile = path.join(tmp, l[0].replace(/\W/g, '_') + '_t.cjs'); await esbuild.build({ stdin: { contents: l.map((f) => `export * from './${f}';`).join('\n'), resolveDir: path.join(here), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' }); return createRequire(import.meta.url)(outfile); };
 const [opt, bins, ide, pack, gdb, fast, lang, fixes, dif, cra, sen] = await Promise.all(['src/options.ts', 'src/bins.ts', 'src/ide.ts', 'src/pack.ts', 'src/gdb.ts', 'src/fast.ts', 'ui/lang.ts', 'ui/fixes.ts', 'ui/diff.ts', 'src/crash.ts', 'src/sent.ts'].map(load));
 
 /* options of the board */
@@ -183,6 +185,21 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert(seen > 70 && seen < 95, seen);
   m.opening('esp:gcc@1', at), m.opened(at + 1500), assert(m.look(at + 1500, 'unpack').percent > seen);
   assert(I.isNetwork('Error downloading tool: dial tcp: lookup x: no such host') && !I.isNetwork('Platform not found') && !I.isNetwork('permission denied'));
+}
+
+/* writing C++: the shape, the pins offered, the grey text, the pieces */
+{
+  const F = await load('ui/format.ts');
+  for (const [a, b] of [['if(x==1){', 'if (x == 1) {'], ['for(int i=0;i<10;i++){', 'for (int i = 0; i < 10; i++) {'], ['x=-1;', 'x = -1;'], ['float f=1e-3;', 'float f = 1e-3;'], ['void f(int*p,char&c){', 'void f(int*p, char&c) {'], ['x=*p;', 'x = *p;'], ['String s="a=b,c";//ok=1', 'String s = "a=b,c"; //ok=1'], ['a=b+c*2;', 'a = b + c * 2;'], ['std::vector<int>v;', 'std::vector<int>v;'], ['return -1;', 'return -1;'], ['*p=3;', '*p = 3;']]) assert.equal(F.spaces(a), b);
+  assert.equal(F.tidy('void loop(){\nif(a)\nb();\nelse{\nc();\n}\n}'), 'void loop() {\n  if (a)\n    b();\n  else {\n    c();\n  }\n}');
+  assert.equal(F.pasted('1 if(a){\n2 b();\n3 }', '  '), 'if (a) {\n    b();\n  }');
+  const E = await together('ui/ghost', 'ui/smart', 'ui/pieces'), pin = (n, o = {}) => ({ n, can: '', use: '', parts: [], pwm: /^(3|5|6|9|10|11)$/.test(n), ana: /^A/.test(n), out: true, inn: true, ...o });
+  E.setWiring({ board: 'Uno', esp: false, sda: 'A4', scl: 'A5', screens: [], pins: [...Array(14).keys()].map((i) => pin(String(i), i === 9 ? { use: 'LED rouge', parts: ['led'] } : i === 2 ? { use: 'Bouton', parts: ['button'] } : {})).concat(pin('A0')) });
+  const G = (s) => { const g = E.ghostOf(s.replace('|', ''), s.indexOf('|')); return g && g.text.replace(/\$\{([^}]*)\}/g, '$1'); }, H = 'const int LED = 9;\nconst int BOUTON = 2;\nvoid setup() {\n  ';
+  assert.equal(G(H + 'pinMode(BOUTON|)\n}'), ', INPUT_PULLUP);'), assert.equal(G(H + 'digitalWrite(LED, HIGH);\n  delay(300);\n  |\n}'), 'digitalWrite(LED, LOW);'), assert.equal(G(H + 'for|\n}'), ' (int i = 0; i < 10; i++) {\n  \n}'), assert.equal(G(H + '// for|\n}'), null), assert.equal(G(H + 'Serial.print("for|");\n}'), null);
+  assert.deepEqual(E.pinChoices(H, E.callAt('digitalWrite(', 13)).slice(0, 2).map((x) => x.label), ['LED', '9']), assert.equal(E.values(H + 'pinMode(2, ', E.callAt(H + 'pinMode(2, ', (H + 'pinMode(2, ').length))[0][0], 'INPUT_PULLUP');
+  const p = E.PIECES.find((x) => x.id === 'bascule'), one = E.insertPiece('', p, 0).text, two = E.insertPiece(one, p, 0).text;
+  assert(/const int LED = 9;/.test(one) && /const int LED2 = 9;/.test(two) && (two.match(/void setup/g) ?? []).length === 1 && two.includes('digitalWrite(LED2, ledAllumee2)'), two);
 }
 
 console.log('app check OK');

@@ -19,8 +19,8 @@ import { LIBRARIES } from '../webview/libraries';
 import { apiOf } from './libapi';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
-/** Blocs Studio: the same extension, in our own app (app/) instead of the Arduino IDE. */
-const STUDIO = vscode.env.appName === 'Blocs Studio';
+/** Arduino IDE ++: the same extension, in our own app (app/) instead of the Arduino IDE. */
+const STUDIO = vscode.env.appName === 'Arduino IDE ++';
 /** Small files between the windows: apart, the IDE and the app can be open together. */
 const SHARED = () => (STUDIO ? path.join(os.tmpdir(), 'blocs-studio') : path.join(os.homedir(), '.arduinoIDE'));
 const PROJECT_FILE = 'blocs.json';

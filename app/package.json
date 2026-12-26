@@ -1,7 +1,7 @@
 {
   "name": "blocs-studio",
-  "productName": "Blocs Studio",
-  "version": "4.10.0",
+  "productName": "Arduino IDE ++",
+  "version": "4.11.0",
   "description": "L’atelier Arduino en blocs et en C++, sans rien d’autre à installer.",
   "author": "Pierro0871",
   "license": "MIT",
@@ -36,7 +36,7 @@
   },
   "build": {
     "appId": "fr.blocs.studio",
-    "productName": "Blocs Studio",
+    "productName": "Arduino IDE ++",
     "electronLanguages": [
       "fr",
       "en-US"
@@ -81,14 +81,16 @@
           ]
         }
       ],
-      "icon": "build/icon.ico"
+      "icon": "build/icon.ico",
+      "executableName": "ArduinoIDEplusplus"
     },
     "nsis": {
+      "shortcutName": "Arduino IDE ++",
       "oneClick": true,
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "artifactName": "Blocs-Studio-Installation-${version}.exe",
+      "artifactName": "Arduino-IDE-plus-plus-Installation-${version}.exe",
       "deleteAppDataOnUninstall": false,
       "installerLanguages": [
         "fr_FR"
@@ -98,8 +100,8 @@
     "fileAssociations": [
       {
         "ext": "blocs",
-        "name": "Projet Blocs Studio",
-        "description": "Projet Blocs Studio",
+        "name": "Projet Arduino IDE ++",
+        "description": "Projet Arduino IDE ++",
         "icon": "build/icon.ico"
       }
     ]

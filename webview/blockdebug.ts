@@ -1,4 +1,4 @@
-/* Blocs Studio: the real board (ESP32-S3 / C3) stops on a block and shows its variables. The debugger itself is the one of the page
+/* Arduino IDE ++: the real board (ESP32-S3 / C3) stops on a block and shows its variables. The debugger itself is the one of the page
  * « Code »; here its lines become blocks, and its names the names of the project. */
 import { icon } from './icons';
 import { t } from './i18n';

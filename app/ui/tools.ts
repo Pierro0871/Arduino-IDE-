@@ -110,10 +110,10 @@ async function options() {
 async function ota() {
   if (!esp32()) return toast('warn', 'L’envoi par Wi-Fi marche avec les ESP32. Choisis ta carte ESP32 dans la page Code.');
   const o = await call('otaOf');
-  const d = modal(`<h2>Envoi par Wi-Fi</h2><ol class="steps"><li><b>Prépare la carte.</b> Blocs Studio ajoute un petit fichier à ton projet. Ton programme ne change pas.
+  const d = modal(`<h2>Envoi par Wi-Fi</h2><ol class="steps"><li><b>Prépare la carte.</b> Arduino IDE ++ ajoute un petit fichier à ton projet. Ton programme ne change pas.
     <div class="form"${o.own ? ' hidden' : ''}><label>Nom du Wi-Fi<input data-f="ssid" value="${esc(o.ssid)}" maxlength="32" spellcheck="false"></label><label>Mot de passe du Wi-Fi<input data-f="key" type="password" value="${esc(o.key)}" maxlength="63"></label><label>Nom de la carte<input data-f="name" value="${esc(o.name || S.name)}" maxlength="30" spellcheck="false"></label><label>Mot de passe d’envoi (conseillé)<input data-f="password" type="password" value="${esc(o.password)}" maxlength="60" placeholder="Pour que toi seul puisses envoyer"></label></div>${o.own ? '<p class="note">Ton programme s’occupe déjà de l’envoi par Wi-Fi (ArduinoOTA).</p>' : ''}
     <div class="row">${o.own ? '' : `<button class="main" data-a="on">${o.on ? 'Mettre à jour' : 'Préparer'}</button>`}${o.on ? '<button data-a="off">Enlever</button>' : ''}</div></li>
-    <li><b>Envoie une fois par le câble USB</b> avec « Téléverser ». Ensuite, la carte écrit son adresse dans la page Série : « Envoi par Wi-Fi pret : 192.168… ». Si tu l’écoutes à ce moment, Blocs Studio la reprend tout seul.</li>
+    <li><b>Envoie une fois par le câble USB</b> avec « Téléverser ». Ensuite, la carte écrit son adresse dans la page Série : « Envoi par Wi-Fi pret : 192.168… ». Si tu l’écoutes à ce moment, Arduino IDE ++ la reprend tout seul.</li>
     <li><b>Donne cette adresse.</b> La carte apparaît alors dans la liste des ports : tu peux envoyer sans câble.<div class="row"><input data-f="address" value="${esc(o.address)}" placeholder="192.168.1.42" spellcheck="false"><button data-a="use">Utiliser cette adresse</button></div></li></ol>
     <p class="hint">Le nom et le mot de passe du Wi-Fi sont écrits dans le fichier envoi_wifi.cpp de ton projet. Ils sont effacés quand tu enregistres un projet complet. Il faut l’option « Partage de la mémoire » avec envoi par Wi-Fi, comme celle de base.</p><footer><button data-v="">Fermer</button></footer>`, () => {});
   d.classList.add('wide');

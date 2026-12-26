@@ -5,18 +5,22 @@ import { diff, type Hunk } from './diff';
 import { Decoration, GutterMarker, gutter, hoverTooltip, keymap, showTooltip, type Tooltip, type ViewUpdate, type DecorationSet } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { cpp } from '@codemirror/lang-cpp';
-import { indentUnit } from '@codemirror/language';
+import { getIndentation, indentUnit } from '@codemirror/language';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { snippetCompletion, type Completion, type CompletionContext, autocompletion } from '@codemirror/autocomplete';
+import { acceptCompletion, completionStatus, snippetCompletion, startCompletion, type Completion, type CompletionContext, autocompletion } from '@codemirror/autocomplete';
 import { lintGutter, setDiagnostics, type Diagnostic } from '@codemirror/lint';
 import { API, MEANS, MEMBERS, PARAMS, PIECES, TYPES, WORDS } from './api';
 import { describe, lineOf, target, typeOf, wordAt, type Files, type Target } from './lang';
 import type { Sym } from '../src/cards';
+import { acceptGhost, acceptWord, ghost, ghostly, hideGhost } from './ghost';
+import { pasted, spaces, tidy } from './format';
+import { addInclude, callAt, compared, headerOf, HEADERS, hasInclude, pinChoices, values } from './smart';
+import { endStops, nextStop, stops } from './stops';
 
 let syms: Sym[] = [], others: () => string = () => '';
 /** What the window does for the editor. */
-export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string }
-let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '' };
+export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown }
+let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '', set: () => false };
 export const setHooks = (h: Hooks) => (hooks = h);
 export const symbols = () => syms;
 export const setSymbols = (s: Sym[]) => (syms = s);
@@ -29,9 +33,31 @@ const call = ([label, args, info]: [string, string, string], type = 'function'):
   label, type, detail: args, info,
   apply: (v, _c, from, to) => {
     const inside = args.slice(1, -1);
-    v.dispatch({ changes: { from, to, insert: label + '()' }, selection: { anchor: from + label.length + (inside ? 1 : 2) } });
+    const has = v.state.sliceDoc(to, to + 1) === '(';
+    v.dispatch({ changes: { from, to, insert: label + (has ? '' : '()') }, selection: { anchor: from + label.length + (inside || has ? 1 : 2) }, userEvent: 'input.complete' });
+    if (inside) setTimeout(() => startCompletion(v)); // the values that go there
   },
 });
+/** The name of an object of a library: its #include comes with it. */
+const withInclude = (label: string, h: string, what: string): Completion => ({
+  label, type: 'class', detail: `ajoute <${h}>`, info: what, boost: 1,
+  apply: (v, _c, from, to) => {
+    const add = addInclude(v.state.doc.toString(), h);
+    v.dispatch({ changes: [...(add ? [add] : []), { from, to, insert: label }], selection: { anchor: from + label.length + (add && add.from <= from ? add.insert.length : 0) }, userEvent: 'input.complete' });
+  },
+});
+/** Between the parentheses: the pins of the board with what is wired, or the values of the setting. */
+function inside(c: CompletionContext, text: string, line: string) {
+  const w = c.matchBefore(/[\w!]+/), from = w?.from ?? c.pos, k = callAt(text, c.pos);
+  const pins = k ? pinChoices(text, k) : [], vals = compared(text, line);
+  if (k && !vals.length && !pins.length) vals.push(...values(text, k));
+  if (!pins.length && !vals.length) return null;
+  const wired = { name: 'Sur ton montage', rank: 1 }, free = { name: 'Autres broches', rank: 2 };
+  return { from, validFor: /^[\w!]*$/, options: [
+    ...pins.map((p, i): Completion => ({ label: p.label, detail: p.detail, info: p.info, type: /^A?\d+$/.test(p.label) ? 'pin' : 'variable', boost: 90 - i, section: p.wired ? wired : free })),
+    ...vals.map(([label, detail], i): Completion => ({ label, detail, type: 'constant', boost: 90 - i, ...(label.endsWith('()') ? { apply: (v: EditorView, _c: Completion, a: number, b: number) => (v.dispatch({ changes: { from: a, to: b, insert: label }, selection: { anchor: a + label.length - 1 }, userEvent: 'input.complete' }), void setTimeout(() => startCompletion(v))) } : {}) })),
+  ] };
+}
 /** The names written in the program: variables, functions, classes. */
 function ownNames(text: string): Completion[] {
   const out = new Map<string, string>();
@@ -51,12 +77,17 @@ function complete(c: CompletionContext) {
     const options = known ? known.map((k) => call(k, 'method')) : (of.length ? of : syms.filter((s) => s.kind === 'method')).map((s) => call([s.name, s.sig ?? '()', s.of ?? ''], 'method'));
     return options.length ? { from: c.pos - part.length, options, validFor: /^\w*$/ } : null;
   }
-  const w = c.matchBefore(/\w+/);
-  if (!w && !c.explicit) return null;
+  const w = c.matchBefore(/\w+/), here = c.state.doc.toString();
   const line = c.state.doc.lineAt(c.pos).text.slice(0, c.pos - c.state.doc.lineAt(c.pos).from);
+  const inc = /^\s*#\s*include\s*[<"]([\w.]*)$/.exec(line);
+  if (inc) return { from: c.pos - inc[1].length, validFor: /^[\w.]*$/, options: Object.keys(HEADERS).filter((k) => headerOf(k) && !hasInclude(here, headerOf(k))).map((k) => ({ label: headerOf(k), detail: HEADERS[k][2], type: 'class', apply: headerOf(k) + (/^[>"]/.test(c.state.sliceDoc(c.pos, c.pos + 1)) ? '' : '>') })) };
+  const code = !/\/\//.test(line.replace(/"(?:\\.|[^"\\])*"/g, '')) && (line.match(/"/g)?.length ?? 0) % 2 === 0, asked = code ? inside(c, here, line) : null;
+  // letters typed that match none of them: the usual list
+  if (asked && (!w || /^\d+$/.test(w.text) || asked.options.some((o) => o.label.toLowerCase().startsWith(w.text.toLowerCase())))) return w && !/^\d/.test(w.text) ? { ...asked, options: [...asked.options, ...ownNames(all).filter((o) => o.label !== w.text && !asked.options.some((x) => x.label === o.label))] } : asked;
+  if (!w && !c.explicit || w && /^\d/.test(w.text)) return null;
   if (/\/\/|^\s*#include/.test(line) || (line.match(/"/g)?.length ?? 0) % 2) return null;
   const options = [
-    ...ownNames(all).filter((o) => o.label !== w?.text), ...API.map((a) => call(a)), ...Object.keys(MEMBERS).map((label) => ({ label, type: 'class' })), ...WORDS.map((label) => ({ label, type: 'constant' })), ...TYPES.map((label) => ({ label, type: 'keyword' })),
+    ...ownNames(all).filter((o) => o.label !== w?.text), ...API.map((a) => call(a)), ...Object.keys(HEADERS).filter((k) => headerOf(k) && !hasInclude(all, headerOf(k))).map((k) => withInclude(k, headerOf(k), HEADERS[k][2])), ...Object.keys(MEMBERS).map((label) => ({ label, type: 'class' })), ...WORDS.map((label) => ({ label, type: 'constant' })), ...TYPES.map((label) => ({ label, type: 'keyword' })),
     ...syms.filter((s) => s.kind !== 'method').map((s) => ({ label: s.name, type: s.kind })), ...PIECES.map(([label, body, info]) => snippetCompletion(body, { label, info, type: 'text', detail: info })),
   ];
   const seen = new Set<string>();
@@ -203,6 +234,49 @@ const sinceGutter = gutter({
   domEventHandlers: { mousedown: (v, l) => { v.dispatch({ effects: setOld.of(l.from) }); return true; } },
 });
 
+/* ---------- the shape, while typing ---------- */
+/** Only blanks differ between the two texts: the smallest changes, so that the cursor and the marks stay in place. */
+export function blanks(a: string, b: string, at = 0): { from: number; to: number; insert: string }[] {
+  const out: { from: number; to: number; insert: string }[] = [];
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (i < a.length && j < b.length && a[i] === b[j] && !/\s/.test(a[i])) { i++, j++; continue; }
+    const i0 = i, j0 = j;
+    while (i < a.length && /\s/.test(a[i])) i++;
+    while (j < b.length && /\s/.test(b[j])) j++;
+    if (i === i0 && j === j0) return [{ from: at, to: at + a.length, insert: b }]; // not only blanks
+    if (a.slice(i0, i) !== b.slice(j0, j)) out.push({ from: at + i0, to: at + i, insert: b.slice(j0, j) });
+  }
+  return out;
+}
+export function tidyView(v: EditorView) {
+  const t = v.state.doc.toString(), changes = blanks(t, tidy(t));
+  if (changes.length) v.dispatch({ changes, userEvent: 'format' });
+}
+/** Enter: the line just written takes its spaces, and a brace left open gets its other half. */
+function enter(v: EditorView): boolean {
+  const s = v.state, m = s.selection.main;
+  if (!hooks.set('formatType') || !m.empty || s.selection.ranges.length > 1) return false;
+  const l = s.doc.lineAt(m.head), before = l.text.slice(0, m.head - l.from), rest = l.text.slice(before.length);
+  if (rest.trim() && !/^[)\]};\s]*$/.test(rest) || s.doc.sliceString(0, l.from).lastIndexOf('/*') > s.doc.sliceString(0, l.from).lastIndexOf('*/')) return false;
+  const lead = /^\s*/.exec(l.text)![0], changes = blanks(l.text.trimEnd(), lead + spaces(l.text.trim()), l.from);
+  if (changes.length && l.text.trim()) v.dispatch({ changes, userEvent: 'format' });
+  if (/\{$/.test(before.trimEnd()) && !rest.trim()) {
+    const bare = v.state.doc.toString().replace(/"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|\/\/.*|\/\*[\s\S]*?\*\//g, ''), open = (bare.match(/\{/g)?.length ?? 0) - (bare.match(/\}/g)?.length ?? 0);
+    if (open > 0) { const p = v.state.selection.main.head; v.dispatch({ changes: { from: p, insert: `\n${lead}  \n${lead}}` }, selection: { anchor: p + lead.length + 3 }, userEvent: 'input' }); return true; }
+  }
+  return false;
+}
+const paste = EditorView.domEventHandlers({ paste: (e, v) => {
+  const t = e.clipboardData?.getData('text/plain') ?? '', m = v.state.selection.main;
+  if (!hooks.set('formatPaste') || !/\n/.test(t.trim()) || v.state.selection.ranges.length > 1) return false;
+  const l = v.state.doc.lineAt(m.from), before = l.text.slice(0, m.from - l.from), depth = before.trim() ? /^\s*/.exec(l.text)![0] : before || ' '.repeat(Math.max(0, getIndentation(v.state, m.from) ?? 0));
+  const whole = m.from === 0 && m.to === v.state.doc.length, insert = pasted(t, whole ? '' : depth), pad = !before && !whole ? depth : '';
+  v.dispatch({ changes: { from: m.from, to: m.to, insert: pad + insert }, selection: { anchor: m.from + pad.length + insert.length }, userEvent: 'input.paste', scrollIntoView: true });
+  e.preventDefault();
+  return true;
+} });
+
 /* ---------- the same file in the two halves ---------- */
 const twin = Annotation.define<boolean>();
 export const isTwin = (u: ViewUpdate) => u.transactions.some((t) => t.annotation(twin));
@@ -217,8 +291,13 @@ export function newState(text: string, o: { dark: boolean; size: number; changed
     extensions: [
       since, oldText, breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
       help, EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); return p !== null && jump(v, p) && (e.preventDefault(), true); } }),
+      ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste,
+      Prec.highest(keymap.of([
+        { key: 'Tab', run: (v) => { const g = v.state.field(ghost, false), list = completionStatus(v.state) === 'active'; return nextStop(1)(v) || (g && !(list && g.text === ';') ? acceptGhost(v) : list && acceptCompletion(v)); }, shift: nextStop(-1) },
+        { key: 'Ctrl-ArrowRight', run: acceptWord }, { key: 'Escape', run: (v) => endStops(v) || hideGhost(v) }, { key: 'Enter', run: (v) => completionStatus(v.state) !== 'active' && enter(v) },
+      ])),
       Prec.high(keymap.of([{ key: 'F12', run: (v) => jump(v, v.state.selection.main.head) }, { key: 'F2', run: () => (hooks.rename(), true) }, { key: 'F9', run: (v) => (toggleBreak(v, v.state.selection.main.head), true) }])),
-      basicSetup, sinceGutter, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true }), Prec.low(keymap.of([indentWithTab])),
+      basicSetup, sinceGutter, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 40 }), Prec.low(keymap.of([indentWithTab])),
       look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => u.docChanged && o.changed(u)),
     ],
   });
@@ -237,21 +316,5 @@ export function goTo(v: EditorView, line: number, column = 1) {
   const l = v.state.doc.line(Math.max(1, Math.min(v.state.doc.lines, line)));
   v.dispatch({ selection: { anchor: Math.min(l.to, l.from + column - 1) }, effects: EditorView.scrollIntoView(l.from, { y: 'center' }) });
   v.focus();
-}
-/** Puts the indentation right, from the braces. Text in quotes, comments and preprocessor lines are left alone. */
-export function tidy(text: string): string {
-  let depth = 0, comment = false, paren = 0;
-  return text.split('\n').map((raw) => {
-    const l = raw.trim();
-    if (comment) { if (l.includes('*/')) comment = false; return raw.trimEnd(); }
-    if (l.startsWith('/*') && !l.includes('*/')) { comment = true; return '  '.repeat(depth) + l; }
-    if (l.startsWith('#')) return l;
-    const bare = l.replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\/\/.*|\/\*.*?\*\//g, '');
-    const lead = /^[})\]]+/.exec(bare)?.[0].replace(/[^}]/g, '').length ?? 0, label = /^(case\b.*|default\s*):|^(public|private|protected)\s*:/.test(bare);
-    const at = Math.max(0, depth - lead - (label ? 0 : 0)) + (paren > 0 && !lead ? 2 : 0);
-    depth = Math.max(0, depth + (bare.match(/\{/g)?.length ?? 0) - (bare.match(/\}/g)?.length ?? 0));
-    paren = Math.max(0, paren + (bare.match(/\(/g)?.length ?? 0) - (bare.match(/\)/g)?.length ?? 0));
-    return l ? '  '.repeat(at) + l : '';
-  }).join('\n');
 }
 export { EditorView };

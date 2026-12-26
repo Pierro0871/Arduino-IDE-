@@ -1,5 +1,5 @@
 import { SendCard, Prog, Retry, leftText } from './sendcard';
-import { initPinout, palName } from './pinout';
+import { initPinout, palName, pinFacts } from './pinout';
 import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
 import { setupMotion } from './motion';
@@ -127,7 +127,7 @@ import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './ch
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
 
 /* ---------------- VS Code bridge (with a mock for the browser) ---------------- */
-/** In our own app (Blocs Studio), not in the Arduino IDE. */
+/** In our own app (Arduino IDE ++), not in the Arduino IDE. */
 const STUDIO = document.documentElement.dataset.studio === '1';
 declare function acquireVsCodeApi(): { postMessage(m: any): void };
 const vscode =
@@ -1298,7 +1298,7 @@ function toggleBreakpoint(id: string) {
   setStatus(on ? t('Point d’arrêt posé : lance la simulation, elle se mettra en pause sur ce bloc') : t('Point d’arrêt enlevé'), 'ok');
 }
 const isStep = (b?: Blockly.Block | null) => !!b && !b.isInFlyout && !b.outputConnection && (!!b.previousConnection || !!b.nextConnection);
-/* ---- The real board stops on the blocks (Blocs Studio, ESP32-S3 and C3) ---- */
+/* ---- The real board stops on the blocks (Arduino IDE ++, ESP32-S3 and C3) ---- */
 const canDebug = () => STUDIO && /^esp32:esp32:esp32(s3|c3)/.test(board.fqbn);
 const callsFunction = (b: Blockly.Block | null): boolean => !!b && (/^procedures_call/.test(b.type) || b.inputList.some((i) => i.connection?.type === Blockly.ConnectionType.INPUT_VALUE && callsFunction(i.connection.targetBlock())));
 let debugWaits = false; // the program must be in the project first
@@ -1640,6 +1640,7 @@ codeEdit.addEventListener('input', () => {
 $<HTMLSelectElement>('#wire-style').onchange = (e) => (ed.wireStyle = (e.target as HTMLSelectElement).value as any);
 
 function afterCircuitChange() {
+  tellPins();
   if (runner) stopSim();
   setTimeout(() => runBlockLint(), 0);
   blockIndex = null;
@@ -3418,11 +3419,21 @@ function showPlugged(ports: Plugged[], added?: Plugged) {
     if (p === '1') (boardSel.value = id), boardSel.dispatchEvent(new Event('change')), drawPlugged();
   };
 }
-/** Said to the window of Blocs Studio, around the blocks. */
+/** Said to the window of Arduino IDE ++, around the blocks. */
 const tellApp = (m: object) => { if (STUDIO && !IS_MATE && window.parent !== window) window.parent.postMessage(m, '*'); };
 const shellTool = (id: string) => () => tellApp({ shell: 'tool', id });
 /** The page « Code » works with the same board. */
 const tellBoard = (chosen: boolean) => { if (doc.sketch) tellApp({ shell: 'board', fqbn: board.fqbn, chosen }); };
+/** The C++ editor offers the right pins: it is told what is wired. */
+let toldPins = '', pinTimer = 0;
+function tellPins(now = false) {
+  if (!STUDIO || IS_MATE) return;
+  clearTimeout(pinTimer);
+  pinTimer = window.setTimeout(() => {
+    const m = { shell: 'pins', board: board.label, esp: onEsp(), sda: pinCode(board.sda), scl: pinCode(board.scl), screens: ed.circuit.parts.map((p) => p.type), pins: pinFacts(ed.circuit) }, s = JSON.stringify(m);
+    if (s !== toldPins || now) (toldPins = s), tellApp(m);
+  }, now ? 0 : 400);
+}
 function boardFromApp(m: { fqbn: string; force?: boolean }) {
   const id = FQBN_BOARD.find(([re]) => re.test(String(m.fqbn)))?.[1];
   if (!id || sameBoard(id) || !doc.sketch) return;
@@ -3450,6 +3461,7 @@ boardSel.onchange = () => {
   const inLists = lists.map((b) => String(b.getFieldValue('VALUES')).split(',').map((v) => num(v.trim())));
   const removed = ed.changeBoard(boardSel.value as BoardId, [...raw.map((r) => r.n), ...inLists.flat()].filter((n): n is number => n !== null));
   tellBoard(true);
+  tellPins();
   if (family(was) !== family()) lists.forEach((b, i) => b.setFieldValue(inLists[i].map((n) => (n === null ? 0 : pinName(ed.moved.get(n) ?? n).replace(/^D/, ''))).join(', '), 'VALUES'));
   if (family(was) !== family())
     for (const { b, k, n } of raw) {
@@ -6909,7 +6921,11 @@ window.addEventListener('message', (event) => {
       if (msg.version) scheduleSave(); // an older version of this project
       if (msg.sketch) sketchName = msg.sketch;
       tellBoard(false);
+      tellPins();
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
+      break;
+    case 'askPins':
+      tellPins(true);
       break;
     case 'askCode': // the app shows the C++: the sketch gets the program of the blocks, if nothing written by hand is there
       if (doc.sketch && ws.getAllBlocks(false).length) vscode.postMessage({ type: 'writeSketch', code: generate(), quiet: true });

@@ -3,7 +3,7 @@ import { createHash } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const HOME = 'Copies Blocs Studio', CARD = 'copie.json', OF = 'projet.json', DAY = 86400e3, MAX = 200e6;
+const HOME = 'Copies Arduino IDE ++', OLD_HOME = 'Copies Blocs Studio', CARD = 'copie.json', OF = 'projet.json', DAY = 86400e3, MAX = 200e6;
 export interface Copy { id: string; at: number; files: number; size: number; hash: string; hand?: boolean }
 const ID = /^\d{4}-\d\d-\d\d \d\dh\d\dm\d\d(_\d+)?$/;
 const two = (n: number) => String(n).padStart(2, '0');
@@ -36,7 +36,7 @@ export function tooMany(l: Copy[], now = Date.now()): string[] {
 
 export class Copies {
   constructor(private dest: string) {}
-  private get home() { return path.join(this.dest, HOME); }
+  private get home() { const old = path.join(this.dest, OLD_HOME); return fs.existsSync(old) ? old : path.join(this.dest, HOME); }
   /** The key is plugged in, the folder is there. */
   get there() { return !!this.dest && fs.existsSync(this.dest); }
   projects(): { name: string; of: string }[] {

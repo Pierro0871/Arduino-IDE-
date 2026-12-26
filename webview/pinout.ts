@@ -1,5 +1,5 @@
 /* « Schéma des broches »: the mouse stays 2 seconds on a part or on the board, and its drawing appears with a coloured label on each pin. */
-import { A, board, chip, pinNumber } from './boards';
+import { A, board, boardPins, chip, pinCode, pinName, pinNumber } from './boards';
 import { type Circuit, type CPart, CircuitEditor, UNO, describePin, netSignals, partLabel, partPins, pinNeeds, sizeOf, wiringGuide } from './circuit';
 import { ficheOf } from './fiches';
 import { tftPinNames } from './newparts';
@@ -269,4 +269,20 @@ export function initPinout(host: PinoutHost) {
   for (const k of ['pointerdown', 'keydown', 'wheel'] as const) document.addEventListener(k, hide, { capture: true, passive: true });
   document.addEventListener('mouseleave', hide);
   window.addEventListener('blur', hide);
+}
+
+/** For the C++ editor of the app: every pin, what it can do and what is wired on it. */
+export interface PinFact { n: string; can: string; use: string; parts: string[]; pwm: boolean; ana: boolean; out: boolean; inn: boolean }
+export function pinFacts(c: Circuit): PinFact[] {
+  const names = usesOf(c), types = new Map<number, Set<string>>(), r = roles();
+  for (const p of c.parts) if (p.type !== 'resistor' && p.type !== 'breadboard' && p.type !== 'alim') for (const x of partPins(p)) for (const n of netSignals(c, `${p.id}:${x}`).sigs) if (typeof n === 'number') types.set(n, (types.get(n) ?? new Set()).add(p.type));
+  const out = new Map<string, PinFact>();
+  for (const n of boardPins()) {
+    const code = pinCode(n), l = boardLabels(pinName(n), r), inputOnly = (r.extra[Number(code)] ?? '') === 'entrée seulement', old = out.get(code);
+    out.set(code, {
+      n: code, can: l.filter((x) => !/^(num|plus|gnd)$/.test(x.kind)).map((x) => x.text).join(' · '), use: names.get(n) ?? old?.use ?? '', parts: [...(types.get(n) ?? old?.parts ?? [])],
+      pwm: board.pwm.has(n) && !inputOnly, ana: n >= A || (!!board.esp && l.some((x) => x.kind === 'ana')), out: !inputOnly && !board.analogOnly.includes(n), inn: !board.analogOnly.includes(n),
+    });
+  }
+  return [...out.values()];
 }

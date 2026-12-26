@@ -49,7 +49,7 @@ if (!fs.existsSync(done) || JSON.parse(fs.readFileSync(done)).host !== (host ?? 
   const needs = (l) => [...new Set(l.needs.flatMap((n) => [...needs(libs.find((x) => x.name === n)), n]))];
   for (const l of libs) l.all = needs(l);
   for (const l of libs) (l.needs = l.all), delete l.all;
-  fs.writeFileSync(path.join(out, 'SOURCES.txt'), ['Fichiers libres livrés avec Blocs Studio, tels quels, avec leur licence dans chaque archive.', 'Compilateur avr-gcc et avrdude (GPL) : https://github.com/arduino/toolchain-avr et https://github.com/arduino/avrdude-packing', 'Cartes : ' + avr.url, ...libs.map((l) => `${l.name} ${l.version}`)].join('\r\n') + '\r\n');
+  fs.writeFileSync(path.join(out, 'SOURCES.txt'), ['Fichiers libres livrés avec Arduino IDE ++, tels quels, avec leur licence dans chaque archive.', 'Compilateur avr-gcc et avrdude (GPL) : https://github.com/arduino/toolchain-avr et https://github.com/arduino/avrdude-packing', 'Cartes : ' + avr.url, ...libs.map((l) => `${l.name} ${l.version}`)].join('\r\n') + '\r\n');
   fs.writeFileSync(done, JSON.stringify({ host: host ?? 'windows', cards, libs }));
 }
 const size = (d) => fs.readdirSync(d, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? size(path.join(d, e.name)) : fs.statSync(path.join(d, e.name)).size), 0);

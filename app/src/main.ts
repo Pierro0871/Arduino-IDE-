@@ -1,4 +1,4 @@
-/* Blocs Studio: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
+/* Arduino IDE ++: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
 import { lineTool, SentLog } from './sent';
 import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
@@ -23,7 +23,8 @@ import { BoardMemory, choose, dropFresh, findPort, readChip, retryOf, stopTree, 
 const URLS = ['https://espressif.github.io/arduino-esp32/package_esp32_index.json', 'https://arduino.esp8266.com/stable/package_esp8266com_index.json'];
 const ROOT = path.join(__dirname, '..'); // the app: out/, ui/, ext/
 const EXT = path.join(ROOT, 'ext');
-if (process.env.BLOCS_DATA) app.setPath('userData', process.env.BLOCS_DATA); // the tests: apart from the real one
+// the app was called « Blocs Studio »: its settings and its memory stay where they are. BLOCS_DATA: the tests, apart from the real one
+app.setPath('userData', process.env.BLOCS_DATA || path.join(app.getPath('appData'), 'Blocs Studio'));
 app.setAppUserModelId('fr.blocs.studio');
 if (!app.requestSingleInstanceLock()) app.quit();
 protocol.registerSchemesAsPrivileged([{ scheme: 'blocs', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true, codeCache: true } }]);
@@ -38,7 +39,7 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, fontSize: 14, cliPath: '', projects: '' };
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
@@ -56,7 +57,7 @@ function cliArgs(): string[] {
 const running = new Set<ChildProcess>(), PLAIN = 'sans les autres adresses';
 function start(args: string[], env?: Record<string, string>): ChildProcess {
   const cli = cliPath();
-  if (!cli) throw new Error('arduino-cli est introuvable : réinstalle Blocs Studio, ou indique son chemin dans les réglages.');
+  if (!cli) throw new Error('arduino-cli est introuvable : réinstalle Arduino IDE ++, ou indique son chemin dans les réglages.');
   const p = spawn(cli, args[0] === PLAIN ? args.slice(1) : [...args, ...cliArgs()], { windowsHide: true, ...(env ? { env: { ...process.env, ...env } } : {}) });
   running.add(p);
   p.on('close', () => running.delete(p));
@@ -111,7 +112,8 @@ function followPorts() {
 
 /* ---------- projects ---------- */
 const base = () => {
-  const d = (setting('projects') as string) || path.join(app.getPath('documents'), 'Blocs Studio');
+  const docs = app.getPath('documents'), old = path.join(docs, 'Blocs Studio'); // the projects made before the new name
+  const d = (setting('projects') as string) || (fs.existsSync(old) ? old : path.join(docs, 'Arduino IDE ++'));
   fs.mkdirSync(d, { recursive: true });
   return d;
 };
@@ -212,7 +214,7 @@ function onIcon(d: Going) {
   win.flashFrame(true);
   win.once('focus', () => win.flashFrame(false));
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: d.ok ? 'Programme envoyé' : 'L’envoi a échoué', body: d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Blocs Studio pour voir quoi faire.' });
+  const n = new Notification({ title: d.ok ? 'Programme envoyé' : 'L’envoi a échoué', body: d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Arduino IDE ++ pour voir quoi faire.' });
   n.on('click', () => (win.isMinimized() && win.restore(), win.focus()));
   n.show();
 }
@@ -442,7 +444,7 @@ async function update(quiet: boolean) {
     autoUpdater.autoDownload = false;
     const r = await autoUpdater.checkForUpdates(), v = r?.updateInfo.version;
     if (!v || !r?.isUpdateAvailable) return quiet ? undefined : void tell('toast', { level: 'info', text: `Tu as déjà la dernière version (${app.getVersion()}).` });
-    if ((await ask('message', { level: 'info', text: `La version ${v} de Blocs Studio est disponible (tu as ${app.getVersion()}).`, buttons: ['Installer'] })) !== 'Installer') return;
+    if ((await ask('message', { level: 'info', text: `La version ${v} de Arduino IDE ++ est disponible (tu as ${app.getVersion()}).`, buttons: ['Installer'] })) !== 'Installer') return;
     const show = (p: { percent: number }) => tell('progress', { id: 'maj', title: `Téléchargement de la version ${v}… ${Math.round(p.percent)} %` });
     autoUpdater.on('download-progress', show);
     show({ percent: 0 });
@@ -632,12 +634,12 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     const cores = await cli(['core', 'list', '--json']).then((r) => (json(r.out).platforms ?? []).map((p: any) => `${p.id} ${p.installed_version}`).join(', '), () => '');
     return reportText({
       say: String(say), home: app.getPath('home'), secrets, journal: journal!.read(),
-      facts: [['Blocs Studio', app.getVersion()], ['Système', `${os.type()} ${os.release()} ${process.arch}`], ['Mémoire', `${size(os.freemem())} libres sur ${size(os.totalmem())}`], ['Disque libre', size(freeAt(app.getPath('userData')))], ['Écran', g], ['arduino-cli', cliPath() ? 'trouvé' : 'introuvable'], ['Cartes installées', cores || 'aucune'], ['Branchées', ports.map((p) => `${p.address} ${p.name}`).join(', ') || 'rien']],
+      facts: [['Arduino IDE ++', app.getVersion()], ['Système', `${os.type()} ${os.release()} ${process.arch}`], ['Mémoire', `${size(os.freemem())} libres sur ${size(os.totalmem())}`], ['Disque libre', size(freeAt(app.getPath('userData')))], ['Écran', g], ['arduino-cli', cliPath() ? 'trouvé' : 'introuvable'], ['Cartes installées', cores || 'aucune'], ['Branchées', ports.map((p) => `${p.address} ${p.name}`).join(', ') || 'rien']],
       settings: { ...DEFAULTS, ...mem }, project: withProject ? { ...now, ...(project ? { 'blocs.json': project } : {}) } : undefined,
     });
   },
   reportSave: async (text: string) => {
-    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('desktop'), `rapport-blocs-studio-${new Date().toLocaleDateString('sv')}.txt`), filters: [{ name: 'Texte', extensions: ['txt'] }] });
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('desktop'), `rapport-arduino-ide-plus-plus-${new Date().toLocaleDateString('sv')}.txt`), filters: [{ name: 'Texte', extensions: ['txt'] }] });
     if (!r.filePath) return false;
     fs.writeFileSync(r.filePath, String(text));
     shell.showItemInFolder(r.filePath);
@@ -658,7 +660,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     const flat = (n: string) => n.replace(/[ _-]/g, '').toLowerCase(), usual = LIB_OF_HEADER[stem];
     const rank = (x: any) => (x.name === usual ? 32 : 0) + (flat(x.name) === flat(stem) ? 16 : 0) + (x.latest?.provides_includes?.includes(h) ? 8 : 0) + (/arduino/i.test(x.latest?.maintainer ?? '') ? 1 : 0);
     const found = l.filter((x) => rank(x) >= 8).sort((a, b) => rank(b) - rank(a)).slice(0, 5).map((x) => ({ name: x.name, by: x.latest?.maintainer?.replace(/<.*/, '').trim() ?? '', text: x.latest?.sentence ?? '' }));
-    return found.length ? found : tools.givenLibs().filter((x) => x.headers.includes(h) || x.name === usual).map((x) => ({ name: x.name, by: 'dans l’appli', text: 'Livrée avec Blocs Studio' }));
+    return found.length ? found : tools.givenLibs().filter((x) => x.headers.includes(h) || x.name === usual).map((x) => ({ name: x.name, by: 'dans l’appli', text: 'Livrée avec Arduino IDE ++' }));
   },
   installLib: async (name: string) => {
     if (!/^[\w .+()&-]+$/.test(name) || name.startsWith('-')) throw new Error('Bibliothèque inconnue.');

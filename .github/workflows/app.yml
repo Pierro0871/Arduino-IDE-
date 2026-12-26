@@ -1,4 +1,4 @@
-# Construit « Blocs Studio » pour Windows, l'installe, l'essaie, puis (à la sortie d'une version) l'ajoute à la Release.
+# Construit « Arduino IDE ++ » pour Windows, l'installe, l'essaie, puis (à la sortie d'une version) l'ajoute à la Release.
 name: Appli Windows
 
 on:
@@ -36,13 +36,20 @@ jobs:
       - name: Installe l'appli
         shell: pwsh
         run: |
-          $setup = Get-ChildItem app/release/Blocs-Studio-Installation-*.exe
+          # par-dessus la dernière version qui portait l'ancien nom : une seule appli, un seul raccourci doit rester
+          gh release download v4.11.0 --pattern 'Blocs-Studio-Installation-*.exe' --dir ancien
+          Start-Process (Get-ChildItem ancien/*.exe).FullName -ArgumentList '/S' -Wait
+          $setup = Get-ChildItem app/release/Arduino-IDE-plus-plus-Installation-*.exe
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter '*.exe' | Select-Object FullName, Length
           Get-ItemProperty 'HKCU:/Software/Classes/.blocs' | Format-List
-          Get-ChildItem ([Environment]::GetFolderPath('Desktop')) | Select-Object Name
+          $links = Get-ChildItem ([Environment]::GetFolderPath('Desktop')), ([Environment]::GetFolderPath('Programs')) -Recurse -Filter '*.lnk' | Where-Object Name -match 'Blocs|\+\+'
+          $links | Select-Object FullName
+          $apps = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -match 'Blocs|\+\+'
+          $apps | Select-Object DisplayName, DisplayVersion
+          if (($links | Where-Object Name -match 'Blocs') -or @($links).Count -ne 2 -or @($apps).Count -ne 1) { throw "L'ancien nom est encore là" }
       - name: Essaie l'appli installée
-        run: node test/smoke.mjs "$LOCALAPPDATA/Programs/blocs-studio/Blocs Studio.exe" essai
+        run: node test/smoke.mjs "$LOCALAPPDATA/Programs/blocs-studio/ArduinoIDEplusplus.exe" essai
         working-directory: app
         timeout-minutes: 15
       - if: always()
@@ -55,4 +62,4 @@ jobs:
           name: installateur
           path: app/release/*.exe
       - if: inputs.tag
-        run: gh release upload "${{ inputs.tag }}" app/release/Blocs-Studio-Installation-*.exe app/release/Blocs-Studio-Installation-*.exe.blockmap app/release/latest.yml
+        run: gh release upload "${{ inputs.tag }}" app/release/Arduino-IDE-plus-plus-Installation-*.exe app/release/Arduino-IDE-plus-plus-Installation-*.exe.blockmap app/release/latest.yml
