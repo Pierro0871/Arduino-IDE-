@@ -107,6 +107,8 @@ import { CHALLENGES, recording, runChecks as checkChallenge, Sample } from './ch
 Blockly.setLocale((lang === 'en' ? En : Fr) as any);
 
 /* ---------------- VS Code bridge (with a mock for the browser) ---------------- */
+/** In our own app (Blocs Studio), not in the Arduino IDE. */
+const STUDIO = document.documentElement.dataset.studio === '1';
 declare function acquireVsCodeApi(): { postMessage(m: any): void };
 const vscode =
   typeof acquireVsCodeApi === 'function'
@@ -1394,7 +1396,7 @@ function showBoards(msg: { noCli?: boolean; ports?: { address: string; name: str
           : esc(t('carte reconnue mais pas gérée par Blocs Arduino'));
     return `<li><b>${esc(p.address)}</b> — ${esc(p.name || t('port série'))} : ${what}</li>`;
   });
-  boardBox(`<ul>${rows.join('')}</ul><p class="hint">${esc(t('Pour téléverser, choisis aussi ce port dans la barre de l’Arduino IDE.'))}</p>`);
+  boardBox(`<ul>${rows.join('')}</ul>${STUDIO ? '' : `<p class="hint">${esc(t('Pour téléverser, choisis aussi ce port dans la barre de l’Arduino IDE.'))}</p>`}`);
 }
 $('#c-clear').onclick = () => {
   if (ed.circuit.parts.length || ed.circuit.wires.length) ed.clearAll();
@@ -3142,7 +3144,7 @@ boardSel.onchange = () => {
       (b.getField(k) as Blockly.FieldDropdown).getOptions(false);  // the list of this board
       if (to !== undefined) b.setFieldValue(pinName(to).replace(/^D/, ''), k);
     }
-  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''}${BOARD_NOTE[board.id] ? ' · ' + t(BOARD_NOTE[board.id]!) : ' · choisis aussi cette carte dans l’Arduino IDE pour téléverser'}`, removed ? 'busy' : 'ok');
+  setStatus(`${BOARDS[boardSel.value as BoardId].label}${removed ? ` · ${removed} fil(s) retiré(s) : broches absentes sur cette carte` : ''}${!STUDIO && BOARD_NOTE[board.id] ? ' · ' + t(BOARD_NOTE[board.id]!) : ' · choisis aussi cette carte dans l’Arduino IDE pour téléverser'}`, removed ? 'busy' : 'ok');
 };
 
 /* ---------------- Project loading ---------------- */
@@ -6242,6 +6244,9 @@ window.addEventListener('message', (event) => {
       if (msg.sketch) sketchName = msg.sketch;
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
       break;
+    case 'askCode': // the app shows the C++: the sketch gets the program of the blocks, if nothing written by hand is there
+      if (doc.sketch && ws.getAllBlocks(false).length) vscode.postMessage({ type: 'writeSketch', code: generate(), quiet: true });
+      break;
     case 'written': // the sketch has the program of the blocks
       if (doc.sketch) markSaved();
       break;
@@ -7509,7 +7514,8 @@ function renderSendPage() {
   ide.title = t('Écrit le programme dans le sketch, puis l’Arduino IDE compile et envoie');
   ide.textContent = t('Téléverser avec l’IDE');
   ide.onclick = () => ((went.sent = true), ideUpload());
-  go.append(ide, write);
+  if (STUDIO) go.append(write);
+  else go.append(ide, write);
   drawQuick();
   setTimeout(quickPrepare, 0);
   page.onclick = (e) => {

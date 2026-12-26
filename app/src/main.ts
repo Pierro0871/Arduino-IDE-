@@ -1,0 +1,472 @@
+/* Blocs Studio: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
+import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
+import { autoUpdater } from 'electron-updater';
+import { spawn, type ChildProcess } from 'child_process';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { pathToFileURL } from 'url';
+import { makeSession, Memento, type Host, type Session } from './vscode';
+import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards';
+import { explainFix, parsePorts, type Port } from '../../src/uploadHelp';
+import { Track, Times, watching, filesMade } from '../../src/progress';
+import { watchPorts } from '../../src/plugged';
+
+const URLS = ['https://espressif.github.io/arduino-esp32/package_esp32_index.json', 'https://arduino.esp8266.com/stable/package_esp8266com_index.json'];
+const ROOT = path.join(__dirname, '..'); // the app: out/, ui/, ext/
+const EXT = path.join(ROOT, 'ext');
+if (process.env.BLOCS_DATA) app.setPath('userData', process.env.BLOCS_DATA); // the tests: apart from the real one
+app.setAppUserModelId('fr.blocs.studio');
+if (!app.requestSingleInstanceLock()) app.quit();
+protocol.registerSchemesAsPrivileged([{ scheme: 'blocs', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+
+let win: BrowserWindow, store: Memento, session: Session | undefined, folder: string | undefined;
+const data = (...p: string[]) => path.join(app.getPath('userData'), ...p);
+const tell = (kind: string, d: unknown = {}) => win && !win.isDestroyed() && win.webContents.send('tell', kind, d);
+
+/* ---------- settings ---------- */
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, fontSize: 14, cliPath: '', projects: '' };
+const setting = (name: string) => (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
+
+/* ---------- arduino-cli ---------- */
+const exe = process.platform === 'win32' ? 'arduino-cli.exe' : 'arduino-cli';
+function cliPath(): string | undefined {
+  for (const p of [setting('cliPath') as string, process.env.BLOCS_CLI, path.join(process.resourcesPath, exe)]) if (p && fs.existsSync(p)) return p;
+  return undefined; // the extension looks for it elsewhere (Arduino IDE, PATH)
+}
+/** The settings of the Arduino IDE when it is there (its boards and libraries are shared), and the addresses of the other boards. */
+function cliArgs(): string[] {
+  const ide = path.join(app.getPath('home'), '.arduinoIDE', 'arduino-cli.yaml');
+  const urls = (setting('urls') as string[]).filter((u) => /^https?:\/\/\S+$/.test(u));
+  return [...(fs.existsSync(ide) ? ['--config-file', ide] : []), ...(urls.length ? ['--additional-urls', urls.join(',')] : [])];
+}
+const running = new Set<ChildProcess>();
+function start(args: string[]): ChildProcess {
+  const cli = cliPath();
+  if (!cli) throw new Error('arduino-cli est introuvable : réinstalle Blocs Studio, ou indique son chemin dans les réglages.');
+  const p = spawn(cli, [...args, ...cliArgs()], { windowsHide: true });
+  running.add(p);
+  p.on('close', () => running.delete(p));
+  return p;
+}
+function cli(args: string[], heard?: (text: string) => void): Promise<{ ok: boolean; out: string; err: string }> {
+  return new Promise((done) => {
+    let p: ChildProcess, out = '', err = '';
+    try {
+      p = start(args);
+    } catch (e) {
+      return done({ ok: false, out, err: (e as Error).message });
+    }
+    p.stdout!.setEncoding('utf8').on('data', (d: string) => ((out += d), heard?.(d)));
+    p.stderr!.setEncoding('utf8').on('data', (d: string) => ((err += d), heard?.(d)));
+    p.on('error', (e) => done({ ok: false, out, err: err + e.message }));
+    p.on('close', (c) => done({ ok: c === 0, out, err }));
+  });
+}
+const json = (text: string, dflt: any = {}) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return dflt;
+  }
+};
+
+/* ---------- ports: a board plugged in is seen at once ---------- */
+let ports: Port[] = [];
+let stopPorts: (() => void) | undefined;
+const portHears = new Set<(p: Port[], added?: Port) => void>();
+function followPorts() {
+  stopPorts?.();
+  const c = cliPath();
+  if (!c) return;
+  stopPorts = watchPorts(c, cliArgs(), (list, added) => {
+    ports = list;
+    tell('ports', { ports, added });
+    portHears.forEach((f) => f(list, added));
+  });
+}
+
+/* ---------- projects ---------- */
+const base = () => {
+  const d = (setting('projects') as string) || path.join(app.getPath('documents'), 'Blocs Studio');
+  fs.mkdirSync(d, { recursive: true });
+  return d;
+};
+const EMPTY = 'void setup() {\n  // ce qui se fait une seule fois, au démarrage\n\n}\n\nvoid loop() {\n  // ce qui se répète sans arrêt\n\n}\n';
+/** A name for a sketch: the rules of Arduino (letters without accents, digits, _ . -). */
+const clean = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w.-]+/g, '_').replace(/^[^A-Za-z0-9]+/, '').replace(/[_.]+$/, '').slice(0, 60);
+function newFolder(name?: string): string {
+  const now = new Date(), stem = clean(name ?? '') || `projet_${String(now.getDate()).padStart(2, '0')}_${String(now.getMonth() + 1).padStart(2, '0')}`;
+  let dir = path.join(base(), stem);
+  for (let k = 2; fs.existsSync(dir); k++) dir = path.join(base(), `${stem}_${k}`);
+  fs.mkdirSync(dir);
+  fs.writeFileSync(path.join(dir, path.basename(dir) + '.ino'), EMPTY);
+  return dir;
+}
+const isProject = (d: string) => fs.existsSync(path.join(d, path.basename(d) + '.ino')) || fs.existsSync(path.join(d, 'blocs.json'));
+const recents = () => (store.get<{ dir: string; at: number }[]>('studio.recents') ?? []).filter((r) => fs.existsSync(r.dir));
+const state = () => ({ folder, name: folder && path.basename(folder), blocks: !!folder && fs.existsSync(path.join(folder, 'blocs.json')), recents: recents().map((r) => ({ ...r, name: path.basename(r.dir) })), files: files() });
+
+/** Opens a project: a new session of the extension, as a new window of the Arduino IDE would do. */
+function openFolder(dir: string) {
+  stopMonitor();
+  session?.dispose();
+  folder = dir;
+  const ino = path.join(dir, path.basename(dir) + '.ino');
+  if (!fs.existsSync(ino)) fs.writeFileSync(ino, EMPTY);
+  void store.update('studio.recents', [{ dir, at: Date.now() }, ...recents().filter((r) => r.dir !== dir)].slice(0, 12));
+  tell('project', state());
+  const s = (session = makeSession(host, store, EXT, data('stockage')));
+  const m = { exports: {} as any };
+  // a fresh copy of the extension: nothing is left of the project before
+  new Function('require', 'module', 'exports', '__dirname', '__filename', extension)((id: string) => (id === 'vscode' ? s.api : require(id)), m, m.exports, path.join(EXT, 'dist'), path.join(EXT, 'dist', 'extension.js'));
+  m.exports.activate(s.context);
+}
+let extension = '';
+/** A file given by Windows (double-click) or dropped on the window: a sketch, a project folder, or a project file. */
+function openPath(p: string): boolean {
+  try {
+    if (fs.statSync(p).isDirectory()) return isProject(p) ? (openFolder(p), true) : (tell('toast', { level: 'warn', text: 'Ce dossier n’est pas un projet : il n’a pas de programme .ino à son nom.' }), false);
+    const dir = path.dirname(p), name = path.basename(p);
+    if (/\.ino$/i.test(name)) {
+      if (name.slice(0, -4) === path.basename(dir)) return openFolder(dir), true;
+      const made = newFolder(name.slice(0, -4)); // a program alone: Arduino wants it in a folder of its name
+      fs.copyFileSync(p, path.join(made, path.basename(made) + '.ino'));
+      return openFolder(made), true;
+    }
+    if (!/\.(blocs|json)$/i.test(name)) return false;
+    if (name === path.basename(dir) + '.blocs' && fs.existsSync(path.join(dir, 'blocs.json'))) return openFolder(dir), true;
+    if (name === 'blocs.json') return openFolder(dir), true;
+    const text = fs.readFileSync(p, 'utf8'), project = JSON.parse(text);
+    if (project?.version !== 1 || typeof project.workspace !== 'object' || typeof project.circuit !== 'object') throw new Error('ce n’est pas un projet Blocs');
+    const made = newFolder(name.replace(/\.(blocs|json)/gi, ''));
+    fs.writeFileSync(path.join(made, 'blocs.json'), text);
+    openFolder(made);
+    tell('toast', { level: 'info', text: `Projet copié dans ${made}. Tes changements s’enregistrent dans cette copie.` });
+    return true;
+  } catch (e) {
+    tell('toast', { level: 'error', text: `Impossible d’ouvrir ${path.basename(p)} : ${(e as Error).message}` });
+    return false;
+  }
+}
+const given = (argv: string[]) => argv.slice(1).find((a) => /\.(blocs|ino|json)$/i.test(a) && fs.existsSync(a));
+
+/* ---------- files of the project ---------- */
+const CODE = /\.(ino|h|hpp|c|cpp|S|txt|md|csv|yaml|json)$/i;
+const files = () => (folder ? fs.readdirSync(folder).filter((f) => CODE.test(f) && f !== 'blocs.json' && fs.statSync(path.join(folder!, f)).isFile()).sort((a, b) => Number(b === main()) - Number(a === main()) || a.localeCompare(b)) : []);
+const main = () => path.basename(folder!) + '.ino';
+/** Only a file directly in the project. */
+function inside(name: unknown): string {
+  const n = String(name);
+  if (!folder || !CODE.test(n) || n !== path.basename(n) || /[\\/:*?"<>|]/.test(n) || n.startsWith('.')) throw new Error('Nom de fichier refusé : des lettres et des chiffres, puis .ino, .h ou .cpp.');
+  return path.join(folder, n);
+}
+
+/* ---------- compiling and sending the C++ ---------- */
+const buildDir = (fqbn: string) => data('compile', crypto.createHash('sha1').update(folder + fqbn).digest('hex').slice(0, 12));
+const okFqbn = (s: unknown): s is string => typeof s === 'string' && /^[\w.-]+:[\w.-]+:[\w.-]+(:[\w.=,-]+)?$/.test(s);
+let line: Promise<unknown> = Promise.resolve();
+/** One build at a time: two in the same folder would break each other. */
+const inLine = <T>(f: () => Promise<T>): Promise<T> => {
+  const r = line.then(f, f);
+  line = r.catch(() => undefined);
+  return r;
+};
+let wanted = 0;
+async function verify(fqbn: string, quiet: boolean, sends = false) {
+  if (!folder || !okFqbn(fqbn)) return { ok: false, text: 'Choisis d’abord une carte.', diags: [] };
+  const mine = ++wanted, dir = folder;
+  return inLine(async () => {
+    if (quiet && mine !== wanted) return null; // a newer text is waiting
+    const b = buildDir(fqbn), key = 'code ' + fqbn, first = !fs.existsSync(path.join(b, 'core')), since = Date.now() - 1000;
+    const track = new Track(times.of(key, first), fqbn.startsWith('esp32'), sends), show = (v: object) => !quiet && tell('work', v);
+    const r = await watching(track, show, () => cli(['compile', '--fqbn', fqbn, '--build-path', b, '--warnings', 'default', '--json', dir]), () => track.made(filesMade(b, since)));
+    const j = json(r.out);
+    if (r.ok) times.keep(key, { build: track.elapsed, files: filesMade(b, since) }, first);
+    if (!quiet) tell('work', { done: true });
+    const diags = (j.builder_result?.diagnostics ?? []).map((d: any) => ({ severity: d.severity, message: String(d.message).split('\n')[0], file: path.basename(d.file ?? ''), here: path.dirname(d.file ?? '') === dir, line: d.line ?? 1, column: d.column ?? 1 }));
+    const sizes = (j.builder_result?.executable_sections_size ?? []).map((s: any) => ({ name: s.name, size: s.size, max: s.max_size }));
+    const raw = [j.compiler_err, j.error, r.ok ? '' : r.err].filter(Boolean).join('\n');
+    return { ok: r.ok, text: (j.compiler_out ?? '') + raw, why: r.ok ? '' : explainFix(raw)?.text ?? '', diags, sizes, header: r.ok ? undefined : /([\w.+/-]+\.h(?:pp)?): No such file/i.exec(raw + diags.map((d: any) => d.message).join('\n'))?.[1] };
+  });
+}
+const times = { get t() { return new Times(data('durees.json')); }, of(k: string, f: boolean) { return this.t.of(k, f); }, keep(k: string, p: object, f?: boolean) { this.t.keep(k, p, f); } };
+async function sendCode(fqbn: string, port: string) {
+  const v = await verify(fqbn, false, true);
+  if (!v || !v.ok) return v;
+  const again = freePort();
+  const track = new Track(times.of('code ' + fqbn, false), fqbn.startsWith('esp32'), true);
+  track.begin('send');
+  const r = await inLine(() => watching(track, (x) => tell('work', x), () => cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], (x) => track.heard(x))));
+  tell('work', { done: true });
+  if (r.ok) times.keep('code ' + fqbn, { send: track.elapsed });
+  again();
+  return { ...v, ok: r.ok, sent: r.ok, text: r.out + r.err, why: r.ok ? '' : explainFix(r.out + r.err)?.text ?? '' };
+}
+
+/* ---------- serial monitor ---------- */
+let monitor: ChildProcess | undefined, monitorOn: { port: string; baud: number } | undefined;
+function stopMonitor() {
+  const p = monitor;
+  monitor = undefined;
+  p?.stdin?.end();
+  p?.kill();
+}
+function startMonitor(port: string, baud: number) {
+  stopMonitor();
+  monitorOn = { port, baud };
+  try {
+    const p = (monitor = start(['monitor', '-p', port, '--config', 'baudrate=' + baud, '--quiet']));
+    let err = '';
+    p.stdin!.on('error', () => {});
+    p.stdout!.setEncoding('utf8').on('data', (text: string) => monitor === p && tell('serial', { text }));
+    p.stderr!.on('data', (d: Buffer) => (err += d));
+    p.on('error', (e) => monitor === p && tell('serial', { state: 'off', error: e.message }));
+    p.on('close', () => {
+      if (monitor !== p) return;
+      monitor = undefined;
+      tell('serial', { state: 'off', error: explainFix(err)?.text ?? err.trim().split('\n')[0] });
+    });
+    tell('serial', { state: 'on', port, baud });
+  } catch (e) {
+    tell('serial', { state: 'off', error: (e as Error).message });
+  }
+}
+/** The port is needed for something else. Gives back what listens again after. */
+function freePort(): () => void {
+  const was = monitor && monitorOn;
+  stopMonitor();
+  if (was) tell('serial', { state: 'pause' });
+  return () => was && setTimeout(() => startMonitor(was.port, was.baud), 1200);
+}
+
+/* ---------- updates of the app ---------- */
+let updating = false;
+async function update(quiet: boolean) {
+  if (!app.isPackaged) return quiet ? undefined : tell('toast', { level: 'info', text: 'Version de développement : pas de mise à jour.' });
+  if (updating) return;
+  updating = true;
+  try {
+    autoUpdater.autoDownload = false;
+    const r = await autoUpdater.checkForUpdates(), v = r?.updateInfo.version;
+    if (!v || !r?.isUpdateAvailable) return quiet ? undefined : void tell('toast', { level: 'info', text: `Tu as déjà la dernière version (${app.getVersion()}).` });
+    if ((await ask('message', { level: 'info', text: `La version ${v} de Blocs Studio est disponible (tu as ${app.getVersion()}).`, buttons: ['Installer'] })) !== 'Installer') return;
+    const show = (p: { percent: number }) => tell('progress', { id: 'maj', title: `Téléchargement de la version ${v}… ${Math.round(p.percent)} %` });
+    autoUpdater.on('download-progress', show);
+    show({ percent: 0 });
+    await autoUpdater.downloadUpdate().finally(() => (autoUpdater.off('download-progress', show), tell('progress', { id: 'maj', done: true })));
+    store.flush();
+    autoUpdater.quitAndInstall(true, true);
+  } catch (e) {
+    if (!quiet) tell('toast', { level: 'error', text: `Mise à jour impossible : ${(e as Error).message.split('\n')[0]}` });
+  } finally {
+    updating = false;
+  }
+}
+
+/* ---------- what the extension may ask ---------- */
+const asks = new Map<number, (v: any) => void>();
+let askNo = 0;
+const ask = (kind: string, d: object) => new Promise<any>((ok) => (asks.set(++askNo, ok), tell('ask', { id: askNo, kind, ...d })));
+const views = new Map<string, string>();
+const host: Host = {
+  win: () => win, ask, setting, cliPath, version: app.getVersion(), folder: () => folder,
+  tell: (kind, d: any) => {
+    // the page of the panel: ours, with the small door to talk to the window
+    if (kind === 'view') {
+      const nonce = /nonce="([^"]+)"/.exec(d.html)?.[1] ?? '';
+      views.set(d.view, d.html.replace(/<html/, '<html data-studio="1"').replace(/<\/head>/, `<script nonce="${nonce}">window.acquireVsCodeApi=()=>({postMessage:(m)=>parent.postMessage({blocs:1,m},'*')})</script></head>`));
+      return void tell('view', { view: d.view });
+    }
+    tell(kind, d);
+  },
+  commands: new Map<string, (...a: any[]) => unknown>([
+    ['arduino-new-sketch', () => openFolder(newFolder())],
+    ['arduino-boards-manager:toggle', () => tell('go', { page: 'cartes' })],
+    ['workbench.action.openSettings', () => tell('go', { page: 'reglages' })],
+    ['blocsStudio.update', () => update(false)],
+    ['blocsStudio.freePort', () => freePort()],
+    ['blocsStudio.saved', (project: unknown) => folder && fs.writeFileSync(path.join(folder, path.basename(folder) + '.blocs'), JSON.stringify(project))],
+    ['blocsStudio.ports', (f: (p: Port[], added?: Port) => void) => (portHears.add(f), f(ports), () => portHears.delete(f))],
+  ]),
+};
+
+/* ---------- what the window may ask ---------- */
+let libDirs: string[] | undefined;
+async function dirsOfLibs(): Promise<string[]> {
+  if (libDirs) return libDirs;
+  const l = json((await cli(['lib', 'list', '--all', '--json'])).out).installed_libraries ?? [];
+  return (libDirs = [...new Set<string>(l.map((x: any) => x.library?.source_dir ?? x.library?.install_dir).filter(Boolean))]);
+}
+const symsOf = new Map<string, Sym[]>();
+let installing = false;
+const calls: Record<string, (...a: any[]) => unknown> = {
+  start: () => {
+    if (!folder) {
+      const file = given(process.argv), last = recents()[0]?.dir;
+      if (!(file && openPath(file))) openFolder(last ?? newFolder());
+    }
+    followPorts();
+    return { ...state(), version: app.getVersion(), settings: Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, setting(k)])), ports, noCli: !cliPath(), platform: process.platform };
+  },
+  toExtension: (view: string, m: unknown) => session?.heard(view, m),
+  viewClosed: (view: string) => session?.closed(view),
+  answer: (id: number, v: unknown) => (asks.get(id)?.(v), asks.delete(id)),
+  command: (id: string) => (/^blocsArduino\.\w+$/.test(id) ? session?.api.commands.executeCommand(id) : undefined),
+  newProject: (name?: string) => openFolder(newFolder(name)),
+  openProject: async () => {
+    const r = await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openFile'], filters: [{ name: 'Projet ou programme', extensions: ['blocs', 'ino', 'json'] }] });
+    if (r.filePaths[0]) openPath(r.filePaths[0]);
+  },
+  openPath: (p: string) => openPath(String(p)),
+  showFolder: () => folder && shell.openPath(folder),
+  duplicate: async (name: string) => {
+    if (!folder) return;
+    const from = folder, to = newFolder(name || path.basename(from) + '_copie');
+    for (const f of fs.readdirSync(from)) if (fs.statSync(path.join(from, f)).isFile() && !/\.blocs$/.test(f)) fs.copyFileSync(path.join(from, f), path.join(to, f === path.basename(from) + '.ino' ? path.basename(to) + '.ino' : f));
+    openFolder(to);
+  },
+  files, read: (n: string) => fs.readFileSync(inside(n), 'utf8'),
+  write: (n: string, text: string) => fs.writeFileSync(inside(n), String(text)),
+  create: (n: string) => {
+    const p = inside(n);
+    if (fs.existsSync(p)) throw new Error('Ce fichier existe déjà.');
+    fs.writeFileSync(p, /\.h(pp)?$/i.test(n) ? '#pragma once\n\n' : '');
+    return files();
+  },
+  rename: (a: string, b: string) => {
+    if (a === main()) throw new Error('Le programme principal garde le nom du projet.');
+    if (fs.existsSync(inside(b))) throw new Error('Ce nom est déjà pris.');
+    fs.renameSync(inside(a), inside(b));
+    return files();
+  },
+  remove: async (n: string) => {
+    if (n === main()) throw new Error('Le programme principal ne peut pas être supprimé.');
+    await shell.trashItem(inside(n)); // the bin of the computer: it can be taken back
+    return files();
+  },
+  verify: (fqbn: string, quiet = false) => verify(fqbn, quiet), send: (fqbn: string, port: string) => (okFqbn(fqbn) ? sendCode(fqbn, String(port)) : null),
+  boards: async () => (json((await cli(['board', 'listall', '--json'])).out).boards ?? []).map((b: any) => ({ name: b.name, fqbn: b.fqbn, of: b.platform?.release?.name ?? '' })),
+  monitor: (port: string, baud: number) => startMonitor(String(port), Number(baud) || 9600), monitorStop: () => (stopMonitor(), tell('serial', { state: 'off' })),
+  monitorSend: (text: string) => monitor?.stdin?.write(String(text)),
+  saveText: async (name: string, text: string) => {
+    const r = await dialog.showSaveDialog(win, { defaultPath: path.join(folder ?? base(), path.basename(String(name))) });
+    if (r.filePath) fs.writeFileSync(r.filePath, String(text));
+  },
+  cards: async (refresh: boolean) => {
+    if (refresh) {
+      const r = await cli(['core', 'update-index']);
+      if (!r.ok) return { error: 'La liste n’a pas pu être mise à jour : vérifie la connexion Internet.', items: safeCards((await cli(['core', 'search', '', '--json'])).out) };
+    }
+    return { items: safeCards((await cli(['core', 'search', '', '--json'])).out) };
+  },
+  installed: async () => (json((await cli(['core', 'list', '--json'])).out).platforms ?? []).map((p: any) => p.id),
+  card: async (op: 'install' | 'uninstall', id: string, version?: string) => {
+    if (installing) throw new Error('Une installation est déjà en cours.');
+    if (!/^[\w.-]+:[\w.-]+$/.test(id) || (version && !/^[\w.+-]+$/.test(version)) || !['install', 'uninstall'].includes(op)) throw new Error('Carte inconnue.');
+    installing = true;
+    try {
+      if (op === 'install') await cli(['core', 'update-index'], (t) => heard(id, t));
+      const r = await cli(['core', op, version ? `${id}@${version}` : id], (t) => heard(id, t));
+      libDirs = undefined;
+      return r.ok ? { ok: true } : { ok: false, text: (r.err || r.out).trim().split('\n').pop() };
+    } finally {
+      installing = false;
+      tell('card', { id, done: true });
+    }
+  },
+  /** The libraries that give this header: the one of the same name first, then those of Arduino. */
+  libsFor: async (header: string) => {
+    const h = path.basename(String(header)), stem = h.replace(/\.h(pp)?$/i, '');
+    const find = async (q: string) => (json((await cli(['lib', 'search', q, '--json', '--omit-releases-details'])).out).libraries ?? []) as any[];
+    let l = await find(stem);
+    if (!l.length) await cli(['lib', 'update-index']), (l = await find(stem));
+    const rank = (x: any) => (x.name === stem ? 16 : 0) + (x.latest?.provides_includes?.includes(h) ? 8 : 0) + (/arduino/i.test(x.latest?.maintainer ?? '') ? 1 : 0);
+    return l.filter((x) => rank(x) >= 8).sort((a, b) => rank(b) - rank(a)).slice(0, 5).map((x) => ({ name: x.name, by: x.latest?.maintainer?.replace(/<.*/, '').trim() ?? '', text: x.latest?.sentence ?? '' }));
+  },
+  installLib: async (name: string) => {
+    if (!/^[\w .+()&-]+$/.test(name) || name.startsWith('-')) throw new Error('Bibliothèque inconnue.');
+    const r = await cli(['lib', 'install', name]);
+    libDirs = undefined;
+    symsOf.clear();
+    return r.ok ? { ok: true } : { ok: false, text: (r.err || r.out).trim().split('\n').pop() };
+  },
+  symbols: async (code: string) => {
+    const out: Sym[] = [];
+    for (const f of headersOf(String(code), await dirsOfLibs())) {
+      if (!symsOf.has(f)) symsOf.set(f, symbolsOf(fs.readFileSync(f, 'utf8')));
+      out.push(...symsOf.get(f)!);
+    }
+    return out;
+  },
+  set: (name: string, value: unknown) => {
+    if (!(name in DEFAULTS)) return;
+    void store.update('studio.settings', { ...(store.get<object>('studio.settings') ?? {}), [name]: value });
+    if (name === 'cliPath' || name === 'urls') followPorts();
+  },
+  remember: (name: string, value?: unknown) => (value === undefined ? store.get('studio.' + name) : store.update('studio.' + name, value)),
+  pickFolder: async () => (await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openDirectory', 'createDirectory'] })).filePaths[0],
+  update: () => update(false), link: (u: string) => /^https:\/\//.test(u) && shell.openExternal(u),
+};
+const safeCards = (out: string) => {
+  try {
+    return parseCards(out);
+  } catch {
+    return [];
+  }
+};
+const heard = (id: string, text: string) => {
+  const s = text.split(/[\r\n]+/).map(installStep).filter(Boolean).pop();
+  if (s) tell('card', { id, ...s });
+};
+
+/* ---------- the window ---------- */
+const TYPES: Record<string, string> = { html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8' };
+app.on('second-instance', (_e, argv) => {
+  const f = given(argv);
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (f) openPath(f);
+});
+app.whenReady().then(() => {
+  store = new Memento(data('memoire.json'));
+  void store.update('blocsArduino.newSketch', undefined); // a new run: the home page first
+  extension = fs.readFileSync(path.join(EXT, 'dist', 'extension.js'), 'utf8');
+  protocol.handle('blocs', (req) => {
+    const u = new URL(req.url), p = decodeURIComponent(u.pathname);
+    if (p.startsWith('/view/')) {
+      const h = views.get(p.slice(6));
+      return new Response(h ?? '', { status: h ? 200 : 404, headers: { 'content-type': TYPES.html } });
+    }
+    const root = p.startsWith('/ext/') ? EXT : path.join(__dirname, 'ui'), f = path.join(root, p.replace(/^\/ext\//, '/'));
+    if (!f.startsWith(root + path.sep)) return new Response('', { status: 403 });
+    const type = TYPES[path.extname(f).slice(1)];
+    if (type) return fs.existsSync(f) ? new Response(new Uint8Array(fs.readFileSync(f)), { headers: { 'content-type': type } }) : new Response('', { status: 404 });
+    return net.fetch(pathToFileURL(f).toString());
+  });
+  const size = store.get<{ width: number; height: number; max?: boolean }>('studio.window') ?? { width: 1400, height: 880, max: true };
+  win = new BrowserWindow({ width: size.width, height: size.height, minWidth: 900, minHeight: 600, backgroundColor: '#1a1a1a', autoHideMenuBar: true, show: false, icon: path.join(__dirname, 'ui', 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, sandbox: true } });
+  win.removeMenu();
+  if (size.max && !process.env.BLOCS_DATA) win.maximize();
+  win.once('ready-to-show', () => win.show());
+  // the tools of the browser, for looking into a problem
+  win.webContents.on('before-input-event', (_e, i) => i.type === 'keyDown' && i.key === 'F12' && i.control && win.webContents.toggleDevTools());
+  win.webContents.setWindowOpenHandler(({ url }) => (/^https:\/\//.test(url) && void shell.openExternal(url), { action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => !url.startsWith('blocs://app/') && e.preventDefault());
+  win.on('close', () => {
+    const b = win.getNormalBounds();
+    void store.update('studio.window', { width: b.width, height: b.height, max: win.isMaximized() });
+  });
+  ipcMain.handle('call', async (e, name: string, args: unknown[]) => {
+    if (e.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(calls, name)) throw new Error('refusé');
+    return calls[name](...args);
+  });
+  void win.loadURL('blocs://app/index.html');
+  if (setting('autoUpdate')) setTimeout(() => void update(true), 12000);
+});
+app.on('window-all-closed', () => app.quit());
+app.on('quit', () => {
+  stopPorts?.();
+  running.forEach((p) => p.kill());
+  store?.flush();
+});

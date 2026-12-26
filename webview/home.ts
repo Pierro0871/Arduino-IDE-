@@ -75,7 +75,7 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
         ${start('phrase', 'bulb', 'Dis-moi ce que tu veux', '« Allume la LED quand il fait noir »')}
         ${start('wizard', 'gear', 'Assistant de projet', 'Station météo, alarme… montage et blocs prêts')}
         ${start('games', 'sprite', 'Créer un jeu', 'Course, serpent, casse-briques sur écran OLED')}
-        ${start('code', 'code', 'Écrire en C++', 'L’éditeur de code de l’Arduino IDE, sans les blocs')}
+        ${start('code', 'code', 'Écrire en C++', document.documentElement.dataset.studio ? 'Le programme complet au clavier, avec l’aide à la frappe' : 'L’éditeur de code de l’Arduino IDE, sans les blocs')}
       </div>
     </section>
     <section data-in="home recent"><h2>${esc(t('Mes projets'))}</h2><div class="hm-recent"><p class="hm-empty">${esc(t('Chargement…'))}</p></div></section>

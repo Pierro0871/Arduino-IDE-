@@ -1,4 +1,5 @@
 import * as vscode from 'vscode';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
@@ -13,6 +14,10 @@ import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
 import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
 
+/** Blocs Studio: the same extension, in our own app (app/) instead of the Arduino IDE. */
+const STUDIO = vscode.env.appName === 'Blocs Studio';
+/** Small files between the windows: apart, the IDE and the app can be open together. */
+const SHARED = () => (STUDIO ? path.join(os.tmpdir(), 'blocs-studio') : path.join(os.homedir(), '.arduinoIDE'));
 const PROJECT_FILE = 'blocs.json';
 const STATE_KEY = 'blocsArduino.project';
 const SIM_SKETCH = 'blocs_sim';
@@ -31,13 +36,14 @@ let pendingChoice: Choice | undefined;
 let pendingTool: string | undefined;
 
 export function activate(context: vscode.ExtensionContext) {
+  memory = context.globalState;
   context.subscriptions.push(
     vscode.commands.registerCommand('blocsArduino.open', () => openPanel(context)),
     vscode.commands.registerCommand('blocsArduino.launcher', () => openPanel(context, 'home')),
     vscode.commands.registerCommand('blocsArduino.libraries', () => openLibsPage(context)),
     vscode.commands.registerCommand('blocsArduino.report', () => reportProblem(context)),
   );
-  setTimeout(announceWindow, 3000);
+  setTimeout(announceWindow, STUDIO ? 0 : 3000);
   void atStart(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
@@ -106,7 +112,7 @@ async function showCode() {
 }
 
 /* The choice goes from one window to the next through a small file: each window has its own extension. */
-const choiceFile = () => path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-choix.json');
+const choiceFile = () => path.join(SHARED(), 'blocs-arduino-choix.json');
 function takeChoice(): Choice | undefined {
   try {
     const m = JSON.parse(fs.readFileSync(choiceFile(), 'utf8'));
@@ -191,7 +197,7 @@ async function openNewSketch(create: string): Promise<boolean> {
   }
   return false;
 }
-const windowMarker = () => path.join(os.homedir(), '.arduinoIDE', 'blocs-arduino-window.json');
+const windowMarker = () => path.join(SHARED(), 'blocs-arduino-window.json');
 /** Every window says « I am here, on this sketch »: the old window waits for that before it closes. */
 function announceWindow() {
   try {
@@ -238,6 +244,7 @@ function saveProject(context: vscode.ExtensionContext, data: unknown) {
   const folder = sketchFolder();
   if (folder) {
     fs.writeFileSync(path.join(folder, PROJECT_FILE), JSON.stringify(data, null, 1));
+    if (STUDIO) void vscode.commands.executeCommand('blocsStudio.saved', data); // the file to double-click
   } else {
     void context.globalState.update(STATE_KEY, data);
   }
@@ -286,8 +293,14 @@ async function setHistory(context: vscode.ExtensionContext, key: string, list: H
   await context.globalState.update(HISTORY_KEY, all);
 }
 
-async function writeSketch(code: string, forUpload = false): Promise<boolean> {
+/** The last program the blocks wrote in each sketch: while it is still there, it can be replaced without asking. */
+const WROTE_KEY = 'blocsArduino.wrote';
+let memory: vscode.Memento | undefined;
+const mark = (code: string) => crypto.createHash('sha1').update(code.replace(/\r/g, '').trim()).digest('hex');
+/** quiet: only when nothing written by hand would be lost; never a question. */
+async function writeSketch(code: string, forUpload = false, quiet = false): Promise<boolean> {
   const uri = mainInoUri();
+  if (!uri && quiet) return false;
   if (!uri) {
     const doc = await vscode.workspace.openTextDocument({ language: 'cpp', content: code });
     await vscode.window.showTextDocument(doc);
@@ -298,7 +311,10 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
     );
     return false;
   }
-  const answer = await vscode.window.showWarningMessage(
+  const wrote = memory?.get<Record<string, string>>(WROTE_KEY) ?? {}, now = fs.readFileSync(uri.fsPath, 'utf8');
+  const ours = mark(now) === mark(code) || wrote[uri.fsPath] === mark(now) || sketchIsEmpty();
+  if (quiet && (!ours || mark(now) === mark(code))) return ours;
+  const answer = ours ? 'Remplacer' : await vscode.window.showWarningMessage(
     `Remplacer le contenu de ${path.basename(uri.fsPath)} par le code généré à partir des blocs ?`,
     { modal: true },
     'Remplacer',
@@ -309,7 +325,8 @@ async function writeSketch(code: string, forUpload = false): Promise<boolean> {
   edit.replace(uri, new vscode.Range(0, 0, doc.lineCount, 0), code);
   await vscode.workspace.applyEdit(edit);
   await doc.save();
-  if (!forUpload) {
+  await memory?.update(WROTE_KEY, { ...wrote, [uri.fsPath]: mark(code) });
+  if (!forUpload && !quiet) {
     vscode.window.showInformationMessage(`${path.basename(uri.fsPath)} mis à jour. Tu peux maintenant téléverser sur ta carte.`);
   }
   return true;
@@ -349,7 +366,9 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
     return r ? tell({ state: r.ok ? 'ready' : 'notready', id: msg.id, text: r.ok ? '' : why(r.out + r.err) }) : undefined;
   }
   stopProbe(); // it would keep the port busy
+  const again = await freePort();
   const r = await quick.send(msg.code, fqbn, (state, text) => tell({ state, text }));
+  again();
   if (!r.ok && r.text) {
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
     output.appendLine(r.text);
@@ -399,9 +418,11 @@ async function upload(code: string, fqbn: string, big = false) {
   output ??= vscode.window.createOutputChannel('Blocs Arduino');
   output.clear();
   output.show(true);
+  const again = await freePort();
   output.appendLine(`Téléversement sur ${pick.label} (${fqbn})…`);
   execFile(cli, ['compile', '--upload', '-p', pick.label, '--fqbn', fqbn, ...cliConfig(), folder], { maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
     output!.append(stdout + stderr);
+    again();
     if (err) {
       const fix = explainFix(stdout + stderr);
       if (fix) output!.appendLine('\n→ ' + fix.text);
@@ -475,6 +496,8 @@ async function wifiUpload(context: vscode.ExtensionContext, webview: vscode.Webv
 /* The measuring program (« Étalonner », « Comparer »): sent from a temporary folder, the user's sketch does not change. */
 let probe: ReturnType<typeof spawn> | undefined;
 let probeTurn = 0;
+/** In the app, the serial monitor gives the port back, then listens again. */
+const freePort = async (): Promise<() => void> => (STUDIO && (await vscode.commands.executeCommand<() => void>('blocsStudio.freePort'))) || (() => {});
 function stopProbe() {
   probeTurn++;
   probe?.kill();
@@ -516,6 +539,7 @@ async function runProbe(webview: vscode.Webview, msg: any) {
     return;
   }
   stopProbe();
+  if (msg.op !== 'stop') await freePort();
   probeAddress = '';
   if (msg.op === 'stop') return;
   const turn = probeTurn;
@@ -757,6 +781,7 @@ async function restartIde(version: string) {
 /** « Mise à jour » : downloads the newest .vsix of the GitHub releases into the IDE's plugins folder. */
 /** quiet : at start-up, say nothing unless a new version is there (and ask at most once a day). */
 async function checkUpdate(context: vscode.ExtensionContext, quiet = false) {
+  if (STUDIO) return quiet ? undefined : void vscode.commands.executeCommand('blocsStudio.update'); // the app updates itself
   const current = String(JSON.parse(fs.readFileSync(path.join(context.extensionPath, 'package.json'), 'utf8')).version);
   if (quiet) {
     const last = context.globalState.get<number>('blocsArduino.lastAutoCheck', 0);
@@ -852,7 +877,8 @@ function fetchText(url: string): Promise<string> {
 
 function cliConfig(): string[] {
   const ideConfig = path.join(os.homedir(), '.arduinoIDE', 'arduino-cli.yaml');
-  return fs.existsSync(ideConfig) ? ['--config-file', ideConfig] : [];
+  const urls = STUDIO ? vscode.workspace.getConfiguration('blocsArduino').get<string[]>('urls', []) : [];
+  return [...(fs.existsSync(ideConfig) ? ['--config-file', ideConfig] : []), ...(urls.length ? ['--additional-urls', urls.join(',')] : [])];
 }
 
 /* ------------------------------------------------------------------ */
@@ -925,9 +951,7 @@ function compile(code: string, fqbn = 'arduino:avr:uno', header?: string): Promi
 
     if (!OUR_BOARDS.test(fqbn)) fqbn = 'arduino:avr:uno';
     const args = ['compile', '--fqbn', fqbn, '--build-path', buildDir + '-' + fqbn.split(':')[2]];
-    const ideConfig = path.join(os.homedir(), '.arduinoIDE', 'arduino-cli.yaml');
-    if (fs.existsSync(ideConfig)) args.push('--config-file', ideConfig);
-    args.push(sketchDir);
+    args.push(...cliConfig(), sketchDir);
 
     execFile(cli, args, { maxBuffer: 10 * 1024 * 1024, timeout: 180000 }, (err, stdout, stderr) => {
       if (err) {
@@ -1042,7 +1066,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         }
         break;
       case 'writeSketch':
-        if (await writeSketch(msg.code)) webview.postMessage({ type: 'written' });
+        if (await writeSketch(msg.code, false, msg.quiet === true)) webview.postMessage({ type: 'written' });
         break;
       case 'gallery': {
         // Projects saved in the extension's storage: { id, name, date, thumb, project }
@@ -1091,8 +1115,8 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         // a project file, or the printable sheet (HTML): the user picks where to save it
         const name = String(msg.name || 'projet.blocs.json').replace(/[^\w.\-]/g, '_');
         const target = await vscode.window.showSaveDialog({
-          defaultUri: vscode.Uri.file(path.join(sketchFolder() ?? os.homedir(), name)),
-          filters: name.endsWith('.html') ? { 'Page web': ['html'] } : name.endsWith('.csv') ? { Tableau: ['csv'] } : { 'Projet Blocs': ['json'] },
+          defaultUri: vscode.Uri.file(path.join(sketchFolder() ?? os.homedir(), STUDIO ? name.replace(/\.blocs\.json$/, '.blocs') : name)),
+          filters: name.endsWith('.html') ? { 'Page web': ['html'] } : name.endsWith('.csv') ? { Tableau: ['csv'] } : { 'Projet Blocs': STUDIO ? ['blocs'] : ['json'] },
         });
         if (!target) break;
         fs.writeFileSync(target.fsPath, String(msg.content), 'utf8');
@@ -1100,7 +1124,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         break;
       }
       case 'openProject': {
-        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Projet Blocs': ['json'] } });
+        const picked = await vscode.window.showOpenDialog({ canSelectMany: false, filters: { 'Projet Blocs': ['json', 'blocs'] } });
         if (!picked?.[0]) break;
         try {
           webview.postMessage({ type: 'load', project: parseProject(fs.readFileSync(picked[0].fsPath, 'utf8')), from: path.basename(picked[0].fsPath) });

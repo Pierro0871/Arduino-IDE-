@@ -1,0 +1,24 @@
+/* The names of the Arduino language for the completion: [name, what follows, what it does]. */
+export const API: [string, string, string][] = [
+  ['pinMode', '(broche, OUTPUT)', 'Prépare une broche : OUTPUT (sortie), INPUT (entrée) ou INPUT_PULLUP (bouton sans résistance)'],
+  ['digitalWrite', '(broche, HIGH)', 'Allume (HIGH) ou éteint (LOW) une sortie'], ['digitalRead', '(broche)', 'Lit une entrée : HIGH ou LOW'],
+  ['analogRead', '(broche)', 'Lit une tension : 0 à 1023 (0 à 4095 sur ESP32)'], ['analogWrite', '(broche, 128)', 'Sortie variable (PWM) : 0 à 255'],
+  ['delay', '(1000)', 'Attend, en millisecondes'], ['delayMicroseconds', '(10)', 'Attend, en microsecondes'], ['millis', '()', 'Millisecondes depuis le démarrage'], ['micros', '()', 'Microsecondes depuis le démarrage'],
+  ['tone', '(broche, 440)', 'Joue une note (fréquence en Hz)'], ['noTone', '(broche)', 'Arrête la note'], ['pulseIn', '(broche, HIGH)', 'Mesure la durée d’une impulsion'], ['shiftOut', '(donnee, horloge, MSBFIRST, valeur)', 'Envoie un octet bit par bit'], ['shiftIn', '(donnee, horloge, MSBFIRST)', 'Reçoit un octet bit par bit'],
+  ['map', '(valeur, 0, 1023, 0, 255)', 'Change d’échelle'], ['constrain', '(valeur, 0, 100)', 'Garde une valeur entre deux limites'], ['random', '(0, 10)', 'Nombre au hasard (le maximum n’est jamais tiré)'], ['randomSeed', '(analogRead(A0))', 'Change la suite de nombres au hasard'],
+  ['abs', '(x)', 'Valeur sans le signe'], ['min', '(a, b)', 'Le plus petit'], ['max', '(a, b)', 'Le plus grand'], ['sq', '(x)', 'Carré'], ['sqrt', '(x)', 'Racine carrée'], ['pow', '(x, 2)', 'Puissance'],
+  ['attachInterrupt', '(digitalPinToInterrupt(2), fonction, FALLING)', 'Appelle une fonction dès que la broche change'], ['detachInterrupt', '(digitalPinToInterrupt(2))', 'Arrête l’appel automatique'], ['noInterrupts', '()', 'Bloque les interruptions'], ['interrupts', '()', 'Autorise les interruptions'],
+  ['bitRead', '(x, 0)', 'Lit un bit'], ['bitWrite', '(x, 0, 1)', 'Écrit un bit'], ['bitSet', '(x, 0)', 'Met un bit à 1'], ['bitClear', '(x, 0)', 'Met un bit à 0'], ['lowByte', '(x)', 'Octet de droite'], ['highByte', '(x)', 'Octet de gauche'], ['F', '("texte")', 'Garde un texte dans la mémoire du programme'],
+];
+export const WORDS = 'HIGH LOW INPUT OUTPUT INPUT_PULLUP LED_BUILTIN CHANGE FALLING RISING MSBFIRST LSBFIRST A0 A1 A2 A3 A4 A5 PI PROGMEM true false'.split(' ');
+export const TYPES = 'void int float double char bool byte long short unsigned const static volatile struct class enum String uint8_t int8_t uint16_t int16_t uint32_t int32_t size_t if else for while do switch case break continue return default sizeof nullptr'.split(' ');
+export const MEMBERS: Record<string, [string, string, string][]> = {
+  Serial: [['begin', '(9600)', 'Ouvre la liaison avec l’ordinateur'], ['print', '("texte")', 'Écrit, sans passer à la ligne'], ['println', '("texte")', 'Écrit, puis passe à la ligne'], ['available', '()', 'Nombre de caractères reçus'], ['read', '()', 'Lit un caractère reçu'], ['readString', '()', 'Lit tout le texte reçu'], ['readStringUntil', "('\\n')", 'Lit jusqu’à un caractère'], ['parseInt', '()', 'Lit un nombre entier'], ['parseFloat', '()', 'Lit un nombre à virgule'], ['write', '(octet)', 'Envoie un octet'], ['printf', '("%d\\n", x)', 'Écrit avec un modèle (ESP32)'], ['flush', '()', 'Attend la fin de l’envoi'], ['setTimeout', '(100)', 'Temps d’attente maximum en lecture']],
+  String: [['length', '()', 'Nombre de lettres'], ['toInt', '()', 'Texte vers nombre entier'], ['toFloat', '()', 'Texte vers nombre à virgule'], ['substring', '(0, 3)', 'Un morceau du texte'], ['indexOf', "('a')", 'Place d’une lettre (-1 : absente)'], ['charAt', '(0)', 'Une lettre'], ['trim', '()', 'Enlève les espaces autour'], ['toUpperCase', '()', 'En majuscules'], ['toLowerCase', '()', 'En minuscules'], ['replace', '("a", "b")', 'Remplace'], ['startsWith', '("a")', 'Commence par'], ['endsWith', '("a")', 'Finit par'], ['equals', '("a")', 'Même texte'], ['c_str', '()', 'Pour les fonctions qui veulent un char*']],
+};
+/** Ready pieces: « boucle », « bouton »… $ marks where the cursor goes. */
+export const PIECES: [string, string, string][] = [
+  ['for', 'for (int i = 0; i < ${10}; i++) {\n  ${}\n}', 'Répéter un nombre de fois'], ['if', 'if (${condition}) {\n  ${}\n}', 'Si'], ['ifelse', 'if (${condition}) {\n  ${}\n} else {\n  \n}', 'Si, sinon'], ['while', 'while (${condition}) {\n  ${}\n}', 'Tant que'],
+  ['fonction', 'void ${maFonction}() {\n  ${}\n}', 'Une fonction à soi'], ['chaque', 'static unsigned long avant = 0;\nif (millis() - avant >= ${1000}) {\n  avant = millis();\n  ${}\n}', 'Toutes les x millisecondes, sans bloquer'],
+  ['bouton', 'pinMode(${2}, INPUT_PULLUP); // dans setup\nif (digitalRead(2) == LOW) {\n  ${}\n}', 'Quand un bouton est appuyé'],
+];

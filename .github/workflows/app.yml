@@ -1,0 +1,58 @@
+# Construit « Blocs Studio » pour Windows, l'installe, l'essaie, puis (à la sortie d'une version) l'ajoute à la Release.
+name: Appli Windows
+
+on:
+  push:
+    branches: [main]
+    paths: ['app/**', '.github/workflows/app.yml']
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build
+      - run: npm ci && npx tsc -p . && npm run installer
+        working-directory: app
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Installe l'appli
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem app/release/Blocs-Studio-Installation-*.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter '*.exe' | Select-Object FullName, Length
+          Get-ItemProperty 'HKCU:/Software/Classes/.blocs' | Format-List
+          Get-ChildItem ([Environment]::GetFolderPath('Desktop')) | Select-Object Name
+      - name: Essaie l'appli installée
+        run: node test/smoke.mjs "$LOCALAPPDATA/Programs/blocs-studio/Blocs Studio.exe" essai
+        working-directory: app
+        timeout-minutes: 15
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: essai
+          path: app/essai/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installateur
+          path: app/release/*.exe
+      - if: inputs.tag
+        run: gh release upload "${{ inputs.tag }}" app/release/Blocs-Studio-Installation-*.exe app/release/Blocs-Studio-Installation-*.exe.blockmap app/release/latest.yml
