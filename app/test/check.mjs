@@ -103,4 +103,31 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual([log.list('/p').length, log.list('/p')[0].files['p.ino'], log.list('/p')[1].files['p.ino']], [15, 'a19', 'a18']);
 }
 
+/* files in the ESP32, battery */
+{
+  const [fl, bat] = await Promise.all(['src/flash.ts', '../webview/battery.ts'].map(load));
+  const row = (sub, at, size, name) => { const b = Buffer.alloc(32); b.set([0xaa, 0x50, 1, sub]); b.writeUInt32LE(at, 4); b.writeUInt32LE(size, 8); b.write(name, 12); return b; };
+  const z = fl.readZones(Buffer.concat([row(0x02, 0x9000, 0x5000, 'nvs'), row(0x82, 0x290000, 0x160000, 'spiffs'), Buffer.alloc(32, 255)]));
+  assert.deepEqual([z.length, fl.filesZone(z).at, z[1].label], [2, 0x290000, 'spiffs']);
+  assert.match(fl.filesZone([]), /pas encore de programme/);
+  assert.match(fl.filesZone(fl.readZones(row(0x81, 1, 1, 'ffat'))), /FATFS/);
+  const mem = Buffer.alloc(8192, 255);
+  assert.equal(fl.kindOf(mem), 'empty');
+  mem.write('littlefs', 4096 + 8);
+  assert.equal(fl.kindOf(mem), 'littlefs');
+  assert.deepEqual(['SPIFFS.begin()', 'LittleFS.begin()', ''].map(fl.wantedKind), ['spiffs', 'littlefs', 'littlefs']);
+  assert.deepEqual(['son été.wav', '..x', 'é'.repeat(40) + '.txt', ''].map(fl.niceName), ['son_ete.wav', 'x', 'e'.repeat(24) + '.txt', 'fichier']);
+  const mine = path.join(tmp, 'data'), board = path.join(tmp, 'lu');
+  for (const [d, n, t] of [[mine, 'a.txt', 'a'], [mine, 'b.txt', 'b2'], [board, 'a.txt', 'a'], [board, 'b.txt', 'b1'], [board, 'web/c.txt', 'c'], [board, 'd.txt', 'd']]) fs.mkdirSync(path.dirname(path.join(d, n)), { recursive: true }), fs.writeFileSync(path.join(d, n), t);
+  const known = fl.filesIn(board);
+  assert.deepEqual(fl.compare(fl.filesIn(mine), known).map((x) => x.name + ':' + x.state), ['a.txt:same', 'b.txt:changed', 'd.txt:gone', 'web/c.txt:gone']);
+  // « d » was known and taken away from the project on purpose: it does not come back
+  assert.deepEqual(fl.takeIn(mine, board, { 'd.txt': known['d.txt'] }), ['web/c.txt']);
+  assert.equal(fs.readFileSync(path.join(mine, 'b.txt'), 'utf8'), 'b2');
+  assert.equal(bat.lifeText(2000, 49, (x) => x), '40 h 48');
+  assert.equal(bat.lifeText(2000, 10, (x) => x), '8 jours');
+  assert.equal(bat.withSleep(50, 45, 5, [{ id: 'a', ms: 500 }], 1000), 30);
+  assert.equal(bat.withSleep(50, 45, 5, [], 1000), 50);
+}
+
 console.log('app check OK');

@@ -19,6 +19,10 @@ Pour remplacer l’Arduino IDE :
 - **Simuler le C++** : le montage joue ton programme à côté de l’éditeur. Deux fichiers côte à côte, liste des fonctions, retour à l’endroit précédent.
 - **Ce qui a changé** : les lignes modifiées depuis le dernier envoi sont marquées ; un clic remet l’ancienne version.
 - **Moniteur série** : filtre, erreurs en couleur, commandes en un clic. Quand un ESP32 plante, la cause est expliquée et la ligne du programme retrouvée.
+- **Fichiers dans l’ESP32** (Outils) : images, sons, textes et pages web gardés dans la mémoire de la carte. Glisse-les, envoie-les, relis-les.
+- **Vrai écran en direct** : dans le Studio d’écran, « Vrai écran » relie la carte branchée. Déplacer un texte le déplace aussi sur le vrai écran.
+- **Autonomie** : durée estimée sur pile ou batterie, ce qui consomme le plus, veille ajoutée en un clic (Simuler, section Consommation).
+- **Deux cartes** : deux montages simulés ensemble, qui se parlent par ESP-NOW, fils série ou page web.
 - **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables. Il marche aussi sur les blocs : « Bloc suivant » allume le bloc que la carte va faire.
 - **Blocs et C++** : côte à côte, change un nombre d’un côté ou de l’autre. Un programme C++ devient des blocs, et les fonctions d’une bibliothèque installée aussi.
 - **Projets** : exemples Arduino et ceux de chaque bibliothèque, bibliothèques `.zip`, projets de l’Arduino IDE ouverts à leur place, projet complet dans un seul fichier.
@@ -411,3 +415,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.2.0** : Blocs Studio remplace l’Arduino IDE. Options de la carte, envoi par Wi-Fi, dépannage d’une carte bloquée, fichiers .bin et .hex, plusieurs cartes à la fois, aide sur chaque mot, renommer partout, erreurs réparées en un clic, débogueur pour ESP32-S3 et C3, exemples, bibliothèques .zip, projets de l’IDE, projet complet en un fichier, cartes Uno sans Internet, compilation ESP32 plus rapide.
 - **4.3.0** : blocs et C++ liés (cliquer, changer un nombre ou un texte dans le C++ change le bloc), import du C++ plus complet avec la liste de ce qui reste, débogueur bloc par bloc sur ESP32-S3 et C3, blocs créés à partir d’une bibliothèque installée.
 - **4.4.0** : simuler depuis la page Code avec le montage à côté, deux fichiers côte à côte, liste des fonctions et retour en arrière, lignes changées depuis le dernier envoi et retour à une version envoyée, moniteur série avec filtre, erreurs en couleur, commandes en un clic et ligne retrouvée après un plantage d’ESP32.
+- **4.5.0** : fichiers dans la mémoire de l’ESP32 (images, sons, pages web), vrai écran modifié en direct depuis le Studio d’écran, autonomie sur pile avec veille en un clic, deux cartes simulées ensemble (ESP-NOW, fils série, page web).

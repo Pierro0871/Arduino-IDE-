@@ -52,7 +52,9 @@ import { openHome, type Page as HomePage } from './home';
 import { openSpriteEditor } from './sprites';
 import type { MenuApp } from './state';
 import { paintFrame, cellBits, uniqueCells, MAX_CELLS } from './lcdpix';
-import { arduino, reservedName } from './generator';
+import { lifeText, SUPPLIES, withSleep, type Wait } from './battery';
+import { IS_MATE, listener, Mate, type Host, type MatePage, type Side } from './twoboards';
+import { arduino, onScreen, reservedName } from './generator';
 import { EXAMPLES, Project, emptyProject } from './examples';
 import { SdCard, Ili9341, Xpt2046, Mfrc522, Mpu6050, Tm1637, Ht16k33, Pca9685, Max7219, AVRRunner, Beeper, DutyMeter, LcdI2C, Oled, ServoMeter, ShiftRegister16, ToneMeter, ultrasonic, Ds1307, ws2812, stepper, dht22 } from './simulator';
 import {
@@ -85,7 +87,7 @@ import { TRY_COLORS, type TftWires, tftAdvice, tftTestCode, tftTries } from './t
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
 import { isSeg } from './segments';
 import { onSegField, openSegEditor } from './segedit';
-import { dragWindow, startPhone } from './phone';
+import { dragWindow, type Phone, startPhone } from './phone';
 import { Rewind } from './rewind';
 import { BLOCK_STYLES, CATEGORY_STYLES, spreadBlocks } from './blocklook';
 import { currentToolbox, simpleMenu } from './simpleui';
@@ -133,6 +135,7 @@ app.innerHTML = `
   <select id="board" title="Carte Arduino">${Object.values(BOARDS).map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
+  <button id="two-boards" title="Simuler deux montages ensemble : ESP-NOW, fils série, Wi-Fi">⧉ Deux cartes</button>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
  <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
  <button id="board-live" title="Variables, réglages et boîte noire de la vraie carte, à côté des blocs">📡 Carte en direct</button>
@@ -245,8 +248,8 @@ app.innerHTML = `
         <table id="st-vars"></table>
       </div>
       <div class="section-head">🔋 Consommation
-        <select id="supply" title="Alimentation"><option value="usb">USB de l’ordinateur</option><option value="9v">pile 9 V (500 mAh)</option><option value="aa">4 piles AA (2000 mAh)</option><option value="bank">batterie USB 10 000 mAh</option></select> <label class="weak-label"><input type="checkbox" id="weak"> pile usée</label></div>
-      <div id="power"></div>
+        <select id="supply" title="Alimentation"><option value="usb">USB de l’ordinateur</option><option value="9v">pile 9 V (500 mAh)</option><option value="aa">4 piles AA (2000 mAh)</option><option value="li">batterie 18650 (2600 mAh)</option><option value="lipo">petite batterie LiPo (1000 mAh)</option><option value="bank">batterie USB 10 000 mAh</option></select> <label class="weak-label"><input type="checkbox" id="weak"> pile usée</label></div>
+      <div id="power"></div><div class="insp-row"><button id="battery">🔋 Autonomie et veille…</button></div>
       <div class="section-head" id="serial-head">Moniteur série <button id="serial-clear" title="Effacer">✕</button><button id="serial-copy" title="Copier tout le texte">⧉</button><label><input type="checkbox" id="ts"> heure</label><label><input type="checkbox" id="mute"> muet</label></div>
       <pre id="serial"></pre>
       <div class="insp-row"><button id="plot-toggle" title="Courbes des nombres envoyés au moniteur série">📈 Courbes</button><button id="scope-toggle" title="Voir le signal des broches dans le temps">〰 Oscilloscope</button><button id="bus-toggle" title="Les échanges I2C, SPI et série, décodés en clair">🔎 Analyseur</button></div>
@@ -760,7 +763,7 @@ function drawingsChanged() {
 /* ---------------- Circuit editor ---------------- */
 const ed = new CircuitEditor($('#stage'));
 (window as any).__ed = ed;
-let phone: { close: () => void } | null = null; // the simulated phone of the ESP32
+let phone: Phone | null = null; // the simulated phone of the ESP32
 let loading = false;
 
 state.label = (p) => partLabel(ed.circuit, p);
@@ -1068,11 +1071,13 @@ function parkDoc() {
 function switchDoc(id: string) {
   const to = docs.find((d) => d.id === id);
   if (!to || to === doc) return;
+  const was = doc.id;
   parkDoc();
   doc = to;
   const wasDirty = to.dirty;
   choiceComing = true; // no welcome page on the way
   loadProject(to.project);
+  if (mate?.id === to.id) (mate.id = was), refreshMate(); // the two boards change places
   setTimeout(() => (choiceComing = false), 0);
   to.saved = wasDirty ? to.saved || '-' : JSON.stringify(currentProject());
   const u = ws as any, k = to.undo;
@@ -2045,6 +2050,14 @@ onFilmField((b) => {
   const p = ed.circuit.parts.find((x) => x.id === (film ?? own)?.getFieldValue('PART'));
   if (p) writeOnScreen(p, own?.id, true);
 });
+/** Grows at each change of the blocks: to look again only when something moved. */
+let blockChanges = 0;
+const lastXmlMark = () => String(blockChanges);
+ws.addChangeListener((e: any) => {
+  if (e.isUiEvent) return;
+  blockChanges++;
+  if (livePanel && e.type === Blockly.Events.BLOCK_CHANGE && e.name === 'NUM' && Number.isFinite(Number(e.newValue))) livePanel.number(e.blockId, Number(e.newValue));
+});
 function writeOnScreen(p: CPart, select?: string, time = false) {
   studioOn(p.id);
   openLiveScreen({
@@ -2056,6 +2069,13 @@ function writeOnScreen(p: CPart, select?: string, time = false) {
     changed: () => (noteArt(), scheduleSave()),
     where: (w) => ((liveWhere = w), drawCrumbs()),
     tools: [], // the other editors are in the bar of the studio
+    real: {
+      state: () => livePanel?.link() ?? 'off',
+      open: () => {
+        livePanelOpen();
+        if (livePanel?.link() !== 'on') document.querySelector<HTMLElement>('#live-dlg [data-l=start]')?.click();
+      },
+    },
     look: (done) => lookDialog(ws, p, t, { icons: ICONS_OR_NOT, colors: TITLE_COLORS }, (text, ok) => (setStatus(text, ok ? 'ok' : 'err'), done())),
   });
 }
@@ -3939,6 +3959,7 @@ function stepTo(r: AVRRunner, n: number) {
 let simSpeed = 1;
 $<HTMLSelectElement>('#sim-speed').onchange = (e) => {
   simSpeed = Number((e.target as HTMLSelectElement).value) || 1;
+  mate?.speed(simSpeed);
   if (runner) runner.speed = simSpeed;
   setStatus(simSpeed === 1 ? t('Simulation en temps réel') : `${t('Simulation')} ×${String(simSpeed).replace('.', ',')}`, 'ok');
 };
@@ -3987,7 +4008,12 @@ $('#st-pause').onclick = () => {
 };
 
 /* ---------------- Power: current drawn and battery life ---------------- */
-const SUPPLIES: Record<string, [string, number]> = { usb: ['USB', 0], '9v': ['pile 9 V', 500], aa: ['4 piles AA', 2000], bank: ['batterie USB', 6000] };
+/** What the user wrote: the size of each battery, and the current read on a real multimeter (0: the one of the simulation). */
+const batteries: Record<string, number> = (() => { try { return JSON.parse(localStorage.getItem('blocs-piles') ?? '{}'); } catch { return {}; } })();
+const sizeOfSupply = (k: string) => (k === 'usb' ? 0 : batteries[k] || SUPPLIES[k].mAh);
+/** The radio of an ESP32 is the greediest part of the board. */
+const radioMA = () => (!onEsp() ? 0 : /\b(nowEnvoyer|wifiCreer|softAP|esp_now_\w+)\(/.test(codeNow()) ? 75 : /\b(wifiConnecter|wifiPortail|WiFi\.begin)\(/.test(codeNow()) ? 45 : 0);
+const codeNow = () => codeOverride ?? lastCode;
 const BOARD_MA: Record<string, number> = { uno: 45, nano: 20, mega: 75, esp32: 50, esp32s3: 60, s3n16r8: 65, esp32c3: 30, esp8266: 75, megapro: 60 };
 /** The board when the microcontroller sleeps: what stays on (USB chip, regulator, ON LED). */
 const BOARD_SLEEP_MA: Record<string, number> = { uno: 30, nano: 7, mega: 35, esp32: 8, esp32s3: 8, s3n16r8: 8, esp32c3: 3, esp8266: 20, megapro: 25 };
@@ -4030,6 +4056,8 @@ function maxCurrent(p: CPart): number {
     default: return 0;
   }
 }
+/** The mean of each part since the start of the simulation. */
+const powerParts = new Map<string, number>();
 const power = { now: 0, sum: 0, n: 0, peak: 0, hist: [] as number[], asleep: false };
 /** Graph of the current during the simulation (last ~20 s) + the battery draining at that pace. */
 function drawPowerGraph(mAh: number) {
@@ -4065,11 +4093,8 @@ function renderPower() {
   const apart = fedApart(ed.circuit), own = ed.circuit.parts.filter((p) => !apart.has(p.id)), fed = ed.circuit.parts.filter((p) => apart.has(p.id));
   const max = BOARD_MA[board.id] + own.reduce((a, p) => a + maxCurrent(p), 0), other = fed.reduce((a, p) => a + maxCurrent(p), 0);
   const avg = power.n ? power.sum / power.n : 0;
-  const [name, mAh] = SUPPLIES[supply];
-  const life = (mA: number) => {
-    const h = mAh / Math.max(1, mA);
-    return h >= 48 ? `${Math.round(h / 24)} jours` : `${Math.floor(h)} h ${String(Math.round((h % 1) * 60)).padStart(2, '0')}`;
-  };
+  const { name, volts, worn } = SUPPLIES[supply], mAh = sizeOfSupply(supply);
+  const life = (mA: number) => lifeText(mAh, mA, t);
   const lines = [runner ? `${t('Maintenant')} : <b>${Math.round(power.now)} mA</b> · ${t('moyenne')} : ${Math.round(avg)} mA · ${t('pic')} : ${Math.round(power.peak)} mA` : t('Lance la simulation pour mesurer la consommation.'), `${t('Au maximum (tout allumé)')} : ${Math.round(max)} mA`];
   if (runner && power.asleep) lines.push(`💤 <b>${t('La carte dort')}</b> (${t('bloc « dormir »')})`);
   if (mAh) lines.push(`${t('Autonomie sur')} ${name} : ≈ <b>${life(runner && avg ? avg : max)}</b>${runner && avg ? '' : ' (' + t('au maximum') + ')'}`);
@@ -4088,16 +4113,14 @@ function renderPower() {
   const warn: string[] = [];
   // Battery voltage: a fresh pile gives its nominal voltage; a worn one sags (9 V → 7 V, 4 AA → 4,2 V)
   const weak = $<HTMLInputElement>('#weak').checked;
-  const nominal: Record<string, number> = { usb: 5, '9v': 9, aa: 6, bank: 5 };
-  const sag: Record<string, number> = { '9v': 7, aa: 4.2 };
-  const vin = weak && sag[supply] ? sag[supply] : nominal[supply];
+  const vin = weak && worn ? worn : volts, least = onEsp() ? 3.4 : 4.8;
   if (supply !== 'usb') {
     const I = runner && avg ? avg : max;
     // The Uno's regulator turns the extra voltage into heat: P = (Vin − 5 V) × I
     const watts = Math.max(0, vin - 5) * (I / 1000);
     const temp = 25 + watts * 30; // rough estimate for a small board, in °C
     lines.push(`${t('Tension d’alimentation')} : <b>${vin.toFixed(1).replace('.', ',')} V</b> · ${t('régulateur')} : ≈ <b>${Math.round(temp)} °C</b>`);
-    if (vin < 4.8) warn.push(t('Tension trop basse : l’Arduino peut redémarrer tout seul. Change les piles ou prends une alimentation 5 V.'));
+    if (vin < least) warn.push(t('Tension trop basse : l’Arduino peut redémarrer tout seul. Change les piles ou prends une alimentation 5 V.'));
     if (temp > 60) warn.push(t('Le régulateur chauffe beaucoup : une pile 9 V transforme l’excès de tension en chaleur. Préfère 4 piles AA ou une alimentation 5 V.'));
   }
   if (fed.length) lines.push(`${t('Alimentation à part')} (${esc(fed.map((p) => partLabel(ed.circuit, p)).join(', '))}) : ${Math.round(other)} mA ${t('au maximum')}`);
@@ -4112,6 +4135,95 @@ function renderPower() {
   $('#power').innerHTML = lines.map((l) => `<div>${l}</div>`).join('') + warn.map((w) => `<div class="warn">⚠ ${esc(w)}</div>`).join('') + (power.hist.length ? `<canvas id="power-graph" title="${esc(t('Courant pendant la simulation'))}"></canvas>${mAh ? `<div class="hint">${esc(t('Pile restante à ce rythme'))} :</div><div id="power-batt"></div>` : ''}` : '') + bilan;
   if (power.hist.length) drawPowerGraph(mAh);
 }
+/** « Autonomie »: the battery, what draws the most, and the waits turned into sleeps. */
+function batteryDialog() {
+  document.getElementById('batt-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'batt-dlg';
+  box.className = 'modal-dlg';
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>🔋 ${esc(t('Autonomie'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <div class="insp-row"><label>${esc(t('Alimentation'))} <select data-f="kind">${Object.entries(SUPPLIES).filter(([k]) => k !== 'usb').map(([k, s]) => `<option value="${k}">${esc(t(s.name))} · ${String(s.volts).replace('.', lang === 'en' ? '.' : ',')} V</option>`).join('')}</select></label>
+      <label><input type="number" data-f="size" min="10" max="100000" step="50"> mAh</label><button data-a="run"></button></div>
+    <div class="batt-big"></div><h4>${esc(t('Ce qui consomme le plus'))}</h4><div class="batt-parts"></div><h4>${esc(t('Pour durer plus longtemps'))}</h4><div class="batt-tips"></div>
+    <details><summary>${esc(t('J’ai mesuré le courant au multimètre'))}</summary><div class="insp-row"><label>${esc(t('Courant moyen'))} <input type="number" data-f="real" min="0" step="0.1"> mA</label></div><p class="hint">${esc(t('Coupe le fil + de la pile et mets le multimètre à la place, sur le calibre mA. Cette valeur remplace celle de la simulation, qui reste une estimation.'))}</p></details></div>`;
+  document.body.appendChild(box);
+  const q = <E extends HTMLElement>(x: string) => box.querySelector<E>(x)!, kind = q<HTMLSelectElement>('[data-f=kind]'), size = q<HTMLInputElement>('[data-f=size]'), real = q<HTMLInputElement>('[data-f=real]');
+  const supply = $<HTMLSelectElement>('#supply');
+  kind.value = supply.value === 'usb' ? 'aa' : supply.value;
+  real.value = batteries.real ? String(batteries.real) : '';
+  const keep = () => { try { localStorage.setItem('blocs-piles', JSON.stringify(batteries)); } catch { /* full */ } };
+  /** The waits of the main loop, one second or more: nothing listens meanwhile. */
+  const waits = () => {
+    const all: Wait[] = ws.getBlocksByType('arduino_delay', false).filter((b) => b.isEnabled()).flatMap((b) => {
+      const n = b.getInputTargetBlock('MS');
+      let p: Blockly.Block | null = b, turns = false;
+      while (p) {
+        const up: Blockly.Block | null = p.getSurroundParent();
+        if (up?.type === 'arduino_sequence') return []; // it does not hold the rest: the board stays awake
+        // the first block of the list tells which part of the programme it is in
+        if (up?.type === 'arduino_programme') { let top: Blockly.Block = p; while (top.getPreviousBlock() && top.getPreviousBlock() !== up) top = top.getPreviousBlock()!; turns = up.getInputTargetBlock('LOOP') === top; }
+        p = up;
+      }
+      return n?.type === 'math_number' && turns ? [{ id: b.id, ms: Number(n.getFieldValue('NUM')) }] : [];
+    });
+    return { long: all.filter((w) => w.ms >= 1000), pass: all.reduce((a, w) => a + w.ms, 0) * 1.03 + 20 };
+  };
+  const draw = () => {
+    const k = kind.value, mAh = sizeOfSupply(k), measured = runner && power.n > 20, own = ed.circuit.parts.filter((p) => !fedApart(ed.circuit).has(p.id));
+    if (document.activeElement !== size) size.value = String(mAh);
+    const avg = batteries.real || (measured ? power.sum / power.n : BOARD_MA[board.id] + radioMA() + own.reduce((a, p) => a + maxCurrent(p), 0));
+    q('[data-a=run]').textContent = runner ? '⏹ ' + t('Arrêter la simulation') : '▶ ' + t('Mesurer dans la simulation');
+    q('.batt-big').innerHTML = `<b>≈ ${lifeText(mAh, avg, t)}</b><span>${avg.toFixed(avg < 10 ? 1 : 0).replace('.', lang === 'en' ? '.' : ',')} mA · ${esc(t(batteries.real ? 'mesuré au multimètre' : measured ? 'en moyenne dans la simulation' : 'au maximum : lance la mesure pour la vraie moyenne'))}</span>`;
+    const l = (measured ? [...powerParts].map(([id, v]) => [id, v / power.n] as [string, number]) : [['', BOARD_MA[board.id] + radioMA()] as [string, number], ...own.map((p) => [p.id, maxCurrent(p)] as [string, number])])
+      .filter(([, v]) => v >= 0.05).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const nameOf = (id: string) => { const p = ed.circuit.parts.find((x) => x.id === id); return p ? partLabel(ed.circuit, p) : `${t('La carte')}${radioMA() ? ' + Wi-Fi' : ''}`; };
+    q('.batt-parts').innerHTML = l.map(([id, v]) => `<div class="bar-row"><span>${esc(nameOf(id))}</span><span class="bar"><i style="width:${Math.round((v / l[0][1]) * 100)}%"></i></span><span>${v < 10 ? v.toFixed(1).replace('.', lang === 'en' ? '.' : ',') : Math.round(v)} mA</span></div>`).join('');
+    // the sleeps
+    const { long, pass } = waits(), full = BOARD_MA[board.id], rest = BOARD_SLEEP_MA[board.id] ?? 30, radio = radioMA() > 0, tips: string[] = [];
+    const servo = own.some((p) => ['servo', 'motor', 'stepper'].includes(p.type));
+    if (codeOverride !== null) tips.push(`<p class="hint">${esc(t('Ton programme est écrit en C++ : les réglages en un clic marchent avec les blocs.'))}</p>`);
+    else if (long.length && radio) tips.push(`<p class="hint">${esc(t('Ton programme utilise le Wi-Fi : en veille, la carte ne répondrait plus. Garde-la réveillée, ou allume le Wi-Fi seulement pour envoyer.'))}</p>`);
+    else if (long.length) {
+      const all = withSleep(avg, full, rest, long, pass);
+      tips.push(`<div class="batt-tip main"><span><b>${esc(t('Dormir pendant les attentes'))}</b> ${esc(t('La carte se met en veille au lieu d’attendre réveillée.'))}${servo ? ' ' + esc(t('Un servo ne tient plus sa position pendant ce temps.')) : ''}</span><em>${lifeText(mAh, avg, t)} → ${lifeText(mAh, all, t)}</em><button class="primary" data-sleep="${long.map((w) => esc(w.id)).join(' ')}">${esc(t('Appliquer'))}</button></div>`);
+      if (long.length > 1) for (const w of long) tips.push(`<div class="batt-tip"><span>${esc(t('attendre'))} ${w.ms / 1000} s</span><em>→ ${lifeText(mAh, withSleep(avg, full, rest, [w], pass), t)}</em><button data-see="${esc(w.id)}">${esc(t('Voir'))}</button><button data-sleep="${esc(w.id)}">${esc(t('Dormir'))}</button></div>`);
+      tips.push(`<p class="hint">${esc(t('Pendant la veille, les boutons ne répondent pas et « temps écoulé » n’avance pas. Ctrl+Z pour revenir.'))}${/c3|s3/i.test(board.id) ? ' ' + esc(t('Sur cette carte, l’USB se coupe pendant la veille : pour renvoyer un programme, garde BOOT enfoncé en la branchant.')) : ''}</p>`);
+    } else tips.push(`<p class="hint">${esc(t(ws.getBlocksByType('arduino_sleep', false).length ? 'La carte dort déjà pendant les longues attentes.' : 'Pas d’attente d’une seconde ou plus dans « répéter » : la carte ne peut pas dormir. Si elle mesure sans arrêt, ajoute « dormir … secondes » entre deux mesures.'))}</p>`);
+    if (['uno', 'mega'].includes(board.id)) tips.push(`<p class="hint">${esc(t('Une Uno ou une Mega garde environ 30 mA même en veille (puce USB, LED ON). Pour des semaines sur pile, prends une Nano ou un ESP32.'))}</p>`);
+    const html = tips.join('');
+    if (q('.batt-tips').dataset.h !== html) (q('.batt-tips').innerHTML = html), (q('.batt-tips').dataset.h = html);
+  };
+  draw();
+  const timer = window.setInterval(() => (box.isConnected ? draw() : clearInterval(timer)), 400);
+  kind.onchange = () => ((supply.value = kind.value), renderPower(), draw());
+  size.oninput = () => { const v = Number(size.value); if (v >= 10) (batteries[kind.value] = v), keep(), renderPower(), draw(); };
+  real.oninput = () => ((batteries.real = Math.max(0, Number(real.value.replace(',', '.')) || 0)), keep(), draw());
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (e.target === box || el?.dataset.a === 'close') return clearInterval(timer), box.remove();
+    if (!el) return;
+    if (el.dataset.a === 'run') return void (runner ? stopSim() : $('#run').click());
+    if (el.dataset.see) return box.remove(), ws.centerOnBlock(el.dataset.see), (ws.getBlockById(el.dataset.see) as Blockly.BlockSvg | null)?.select();
+    if (el.dataset.sleep) {
+      if (runner) stopSim();
+      Blockly.Events.setGroup(true);
+      for (const id of el.dataset.sleep.split(' ')) {
+        const b = ws.getBlockById(id) as Blockly.BlockSvg | null, n = b?.getInputTargetBlock('MS');
+        if (!b || !n) continue;
+        const s = Blockly.serialization.blocks.append({ type: 'arduino_sleep', inputs: { S: { shadow: { type: 'math_number', fields: { NUM: 1 } }, block: { type: 'math_number', fields: { NUM: Number(n.getFieldValue('NUM')) / 1000 } } } } }, ws) as Blockly.BlockSvg;
+        const up = b.previousConnection?.targetConnection, down = b.getNextBlock();
+        b.previousConnection.disconnect(), b.nextConnection?.disconnect();
+        up?.connect(s.previousConnection);
+        if (down) s.nextConnection!.connect(down.previousConnection!);
+        b.dispose(false);
+      }
+      Blockly.Events.setGroup(false);
+      setStatus(t('La carte dormira pendant ces attentes. Ctrl+Z pour annuler'), 'ok');
+      draw();
+    }
+  };
+}
+$('#battery').onclick = batteryDialog;
 $('#supply').onchange = () => renderPower();
 $('#weak').onchange = () => renderPower();
 
@@ -4127,6 +4239,7 @@ function stopSim() {
   endScenario();
   if (runner && lastRun) lastRun.end = runner.cpu.cycles;
   runner?.stop();
+  if (runner) mate?.stop();
   runner = null;
   showVarBadges(null);
   if (showRun) drawRun();
@@ -4632,7 +4745,7 @@ function startSim(hex: string) {
   const sim = analysis.sim;
 
   phone?.close();
-  phone = r.phone ? startPhone(r, pageOf(ws), nowNames(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content })) : null;
+  phone = r.phone ? startPhone(r, pageOf(ws), nowNames(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content }), otherSide() ? { send: (n, v) => otherSide()?.hear(n, v), web: (n) => otherSide()?.web(n) } : undefined) : null;
   // on the C3 and the ESP8266, this LED lights when its pin is LOW
   const ledPin = onEsp() ? board.led : 13, led13 = ledPin === undefined ? null : new DutyMeter(r, ledPin), upside = ['c3', '8266'].includes(chip());
   updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13 !== null && (upside ? r.probe(ledPin!).output && led13.sample() < 0.95 : led13.sample() > 0.05)));
@@ -4647,6 +4760,7 @@ function startSim(hex: string) {
   let busTick = 0;
   updaters.push(() => busTick++ % 8 === 0 && busFrame());
   r.usart.onByteTransmit = (b) => {
+    if (otherSide()) sendWire(b);
     if (scRun && scRun.serial.length < 100000) scRun.serial += String.fromCharCode(b);
     busLog?.uartByte(r.cpu.cycles, b);
     const ch = utf8.decode(new Uint8Array([b]), { stream: true });
@@ -4657,6 +4771,7 @@ function startSim(hex: string) {
     if (ch) serialAtStart = ch === '\n';
     serialEl.textContent += ch;
     if (foreign !== null) sayBeside(ch);
+    if (IS_MATE) sayMate(ch);
     plot.line += ch;
     if (ch === '\n') {
       plotLine(plot.line);
@@ -5353,10 +5468,12 @@ function startSim(hex: string) {
   // Power measurement: sum of what each part draws right now
   power.now = power.sum = power.n = power.peak = 0;
   power.hist = [];
+  powerParts.clear();
+  const radio = radioMA();
   const ledMeters = sim.leds.filter((l) => l.pin !== null).map((l) => {
     const part = ed.circuit.parts.find((p) => p.id === l.id)!;
     const mA = Math.min(40, maxCurrent(part));
-    return { m: new DutyMeter(r, l.pin!), mA };
+    return { m: new DutyMeter(r, l.pin!), mA, id: l.id };
   });
   const relayParts = sim.mods.filter((m) => m.type === 'relay');
   let powerTick = 0;
@@ -5375,10 +5492,14 @@ function startSim(hex: string) {
   };
   updaters.push(() => {
     const asleep = r.cpu.data[0x3e] === 1; // GPIOR0 = 1 : « dormir »
-    let mA = asleep ? BOARD_SLEEP_MA[board.id] ?? 30 : BOARD_MA[board.id];
-    for (const { m, mA: i } of ledMeters) mA += m.sample() * i;
-    for (const b of sim.buzzers) if (ed.elementFor(b.id).hasSignal) mA += 30;
-    for (const sv of sim.servos) if (!apart.has(sv.id)) mA += moved(sv.id, Number(ed.elementFor(sv.id).angle), 0.5) ? 200 : 8;
+    let mA = asleep ? BOARD_SLEEP_MA[board.id] ?? 30 : BOARD_MA[board.id] + radio;
+    let was = 0;
+    /** What was added since the last call goes to this part. */
+    const count = (id: string) => (powerParts.set(id, (powerParts.get(id) ?? 0) + mA - was), (was = mA));
+    count('');
+    for (const { m, mA: i, id } of ledMeters) (mA += m.sample() * i), count(id);
+    for (const b of sim.buzzers) if (ed.elementFor(b.id).hasSignal) (mA += 30), count(b.id);
+    for (const sv of sim.servos) if (!apart.has(sv.id)) (mA += moved(sv.id, Number(ed.elementFor(sv.id).angle), 0.5) ? 200 : 8), count(sv.id);
     const tick = powerTick % 15 === 0;
     for (const p of ed.circuit.parts) {
       if (apart.has(p.id)) continue; // it has its own supply
@@ -5404,8 +5525,9 @@ function startSim(hex: string) {
         const m = /rgb\((\d+), (\d+), (\d+)\)/.exec(px.style.background);
         if (m) mA += ((Number(m[1]) + Number(m[2]) + Number(m[3]) - 90) / 3 / 255) * 60;
       });
+      count(p.id);
     }
-    for (const rl of relayParts) if (ed.elementFor(rl.id).querySelector('.bulb.on')) mA += 70;
+    for (const rl of relayParts) if (ed.elementFor(rl.id).querySelector('.bulb.on')) (mA += 70), count(rl.id);
     power.asleep = asleep;
     power.now = mA;
     power.sum += mA;
@@ -5507,6 +5629,7 @@ function startSim(hex: string) {
   $<HTMLButtonElement>('#sim-pause').disabled = false;
   const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
   setStatus(bad ? `Simulation en cours · ${bad} problème(s) dans le montage` : `Simulation en cours · ${t('survole une broche pour mesurer sa tension')}`, bad ? 'busy' : 'ok');
+  mate?.play();
 }
 
 // Number keys 1-9 press the virtual buttons; Delete removes the selected wire or part.
@@ -5756,7 +5879,10 @@ $('#run').onclick = () => {
   $<HTMLButtonElement>('#run').disabled = true;
   lastCompiledCode = code;
   lastPlay = true;
-  vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
+  const go = () => vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
+  // one compiler for the two programs: one after the other
+  if (mate) refreshMate(), void mate.build().then(go);
+  else go();
 };
 $('#stop').onclick = () => {
   ba = null;
@@ -6533,6 +6659,7 @@ window.addEventListener('message', (event) => {
       historyDrawn?.();
       break;
     case 'compiled':
+      if (msg.who === 'mate') { mate?.heard(msg.hex); break; }
       $<HTMLButtonElement>('#run').disabled = false;
       flashUse(msg.hex, msg.sizes);
       lastCompileError = '';
@@ -6592,6 +6719,7 @@ window.addEventListener('message', (event) => {
       probeMsg?.(msg);
       break;
     case 'compileError':
+      if (msg.who === 'mate') { mate?.heard(null, msg.message); break; }
       ba = null;
       $<HTMLButtonElement>('#run').disabled = false;
       lastCompileError = msg.message;
@@ -6606,6 +6734,91 @@ window.addEventListener('message', (event) => {
   }
 });
 
+/* ---------------- Two boards simulated together (twoboards.ts) ---------------- */
+let mate: Mate | null = null;
+const mateHost = (): Host | undefined => (IS_MATE ? (window.parent as any).__mateHost : undefined);
+/** The other board, seen from this page. */
+function otherSide(): Side | undefined { return IS_MATE ? mateHost()?.side : mate?.side; }
+const mySide: Side = {
+  hear: (n, v) => phone?.hear(n, v),
+  serial: (b) => { if (runner) rxQueue.push(...b), pumpSerial(); },
+  web: (n) => phone?.web(n),
+};
+let wireBytes: number[] = [], wireWait = 0, mateText = '';
+function sendWire(b: number) {
+  wireBytes.push(b);
+  if (!wireWait) wireWait = window.setTimeout(() => { otherSide()?.serial(wireBytes); wireBytes = []; wireWait = 0; }, 8);
+}
+function sayMate(ch: string) {
+  if (!mateText) setTimeout(() => { mateHost()?.said(mateText); mateText = ''; }, 60);
+  mateText += ch;
+}
+/** The project of the other tab, as it is now. */
+function refreshMate() {
+  const d = docs.find((x) => x.id === mate?.id);
+  if (d?.project) mate!.show(d.id, docName(d), d.project);
+}
+async function twoBoards() {
+  if (mate) return mate.close();
+  keepNow();
+  const others = docs.filter((d) => d !== doc && d.project), names = nowNames(ws), sent = [...new Set(ws.getBlocksByType('now_send', false).filter((b) => b.isEnabled()).map((b) => String(b.getFieldValue('NAME')).trim()))];
+  const box = document.createElement('div');
+  box.id = 'mate-dlg';
+  box.className = 'modal-dlg';
+  const row = (k: string, title: string, sub: string) => `<button class="mate-pick" data-k="${esc(k)}"><b>${esc(title)}</b><small>${esc(sub)}</small></button>`;
+  box.innerHTML = `<div class="dr-panel cal-panel"><div class="dr-head"><b>${esc(t('Simuler avec une deuxième carte'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+    <p class="hint">${esc(t('Les deux montages tournent ensemble et se parlent : blocs « autres cartes » (ESP-NOW), fils série, page web de l’autre carte.'))}</p>
+    ${others.map((d) => row(d.id, docName(d), t('Onglet ouvert'))).join('')}
+    ${onEsp() && sent.length ? row('+listen', t('Une carte qui montre ce qu’elle reçoit'), `${t('Nouvel onglet, prêt à compléter')} : ${sent.join(', ')}`) : ''}
+    ${row('+copy', t('Une copie de ce projet'), t('Nouvel onglet : change ensuite ce que fait la deuxième carte'))}
+    ${onEsp() ? `<p class="hint">${esc(t('Pour lire une valeur de la page web de l’autre carte : bloc « lire », adresse http://192.168.1.42/v, donnée 0 pour la première, 1 pour la suivante…'))}</p>` : ''}
+    <p class="hint">${esc(t('Un autre projet ? Ouvre-le d’abord dans un onglet, avec « + » ou « Mes projets ».'))}</p></div>`;
+  document.body.appendChild(box);
+  box.onclick = (e) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('button'), k = el?.dataset.k;
+    if (e.target === box || el?.dataset.a === 'close') return box.remove();
+    if (!k) return;
+    box.remove();
+    let d = docs.find((x) => x.id === k);
+    if (!d) {
+      const start = ws.getBlocksByType('now_start', false)[0];
+      const project = k === '+listen' ? listener(String(start?.getFieldValue('GROUP') ?? 'maison'), sent, board.id) : (JSON.parse(JSON.stringify(currentProject())) as Project);
+      d = { id: 'd' + Date.now().toString(36), name: k === '+listen' ? t('Carte qui reçoit') : `${docName(doc)} 2`, sketch: false, project, saved: '-', dirty: true };
+      docs.push(d);
+      keepDocs();
+      drawDocs();
+    }
+    openMate(d);
+  };
+}
+function openMate(d: Doc) {
+  if (runner) stopSim();
+  mate = new Mate({ t, post: (m) => vscode.postMessage(m), side: mySide, speed: () => simSpeed, closed: () => { mate = null; mateButton(); $('#stage-wrap').classList.remove('two'); ed.fit(); } }, $('#stage-wrap').parentElement!);
+  $('#stage-wrap').after(mate.el);
+  mate.show(d.id, docName(d), d.project!);
+  mateButton();
+  if (curStep !== 'simuler') goStep('simuler');
+  setTimeout(() => (ed.fit(), mate?.fit()), 300);
+  setStatus(t('Deux cartes : lance la simulation, elles se parleront'), 'ok');
+}
+function mateButton() {
+  const b = document.getElementById('two-boards');
+  if (b) b.classList.toggle('on', !!mate), (b.title = t(mate ? 'Enlever la deuxième carte' : 'Simuler deux montages ensemble : ESP-NOW, fils série, Wi-Fi'));
+}
+if (IS_MATE) {
+  document.body.classList.add('beside');
+  const page: MatePage = {
+    ...mySide,
+    load: (p) => { stopSim(); loadProject(p); goStep('simuler'); for (const ms of [50, 500]) setTimeout(() => ed.fit(), ms); },
+    build: () => { $<HTMLButtonElement>('#run').disabled = false; lastPlay = false; $('#run').click(); return lastPlay ? null : $('#status').textContent || 'Erreur'; },
+    run: (hex) => { $<HTMLButtonElement>('#run').disabled = false; startSim(hex); },
+    stop: () => { if (runner) stopSim(); },
+    speed: (v) => { simSpeed = v; if (runner) runner.speed = v; },
+    fit: () => ed.fit(),
+  };
+  setTimeout(() => mateHost()?.loaded(page), 0);
+  new ResizeObserver(() => ed.fit()).observe($('#stage-wrap')); // its height changes with the text below
+}
 new ResizeObserver(() => Blockly.svgResize(ws)).observe($('#blockly'));
 vscode.postMessage({ type: 'ready' });
 
@@ -6907,7 +7120,7 @@ window.addEventListener('keydown', (e) => {
     ['Simulation', [
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
-      { label: 'Pas à pas', run: click('step') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Pas à pas', run: click('step') }, { label: 'Deux cartes…', run: click('two-boards') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
       { label: 'Grand écran (double-clic sur un écran)', run: soon(() => bigScreen()), off: () => !runner },
       { label: 'Comparer et vérifier', sub: () => [
         { label: 'Avant / après (comparer deux versions)…', run: soon(versusDialog) }, { label: 'Scénarios (enregistrer, rejouer)…', run: soon(scenarios_) }, { label: 'Blocs jamais joués', run: soon(toggleRun), check: () => showRun },
@@ -7013,7 +7226,8 @@ window.addEventListener('keydown', (e) => {
   const run = document.createElement('div');
   run.className = 'tb-seg';
   run.append(byId('sim-pause')!, byId('run')!, byId('stop')!);
-  stash.append(byId('step')!, byId('sim-speed')!);
+  stash.append(byId('step')!, byId('sim-speed')!, byId('two-boards')!);
+  byId('two-boards')!.onclick = () => void twoBoards();
   mid.id = 'steps';
   right.append(run);
   stash.append(byId('upload')!, byId('write')!, byId('help')!);
@@ -7203,7 +7417,7 @@ window.addEventListener('keydown', (e) => {
   ctx.id = 'ctx-opts';
   const ctxStash = document.createElement('div');
   ctxStash.hidden = true;
-  const own = () => [auto, byId('wire-style')!, byId('see-blocks'), byId('step')!, byId('sim-speed')!].filter((x): x is HTMLElement => !!x);
+  const own = () => [auto, byId('wire-style')!, byId('see-blocks'), byId('step')!, byId('sim-speed')!, byId('two-boards')!].filter((x): x is HTMLElement => !!x);
   ctxStash.append(...own());
   document.body.appendChild(ctxStash);
   cbar.insertBefore(ctx, cbar.firstChild);
@@ -7252,7 +7466,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (curStep === 'simuler') {
       head_('play', runner ? t('Simulation en cours') : t('Simulation'));
-      ctx.append(...own().filter((x) => /^(see-blocks|step|sim-speed)$/.test(x.id)));
+      ctx.append(...own().filter((x) => /^(see-blocks|step|sim-speed|two-boards)$/.test(x.id)));
       if (!runner) ctx.insertAdjacentHTML('beforeend', `<span class="ctx-hint">${esc(t('Clique sur « Lancer », puis sers-toi des boutons et des capteurs du montage'))}</span>`);
       return;
     }
@@ -7358,7 +7572,7 @@ function setPanel(id: string, open: boolean) {
   lv?.remove();
   const serialBtns = serialHead ? Array.from(serialHead.querySelectorAll('button, label, select')) : [];
   make('serial', 'Moniteur série', 'keyboard', [q('#serial'), q('#serial-send'), q('#plot-toggle')?.parentElement ?? null, q('#plot'), q('#scope'), q('#bus')], serialBtns);
-  make('power', 'Consommation', 'pulse', [q('#power')], [q('#supply'), q('.weak-label')]);
+  make('power', 'Consommation', 'pulse', [q('#power'), q('#battery')!.parentElement as HTMLElement], [q('#supply'), q('.weak-label')]);
   const lay = document.createElement('div');
   lay.id = 'layers';
   make('layers', 'Calques', 'layers', [lay]);
@@ -9350,8 +9564,10 @@ $('#board-mirror').onclick = mirrorDialog;
 /* ---------------- « Carte en direct »: the real board's variables, its black box, numbers changed live, screens over the Wi-Fi (live.ts) ---------------- */
 /** The number blocks (math_number) that can be changed on the real board. */
 const tuned = new Set<string>();
-interface Installed { mark: number; ids: string[]; vars: LiveVar[]; tunes: string[] }
-let livePanel: { refresh: () => void; close: () => void } | null = null;
+interface Installed { mark: number; ids: string[]; vars: LiveVar[]; tunes: string[]; same?: string }
+let livePanel: { refresh: () => void; close: () => void; number: (id: string, v: number) => void; link: () => 'off' | 'on' | 'old' } | null = null;
+/** The places and sizes on the screens, as many as the memory of the board allows: they follow the editor on the real board. */
+const screenNumbers = () => ws.getAllBlocks(true).filter((b) => b.type === 'math_number' && b.isEnabled() && !tuned.has(b.id) && onScreen(b)).map((b) => b.id).slice(0, onEsp() ? 150 : board.id.startsWith('mega') ? 60 : 24);
 let liveWifiPass = '';
 const numbersOf = (b?: Blockly.Block | null) => (b?.inputList ?? []).map((i) => i.connection?.targetBlock()).filter((x): x is Blockly.Block => x?.type === 'math_number');
 const tunable = (b?: Blockly.Block | null) => (b?.type === 'math_number' ? [b] : numbersOf(b));
@@ -9369,17 +9585,19 @@ Blockly.ContextMenuRegistry.registry.register({
   },
   weight: -11,
 });
-function liveProgram(wifi: { ssid: string; pass: string } | null): { code: string; made: Installed } {
+/** The number of a text: the same one for the same program, whatever its live numbers are. */
+const textMark = (s: string) => { let h = 5381; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0; return s.length + '-' + h.toString(36); };
+function liveProgram(wifi: { ssid: string; pass: string } | null, again?: string[]): { code: string; made: Installed } {
   const c = ed.circuit, parts = c.parts;
   for (const id of tuned) if (!ws.getBlockById(id)) tuned.delete(id);
-  const tunes = [...tuned];
+  const kept = again?.filter((id) => ws.getBlockById(id)), tunes = kept && kept.length === again!.length ? kept : [...tuned, ...screenNumbers()];
   // the ready-made libraries talk to the screen by themselves: our own driver takes their place
   ed.circuit = { ...c, parts: parts.map((p) => (p.officialLib ? { ...p, officialLib: false } : p)) };
   try {
     arduino.live = tunes;
     const code = generateBlocks(), ids = [...arduino.stepIds], vars = followed([...arduino.stepVars]);
     const r = liveCode(code, { vars, tunes: tunes.map((id) => Number(ws.getBlockById(id)!.getFieldValue('NUM'))), esp: onEsp(), wifi, parts: ed.circuit.parts, title: t('Ma carte en direct') });
-    return { code: r.code, made: { mark: r.mark, ids, vars, tunes } };
+    return { code: r.code, made: { mark: r.mark, ids, vars, tunes, same: textMark(code) } };
   } finally {
     arduino.live = null;
     ed.circuit = c;
@@ -9526,12 +9744,34 @@ function livePanelOpen() {
     tuneTimer = window.setTimeout(() => order(`r${k}=${v}`), 60);
   };
   let tuneTimer = 0;
+  // what moves in the screen editor goes to the board until it answers that it has it; then the board draws its screen again
+  const wanted = new Map<number, number>();
+  let moved = 0, drawn = true, changed = false, looked = '';
+  const follow = window.setInterval(() => {
+    if (!same()) return;
+    for (const [k, v] of wanted) if (feed.tunes.has(k) && Math.abs(Number(feed.tunes.get(k)) - v) < 0.01) wanted.delete(k);
+    for (const [k, v] of [...wanted].slice(0, 4)) order(`r${k}=${v}`);
+    if (!drawn && !wanted.size && performance.now() - moved > 450) (drawn = true), order('z');
+  }, 90);
   const esp = onEsp();
   const timer = window.setInterval(() => (onEsp() === esp ? draw() : livePanel?.close()), 120); // another board: another panel
   livePanel = {
     refresh: () => draw(true),
+    number: (id, v) => {
+      const k = on?.tunes.indexOf(id) ?? -1;
+      if (k < 0 || !same() || !onScreen(ws.getBlockById(id)!)) return;
+      wanted.set(k, v), feed.tunes.delete(k);
+      (moved = performance.now()), (drawn = false);
+    },
+    link: () => {
+      if (!same()) return 'off';
+      // the program itself is another one: a text, a colour or a new element is not in the board
+      const now = lastXmlMark();
+      if (now !== looked) (looked = now), (changed = !!on!.same && liveProgram(null, on!.tunes).made.same !== on!.same);
+      return changed ? 'old' : 'on';
+    },
     close: () => {
-      clearInterval(timer), clearInterval(ask);
+      clearInterval(timer), clearInterval(ask), clearInterval(follow);
       link.stop();
       box.remove();
       showVarBadges(null);

@@ -665,9 +665,14 @@ f['controls_for'] = (b, g) => {
 f['controls_flow_statements'] = (b) => (b.getFieldValue('FLOW') === 'BREAK' ? 'break;\n' : 'continue;\n');
 
 /* ---- Maths ---- */
+/** The whole number that places or sizes something on a screen: it can follow the editor on the real board. */
+export const onScreen = (b: Blockly.Block): boolean => {
+  const p = b.getParent(), n = p?.inputList.find((i) => i.connection?.targetBlock() === b)?.name ?? '';
+  return !!p && /^(X|Y|X1|Y1|X2|Y2|W|H|R|COL|ROW)$/.test(n) && state.circuit.parts.some((q) => q.id === p.getFieldValue('PART') && ['lcd', 'oled', 'tft'].includes(q.type)) && Number.isInteger(Number(b.getFieldValue('NUM')));
+};
 f['math_number'] = (b, g) => {
   const k = g.live?.indexOf(b.id) ?? -1;
-  if (k >= 0) return [`suiviNombres[${k}]`, Order.ATOMIC];
+  if (k >= 0) return [onScreen(b) ? `int(suiviNombres[${k}])` : `suiviNombres[${k}]`, Order.ATOMIC];
   const n = Number(b.getFieldValue('NUM'));
   return [String(n), n < 0 ? Order.PREFIX : Order.ATOMIC];
 };

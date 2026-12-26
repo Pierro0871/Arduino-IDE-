@@ -2379,8 +2379,9 @@ export class CircuitEditor {
   }
 
   fit() {
-    const xs = [0, board.w];
-    const ys = [0, board.h];
+    const drawn = this.elementFor(UNO) as HTMLElement | undefined; // the ESP32 is taller than its place
+    const xs = [0, Math.max(drawn?.offsetWidth || 0, board.w)];
+    const ys = [0, Math.max(drawn?.offsetHeight || 0, board.h)];
     for (const p of this.circuit.parts) {
       const [w, h] = sizeOf(p);
       xs.push(p.x, p.x + w);

@@ -1,5 +1,7 @@
 /* Line icons (16 px, stroke in the text colour), in the spirit of Adobe Spectrum: replaces the emoji of the buttons. */
 const P: Record<string, string> = {
+  image: '<rect x="3" y="4" width="14" height="12" rx="1.5"/><circle cx="7" cy="8" r="1.3"/><path d="m4 14 4-3.5 2.5 2L13.5 9l3 3"/>',
+  file: '<path d="M5 3h6.5L15 6.5V17H5z"/><path d="M11.5 3v3.5H15"/>',
   box: '<path d="M3.5 6.5 10 3l6.5 3.5v7L10 17l-6.5-3.5z"/><path d="M3.5 6.5 10 10l6.5-3.5M10 10v7"/>',
   list: '<path d="M7.5 5H17M7.5 10H17M7.5 15H17"/><path d="M3.5 5h.5M3.5 10h.5M3.5 15h.5" stroke-width="2"/>',
   press: '<path d="M3 16h14M5.5 16v-3h9v3"/><path d="M10 3v6.5M7.5 7.2 10 9.7l2.5-2.5"/>',

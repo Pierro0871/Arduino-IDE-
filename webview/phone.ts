@@ -27,9 +27,12 @@ export function dragWindow(el: HTMLElement, head: HTMLElement) {
   };
 }
 
-export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; in: boolean }[], t: (s: string) => string, save: (name: string, text: string) => void): { close: () => void } {
+/** The other simulated board, when there is one. */
+export interface Air { send(name: string, value: string): void; web(n: number): string | undefined }
+export interface Phone { close: () => void; hear: (name: string, value: string) => void; web: (n: number) => string | undefined }
+export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; in: boolean }[], t: (s: string) => string, save: (name: string, text: string) => void, air?: Air): Phone {
   const uart = r.phone;
-  if (!uart) return { close: () => {} };
+  if (!uart) return { close: () => {}, hear: () => {}, web: () => undefined };
   let el: HTMLElement | null = null, tab: Tab = 'page', line: number[] = [], ap = '', wifi = '', opened = false, bt = '';
   let show: ((v: string[] | null) => void) | null = null, refresh = 0;
   const values: string[] = page.items.map(() => ''), notes: { a: string; b: string; h: string }[] = [], chat: { me: boolean; s: string }[] = [];
@@ -47,6 +50,7 @@ export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; i
   const heard = new Map<number, { v: string; h: string }>(); // what our board sent, read by the « other board »
   const asked: { n: number; what: string }[] = [];
   let city = '', portal = '', wrong = '';
+  const reads: number[] = [];
   const queue: number[] = [];
   const pump = () => { if (queue.length && uart.writeByte(queue[0])) queue.shift(); };
   uart.onRxComplete = pump;
@@ -58,7 +62,7 @@ export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; i
     ...(page.items.length || opened ? [['page', '🌐 ' + t('Page')] as [Tab, string]] : []),
     ...(city || asked.length ? [['net', '🌤 ' + t('Internet')] as [Tab, string]] : []),
     ...(notes.length ? [['notif', '🔔 ' + notes.length] as [Tab, string]] : []),
-    ...(names.length ? [['now', '📡 ' + t('Autre carte')] as [Tab, string]] : []),
+    ...(names.length && !air ? [['now', '📡 ' + t('Autre carte')] as [Tab, string]] : []),
     ...(bt ? [['bt', '🔵 Bluetooth'] as [Tab, string]] : []),
   ];
   const q = <E extends HTMLElement>(s: string) => el!.querySelector<E>(s)!;
@@ -161,17 +165,25 @@ export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; i
     const k = s[0], eq = s.indexOf('='), n = Number(s.slice(1, eq)), v = s.slice(eq + 1);
     if (k === 'S') {
       const d = new Date();
-      if (names.length && !el) (tab = 'now'), draw();
+      if (names.length && !el && !air) (tab = 'now'), draw();
       say(`w${world.box ? 1 : 0}=`);
       say(`t0=${d.getHours() * 3600 + d.getMinutes() * 60 + d.getSeconds()}`);
     } else if (k === 'V') { values[n] = v; later(); }
     else if (k === 'C') { wifi = v; draw(); }
     else if (k === 'P') { portal = v; tab = 'wifi'; if (world.home) say('c0=' + world.home); draw(); }
+    else if (k === 'R' && air) air.send(names[n]?.name ?? '', v);
     else if (k === 'R') { heard.set(n, { v, h: new Date().toTimeString().slice(0, 8) }); el ? drawHeard() : draw(); }
     else if (k === 'A') { ap = v; draw(); }
     else if (k === 'O') { opened = true; tab = 'page'; draw(); }
     else if (k === 'M') { city = v; world.weather.forEach((x, i) => say(`m${i}=${x}`)); if (tab !== 'page' || !opened) tab = 'net'; draw(); }
     else if (k === 'G') {
+      // the page of the other board, at its address in the house: its values come from there
+      const other = air && /^(\S*) http:\/\/192\.168\.\d+\.\d+\/v\b/.exec(v), at = other && /(\d+)$/.exec(other[1]);
+      if (at) {
+        const read = () => { const x = air!.web(Number(at[1])); if (x !== undefined) say(`g${n}=${x}`); };
+        read();
+        return void reads.push(window.setInterval(read, 1000));
+      }
       const what = v.replace(' ', ' · ');
       if (!asked.some((a) => a.n === n)) asked.push({ n, what });
       world.net[what] ??= '42';
@@ -198,5 +210,5 @@ export function startPhone(r: AVRRunner, page: WebPage, names: { name: string; i
     line = [];
     if (/^[A-Z]\d*=/.test(s)) got(s);
   };
-  return { close: () => { clearInterval(again); clearInterval(daily); clearTimeout(refresh); el?.remove(); el = null; uart.onByteTransmit = null; uart.onRxComplete = null; } };
+  return { hear: (name, v) => { const n = names.findIndex((x) => x.name === name); if (n >= 0 && names[n].in) say(`r${n}=${v}`); }, web: (n) => (opened ? values[n] : undefined), close: () => { reads.forEach(clearInterval); clearInterval(again); clearInterval(daily); clearTimeout(refresh); el?.remove(); el = null; uart.onByteTransmit = null; uart.onRxComplete = null; } };
 }

@@ -29,6 +29,8 @@ export interface LiveHost {
   time?: boolean; // open on the timeline
   where?: (l: { label: string; run: () => void }[]) => void; // the page and the element shown
   select?: string; // a block to show first
+  /** The real screen follows: off (not linked), on, old (the program of the board is another one). */
+  real?: { state: () => 'off' | 'on' | 'old'; open: () => void };
   conds?: () => ValueChoice[]; // « bouton appuyé »…
 }
 interface Item { b: B; x: number; y: number; w: number; h: number; draw: (g: Pen) => void; over: number; off?: boolean; gone?: boolean }
@@ -493,7 +495,7 @@ export function openLiveScreen(host: LiveHost) {
   const tabBtn = (id: string, ic: string, label: string) => `<button role="tab" data-tab="${id}">${lineIcon(ic, 15)} ${esc(t(label))}</button>`;
   el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select>
       <span class="lv-only"><button data-z="-" title="${esc(t('Dézoomer'))} (Ctrl+molette)">${lineIcon('zoomout')}</button><button data-z="0" class="lv-pc" title="${esc(t('Adapter à la fenêtre'))}"></button><button data-z="+" title="${esc(t('Zoomer'))} (Ctrl+molette)">${lineIcon('zoom')}</button><button data-l="grid" title="${esc(t('Grille'))}">${lineIcon('grid')}</button></span>
-      <button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
+      ${host.real ? '<button data-l="real" class="lv-real"></button>' : ''}<button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
     <div class="lv-tools"><button data-l="arrow" class="lv-only" title="${esc(t('Choisir et déplacer'))}">${lineIcon('select')}<span>${esc(t('Choisir'))}</span></button><button data-add="text" title="${esc(t('Texte'))}">${lineIcon('text')}<span>${esc(t('Texte'))}</span></button><button data-add="value" title="${esc(t('Valeur'))}">${lineIcon('hash')}<span>${esc(t('Valeur'))}</span></button><button data-add="icon" title="${esc(t('Icône'))}">${lineIcon('smile')}<span>${esc(t('Icône'))}</span></button><button data-add="bar" title="${esc(t('Barre'))}">${lineIcon('bar')}<span>${esc(t('Barre'))}</span></button>${shape('rect', 'rect', 'Rectangle')}${shape('circle', 'circle', 'Cercle')}${shape('line', 'line', 'Ligne')}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">${lineIcon('page')}<span>${esc(t('Nouvelle page'))}</span></button>
       <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
     <div class="lv-main"><div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas class="lv-cv"></canvas><div class="lv-grid" hidden></div><div class="lv-more"></div><div class="lv-sel lv-one" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div><canvas class="lv-rx"></canvas><canvas class="lv-ry"></canvas></div>
@@ -1548,6 +1550,7 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'close') return close();
     if (d.l === 'undo' || d.l === 'redo') return void (state.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
+    if (d.l === 'real') return host.real!.open();
     if (d.l === 'mini') return setFull(!full);
     if (d.l === 'arrow') return setTool('sel');
     if (d.l === 'grid') return (grid = !grid), remember('grid', grid ? '1' : ''), refresh(false);
@@ -1784,6 +1787,22 @@ export function openLiveScreen(host: LiveHost) {
     if (box === el) box = null;
     host.closed?.();
   };
+  const REAL = {
+    off: ['usb', 'Vrai écran', 'Envoyer le programme : ensuite, ce que tu déplaces ici bouge aussi sur le vrai écran'],
+    on: ['check', 'Vrai écran', 'Le vrai écran suit : déplace un élément ou change sa taille, sans renvoyer le programme'],
+    old: ['upload', 'Renvoyer', 'Un texte, une couleur ou un élément a changé : renvoie le programme pour le voir sur le vrai écran'],
+  };
+  let realWas = '';
+  const showReal = () => {
+    const s = host.real?.state() ?? 'off', b = el.querySelector<HTMLElement>('[data-l=real]');
+    if (!b || s === realWas) return;
+    realWas = s;
+    b.className = 'lv-real ' + s;
+    b.title = t(REAL[s][2]);
+    b.innerHTML = `${lineIcon(REAL[s][0], 15)} ${esc(t(REAL[s][1]))}`;
+  };
+  showReal();
+  const realTimer = window.setInterval(() => (el.isConnected ? showReal() : clearInterval(realTimer)), 500);
   el.addEventListener('live-close', close);
   ws.addChangeListener(listen);
   choicesNow = host.values();

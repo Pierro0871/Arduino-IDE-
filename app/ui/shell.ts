@@ -1,4 +1,5 @@
 /* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
+import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
 import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidy, type Mark } from './editor';
@@ -484,13 +485,17 @@ $('#c-since').onclick = async () => {
   });
 };
 /** The program of a sending comes back in the editor. */
-async function putFiles(s: Sent) {
-  for (const [f, text] of Object.entries(s.files)) {
+/** Writes these texts in the program, with a step to take them back; new tabs are made. */
+async function putTexts(l: Record<string, string>) {
+  for (const [f, text] of Object.entries(l)) {
     if (!S.files.includes(f)) S.files = await call('create', f), saved.delete(f), disk.set(f, ''), await call('write', f, '');
     const now = textOf(f) ?? disk.get(f) ?? '';
     if (now !== text) await change(f, [{ from: 0, to: now.length, insert: text }]);
   }
   await saveNow(), drawTabs();
+}
+async function putFiles(s: Sent) {
+  await putTexts(s.files);
   toast('info', `Programme envoyé ${when(s.at)} remis. Téléverse pour le remettre sur la carte.`);
 }
 
@@ -626,6 +631,7 @@ setShell({
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
   files: (l) => { S.files = l; if (!l.includes(cur) || states.has('envoi_wifi.cpp') || cur === 'envoi_wifi.cpp') states.delete('envoi_wifi.cpp'), cur === 'envoi_wifi.cpp' && ((cur = ''), void openFile(S.files[0])); drawTabs(), void readAll(); },
   urls: (l) => set('urls', l),
+  tab: (n, text) => putTexts({ [n]: text }),
 });
 
 /* ---------- serial ---------- */
@@ -957,6 +963,7 @@ document.addEventListener('drop', (e) => { e.preventDefault(); const f = e.dataT
 
 /* ---------- what the app tells ---------- */
 studio.on((kind, d) => {
+  if (kind === 'filesAt') return filesAt(d);
   if (kind === 'project') {
     begun = Date.now();
     Object.assign(S, d);

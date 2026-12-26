@@ -1137,9 +1137,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
       case 'compile':
         try {
           const hex = await compile(msg.code, msg.fqbn, typeof msg.header === 'string' ? msg.header : undefined);
-          webview.postMessage({ type: 'compiled', hex, sizes: lastSizes });
+          webview.postMessage({ type: 'compiled', hex, sizes: lastSizes, who: msg.who });
         } catch (e) {
-          webview.postMessage({ type: 'compileError', message: (e as Error).message });
+          webview.postMessage({ type: 'compileError', message: (e as Error).message, who: msg.who });
         }
         break;
       case 'libApiList':

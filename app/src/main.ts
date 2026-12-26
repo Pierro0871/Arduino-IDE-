@@ -303,6 +303,7 @@ function freePort(): () => void {
 
 /* ---------- the other tools ---------- */
 const tools = makeTools({
+  trash: (p) => shell.trashItem(p),
   cli, tell, get: (n) => store.get('studio.' + n), put: (n, v) => void store.update('studio.' + n, v), setting, folder: () => folder, files: () => files(), verify, buildDir, tracked, freePort, newProject, open: openFolder,
   save: async (name, ext, label) => (await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: label, extensions: [ext] }] })).filePath || undefined,
   pick: async (label, extensions) => (await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: label, extensions }] })).filePaths[0],
@@ -401,6 +402,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     if (!folder) return;
     const from = folder, to = newFolder(name || path.basename(from) + '_copie');
     for (const f of fs.readdirSync(from)) if (fs.statSync(path.join(from, f)).isFile() && !/\.blocs$/.test(f)) fs.copyFileSync(path.join(from, f), path.join(to, f === path.basename(from) + '.ino' ? path.basename(to) + '.ino' : f));
+    if (fs.existsSync(path.join(from, 'data'))) fs.cpSync(path.join(from, 'data'), path.join(to, 'data'), { recursive: true });
     openFolder(to);
   },
   files, read: (n: string) => fs.readFileSync(inside(n), 'utf8'),

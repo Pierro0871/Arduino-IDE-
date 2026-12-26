@@ -1,6 +1,7 @@
 /* The windows of the « Outils » menu: options of the board, Wi-Fi, several boards, compiled files, rescue, examples, projects of the IDE, complete projects. */
 import { icon } from '../../webview/icons';
 import type { Opt } from '../src/options';
+import { boardFiles } from './boardfiles';
 import { $, S, call, confirm_, esc, modal, toast, type Port } from './base';
 
 /** What the rest of the window lends to the tools. */
@@ -14,6 +15,8 @@ export interface Shell {
   job(f: () => Promise<any>): Promise<any>;
   card(id: string, version?: string): Promise<boolean>;
   files(l: string[]): void;
+  /** Puts a file in the program (a new tab, or its new text). */
+  tab(name: string, text: string): Promise<void>;
   urls(l: string[]): void;
   debug(): void;
   search(): void;
@@ -33,12 +36,13 @@ const on = (d: HTMLElement, q: string, f: (b: HTMLButtonElement) => void) => { c
 export const TOOLS: [string, string, string, string?][] = [
   ['options', 'gear', 'Options de la carte…'], ['ota', 'wifi', 'Envoi par Wi-Fi…'], ['many', 'board', 'Envoyer à plusieurs cartes…'], ['debug', 'pulse', 'Déboguer pas à pas'], ['', '', ''],
   ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['', '', ''],
+  ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
   ['rescue', 'tools', 'Ma carte ne répond plus…'],
 ];
 export function tool(id: string) {
-  if (/^(options|ota|many|debug|pack|save|send)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+  if (/^(options|ota|many|debug|pack|save|send|files)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
+  ({ options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
 }
 
 /* ---------- options of the board ---------- */

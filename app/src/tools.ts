@@ -1,8 +1,10 @@
 /* The tools of the window, outside of the ordinary « compile and send »: options of the board, rescue, compiled files, examples, complete projects, Wi-Fi, debugger. */
 import { spawn, type ChildProcess } from 'child_process';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { notFor, whatIs } from './bins';
+import { compare, filesIn, filesZone, kindOf, niceName, readZones, TABLE_AT, TABLE_SIZE, taken, takeIn, wantedKind, type Found, type Kind } from './flash';
 import { Gdb, plain, whyNoProbe, type Stop } from './gdb';
 import { ofIde } from './ide';
 import { baseOf, optsOf, parseOptions, readBoard, withOpts, type Seen } from './options';
@@ -33,6 +35,7 @@ export interface Ctx {
   documents: string;
   libsChanged(): void;
   texts(): Record<string, string>;
+  trash(p: string): Promise<void>;
   sent(project: string, fqbn: string, files: Record<string, string>, elf?: string): void;
 }
 const json = (t: string, d: any = {}) => { try { return JSON.parse(t); } catch { return d; } };
@@ -65,6 +68,89 @@ export function makeTools(c: Ctx) {
     if (!f) throw new Error('L’outil des ESP32 manque : installe « ESP32 » dans la page Cartes.');
     return f;
   }
+
+  /* ---------- files kept in an ESP32 ---------- */
+  interface Memory { kind: Kind; at: number; size: number; files?: Found }
+  const dataOf = () => path.join(c.folder()!, 'data');
+  const memoryOf = (): Memory | undefined => c.get('fichiers:' + c.folder());
+  const fileState = () => {
+    const m = memoryOf(), mine = filesIn(dataOf());
+    return { files: compare(mine, m?.files), size: m?.size ?? 0, used: taken(mine), kind: m?.kind, read: !!m?.files };
+  };
+  async function packer(kind: Kind): Promise<string> {
+    const name = kind === 'littlefs' ? 'mklittlefs' : 'mkspiffs', dir = path.join((await places()).data, 'packages', 'esp32', 'tools', name), v = newest(dir);
+    const f = v && [name + '.exe', name].map((n) => path.join(dir, v, n)).find((x) => fs.existsSync(x));
+    if (!f) throw new Error('L’outil des fichiers manque : installe « ESP32 » dans la page Cartes.');
+    return f;
+  }
+  const steps = (text: string, from: number, to: number) => (d: string) => { const n = Number([...d.matchAll(/(\d+(?:\.\d+)?)\s?%/g)].pop()?.[1] ?? NaN); if (n >= 0) c.tell('filesAt', { text, percent: Math.round(from + ((to - from) * n) / 100) }); };
+  /** Talks with the board while nothing else uses its cable; the working files go away at the end. */
+  async function withBoard<T>(port: string, f: (flash: (args: string[], heard?: (t: string) => void) => Promise<void>, dir: string) => Promise<T>): Promise<T> {
+    if (!okPort(port)) throw new Error('Branche d’abord la carte en USB.');
+    const exe = await esptool(), dir = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-fichiers-')), back = c.freePort();
+    try {
+      return await f(async (args, heard) => {
+        const r = await run(exe, ['--port', port, '--baud', '460800', ...args], heard);
+        if (!r.ok) throw new Error(explainFix(r.out + r.err)?.text ?? 'La carte n’a pas répondu : ' + last(r));
+      }, dir);
+    } finally { back(), fs.rmSync(dir, { recursive: true, force: true }), c.tell('filesAt', null); }
+  }
+  async function zoneOf(flash: (args: string[]) => Promise<void>, dir: string) {
+    const t = path.join(dir, 'table.bin');
+    await flash(['read_flash', String(TABLE_AT), String(TABLE_SIZE), t]);
+    const z = filesZone(readZones(fs.readFileSync(t)));
+    if (typeof z === 'string') throw new Error(z);
+    return z;
+  }
+  const code = () => Object.values(c.texts()).join('\n');
+  const fileCalls = {
+    fileList: () => fileState(),
+    fileRead: (port: string) => withBoard(port, async (flash, dir) => {
+      c.tell('filesAt', { text: 'Lecture de la carte…', percent: 0 });
+      const z = await zoneOf(flash, dir), img = path.join(dir, 'fichiers.bin'), out = path.join(dir, 'lus');
+      await flash(['read_flash', String(z.at), '8192', img]);
+      let kind = kindOf(fs.readFileSync(img));
+      fs.mkdirSync(out);
+      if (kind !== 'empty') {
+        await flash(['read_flash', String(z.at), String(z.size), img], steps('Lecture de la carte…', 3, 100));
+        const known = kind === 'littlefs', r = await run(await packer(known ? 'littlefs' : 'spiffs'), ['-u', out, '-b', '4096', '-p', '256', '-s', String(z.size), img]);
+        if (known && !r.ok) throw new Error('Les fichiers de la carte sont abîmés. « Envoyer » les remplacera par ceux du projet.');
+        // SPIFFS has no mark of its own: nothing found means that the place was never prepared
+        kind = known ? 'littlefs' : r.ok && Object.keys(filesIn(out)).length ? 'spiffs' : 'empty';
+      }
+      const got = takeIn(dataOf(), out, memoryOf()?.files);
+      c.put('fichiers:' + c.folder(), { kind: kind === 'empty' ? wantedKind(code()) : kind, at: z.at, size: z.size, files: filesIn(out) } as Memory);
+      return { ...fileState(), got };
+    }),
+    fileSend: (port: string) => withBoard(port, async (flash, dir) => {
+      c.tell('filesAt', { text: 'Préparation…', percent: 0 });
+      const z = await zoneOf(flash, dir), img = path.join(dir, 'fichiers.bin'), mine = filesIn(dataOf()), all = code(), kind = /\b(SPIFFS|LittleFS)\s*\./.test(all) ? wantedKind(all) : memoryOf()?.kind ?? 'littlefs';
+      const long = kind === 'spiffs' ? Object.keys(mine).find((n) => Buffer.byteLength(n) > 30) : undefined;
+      if (long) throw new Error(`Le nom « ${long} » est trop long : 30 lettres au plus.`);
+      fs.mkdirSync(dataOf(), { recursive: true });
+      const r = await run(await packer(kind), ['-c', dataOf(), '-b', '4096', '-p', '256', '-s', String(z.size), img]);
+      if (!r.ok || !fs.existsSync(img)) throw new Error(/full|no space|unable to|error adding/i.test(r.out + r.err) ? `Il n’y a pas assez de place : la carte garde ${Math.round(z.size / 1024)} Ko pour les fichiers.` : 'Les fichiers n’ont pas pu être préparés : ' + last(r));
+      await flash(['write_flash', String(z.at), img], steps('Envoi des fichiers…', 5, 100));
+      c.put('fichiers:' + c.folder(), { kind, at: z.at, size: z.size, files: mine } as Memory);
+      return fileState();
+    }),
+    fileAdd: (l: { name: string; b64: string }[]) => {
+      fs.mkdirSync(dataOf(), { recursive: true });
+      for (const f of l) fs.writeFileSync(path.join(dataOf(), niceName(String(f.name))), Buffer.from(String(f.b64), 'base64'));
+      return fileState();
+    },
+    fileGet: (name: string) => {
+      const p = path.resolve(dataOf(), String(name));
+      if (!p.startsWith(path.resolve(dataOf()) + path.sep)) throw new Error('Nom de fichier impossible.');
+      return fs.readFileSync(p).toString('base64');
+    },
+    fileRemove: async (name: string) => {
+      const p = path.resolve(dataOf(), String(name));
+      if (!p.startsWith(path.resolve(dataOf()) + path.sep)) throw new Error('Nom de fichier impossible.');
+      await c.trash(p); // the bin of the computer: it can be taken back
+      return fileState();
+    },
+  };
 
   /* ---------- options of the board ---------- */
   const seen = new Map<string, Seen>(); // port → what was read on the board
@@ -242,6 +328,7 @@ export function makeTools(c: Ctx) {
     seed, unseed, stopDebug, full, installLib, givenLibs: () => given().libs ?? [], examplesOf: loadExamples,
     dataDir: async () => (await places()).data,
     calls: {
+      ...fileCalls,
       options: async (base: string, port?: string) => parseOptions((await c.cli(['board', 'details', '--fqbn', baseOf(base), '--json'])).out || '{}', full(base), seen.get(port ?? '')),
       fqbn: (base: string) => full(base),
       setOptions: (base: string, o: Record<string, string>) => {

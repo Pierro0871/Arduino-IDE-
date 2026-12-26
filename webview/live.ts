@@ -54,6 +54,9 @@ Ticker suiviMontre;
 BoiteNoire suiviBoites[2] __attribute__((section(".noinit")));  // [0] : maintenant, [1] : avant le redémarrage` : o.esp ? `#include <esp_timer.h>
 RTC_NOINIT_ATTR BoiteNoire suiviBoites[2];  // [0] : maintenant, [1] : avant le redémarrage` : `BoiteNoire suiviBoites[2] __attribute__((section(".noinit")));  // [0] : maintenant, [1] : avant le redémarrage`}
 float suiviNombres[] = {${o.tunes.join(', ') || '0'}};  // les nombres réglables depuis l'ordinateur
+// Gardés le temps d'un redémarrage, pour redessiner l'écran avec les nouvelles places
+${o.esp && !old ? 'RTC_NOINIT_ATTR ' : ''}uint32_t suiviGarde${o.esp && !old ? '' : ' __attribute__((section(".noinit")))'};
+${o.esp && !old ? 'RTC_NOINIT_ATTR ' : ''}float suiviGardes[${Math.max(1, o.tunes.length)}]${o.esp && !old ? '' : ' __attribute__((section(".noinit")))'};
 void suiviOrdre(const char *q);
 void suiviTour();
 void suiviVariable(Print &p, uint8_t i);
@@ -124,6 +127,12 @@ void suiviOrdre(const char *q) {
   const char *v = strchr(q, '=');
   if (*q == '?') { memset(suiviAvant, 0, sizeof(suiviAvant)); suiviNumero(suiviVraie); suiviRapport(suiviVraie); suiviReglages(suiviVraie); }
   if (*q == 'v' && v && i < ${vars.length}) { suiviChanger(i, v + 1); suiviAvant[i] = 0; }
+  if (*q == 'z') {
+    memcpy(suiviGardes, suiviNombres, sizeof(suiviNombres));
+    suiviGarde = ~SUIVI_MARQUE;
+    suiviVraie.flush();
+    ${o.esp ? 'ESP.restart();' : 'cli();\n    asm volatile("jmp 0");'}
+  }
   if (*q == 'r' && v && i < ${o.tunes.length}) { suiviNombres[i] = atof(v + 1); suiviDebut(suiviVraie, 'R', i); suiviNombre(suiviVraie, suiviNombres[i]); suiviVraie.write((uint8_t)3); }
 }
 ${wifi ? WIFI(o, own) : ''}${old ? 'void suiviVivant() { suiviBoites[0].vie = millis(); }' : o.esp ? 'void suiviVivant(void *) { suiviBoites[0].vie = millis(); }' : 'ISR(TIMER0_COMPA_vect) { suiviBoites[0].vie = millis(); }  // continue même si le programme est bloqué'}
@@ -131,18 +140,22 @@ void suiviDepart() {
   suiviVraie.begin(${LIVE_BAUD});
   BoiteNoire &b = suiviBoites[0];
   bool connue = b.marque == SUIVI_MARQUE;
+  // redémarrée pour redessiner l'écran : les nombres restent, et ce n'est pas une panne
+  const bool redessine = connue && suiviGarde == ~SUIVI_MARQUE;
+  if (redessine) memcpy(suiviNombres, suiviGardes, sizeof(suiviNombres));
+  suiviGarde = 0;
   // une vie très courte (la carte redémarre quand on la relie) n'efface pas la précédente
-  if (connue && (b.vie > 3000 || suiviBoites[1].marque != SUIVI_MARQUE)) suiviBoites[1] = b;
+  if (connue && !redessine && (b.vie > 3000 || suiviBoites[1].marque != SUIVI_MARQUE)) suiviBoites[1] = b;
   if (!connue) suiviBoites[1].marque = 0;
-  uint16_t fois = connue ? b.redemarrages + 1 : 0;
+  uint16_t fois = connue ? b.redemarrages + !redessine : 0;
   memset(&b, 0, sizeof(b));
   memset(b.chemin, 0xFF, sizeof(b.chemin));
   b.libre = 0xFFFFFFFF;
   b.redemarrages = fois;
   b.marque = SUIVI_MARQUE;
 ${old ? `  const uint8_t causes[] = {1, 5, 4, 5, 3, 0, 0};  // les raisons de l'ESP8266, dans les numéros de l'ESP32
-  if (connue) suiviBoites[1].cause = causes[min((int)ESP.getResetInfoPtr()->reason, 6)];
-  suiviMontre.attach_ms(20, suiviVivant);` : o.esp ? `  if (connue) suiviBoites[1].cause = esp_reset_reason();
+  if (connue && !redessine) suiviBoites[1].cause = causes[min((int)ESP.getResetInfoPtr()->reason, 6)];
+  suiviMontre.attach_ms(20, suiviVivant);` : o.esp ? `  if (connue && !redessine) suiviBoites[1].cause = esp_reset_reason();
   static esp_timer_handle_t montre;
   esp_timer_create_args_t reveil = {};
   reveil.callback = suiviVivant;
