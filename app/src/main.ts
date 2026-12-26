@@ -39,7 +39,7 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, fontSize: 14, cliPath: '', projects: '' };
+const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */

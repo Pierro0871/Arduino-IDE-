@@ -2,6 +2,9 @@
 import { setupMotion } from '../../webview/motion';
 import { redrawBits, setupBits, showBits } from './bits';
 import { setWiring } from './smart';
+import { hideLive, showLive, type Value } from './live';
+import { trace, type Traced } from './trace';
+import { drawSide, setupSide, showSide, sideCursor } from './side';
 import { SendCard, type Retry } from '../../webview/sendcard';
 import { filesAt } from './boardfiles';
 import { icon } from '../../webview/icons';
@@ -92,7 +95,7 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
-  if (/^(board|tool|out|ota|pins)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
+  if (/^(board|tool|out|ota|pins|boardPic)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
   if (!e.data?.blocs) return;
@@ -163,7 +166,7 @@ async function menu(what: string) {
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
-  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
+  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
@@ -192,7 +195,8 @@ const textOf = (f: string) => stateOf(f)?.doc.toString();
 function changed(u: ViewUpdate) {
   if (isTwin(u)) return;
   if (ed && ed2 && cur === cur2) mirror(u.view === ed ? ed2 : ed, u.changes);
-  drawSince(), beside && drawSim();
+  if (beside && u.transactions.some((t) => t.isUserEvent('tune')) && !tuning) tuning = simOn === 'on' && simOf?.text === oneText({ ...filesNow(), [u.view === ed ? cur : cur2]: u.startState.doc.toString() }, S.name + '.ino').text;
+  drawSince(), beside && drawSim(), beside && drawLive(), drawSide();
   clearTimeout(saveTimer), clearTimeout(checkTimer), clearTimeout(symTimer);
   saveTimer = window.setTimeout(() => void saveNow(), 800);
   symTimer = window.setTimeout(() => void loadSymbols(), 1500);
@@ -237,7 +241,7 @@ async function openFile(f: string) {
   showMarks(ed, marks.get(f) ?? []);
   if (stopLine && stopLine.file === f) stopAt(ed, stopLine.line);
   setSince(ed, baseOfFile(f)), drawSince();
-  drawTabs();
+  drawTabs(), drawSide(), beside && drawLive();
   void loadSymbols();
 }
 /* two files side by side: the half that has the cursor is the one of the tabs */
@@ -345,7 +349,8 @@ const kin = (f: string) => { const [a, , c = ''] = f.split(':'); return a === 'a
 let blocksBoard = '', askedOf = '';
 async function fromBlocks(m: any) {
   if (m.shell === 'out') return void detach(m.page);
-  if (m.shell === 'pins') return setWiring(m), redrawBits();
+  if (m.shell === 'pins') return setWiring(m), redrawBits(), drawSide();
+  if (m.shell === 'boardPic') return void (gotPic?.(m.pic), (gotPic = undefined));
   if (m.shell === 'ota') return void ((S.ota = { address: String(m.address), password: String(m.password) }), call('remember', 'ota:' + S.folder, S.ota), drawPorts());
   if (m.shell === 'tool') {
     if (!boardList?.length) await loadBoards();
@@ -561,9 +566,12 @@ $('#c-copy').onclick = () => void navigator.clipboard.writeText($('#c-text').tex
 $('#c-fold').onclick = () => $('#p-code').classList.toggle('folded');
 const tidyNow = () => { if (ed && CPP.test(cur)) tidyView(ed); };
 setupBits({
-  box: $('#c-bits'), view: () => ed, icon, load: () => call('remember', 'morceaux'), save: (l) => void call('remember', 'morceaux', l), ask: askName, toast: (t) => toast('info', t), toggled: (on) => $('#c-bitb').classList.toggle('on', on),
+  box: $('#c-bits'), view: () => ed, icon, load: () => call('remember', 'morceaux'), save: (l) => void call('remember', 'morceaux', l), ask: askName, toast: (t) => toast('info', t), toggled: (on) => ($('#c-bitb').classList.toggle('on', on), on && showSide(null)),
   ino: async () => { if (!cur.endsWith('.ino')) await openFile(S.files.find((f) => f.endsWith('.ino')) ?? cur); return ed; },
 });
+setupSide({ box: $('#c-side'), view: () => ed, file: () => cur, files: filesNow, icon, go: (f, p) => void jumpTo(f, p), toggled: (w) => ($('#c-plan').classList.toggle('on', w === 'plan'), $('#c-why').classList.toggle('on', w === 'why'), w && void showBits(false)) });
+$('#c-plan').onclick = () => showSide('plan', true);
+$('#c-why').onclick = () => showSide('why', true);
 $('#c-bitb').onclick = () => void showBits();
 $('#c-tidy').onclick = tidyNow;
 $('#c-toblocks').onclick = async () => {
@@ -645,6 +653,39 @@ async function putFiles(s: Sent) {
 }
 
 /* ---------- the assembly played beside the program ---------- */
+let traced: Traced = { code: '', watches: [], knobs: [] }, tuning = false, mustRestart = false, gotPic: ((p: any) => void) | undefined;
+const heard = new Map<number, string | number>();
+let hereNow = 0;
+const valueText = (x: string | number) => (typeof x === 'string' ? x : Number.isInteger(x) ? String(x) : String(+x.toPrecision(4)));
+/** The values at the end of the lines, in the files as they are played. */
+function drawLive() {
+  const ok = beside && simOn === 'on' && S.settings.liveVals && simOf && simOf.text === oneText(filesNow(), S.name + '.ino').text;
+  for (const [v, file] of [[ed, cur], [ed2, cur2]] as const) {
+    if (!v) continue;
+    if (!ok) { hideLive(v); continue; }
+    const vals = new Map<number, Value[]>(), at = hereNow ? simOf!.at(hereNow) : null;
+    for (const [k, x] of heard) {
+      const w = traced.watches[k], p = w && simOf!.at(w.line);
+      if (!p || p.file !== file) continue;
+      const l = vals.get(p.line) ?? vals.set(p.line, []).get(p.line)!, old = l.find((y) => y.name === w.name && y.test === w.test);
+      if (old) old.text = valueText(x); else l.push({ name: w.name, text: valueText(x), test: w.test });
+    }
+    showLive(v, at?.file === file ? at.line : 0, vals);
+  }
+}
+const tune = {
+  on: () => !!S.settings.tuner,
+  moved: (v: EditorView, at: { line: number; nth: number } | null, value: string) => {
+    if (!tuning || !simOf) return;
+    const file = v === ed2 ? cur2 : cur, n = Number(value.replace(/f$/i, '')), hits = at && !Number.isNaN(n) ? traced.knobs.flatMap((k, i) => { const p = k.nth === at.nth ? simOf!.at(k.line) : null; return p && p.file === file && p.line === at.line ? [[k, i] as const] : []; }) : [];
+    for (const [k, i] of hits) sendTo('blocsArduino', { type: 'simText', knob: i, value: k.neg ? -n : n });
+    if (hits.some(([k]) => !k.once)) simOf = oneText(filesNow(), S.name + '.ino');
+    if (!hits.length || hits.some(([k]) => k.once)) mustRestart = true;
+    drawSim(), drawLive();
+  },
+  done: () => { const again = tuning && mustRestart; tuning = mustRestart = false; if (again) void simulate(); },
+  board: () => new Promise<any>((ok) => { gotPic = ok; sendTo('blocsArduino', { type: 'askBoard' }); setTimeout(() => ok(null), 1500); }),
+};
 let simOf: { at(line: number): { file: string; line: number }; text: string } | undefined, simOn = '';
 async function simulate() {
   if (beside && simOn === 'on' && simOf?.text === oneText(filesNow(), S.name + '.ino').text) return sendTo('blocsArduino', { type: 'simText', off: true });
@@ -655,11 +696,13 @@ async function simulate() {
   if (fresh) void call('command', 'blocsArduino.open'), await new Promise<void>((ok) => { let n = 0; const t = setInterval(() => { if (frames.get('blocsArduino')?.contentDocument?.querySelector('#stage-wrap') || ++n > 60) clearInterval(t), setTimeout(ok, 1200); }, 150); });
   await go('code');
   if (outs.has('code')) await go('blocs'), $('#pages').classList.add('closing');
-  sendTo('blocsArduino', { type: 'simText', code: one.text, fqbn: board() });
+  traced = S.settings.liveVals || S.settings.tuner ? trace(one.text, { knobs: !!S.settings.tuner }) : { code: '', watches: [], knobs: [] };
+  heard.clear(), (hereNow = 0);
+  sendTo('blocsArduino', { type: 'simText', code: one.text, live: traced.watches.length + traced.knobs.length ? traced.code : undefined, fqbn: board() });
 }
 function closeSim() {
   if (!beside) return;
-  beside = false, simOn = '';
+  beside = false, simOn = '', drawLive();
   sendTo('blocsArduino', { type: 'simText', close: true });
   $('#pages').classList.remove('beside', 'closing'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
 }
@@ -672,11 +715,13 @@ function drawSim() {
 function simSaid(m: any) {
   if (m.state === 'close') return closeSim();
   if (!beside) return;
+  if (m.state === 'live') { hereNow = m.line; for (const [k, x] of m.vals) heard.set(k, x); return drawLive(); }
+  if (m.state === 'plain') return void ((traced = { code: '', watches: [], knobs: [] }), heard.clear());
   if (m.state === 'serial') { const p = $('#c-text'), low = p.scrollHeight - p.scrollTop - p.clientHeight < 30; p.textContent = (p.textContent + m.text).slice(-20000); if (low) p.scrollTop = p.scrollHeight; return; }
   if (m.state === 'on') marks.clear(), ed && showMarks(ed, []), ed2 && showMarks(ed2, []), drawTabs(), ($('#c-list').textContent = $('#c-text').textContent = ''), ($('#c-sum').textContent = 'Moniteur série de la simulation'), ($('#c-out').className = ''), $('#p-code').classList.remove('folded');
   $('#c-say').classList.toggle('on', m.state === 'on');
   simOn = m.state === 'on' || m.state === 'build' ? m.state : '';
-  drawSim();
+  drawSim(), drawLive();
   if (m.state !== 'error' || !simOf) return;
   // the lines of the single text, given back to their files
   const files = filesNow(), diags = [...String(m.text).matchAll(/^.*?\.ino:(\d+):(\d+): (?:fatal )?error: (.*)$/gm)].map((x) => ({ severity: 'ERROR', message: x[3], ...simOf!.at(Number(x[1])), here: true, column: Number(x[2]) }));
@@ -732,7 +777,7 @@ $('#c-opt').onclick = () => tool('options');
 /* ---------- debugger ---------- */
 let stopLine: { file: string; line: number } | null = null;
 const allBreaks = () => S.files.flatMap((f) => { const st = stateOf(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
-setHooks({ set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
+setHooks({ tune, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
   can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
@@ -1070,6 +1115,7 @@ function drawSettings() {
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
+    ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
     <label class="line">Taille du texte <input type="number" data-s="fontSize" min="10" max="28" value="${s.fontSize}"></label>
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
@@ -1101,6 +1147,7 @@ function themeNow() {
   }
   const root = document.documentElement, glass = p.glass !== false && !p.contrast;
   if (root.classList.contains('glass') !== glass) root.classList.toggle('glass', glass), frames.forEach(dress);
+  document.body.classList.toggle('nomap', !S.settings?.minimap);
   if (dark() !== light) return;
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   frames.forEach(dress);
@@ -1120,6 +1167,7 @@ function keys(e: KeyboardEvent) {
   const k = e.key.toLowerCase(), n = /^Digit([1-6])$/.exec(e.code)?.[1], stop = () => (e.preventDefault(), e.stopPropagation());
   if (n) return stop(), void go(PAGES[Number(n) - 1][0]);
   if (e.shiftKey && k === 'o' && page === 'code') return stop(), void functions();
+  if (e.shiftKey && page === 'code' && (k === 'e' || k === 'p') && !$('dialog')) return stop(), showSide(k === 'e' ? 'why' : 'plan', true);
   if (e.shiftKey) return k === 'f' ? (stop(), void ($('dialog') || search())) : undefined;
   if (k === 'e' && !$('dialog')) return stop(), void saveNow().then(examples);
   if (k === 'n') stop(), void menu('new');

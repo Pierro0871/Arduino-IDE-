@@ -16,11 +16,14 @@ import { acceptGhost, acceptWord, ghost, ghostly, hideGhost } from './ghost';
 import { pasted, spaces, tidy } from './format';
 import { addInclude, callAt, compared, headerOf, HEADERS, hasInclude, pinChoices, values } from './smart';
 import { endStops, nextStop, stops } from './stops';
+import { highlightUses } from './live';
+import { shape } from './outline';
+import { tuner, type Tuner } from './tune';
 
 let syms: Sym[] = [], others: () => string = () => '';
 /** What the window does for the editor. */
-export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown }
-let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '', set: () => false };
+export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string; set(name: string): unknown; fileOf(v: EditorView): string; cursor?(): void; tune?: Tuner }
+let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '', set: () => false, fileOf: () => '' };
 export const setHooks = (h: Hooks) => (hooks = h);
 export const symbols = () => syms;
 export const setSymbols = (s: Sym[]) => (syms = s);
@@ -291,14 +294,14 @@ export function newState(text: string, o: { dark: boolean; size: number; changed
     extensions: [
       since, oldText, breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
       help, EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); return p !== null && jump(v, p) && (e.preventDefault(), true); } }),
-      ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste,
+      ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste, highlightUses({ on: () => !!hooks.set('uses'), files: () => hooks.files(), file: (v) => hooks.fileOf(v) }), shape, hooks.tune ? tuner(hooks.tune) : [],
       Prec.highest(keymap.of([
         { key: 'Tab', run: (v) => { const g = v.state.field(ghost, false), list = completionStatus(v.state) === 'active'; return nextStop(1)(v) || (g && !(list && g.text === ';') ? acceptGhost(v) : list && acceptCompletion(v)); }, shift: nextStop(-1) },
         { key: 'Ctrl-ArrowRight', run: acceptWord }, { key: 'Escape', run: (v) => endStops(v) || hideGhost(v) }, { key: 'Enter', run: (v) => completionStatus(v.state) !== 'active' && enter(v) },
       ])),
       Prec.high(keymap.of([{ key: 'F12', run: (v) => jump(v, v.state.selection.main.head) }, { key: 'F2', run: () => (hooks.rename(), true) }, { key: 'F9', run: (v) => (toggleBreak(v, v.state.selection.main.head), true) }])),
       basicSetup, sinceGutter, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true, interactionDelay: 40 }), Prec.low(keymap.of([indentWithTab])),
-      look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => u.docChanged && o.changed(u)),
+      look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => { if (u.docChanged) o.changed(u); else if (u.selectionSet) hooks.cursor?.(); }),
     ],
   });
   return o.base === undefined || o.base === null ? s : s.update({ effects: setBase.of(o.base) }).state;

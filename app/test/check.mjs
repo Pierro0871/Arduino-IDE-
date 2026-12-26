@@ -202,4 +202,21 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert(/const int LED = 9;/.test(one) && /const int LED2 = 9;/.test(two) && (two.match(/void setup/g) ?? []).length === 1 && two.includes('digitalWrite(LED2, ledAllumee2)'), two);
 }
 
+/* reading C++: the marks of the simulation, the settings in the text, the plan, the explanation */
+{
+  const T = await load('ui/trace.ts'), src = 'const int P = 60;\nint n = 0;\nvoid setup() {\n  delay(5);\n}\nvoid loop() {\n  n += 2;\n  if (n > 9) n = -3;\n  int t[4] = {1, 2};\n  delay(P);\n}\n', r = T.trace(src);
+  assert.equal(r.code.split('\n').length, src.split('\n').length + T.HEAD_LINES, 'the lines keep their number');
+  assert.deepEqual(r.watches, [{ line: 7, name: 'n', test: false }, { line: 8, name: '', test: true }]);
+  assert.deepEqual(r.knobs.map((k) => [k.line, k.nth, k.neg, k.once]), [[4, 0, false, true], [7, 0, false, false], [8, 0, false, false], [8, 1, true, false], [1, 0, false, false]]);
+  assert(r.code.includes('int t[4] = {1, 2};') && r.code.includes('const int P = 60;'));
+  const E = await together('ui/explain', 'ui/smart', 'ui/tune', 'ui/outline');
+  E.setWiring({ board: 'Uno', esp: false, sda: 'A4', scl: 'A5', screens: [], pins: [{ n: '9', use: 'LED rouge', parts: ['led'], can: '', pwm: true, ana: false, out: true, inn: true }] });
+  const say = (t) => E.explain(t, 0, t.length).map((x) => '>'.repeat(x.depth) + x.text);
+  assert.deepEqual(say('void loop() {\n  if (digitalRead(2) == LOW && n > 100) digitalWrite(9, HIGH);\n  for (int i = 0; i < 10; i += 2) delay(1500);\n  if (millis() - avant >= 1000) avant = millis();\n}'), ['Ensuite, encore et encore, sans arrêt :', '>Si la broche 2 est à LOW (pas de courant) et « n » est plus grand que 100 :', '>>Allume la broche 9 (LED rouge).', '>Répète 5 fois ; « i » va de 0 à 8, de 2 en 2 :', '>>Attend 1,5 seconde. Rien d’autre ne se fait pendant ce temps.', '>Si 1 seconde s’est écoulée depuis « avant » :', '>>Note l’heure dans « avant », pour compter le temps à partir de maintenant.']);
+  const at = (s) => { const x = E.thingAt(s.replace('|', ''), s.indexOf('|')); return x && [x.kind, x.text, x.min, x.max]; };
+  assert.deepEqual(at('delay(5|00);'), ['number', '500', 0, 2000]), assert.deepEqual(at('const int LED = |9;'), ['pin', '9', undefined, undefined]), assert.deepEqual(at('int x = -|3;'), ['number', '-3', -10, 10]), assert.equal(at('"a 1|2"'), null), assert.equal(at('// 1|2'), null), assert.equal(at('strip.Color(255, 1|28, 0)')[0], 'colour');
+  for (const f of ['css', 'rgb888', 'rgb565', 'triple']) assert.equal(E.coloursIn({ css: 'x = "', rgb888: 'color = ', rgb565: 'tft.fill(', triple: 'Color(' }[f] + E.colourText(f, '#ff0000') + (f === 'css' ? '"' : ')'), 0, 40)[0].rgb, '#ff0000', f);
+  assert.deepEqual(E.outline('#include <Servo.h>\n#define N 4\n// ----- Sons -----\nServo bras;\nint k = 2;\nvoid a() {\n}\n').map((x) => [x.kind, x.name, x.more]), [['const', 'N', '4'], ['title', 'Sons', ''], ['object', 'bras', 'Servo'], ['var', 'k', '2'], ['fn', 'a', '2 lignes']]);
+}
+
 console.log('app check OK');

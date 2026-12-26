@@ -286,3 +286,23 @@ export function pinFacts(c: Circuit): PinFact[] {
   }
   return [...out.values()];
 }
+
+/** The drawing of the board for the C++ editor: its picture as text, and the place of each pin in per cent. */
+export async function boardPicture(): Promise<{ svg: string; w: number; h: number; pins: { n: string; x: number; y: number }[] } | null> {
+  const el: any = document.createElement(board.tag), box = document.createElement('div');
+  box.style.cssText = 'position:fixed;left:-3000px;top:0;visibility:hidden';
+  box.append(el), document.body.append(box);
+  try {
+    await el.updateComplete;
+    const root: ParentNode = el.shadowRoot ?? el, svg = root.querySelector('svg');
+    if (!svg) return null;
+    const css = [...((el.constructor as any).elementStyles ?? [])].map((s: any) => s.cssText ?? '').join('');
+    // the sizes written in the drawing: nothing is laid out while the page of the blocks is hidden
+    const box4 = (svg.getAttribute('viewBox') ?? '').split(/[\s,]+/).map(Number), len = (k: 'width' | 'height', i: number) => { const m = /^([\d.]+)(mm|px)?$/.exec(svg.getAttribute(k) ?? ''); return m ? Number(m[1]) * (m[2] === 'mm' ? 96 / 25.4 : 1) : box4[i] || 300; };
+    const w = len('width', 2), h = len('height', 3), copy = svg.cloneNode(true) as SVGSVGElement, style = document.createElementNS('http://www.w3.org/2000/svg', 'style');
+    style.textContent = css, copy.prepend(style);
+    copy.setAttribute('width', String(w)), copy.setAttribute('height', String(h));
+    const pins = ((el.pinInfo ?? []) as { name: string; x: number; y: number }[]).flatMap((p) => { const bare = p.name.replace(/\.\d$/, ''), n = bare === 'SDA' ? board.sda : bare === 'SCL' ? board.scl : pinNumber(bare); return n === null ? [] : [{ n: pinCode(n), x: p.x, y: p.y }]; });
+    return { svg: new XMLSerializer().serializeToString(copy), w, h, pins };
+  } finally { box.remove(); }
+}

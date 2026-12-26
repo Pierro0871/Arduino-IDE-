@@ -1,5 +1,5 @@
 import { SendCard, Prog, Retry, leftText } from './sendcard';
-import { initPinout, palName, pinFacts } from './pinout';
+import { boardPicture, initPinout, palName, pinFacts } from './pinout';
 import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
 import { setupMotion } from './motion';
@@ -5835,7 +5835,11 @@ function startSim(hex: string) {
   partSet.clear();
   step.addr.clear();
   varWrites = [];
+  heardLive.vals.clear(), heardLive.fresh.clear();
+  const live = foreign !== null && !!heardLive.plain;
+  if (live) updaters.push(sayLive);
   r.onDebug = (cmd, value) => {
+    if (live && hearLive(r, cmd, value)) return;
     if (cmd & 0x80) step.addr.set(cmd & 0x7f, value);
     else if (cmd === 2) stepTo(r, value);
     else if (lastRun && cmd === 3) tested(lastRun, step.ids[value & 0x7fff], value > 0x7fff);
@@ -6118,6 +6122,7 @@ let foreign: string | null = null, stepBefore: Step | null = null;
 const tellSim = (m: object) => document.body.classList.contains('beside') && window.parent.postMessage({ shell: 'sim', ...m }, '*');
 function playText(m: any) {
   if (m.say !== undefined) return runner ? sendSerial(String(m.say)) : undefined;
+  if (m.knob !== undefined) return void heardLive.knobs.set(Number(m.knob), Number(m.value));
   if (m.off || m.close) {
     stopSim();
     if (m.close) (foreign = null), document.body.classList.remove('beside'), stepBefore && goStep(stepBefore), (stepBefore = null);
@@ -6135,7 +6140,11 @@ function playText(m: any) {
     else setStatus(`${t('Ton montage utilise une')} ${board.label}`, 'busy');
   }
   for (const ms of [60, 450]) setTimeout(() => ed.fit(), ms); // once the page has its new width
-  foreign = codeOverride = String(m.code);
+  foreign = codeOverride = String(m.live ?? m.code), heardLive.plain = m.live ? String(m.code) : '', heardLive.knobs.clear();
+  playForeign();
+}
+function playForeign() {
+  codeOverride = foreign;
   try {
     $<HTMLButtonElement>('#run').disabled = false;
     tellSim({ state: 'build' });
@@ -6143,6 +6152,32 @@ function playText(m: any) {
     $('#run').click();
     if (!lastPlay) tellSim({ state: 'error', text: $('#status').textContent ?? '' });
   } finally { codeOverride = null; }
+}
+/** What the C++ program says of itself while it plays (app/ui/trace.ts adds the marks): its line, its variables. */
+const heardLive = { plain: '', knobs: new Map<number, number>(), line: 0, vals: new Map<number, string | number>(), fresh: new Set<number>(), k: 0, at: 0, last: 0 };
+function hearLive(r: AVRRunner, cmd: number, value: number): boolean {
+  const h = heardLive, d = r.cpu.data;
+  const long = () => d[value] | (d[value + 1] << 8) | (d[value + 2] << 16) | (d[value + 3] << 24);
+  const got = (k: number, x: string | number) => { if (h.vals.get(k) !== x) h.vals.set(k, x), h.fresh.add(k); };
+  if (cmd < 16 || cmd > 27) return false;
+  if (cmd === 16) h.line = value;
+  else if (cmd === 17) h.k = value;
+  else if (cmd === 18) got(h.k, long());
+  else if (cmd === 21) got(h.k, long() >>> 0);
+  else if (cmd === 19) got(h.k, r.readFloat(value));
+  else if (cmd === 20) { let s = ''; for (let i = value; i < d.length && d[i] && s.length < 120; i++) s += '%' + d[i].toString(16).padStart(2, '0'); try { s = decodeURIComponent(s); } catch { s = '…'; } got(h.k, JSON.stringify(s)); }
+  else if (cmd === 22 || cmd === 23) got(value, cmd === 23 ? 'oui' : 'non');
+  else if (cmd === 24) h.at = value;
+  else if (cmd === 26 || cmd === 27) { const x = h.knobs.get(value); if (x !== undefined) { const b = new DataView(new ArrayBuffer(4)); cmd === 27 ? b.setFloat32(0, x, true) : b.setInt32(0, x | 0, true); for (let i = 0; i < 4; i++) d[h.at + i] = b.getUint8(i); } }
+  else if (cmd === 25) { const x = h.knobs.get(value); if (x !== undefined) (d[h.at] = x & 0xff), (d[h.at + 1] = (x >> 8) & 0xff); }
+  return true;
+}
+function sayLive() {
+  const h = heardLive, now = performance.now();
+  if (now - h.last < 90 || !h.line) return;
+  h.last = now;
+  tellSim({ state: 'live', line: h.line, vals: [...h.fresh].map((k) => [k, h.vals.get(k)]) });
+  h.fresh.clear();
 }
 let lastPlay = false, besideText = '', besideWait = 0;
 function sayBeside(ch: string) {
@@ -6924,6 +6959,9 @@ window.addEventListener('message', (event) => {
       tellPins();
       setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
       break;
+    case 'askBoard':
+      void boardPicture().then((pic) => tellApp({ shell: 'boardPic', of: board.id, pic }));
+      break;
     case 'askPins':
       tellPins(true);
       break;
@@ -7030,6 +7068,8 @@ window.addEventListener('message', (event) => {
       scNext = null;
       testStop();
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
+      // the marks did not fit in this program: played without them
+      if (document.body.classList.contains('beside') && heardLive.plain) { foreign = heardLive.plain, heardLive.plain = '', tellSim({ state: 'plain' }), playForeign(); break; }
       if (document.body.classList.contains('beside')) { tellSim({ state: 'error', text: msg.message }); serialEl.textContent = msg.message; break; }
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
