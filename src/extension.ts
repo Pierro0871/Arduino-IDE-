@@ -382,6 +382,7 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
   quickBusy = true;
   const r = await quick.send(code, fqbn, (state, text) => tell({ state, text })).finally(() => (quickBusy = false));
   if (!r.ok || !signed) again();
+  if (r.ok && STUDIO) void vscode.commands.executeCommand('blocsStudio.sent', msg.code, fqbn, quick.buildOf(fqbn)); // what the board has now
   if (!r.ok && r.text) {
     output ??= vscode.window.createOutputChannel('Blocs Arduino');
     output.appendLine(r.text);

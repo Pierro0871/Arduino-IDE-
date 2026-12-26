@@ -4123,6 +4123,7 @@ let keyButtons: ((down: boolean) => void)[] = [];
 let cleanups: (() => void)[] = [];
 
 function stopSim() {
+  if (runner) tellSim({ state: 'off' });
   endScenario();
   if (runner && lastRun) lastRun.end = runner.cpu.cycles;
   runner?.stop();
@@ -4655,6 +4656,7 @@ function startSim(hex: string) {
     }
     if (ch) serialAtStart = ch === '\n';
     serialEl.textContent += ch;
+    if (foreign !== null) sayBeside(ch);
     plot.line += ch;
     if (ch === '\n') {
       plotLine(plot.line);
@@ -5708,6 +5710,42 @@ function handCode(): { code: string; header: string } | null {
   setStatus(`${t('La simulation ne sait pas jouer')} : ${out.unknown.join(', ')}. ${t('Ce programme se téléverse quand même sur la carte.')}`, 'err');
   return null;
 }
+/* the app: the program of the page « Code », played on the assembly beside the editor */
+let foreign: string | null = null, stepBefore: Step | null = null;
+const tellSim = (m: object) => document.body.classList.contains('beside') && window.parent.postMessage({ shell: 'sim', ...m }, '*');
+function playText(m: any) {
+  if (m.say !== undefined) return runner ? sendSerial(String(m.say)) : undefined;
+  if (m.off || m.close) {
+    stopSim();
+    if (m.close) (foreign = null), document.body.classList.remove('beside'), stepBefore && goStep(stepBefore), (stepBefore = null);
+    return;
+  }
+  document.getElementById('home')?.remove();
+  if (runner) stopSim();
+  stepBefore ??= curStep;
+  document.body.classList.add('beside');
+  if (curStep !== 'simuler') goStep('simuler');
+  // the board of the page « Code », if the assembly is still empty
+  const id = FQBN_BOARD.find(([re]) => re.test(String(m.fqbn)))?.[1];
+  if (id && !sameBoard(id)) {
+    if (!ed.circuit.parts.some((p) => p.id !== UNO)) (boardSel.value = id), boardSel.dispatchEvent(new Event('change'));
+    else setStatus(`${t('Ton montage utilise une')} ${board.label}`, 'busy');
+  }
+  for (const ms of [60, 450]) setTimeout(() => ed.fit(), ms); // once the page has its new width
+  foreign = codeOverride = String(m.code);
+  try {
+    $<HTMLButtonElement>('#run').disabled = false;
+    tellSim({ state: 'build' });
+    lastPlay = false;
+    $('#run').click();
+    if (!lastPlay) tellSim({ state: 'error', text: $('#status').textContent ?? '' });
+  } finally { codeOverride = null; }
+}
+let lastPlay = false, besideText = '', besideWait = 0;
+function sayBeside(ch: string) {
+  besideText += ch;
+  if (!besideWait) besideWait = window.setTimeout(() => { tellSim({ state: 'serial', text: besideText.slice(-20000) }); besideText = ''; besideWait = 0; }, 60);
+}
 $('#run').onclick = () => {
   step.on = false;
   const hand = codeOverride !== null && onEsp() ? handCode() : undefined;
@@ -5717,6 +5755,7 @@ $('#run').onclick = () => {
   setStatus('Compilation…', 'busy');
   $<HTMLButtonElement>('#run').disabled = true;
   lastCompiledCode = code;
+  lastPlay = true;
   vscode.postMessage({ type: 'compile', code: hand?.code ?? code, header: hand?.header, fqbn: simFqbn() });
 };
 $('#stop').onclick = () => {
@@ -6470,6 +6509,9 @@ window.addEventListener('message', (event) => {
       if (doc.sketch) markSaved();
       if (debugWaits) (debugWaits = false), startBlockDebug();
       break;
+    case 'simText':
+      playText(msg);
+      break;
     case 'debugState':
       heardDebug(msg.d);
       break;
@@ -6494,7 +6536,11 @@ window.addEventListener('message', (event) => {
       $<HTMLButtonElement>('#run').disabled = false;
       flashUse(msg.hex, msg.sizes);
       lastCompileError = '';
-      startSim(msg.hex);
+      if (foreign !== null && document.body.classList.contains('beside')) {
+        codeOverride = foreign;
+        try { startSim(msg.hex); } finally { codeOverride = null; }
+        tellSim({ state: 'on' });
+      } else startSim(msg.hex);
       break;
     case 'historyItem':
       if (baWant?.id === msg.id) {
@@ -6552,6 +6598,7 @@ window.addEventListener('message', (event) => {
       scNext = null;
       testStop();
       setStatus('Erreur de compilation (voir le moniteur)', 'err');
+      if (document.body.classList.contains('beside')) { tellSim({ state: 'error', text: msg.message }); serialEl.textContent = msg.message; break; }
       serialEl.textContent = msg.message;
       showCompileError(msg.message);
       if (/too big|text section exceeds|overflowed by|not within region|data section exceeds/i.test(msg.message)) memoryDialog(true);

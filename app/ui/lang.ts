@@ -129,6 +129,20 @@ export function describe(text: string, d: Decl): { sig: string; note: string } {
 }
 /** The variables of the whole program, for the debugger. */
 export const globalsOf = (files: Files) => Object.values(files).flatMap((t) => look(t).decls.filter((d) => !d.scope && !d.member && d.node.name === 'Declaration' && !/^\s*(extern|const|constexpr|static const)\b/.test(t.slice(d.node.from, d.node.to)) && !/\(/.test(t.slice(d.to, d.to + 1))).map((d) => d.name));
+/** The functions written in this text, in order. */
+export function functionsOf(text: string): { name: string; pos: number; line: number }[] {
+  const out: { name: string; pos: number; line: number }[] = [];
+  look(text).tree.iterate({ enter: (r) => {
+    if (r.name !== 'FunctionDefinition') return;
+    const d = (function find(n: SyntaxNode): SyntaxNode | undefined { for (const c of kids(n)) { if (c.name === 'FunctionDeclarator') return c; const x = /Declarator$/.test(c.name) ? find(c) : undefined; if (x) return x; } })(r.node), n = d?.firstChild;
+    if (!n) return;
+    let cls = r.node.parent;
+    cls = cls?.name === 'FieldDeclarationList' ? cls.parent : null;
+    const of = cls && kids(cls).find((c) => c.name === 'TypeIdentifier');
+    out.push({ name: (of ? text.slice(of.from, of.to) + '::' : '') + text.slice(n.from, n.to), pos: n.from, line: lineOf(text, n.from) });
+  } });
+  return out;
+}
 export interface Hit { file: string; line: number; from: number; to: number; text: string }
 export function findAll(files: Files, what: string, o: { word?: boolean; exact?: boolean } = {}): Hit[] {
   if (!what) return [];

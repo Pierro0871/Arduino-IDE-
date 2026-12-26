@@ -41,7 +41,7 @@ iframe { border: 0; width: 100%; height: 100%; flex: 1; }
 .tabs i { font-style: normal; padding: 0 3px; border-radius: 4px; }
 .tabs i:hover { background: var(--hover); }
 #c-ed { flex: 1; min-height: 0; overflow: hidden; }
-#c-ed .cm-editor { height: 100%; }
+:is(#c-ed, #c-ed2) .cm-editor { height: 100%; }
 #c-split { height: 5px; cursor: row-resize; background: var(--line); flex: none; touch-action: none; }
 #c-out { height: var(--out, 190px); flex: none; display: flex; flex-direction: column; background: var(--panel); min-height: 0; }
 #c-out header { display: flex; align-items: center; gap: 6px; padding: 4px 12px; }
@@ -125,8 +125,8 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
 .glass option { background: var(--solid); color: var(--fg); }
 .glass .tools { margin: 10px 10px 0; border: 0; border-radius: 24px; background: var(--panel); box-shadow: var(--rim), 0 8px 26px var(--drop); }
 .glass .tabs { background: none; margin: 4px 14px 0; } .glass .tabs button { border-radius: 12px 12px 0 0; } .glass .tabs [aria-selected=true] { background: var(--code); box-shadow: inset 0 1px 0 var(--hi); }
-.glass #c-ed { margin: 0 10px; border-radius: 16px; background: var(--code); box-shadow: inset 0 0 0 1px var(--border); }
-.glass #c-ed :is(.cm-editor, .cm-gutters) { background: transparent; } .glass #c-ed .cm-gutters { border: 0; }
+.glass :is(#c-ed, #c-ed2) { margin: 0 10px; border-radius: 16px; background: var(--code); box-shadow: inset 0 0 0 1px var(--border); }
+.glass :is(#c-ed, #c-ed2) :is(.cm-editor, .cm-gutters) { background: transparent; } .glass :is(#c-ed, #c-ed2) .cm-gutters { border: 0; }
 .glass :is(.cm-tooltip, .cm-panels) { background: var(--solid) !important; color: var(--fg) !important; border: 0 !important; border-radius: 12px; box-shadow: var(--rim), 0 12px 36px var(--drop); overflow: hidden; }
 .glass #c-split { background: none; height: 8px; }
 .glass #c-out { margin: 0 10px 4px; border-radius: 16px; overflow: hidden; box-shadow: var(--rim), 0 8px 26px var(--drop); }
@@ -179,3 +179,22 @@ summary { cursor: pointer; padding: 8px 4px; font-weight: 600; } summary small {
 .side pre { flex: 1; margin: 0; padding: 10px 12px; overflow: auto; font: 13px/1.5 Consolas, 'DejaVu Sans Mono', monospace; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; } .side form { padding: 6px 8px; } .side input { width: 100%; }
 .glass :is(.note, #x-text) { border-radius: 14px; } .glass :is(#x-list, #f-list, #d-vars, .help) button { border-radius: 10px; }
 .glass #c-dbg { margin-right: 10px; border: 0; border-radius: 16px; box-shadow: var(--rim), 0 8px 26px var(--drop); } .glass .side { margin: 8px 10px 8px 0; border: 0; border-radius: 16px; background: var(--code); box-shadow: inset 0 0 0 1px var(--border); overflow: hidden; }
+/* two files, places, functions */
+#c-head { display: flex; align-items: center; gap: 4px; padding-right: 12px; } #c-head .tabs { flex: 1; min-width: 0; } #c-head > button { height: 28px; padding: 0 9px; background: none; flex: none; } #c-head > button:hover, #c-head > button.on { background: var(--btn); } #c-head > button:disabled { opacity: .35; }
+#c-since.on { color: var(--warn); }
+#c-row > :is(#c-ed, #c-ed2) { flex: 1 1 0; min-width: 0; } #c-ed2 { min-height: 0; overflow: hidden; } :root:not(.glass) #c-ed2 { border-left: 1px solid var(--line); }
+#c-row > [data-file]:not([data-file=""]) { display: flex; flex-direction: column; } #c-row > [data-file]:not([data-file=""])::before { content: attr(data-file); font-size: 12px; padding: 4px 12px; color: var(--muted); border-bottom: 1px solid var(--line); } #c-row > [data-file]:not([data-file=""]).here::before { color: var(--fg); box-shadow: inset 0 -2px var(--accent); } #c-row > [data-file] > .cm-editor { flex: 1; min-height: 0; }
+#menu.fns { width: 320px; max-height: 60vh; overflow: auto; } #menu.fns input { width: 100%; margin-bottom: 6px; } #menu.fns button span { overflow: hidden; text-overflow: ellipsis; }
+/* what changed since the last sending */
+.cm-since { width: 7px; cursor: pointer; } .cm-since .cm-gutterElement { display: flex; } .cm-since i { width: 4px; align-self: stretch; margin-left: 1px; border-radius: 2px; } .cm-new { background: #3fb27f; } .cm-mod { background: #5b9dff; } .cm-gone { background: linear-gradient(#e5484d, #e5484d) 0 0 / 100% 4px no-repeat; }
+.help.old { max-width: 640px; } .help.old pre { margin: 6px 0 0; padding: 8px 10px; background: var(--field); border-radius: 8px; font: 12px/1.5 Consolas, 'DejaVu Sans Mono', monospace; max-height: 220px; overflow: auto; white-space: pre-wrap; }
+.sent > div { display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 8px; } .sent > div:hover { background: var(--btn); } .sent span { flex: 1; display: grid; } .sent small { color: var(--muted); } .sent i { color: var(--bad); font-style: normal; } .sent > div .ic { color: var(--good); }
+/* the assembly beside the program */
+#pages.beside > #p-code { right: 44%; } #pages.beside > #p-blocs { left: 56%; } #pages.beside #c-head > button:not(#c-since), #pages.beside :is(#c-tidy, #c-ren, #c-toblocks, #c-blocks) { font-size: 0; gap: 0; }
+/* the monitor: filter, commands, crash */
+#s-find { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; } #s-filter { width: 220px; } #s-find button { height: 28px; padding: 0 10px; } #s-errs[aria-pressed=true] { background: var(--bad); color: #fff; } #s-favs { display: contents; }
+.fav { display: inline-flex; background: var(--btn); border-radius: 8px; overflow: hidden; } .fav button { background: none; border-radius: 0; } .fav button:hover { background: var(--hover); } .fav [data-del] { padding: 0 6px !important; opacity: .5; }
+#s-text .e { color: var(--bad); } #s-text .w { color: var(--warn); }
+#s-crash { display: flex; align-items: center; gap: 12px; margin: 8px 12px 0; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--bad) 16%, var(--panel)); box-shadow: inset 3px 0 var(--bad); } #s-crash[hidden] { display: none; } #s-crash > div { flex: 1; min-width: 0; } #s-crash p { margin: 3px 0 0; } #s-crash > .ic { color: var(--bad); flex: none; } #s-crash button { flex: none; }
+#c-say { display: none; padding: 6px 12px 10px; } #pages.beside #c-say.on { display: flex; gap: 6px; } #c-say input { flex: 1; min-width: 0; }
+#c-simx { display: none; } #pages.beside > #c-simx { display: grid; place-items: center; position: absolute; right: 22px; top: 14px; z-index: 5; width: 30px; height: 30px; padding: 0; border-radius: 15px; }

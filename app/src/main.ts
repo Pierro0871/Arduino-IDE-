@@ -1,4 +1,5 @@
 /* Blocs Studio: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
+import { lineTool, SentLog } from './sent';
 import { app, BrowserWindow, dialog, ipcMain, net, protocol, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { spawn, type ChildProcess } from 'child_process';
@@ -238,8 +239,17 @@ async function tracked(fqbn: string, job: (heard: (t: string) => void) => Promis
   if (r.ok) times.keep('code ' + fqbn, { send: track.elapsed });
   return r;
 }
+/** The text of every file of the project, as it is on the disk. */
+const texts = () => Object.fromEntries(files().map((f) => [f, fs.readFileSync(path.join(folder!, f), 'utf8').replace(/\r\n/g, '\n')]));
+const sentLog = () => new SentLog(data('envois'));
+/** What the board has now: the window shows what changed since. */
+function keepSent(project: string, fqbn: string, t: Record<string, string>, elf?: string) {
+  try { sentLog().keep(project, fqbn, t, elf); } catch { return; /* full disk… */ }
+  if (project === folder) tell('sent');
+}
 /** The same program to one board or to several, one after the other. */
 async function sendCode(fqbn: string, to: string[]) {
+  const t = texts(), dir = folder!;
   const v = await verify(fqbn, { sends: true });
   if (!v || !v.ok) return v;
   const again = freePort(), sent: { port: string; ok: boolean; why: string }[] = [];
@@ -253,6 +263,7 @@ async function sendCode(fqbn: string, to: string[]) {
   if (to.length > 1) tell('progress', { id: 'envois', done: true });
   again();
   const bad = sent.filter((x) => !x.ok);
+  if (bad.length < sent.length) keepSent(dir, fqbn, t, path.join(buildDir(fqbn), path.basename(dir) + '.ino.elf'));
   return { ...v, ok: !bad.length, sent: !bad.length, text, boards: to.length > 1 ? sent : undefined, why: bad.map((x) => (to.length > 1 ? x.port + ' : ' : '') + x.why).join(' ').trim() };
 }
 
@@ -297,6 +308,7 @@ const tools = makeTools({
   pick: async (label, extensions) => (await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: label, extensions }] })).filePaths[0],
   resource: (n) => path.join(app.isPackaged ? process.resourcesPath : ROOT, n),
   home: app.getPath('home'), documents: app.getPath('documents'),
+  texts: () => texts(), sent: keepSent,
   libsChanged: () => ((libDirs = undefined), symsOf.clear(), known.clear()),
 });
 
@@ -348,6 +360,8 @@ const host: Host = {
     ['blocsStudio.freePort', () => freePort()],
     ['blocsStudio.installLib', (name: string) => tools.installLib(name)],
     ['blocsStudio.saved', (project: unknown) => folder && fs.writeFileSync(path.join(folder, path.basename(folder) + '.blocs'), JSON.stringify(project))],
+    // sent by the blocks
+    ['blocsStudio.sent', (code: string, fqbn: string, build: string) => { if (!folder) return; let elf: string | undefined; try { elf = fs.readdirSync(build).find((f) => f.endsWith('.ino.elf')); } catch { /* compiled elsewhere */ } keepSent(folder, fqbn, { ...texts(), [main()]: String(code).replace(/\r\n/g, '\n') }, elf && path.join(build, elf)); }],
     ['blocsStudio.ports', (f: (p: Port[], added?: Port) => void) => (portHears.add(f), f(ports), () => portHears.delete(f))],
   ]),
 };
@@ -407,6 +421,12 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     if (n === main()) throw new Error('Le programme principal ne peut pas être supprimé.');
     await shell.trashItem(inside(n)); // the bin of the computer: it can be taken back
     return files();
+  },
+  sentList: () => (folder ? sentLog().list(folder) : []),
+  crash: async (text: string) => {
+    if (!folder) return null;
+    const home = await tools.dataDir();
+    return sentLog().crash(folder, String(text).slice(0, 60000), (f, elf) => lineTool(home, f, elf));
   },
   verify: (fqbn: string, quiet = false) => verify(fqbn, { quiet, fresh: !quiet }), send: (fqbn: string, to: string | string[]) => (okFqbn(fqbn) ? sendCode(fqbn, [to].flat().map(String).slice(0, 20)) : null),
   boards: async () => (json((await cli(['board', 'listall', '--json'])).out).boards ?? []).map((b: any) => ({ name: b.name, fqbn: b.fqbn, of: b.platform?.release?.name ?? '' })),

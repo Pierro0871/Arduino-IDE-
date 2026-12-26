@@ -1,7 +1,8 @@
 /* The C++ editor: colours, completion, errors underlined. */
 import { EditorView, basicSetup } from 'codemirror';
-import { Compartment, EditorState, Prec, RangeSet, StateEffect, StateField } from '@codemirror/state';
-import { Decoration, GutterMarker, gutter, hoverTooltip, keymap, type DecorationSet } from '@codemirror/view';
+import { Annotation, Compartment, EditorState, Prec, RangeSet, StateEffect, StateField, Transaction, type ChangeSet } from '@codemirror/state';
+import { diff, type Hunk } from './diff';
+import { Decoration, GutterMarker, gutter, hoverTooltip, keymap, showTooltip, type Tooltip, type ViewUpdate, type DecorationSet } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { cpp } from '@codemirror/lang-cpp';
 import { indentUnit } from '@codemirror/language';
@@ -14,8 +15,8 @@ import type { Sym } from '../src/cards';
 
 let syms: Sym[] = [], others: () => string = () => '';
 /** What the window does for the editor. */
-export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void }
-let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {} };
+export interface Hooks { files(): Files; file(): string; go(file: string, pos: number): void; rename(pos?: number): void; breaks(): void; since(): string }
+let hooks: Hooks = { files: () => ({}), file: () => '', go() {}, rename() {}, breaks() {}, since: () => '' };
 export const setHooks = (h: Hooks) => (hooks = h);
 export const symbols = () => syms;
 export const setSymbols = (s: Sym[]) => (syms = s);
@@ -142,20 +143,86 @@ export function stopAt(v: EditorView, line: number | null) {
   if (line) v.dispatch({ effects: EditorView.scrollIntoView(v.state.doc.line(Math.min(v.state.doc.lines, line)).from, { y: 'center' }) });
 }
 
+/* ---------- what changed since the last sending ---------- */
+const setBase = StateEffect.define<string | null>(), setOld = StateEffect.define<number | null>();
+interface Since { base: string[] | null; hunks: Hunk[] }
+const since = StateField.define<Since>({
+  create: () => ({ base: null, hunks: [] }),
+  update(s, tr) {
+    let base = s.base;
+    for (const e of tr.effects) if (e.is(setBase)) base = e.value === null ? null : e.value.split('\n');
+    return base === s.base && !tr.docChanged ? s : { base, hunks: base ? diff(base, tr.state.doc.toString().split('\n')) : [] };
+  },
+});
+const mark = (cls: string, title: string) => new (class extends GutterMarker { toDOM() { const e = el('i', cls); e.title = title; return e; } })();
+const NEW = mark('cm-new', 'Ligne ajoutée depuis le dernier envoi. Clique pour voir.'), MOD = mark('cm-mod', 'Ligne changée depuis le dernier envoi. Clique pour voir l’ancienne.'), GONE = mark('cm-gone', 'Lignes enlevées ici depuis le dernier envoi. Clique pour les voir.');
+/** Which change is on this line (from 1). */
+const hunkAt = (s: EditorState, line: number) => { const { hunks } = s.field(since); return hunks.findIndex((h) => (h.b1 > h.b0 ? line - 1 >= h.b0 && line - 1 < h.b1 : line - 1 === Math.min(h.b0, s.doc.lines - 1))); };
+const oldText = StateField.define<{ pos: number; k: number } | null>({
+  create: () => null,
+  update(v, tr) {
+    for (const e of tr.effects) if (e.is(setOld)) { if (e.value === null) return null; const k = hunkAt(tr.state, tr.state.doc.lineAt(e.value).number); return k < 0 || v?.k === k ? null : { pos: e.value, k }; }
+    return tr.docChanged ? null : v;
+  },
+  provide: (f) => showTooltip.compute([f, since], (s): Tooltip | null => {
+    const v = s.field(f), { base, hunks } = s.field(since), h = v && hunks[v.k];
+    if (!v || !h || !base) return null;
+    return { pos: v.pos, above: false, create: (view) => {
+      const dom = el('div', 'help old'), old = base.slice(h.a0, h.a1), acts = el('div', 'acts');
+      dom.append(el('p', '', old.length ? `Avant (${hooks.since()}) :` : `Ajouté depuis l’envoi (${hooks.since()}).`));
+      if (old.length) dom.append(el('pre', '', old.join('\n')));
+      const back = el('button', '', old.length ? 'Remettre l’ancien' : 'Enlever cet ajout'), no = el('button', '', 'Fermer');
+      back.onclick = () => putBack(view, v.k), (no.onclick = () => void view.dispatch({ effects: setOld.of(null) }));
+      acts.append(back, no), dom.append(acts);
+      return { dom };
+    } };
+  }),
+});
+/** One change goes away; Ctrl+Z brings it again. */
+export function putBack(v: EditorView, k: number) {
+  const { base, hunks } = v.state.field(since), h = hunks[k], d = v.state.doc;
+  if (!h || !base) return;
+  const old = base.slice(h.a0, h.a1), end = h.b1 >= d.lines;
+  // whole lines, with their line break: the one after, or the one before at the end of the text
+  const from = h.b0 >= d.lines ? d.length : end && h.b0 > 0 && !old.length ? d.line(h.b0).to : d.line(h.b0 + 1).from, to = end ? d.length : d.line(h.b1 + 1).from;
+  v.dispatch({ changes: { from, to, insert: (h.b0 >= d.lines ? '\n' : '') + old.join('\n') + (old.length && !end ? '\n' : '') } });
+}
+export const setSince = (v: EditorView, text: string | null) => v.dispatch({ effects: setBase.of(text) });
+export const changesOf = (s: EditorState) => s.field(since).hunks.reduce((n, h) => n + Math.max(h.a1 - h.a0, h.b1 - h.b0), 0);
+/** Goes to the next change after the cursor. */
+export function nextChange(v: EditorView) {
+  const { hunks } = v.state.field(since), l = v.state.doc.lineAt(v.state.selection.main.head).number, h = hunks.find((x) => x.b0 + 1 > l) ?? hunks[0];
+  if (!h) return;
+  const line = Math.min(h.b0 + 1, v.state.doc.lines);
+  goTo(v, line), v.dispatch({ effects: setOld.of(null) }), v.dispatch({ effects: setOld.of(v.state.doc.line(line).from) });
+}
+const sinceGutter = gutter({
+  class: 'cm-since',
+  lineMarker: (v, l) => { const n = v.state.doc.lineAt(l.from).number, k = hunkAt(v.state, n), h = v.state.field(since).hunks[k]; return !h ? null : h.b1 === h.b0 ? GONE : h.a1 === h.a0 ? NEW : MOD; },
+  lineMarkerChange: (u) => u.startState.field(since) !== u.state.field(since),
+  domEventHandlers: { mousedown: (v, l) => { v.dispatch({ effects: setOld.of(l.from) }); return true; } },
+});
+
+/* ---------- the same file in the two halves ---------- */
+const twin = Annotation.define<boolean>();
+export const isTwin = (u: ViewUpdate) => u.transactions.some((t) => t.annotation(twin));
+export const mirror = (to: EditorView, changes: ChangeSet) => to.dispatch({ changes, annotations: [twin.of(true), Transaction.addToHistory.of(false)] });
+
 const look = new Compartment(), size = new Compartment();
 const light = EditorView.theme({ '&': { backgroundColor: '#fff' } });
 const sized = (px: number) => EditorView.theme({ '&': { fontSize: px + 'px', height: '100%' }, '.cm-scroller': { fontFamily: "'Cascadia Code', Consolas, 'DejaVu Sans Mono', monospace", lineHeight: '1.55' } });
-export function newState(text: string, o: { dark: boolean; size: number; changed: () => void }) {
-  return EditorState.create({
+export function newState(text: string, o: { dark: boolean; size: number; changed: (u: ViewUpdate) => void; base?: string | null }) {
+  const s = EditorState.create({
     doc: text,
     extensions: [
-      breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
+      since, oldText, breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
       help, EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); return p !== null && jump(v, p) && (e.preventDefault(), true); } }),
       Prec.high(keymap.of([{ key: 'F12', run: (v) => jump(v, v.state.selection.main.head) }, { key: 'F2', run: () => (hooks.rename(), true) }, { key: 'F9', run: (v) => (toggleBreak(v, v.state.selection.main.head), true) }])),
-      basicSetup, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true }), Prec.low(keymap.of([indentWithTab])),
-      look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => u.docChanged && o.changed()),
+      basicSetup, sinceGutter, cpp(), indentUnit.of('  '), FR, lintGutter(), autocompletion({ override: [complete], activateOnTyping: true }), Prec.low(keymap.of([indentWithTab])),
+      look.of(o.dark ? oneDark : light), size.of(sized(o.size)), EditorView.updateListener.of((u) => u.docChanged && o.changed(u)),
     ],
   });
+  return o.base === undefined || o.base === null ? s : s.update({ effects: setBase.of(o.base) }).state;
 }
 export const restyle = (v: EditorView, dark: boolean, px: number) => v.dispatch({ effects: [look.reconfigure(dark ? oneDark : light), size.reconfigure(sized(px))] });
 export interface Mark { line: number; column: number; error: boolean; text: string; fix?: { label: string; run: () => void } }

@@ -3375,4 +3375,5 @@ export const EN_MORE: Record<string, string> = {
   'valeur manquante': 'missing value',
   'variable changée au milieu d’un calcul': 'variable changed in the middle of a calculation',
   'variable inconnue des blocs': 'variable unknown to the blocks',
+  'Ton montage utilise une': 'Your circuit uses a',
 };

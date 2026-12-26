@@ -9,7 +9,7 @@ import * as esbuild from 'esbuild';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url))), tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'blocs-check-'));
 const load = async (f) => { const outfile = path.join(tmp, f.replace(/\W/g, '_') + '.cjs'); await esbuild.build({ entryPoints: [path.join(here, f)], bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' }); return createRequire(import.meta.url)(outfile); };
-const [opt, bins, ide, pack, gdb, fast, lang, fixes] = await Promise.all(['src/options.ts', 'src/bins.ts', 'src/ide.ts', 'src/pack.ts', 'src/gdb.ts', 'src/fast.ts', 'ui/lang.ts', 'ui/fixes.ts'].map(load));
+const [opt, bins, ide, pack, gdb, fast, lang, fixes, dif, cra, sen] = await Promise.all(['src/options.ts', 'src/bins.ts', 'src/ide.ts', 'src/pack.ts', 'src/gdb.ts', 'src/fast.ts', 'ui/lang.ts', 'ui/fixes.ts', 'ui/diff.ts', 'src/crash.ts', 'src/sent.ts'].map(load));
 
 /* options of the board */
 assert.equal(opt.withOpts('esp32:esp32:esp32c3:A=1', { CDCOnBoot: 'cdc' }), 'esp32:esp32:esp32c3:CDCOnBoot=cdc');
@@ -72,4 +72,35 @@ for (const [code, line, column, message, want] of [
 assert.equal(fixes.traps('if (a = 3) b();\nif (a == 3) f(g(1));\nif (a);\n  b();\n').length, 2);
 
 fs.rmSync(tmp, { recursive: true, force: true });
+/* what changed since the last sending */
+{
+  const L = (x) => x.split(''), h = dif.diff(L('abcdef'), L('abXdeYf'));
+  assert.deepEqual(h, [{ a0: 2, a1: 3, b0: 2, b1: 3 }, { a0: 5, a1: 5, b0: 5, b1: 6 }]);
+  assert.deepEqual([1, 3, 4, 6].map((l) => dif.moved(h, l)), [1, 3, 4, 7]);
+  for (let k = 0; k < 300; k++) {
+    const r = () => Array.from({ length: Math.random() * 12 }, () => 'abc'[Math.floor(Math.random() * 3)]), a = r(), b = r();
+    let t = b;
+    for (const x of dif.diff(a, b).reverse()) t = dif.undo(a, t, x);
+    assert.deepEqual(t, a); // every change put back: the old text
+  }
+  const one = dif.oneText({ 'p.ino': '#include "m.h"\n#include <Servo.h>\nvoid loop() {}', 'm.h': '#pragma once\nint v;', 'n.cpp': '#include "m.h"\nint w;' }, 'p.ino');
+  assert.equal(one.text, '\nint v;\n#include <Servo.h>\nvoid loop() {}\n\nint w;');
+  assert.deepEqual([one.at(2), one.at(4), one.at(6)], [{ file: 'm.h', line: 2 }, { file: 'p.ino', line: 3 }, { file: 'n.cpp', line: 2 }]);
+}
+assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public: void go() {} };\nString *b() { return 0; }\nvoid loop() {}').map((f) => f.name + f.line), ['a1', 'M::go2', 'b3', 'loop4']);
+
+/* a crash read on the serial link */
+{
+  const x = cra.readCrash("Guru Meditation Error: Core  1 panic'ed (StoreProhibited). Exception was unhandled.\nPC      : 0x400d1234  PS      : 0x00060d30\nBacktrace: 0x400d1231:0x3ffb2200 0x400d2f11:0x3ffb2220\nELF file SHA256: 0123abcd\nRebooting...");
+  assert.deepEqual([x.title, x.addrs, x.sha], ['Accès à une mémoire interdite', [0x400d1234, 0x400d1231, 0x400d2f11], '0123abcd']);
+  assert.match(cra.readCrash('Brownout detector was triggered').why, /alimentation/);
+  const e = cra.readCrash('Exception (28):\nepc1=0x40201234 epc2=0x00000000\n>>>stack>>>\n3ffffe10:  00000001 40201300 3ffee5a0 40100200\n<<<stack<<<');
+  assert.deepEqual([e.addrs, e.maybe], [[0x40201234], [0x402012fe, 0x401001fe]]);
+  assert.deepEqual([...cra.readPlaces('0x400d1234\nloop()\n/a/p.ino:12 (discriminator 2)\nloopTask(void*)\n??:?\n').get(0x400d1234)], [{ func: 'loop', file: '/a/p.ino', line: 12 }, { func: 'loopTask', file: '??', line: 0 }]);
+  const log = new sen.SentLog(path.join(tmp, 'envois'));
+  for (let k = 0; k < 20; k++) log.keep('/p', 'arduino:avr:uno', { 'p.ino': 'a' + k });
+  log.keep('/p', 'arduino:avr:uno', { 'p.ino': 'a19' });
+  assert.deepEqual([log.list('/p').length, log.list('/p')[0].files['p.ino'], log.list('/p')[1].files['p.ino']], [15, 'a19', 'a18']);
+}
+
 console.log('app check OK');

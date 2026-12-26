@@ -31,6 +31,7 @@ export class QuickUpload {
   private tell = (v: View) => this.tools.progress?.(v);
   private newTrack = (fqbn: string, first = false) => (this.track = new Track(this.times.of(fqbn, first), fqbn.startsWith('esp32'), this.sending, fqbn.startsWith('esp') ? 15000 : 6000));
 
+  buildOf(fqbn: string) { return this.folders(fqbn).build; }
   private folders(fqbn: string) {
     const base = path.join(this.tools.dir, fqbn.replace(/[^\w]+/g, '-'));
     return { sketch: path.join(base, NAME), build: path.join(base, 'build'), key: path.join(base, 'fait.txt') };

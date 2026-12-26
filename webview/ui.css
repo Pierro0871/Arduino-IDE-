@@ -456,3 +456,9 @@ body.presenting #crumbs { display: none; }
 .bd-v > div.new { background: color-mix(in srgb, #f5a623 24%, transparent); } .bd-v span, .bd-v code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .bd-v input { width: 100%; box-sizing: border-box; }
 .code-in { display: none; } #code.all .code-in { display: inline; } :root body .code-app > button { height: 22px; padding: 0 8px; font: 11.5px/1 Inter, "Segoe UI", sans-serif; opacity: .85; } .code-app > button::before { content: "▸ "; } #code.all .code-app > button::before { content: "▾ "; }
 #imp-dlg.imp-dlg, :root body > #imp-dlg { background: none; backdrop-filter: none; pointer-events: none; } #imp-dlg > .dr-panel { pointer-events: auto; }
+
+/* the app: the assembly alone, beside the C++ */
+:root body.beside :is(#toolbar, #menubar, #ctx-opts, #circuit-bar, #docs, #statusbar, #tabs, #dock, #splitter, #help-pane, #tool-col, #lock-note, #rewind, #run-bar) { display: none !important; }
+:root body.beside #main { grid-template: "side" minmax(0, 1fr) / minmax(0, 1fr) !important; }
+:root body.beside #main > #side { grid-area: side !important; --under: 0px !important; }
+:root body.beside #side #tab-sim { margin-top: 0 !important; }

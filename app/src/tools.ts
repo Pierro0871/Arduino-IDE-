@@ -32,6 +32,8 @@ export interface Ctx {
   home: string;
   documents: string;
   libsChanged(): void;
+  texts(): Record<string, string>;
+  sent(project: string, fqbn: string, files: Record<string, string>, elf?: string): void;
 }
 const json = (t: string, d: any = {}) => { try { return JSON.parse(t); } catch { return d; } };
 const newest = (dir: string) => (fs.existsSync(dir) ? fs.readdirSync(dir).filter((x) => !x.startsWith('.')).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0] : undefined);
@@ -238,6 +240,7 @@ export function makeTools(c: Ctx) {
 
   return {
     seed, unseed, stopDebug, full, installLib, givenLibs: () => given().libs ?? [], examplesOf: loadExamples,
+    dataDir: async () => (await places()).data,
     calls: {
       options: async (base: string, port?: string) => parseOptions((await c.cli(['board', 'details', '--fqbn', baseOf(base), '--json'])).out || '{}', full(base), seen.get(port ?? '')),
       fqbn: (base: string) => full(base),
@@ -347,13 +350,13 @@ export function makeTools(c: Ctx) {
       otaSend: async (fqbn: string, address: string, password: string) => {
         if (!okHost(address)) throw new Error('Adresse incorrecte : par exemple 192.168.1.42.');
         if (!fqbn.startsWith('esp32:')) throw new Error('L’envoi par Wi-Fi depuis cette page est pour les ESP32.');
-        const v = await c.verify(fqbn, { sends: true });
+        const t = c.texts(), dir = c.folder()!, v = await c.verify(fqbn, { sends: true });
         if (!v?.ok) return v;
         const home = path.join((await places()).data, 'packages', 'esp32', 'hardware', 'esp32'), tool = path.join(home, newest(home) ?? '', 'tools', WIN ? 'espota.exe' : 'espota.py');
         if (!fs.existsSync(tool)) throw new Error('L’outil d’envoi par Wi-Fi manque : mets à jour « ESP32 » dans la page Cartes.');
         const args = otaArgs(address, 3232, password, path.join(c.buildDir(fqbn), path.basename(c.folder()!) + '.ino.bin'));
         const r = await c.tracked(fqbn, (h) => (WIN ? run(tool, args, h) : run('python3', [tool, ...args], h)));
-        if (r.ok) c.put('ota:' + c.folder(), { address, password });
+        if (r.ok) c.put('ota:' + c.folder(), { address, password }), c.sent(dir, fqbn, t, path.join(c.buildDir(fqbn), path.basename(dir) + '.ino.elf'));
         return { ...v, ok: r.ok, sent: r.ok, text: (r.out + r.err).split(password || '\0').join('•••'), why: r.ok ? '' : otaWhy(r.out + r.err).replace(/ Le détail.*/, '') };
       },
       /* debugger */

@@ -1,16 +1,19 @@
 /* The window of Blocs Studio: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
 import { icon } from '../../webview/icons';
 import { explainError } from '../../webview/errors';
-import { breaksOf, EditorView, goTo, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidy, type Mark } from './editor';
+import { breaksOf, changesOf, EditorView, goTo, isTwin, mirror, nextChange, setSince, newState, restyle, setHooks, setOthers, setSymbols, showMarks, stopAt, symbols, tidy, type Mark } from './editor';
 import { API, MEANS, MEMBERS, TYPES, WORDS } from './api';
-import { badName, findAll, globalsOf, look, put, target, usesOf, type Files, type Hit } from './lang';
+import { badName, findAll, globalsOf, look, put, target, usesOf, functionsOf, type Files, type Hit } from './lang';
 import { fixOf, traps, TRAP, type Fix } from './fixes';
 import { baseOf } from '../src/options';
 import { act, debugKey, debugging, setupDebug, start as startDebug, told } from './debug';
+import { moved, diff, oneText } from './diff';
 import { examples, meetIde, setShell, tool, TOOLS, unpack, zip } from './tools';
 import { Curves, readLine } from './plot';
+import { CRASH, CRASH_END } from '../src/crash';
 import type { Card } from '../src/cards';
 import type { EditorState } from '@codemirror/state';
+import type { ViewUpdate } from '@codemirror/view';
 
 import { $, S, askName, call, confirm_, esc, modal, studio, toast, type Port } from './base';
 
@@ -22,10 +25,14 @@ $('#rail').innerHTML = `<button id="r-menu" title="Projets : nouveau, ouvrir, r�
 $('#pages').innerHTML = PAGES.map(([id]) => `<section id="p-${id}" hidden></section>`).join('');
 let begun = 0; // when the project was opened: the blocks that arrive late do not take the place of a page chosen meanwhile
 const late = (view: string) => view === 'blocsArduino' && Date.now() - begun < 8000;
+let beside = false; // the assembly is played beside the program
 async function go(to: Page) {
   if (page === 'code' && to !== 'code') await saveNow();
   page = to;
-  for (const [id] of PAGES) $('#p-' + id).hidden = id !== to;
+  const both = beside && to === 'code';
+  $('#pages').classList.toggle('beside', both);
+  for (const [id] of PAGES) $('#p-' + id).hidden = id !== to && !(both && id === 'blocs');
+  if (beside && to === 'blocs') closeSim();
   document.querySelectorAll('#rail [data-page]').forEach((b) => b.setAttribute('aria-current', String((b as HTMLElement).dataset.page === to)));
   if (to === 'blocs' && !frames.has('blocsArduino')) void call('command', 'blocsArduino.open');
   if (to === 'code') sendTo('blocsArduino', { type: 'askCode' }), await openCode();
@@ -49,6 +56,7 @@ function showView(view: string) {
 }
 window.addEventListener('message', (e) => {
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
+  if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
   if (!e.data?.blocs) return;
   for (const [view, f] of frames) if (e.source === f.contentWindow) return void call('toExtension', view, e.data.m);
 });
@@ -113,12 +121,13 @@ async function menu(what: string) {
 }
 
 /* ---------- C++ ---------- */
-$('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button>
+$('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   <button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
-  <div class="tabs" role="tablist"></div><div id="c-row"><div id="c-ed"></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
-  <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-list"></div><pre id="c-text"></pre></div>`;
-let ed: EditorView | undefined, cur = '';
+  <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)">${icon('fn', 15)}Fonctions</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-dbg" hidden></aside></div><div id="c-split"></div>
+  <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
+let ed: EditorView | undefined, cur = ''; // the half where the person types
+let ed2: EditorView | undefined, cur2 = ''; // the other half
 const states = new Map<string, EditorState>(), saved = new Map<string, string>(), marks = new Map<string, Mark[]>();
 const dark = () => document.documentElement.dataset.theme !== 'light';
 /** Every program file, as it is now in the editor or on the disk. */
@@ -128,16 +137,23 @@ async function readAll() { await Promise.all(S.files.filter((f) => textOf(f) ===
 /** Changes a file, open or not; in the editor, Ctrl+Z takes it back. */
 async function change(f: string, places: { from: number; to: number; insert: string }[]) {
   if (f === cur && ed) return ed.dispatch({ changes: places });
+  if (f === cur2 && ed2) return ed2.dispatch({ changes: places });
   const st = states.get(f), text = st ? st.update({ changes: places }).state : undefined;
   if (text) states.set(f, text);
   const now = text ? text.doc.toString() : [...places].sort((a, b) => b.from - a.from).reduce((t, p) => put(t, [p], p.insert), disk.get(f) ?? '');
   await call('write', f, now);
   saved.set(f, now), disk.set(f, now);
 }
-const jumpTo = async (f: string, pos: number) => { if (page !== 'code') await go('code'); if (f !== cur) await openFile(f); if (ed) goTo(ed, ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).number, pos - ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).from + 1); };
+const jumpTo = async (f: string, pos: number) => { if (page !== 'code') await go('code'); keepPlace(); await reach(f, pos); };
+/** In the half that already shows this file, if there is one. */
+const reach = async (f: string, pos: number) => { if (f !== cur && f === cur2) swap(); if (f !== cur) await openFile(f); if (ed) goTo(ed, ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).number, pos - ed.state.doc.lineAt(Math.min(pos, ed.state.doc.length)).from + 1); };
 let saveTimer = 0, checkTimer = 0, symTimer = 0;
-const textOf = (f: string) => (f === cur && ed ? ed.state : states.get(f))?.doc.toString();
-function changed() {
+const stateOf = (f: string) => (f === cur && ed ? ed.state : f === cur2 && ed2 ? ed2.state : states.get(f));
+const textOf = (f: string) => stateOf(f)?.doc.toString();
+function changed(u: ViewUpdate) {
+  if (isTwin(u)) return;
+  if (ed && ed2 && cur === cur2) mirror(u.view === ed ? ed2 : ed, u.changes);
+  drawSince(), beside && drawSim();
   clearTimeout(saveTimer), clearTimeout(checkTimer), clearTimeout(symTimer);
   saveTimer = window.setTimeout(() => void saveNow(), 800);
   symTimer = window.setTimeout(() => void loadSymbols(), 1500);
@@ -146,7 +162,10 @@ function changed() {
 }
 async function saveNow() {
   clearTimeout(saveTimer);
-  const f = cur, t = f && textOf(f);
+  await Promise.all([...new Set([cur, cur2])].map(saveFile));
+}
+async function saveFile(f: string) {
+  const t = f && textOf(f);
   if (!f || t === undefined || t === '' && !saved.has(f) || saved.get(f) === t) return;
   await call('write', f, t);
   saved.set(f, t as string);
@@ -170,7 +189,7 @@ async function openFile(f: string) {
   if (cur && ed) states.set(cur, ed.state);
   const text: string = await call('read', f), known = states.get(f);
   // changed on the disk since (by the blocks): the new text
-  const st = known && saved.get(f) === text.replace(/\r\n/g, '\n') ? known : newState(text, { dark: dark(), size: S.settings.fontSize, changed });
+  const st = f !== cur2 && known && saved.get(f) === text.replace(/\r\n/g, '\n') ? known : newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) });
   cur = f;
   saved.set(f, st.doc.toString());
   if (ed) ed.setState(st);
@@ -178,8 +197,60 @@ async function openFile(f: string) {
   restyle(ed, dark(), S.settings.fontSize);
   showMarks(ed, marks.get(f) ?? []);
   if (stopLine && stopLine.file === f) stopAt(ed, stopLine.line);
+  setSince(ed, baseOfFile(f)), drawSince();
   drawTabs();
   void loadSymbols();
+}
+/* two files side by side: the half that has the cursor is the one of the tabs */
+async function split() {
+  if (ed2) {
+    await saveNow();
+    states.set(cur2, ed2.state), ed2.destroy(), (ed2 = undefined), (cur2 = '');
+  } else if (ed) {
+    const f = S.files.find((x) => x !== cur && CPP.test(x)) ?? cur, text = textOf(f) ?? (await call('read', f)).replace(/\r\n/g, '\n');
+    cur2 = f;
+    if (!saved.has(f)) saved.set(f, text);
+    ed2 = new EditorView({ state: (f !== cur && states.get(f)) || newState(text, { dark: dark(), size: S.settings.fontSize, changed, base: baseOfFile(f) }), parent: $('#c-ed2') });
+    restyle(ed2, dark(), S.settings.fontSize), showMarks(ed2, marks.get(f) ?? []), setSince(ed2, baseOfFile(f));
+  }
+  halves();
+}
+function swap() { void saveNow(); [ed, ed2, cur, cur2] = [ed2, ed, cur2, cur]; halves(); }
+function halves() {
+  $('#c-ed2').hidden = !(ed2 && ed);
+  $('#c-two').classList.toggle('on', !!ed2);
+  for (const id of ['c-ed', 'c-ed2']) { const h = $('#' + id), mine = !!ed && h.contains(ed.dom); h.classList.toggle('here', !!ed2 && mine), (h.dataset.file = ed2 ? (mine ? cur : cur2) : ''); }
+  drawTabs(), drawSince();
+}
+document.addEventListener('focusin', (e) => { if (ed2?.dom.contains(e.target as Node)) swap(); });
+/* where the person was before a jump */
+const trail: { file: string; pos: number }[] = [];
+let trailAt = 0;
+const here = () => ({ file: cur, pos: ed?.state.selection.main.head ?? 0 });
+function keepPlace() { const h = here(), o = trail[trailAt - 1]; if (h.file && !(o && o.file === h.file && Math.abs(o.pos - h.pos) < 40)) trail.splice(trailAt), trail.push(h), (trailAt = trail.length); drawTrail(); }
+async function walk(d: number) {
+  if (d < 0 && trailAt === trail.length) { const h = here(), o = trail[trailAt - 1]; if (o && (o.file !== h.file || o.pos !== h.pos)) trail.push(h); }
+  const to = trail[trailAt + d];
+  if (!to) return;
+  trailAt += d, drawTrail();
+  if (S.files.includes(to.file)) await reach(to.file, to.pos);
+}
+function drawTrail() { $<HTMLButtonElement>('#c-prev').disabled = !trail[trailAt - 1]; $<HTMLButtonElement>('#c-next').disabled = !trail[trailAt + 1]; }
+/** The functions of the program, all files together: one click to go there. */
+async function functions() {
+  const old = $('#menu');
+  if (old) return old.remove();
+  await readAll();
+  const m = document.createElement('div'), list = Object.entries(filesNow()).flatMap(([file, t]) => functionsOf(t).map((x) => ({ file, ...x })));
+  m.id = 'menu', m.className = 'fns';
+  const r = $('#c-fn').getBoundingClientRect();
+  m.style.cssText = `left:${Math.min(r.left, innerWidth - 340)}px;top:${r.bottom + 6}px;bottom:auto`;
+  let last = '';
+  m.innerHTML = (list.length > 8 ? '<input placeholder="Chercher une fonction" spellcheck="false">' : '') + (list.map((x, i) => `${x.file !== last && S.files.length > 1 ? `<small>${esc((last = x.file))}</small>` : ''}<button data-i="${i}" title="ligne ${x.line}"><span>${esc(x.name)}</span><kbd>${x.line}</kbd></button>`).join('') || '<p>Pas encore de fonction</p>');
+  document.body.append(m);
+  const q = m.querySelector('input'), pick = (i: number) => { m.remove(); void jumpTo(list[i].file, list[i].pos); };
+  if (q) q.focus(), (q.oninput = () => m.querySelectorAll<HTMLElement>('[data-i]').forEach((b) => (b.hidden = !list[Number(b.dataset.i)].name.toLowerCase().includes(q.value.trim().toLowerCase())))), (q.onkeydown = (e) => { if (e.key === 'Enter') { const b = m.querySelector<HTMLElement>('[data-i]:not([hidden])'); if (b) pick(Number(b.dataset.i)); } if (e.key === 'Escape') m.remove(); });
+  m.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) pick(Number(b.dataset.i)); };
 }
 function drawTabs() {
   $('.tabs').innerHTML = S.files.map((f) => `<button role="tab" data-f="${esc(f)}" aria-selected="${f === cur}"${marks.get(f)?.some((m) => m.error) ? ' class="err"' : ''}>${esc(f)}${f === cur && f !== S.name + '.ino' ? `<i data-x title="Renommer ou supprimer">⋯</i>` : ''}</button>`).join('') + `<button id="c-new" title="Nouveau fichier">${icon('plus', 14)}</button>`;
@@ -194,12 +265,12 @@ $('.tabs').onclick = async (e) => {
   } else if ((e.target as HTMLElement).closest('[data-x]')) {
     const v = await new Promise<string | undefined>((ok) => modal(`<h2>${esc(cur)}</h2><footer><button data-v="">Annuler</button><button data-v="del">Mettre à la corbeille</button><button class="main" data-v="ren">Renommer…</button></footer>`, ok));
     await saveNow();
-    if (v === 'del') { const f = cur; (cur = ''), (S.files = await call('remove', f)), states.delete(f), await openFile(S.files[0]); }
+    if (v === 'del') { const f = cur; if (cur2 === f) await split(); (cur = ''), (S.files = await call('remove', f)), states.delete(f), await openFile(S.files[0]); }
     if (v === 'ren') {
       const n = await askName('Nouveau nom', cur, 'Garde la fin du nom (.h, .cpp ou .ino).');
-      if (n && n !== cur) { const f = cur; (S.files = await call('rename', f, n)), states.delete(f), (cur = ''), await openFile(n); }
+      if (n && n !== cur) { const f = cur; if (cur2 === f) await split(); (S.files = await call('rename', f, n)), states.delete(f), (cur = ''), await openFile(n); }
     }
-  } else await openFile(b.dataset.f!);
+  } else if (b.dataset.f !== cur) keepPlace(), await openFile(b.dataset.f!), halves();
 };
 let boardList: { name: string; fqbn: string; of: string }[] | null = null;
 const board = () => $<HTMLSelectElement>('#c-board').value;
@@ -275,6 +346,7 @@ function showResult(r: any, quiet: boolean, files: Files) {
     return `<div><button data-f="${esc(d.here ? d.file : '')}" data-l="${d.line}" data-c="${d.column}" class="${d.severity === 'WARNING' ? 'warn' : 'err'}">${icon('warn', 14)}<span>${esc(said(d))}</span><small>${esc(d.file)} ligne ${d.line}</small></button>${one ? `<button class="fix" data-fix="${n}">${icon('check', 13)}${esc(one.fix.label)}</button>` : ''}</div>`;
   });
   if (ed) showMarks(ed, marks.get(cur) ?? []);
+  if (ed2) showMarks(ed2, marks.get(cur2) ?? []);
   drawTabs();
   const boards = (r.boards ?? []).map((b: any) => `<p class="why">${icon(b.ok ? 'check' : 'warn', 14)} <b>${esc(b.port)}</b> ${b.ok ? 'programme envoyé' : esc(b.why || 'l’envoi a échoué')}</p>`).join('');
   $('#c-list').innerHTML = boards + (fixes.length > 1 ? `<div><button class="fix all" data-fix="all">${icon('check', 13)}Tout réparer (${fixes.length})</button></div>` : '') + (rows.join('') || (r.why && !boards ? `<p class="why">${esc(r.why)}</p>` : ''));
@@ -309,6 +381,8 @@ $('#c-list').onclick = async (e) => {
   if (b?.dataset.lib) return void installLib(b.dataset.lib);
   if (b?.dataset.fix) return void repair(b.dataset.fix === 'all' ? fixes : [fixes[Number(b.dataset.fix)]]);
   if (!b?.dataset.f) return;
+  keepPlace();
+  if (b.dataset.f !== cur && b.dataset.f === cur2) swap();
   if (b.dataset.f !== cur) await openFile(b.dataset.f);
   goTo(ed!, Number(b.dataset.l), Number(b.dataset.c));
 };
@@ -374,6 +448,95 @@ $('#c-blocks').onclick = async () => {
   };
 }
 
+$('#c-two').onclick = () => void split();
+$('#c-prev').onclick = () => void walk(-1);
+$('#c-next').onclick = () => void walk(1);
+$('#c-fn').onclick = () => void functions();
+
+/* ---------- what changed since the last sending ---------- */
+interface Sent { id: string; at: number; fqbn: string; files: Files; crashed?: string }
+let sentNow: Sent | undefined;
+const when = (at: number) => { const d = new Date(at), h = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? `à ${h}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${h}`; };
+const baseOfFile = (f: string) => (sentNow ? sentNow.files[f] ?? '' : null);
+async function loadSent() {
+  sentNow = ((await call('sentList')) as Sent[])[0];
+  if (ed) setSince(ed, baseOfFile(cur));
+  if (ed2) setSince(ed2, baseOfFile(cur2));
+  drawSince();
+}
+function drawSince() {
+  const b = $('#c-since'), n = ed && sentNow ? changesOf(ed.state) : 0;
+  b.hidden = !sentNow;
+  if (sentNow) b.innerHTML = `${icon('clock', 15)}${n ? `${n} ligne${n > 1 ? 's' : ''} changée${n > 1 ? 's' : ''}` : 'Comme sur la carte'}`, b.classList.toggle('on', !!n), (b.title = `Dernier envoi ${when(sentNow.at)}. Clique pour voir ce qui a changé ou revenir à un envoi précédent.`);
+}
+$('#c-since').onclick = async () => {
+  await saveNow(), await readAll();
+  const l = (await call('sentList')) as Sent[], now = filesNow();
+  const count = (s: Sent) => [...new Set([...Object.keys(s.files), ...Object.keys(now)])].reduce((n, f) => n + diff((s.files[f] ?? '').split('\n'), (now[f] ?? '').split('\n')).reduce((k, h) => k + Math.max(h.a1 - h.a0, h.b1 - h.b0), 0), 0);
+  const d = modal(`<h2>Programmes envoyés</h2><p class="hint">Remettre un programme change l’éditeur, pas la carte : il faut ensuite téléverser. Le programme d’avant reste dans l’historique (Ctrl+Z).</p><div class="pick sent">${l.map((s, i) => { const n = count(s), c = boardList?.find((b) => b.fqbn === baseOf(s.fqbn))?.name ?? baseOf(s.fqbn).split(':').pop(); return `<div><span><b>Envoyé ${esc(when(s.at))}</b><small>${esc(c)} · ${n ? `${n} ligne${n > 1 ? 's' : ''} différente${n > 1 ? 's' : ''}` : 'identique à ton programme'}${s.crashed ? ` · <i>a planté : ${esc(s.crashed)}</i>` : ''}</small></span>${n ? `<button data-back="${i}">Remettre celui-ci</button>` : icon('check', 16)}</div>`; }).join('')}</div><footer>${ed && changesOf(ed.state) ? '<button data-v="" data-see>Voir les changements</button>' : ''}<button class="main" data-v="">Fermer</button></footer>`, () => {});
+  d.classList.add('wide');
+  d.addEventListener('click', async (e) => {
+    const t = e.target as HTMLElement, b = t.closest<HTMLElement>('[data-back]');
+    if (t.closest('[data-see]') && ed) return setTimeout(() => ed && nextChange(ed), 50);
+    if (!b) return;
+    d.close();
+    await putFiles(l[Number(b.dataset.back)]);
+  });
+};
+/** The program of a sending comes back in the editor. */
+async function putFiles(s: Sent) {
+  for (const [f, text] of Object.entries(s.files)) {
+    if (!S.files.includes(f)) S.files = await call('create', f), saved.delete(f), disk.set(f, ''), await call('write', f, '');
+    const now = textOf(f) ?? disk.get(f) ?? '';
+    if (now !== text) await change(f, [{ from: 0, to: now.length, insert: text }]);
+  }
+  await saveNow(), drawTabs();
+  toast('info', `Programme envoyé ${when(s.at)} remis. Téléverse pour le remettre sur la carte.`);
+}
+
+/* ---------- the assembly played beside the program ---------- */
+let simOf: { at(line: number): { file: string; line: number }; text: string } | undefined, simOn = '';
+async function simulate() {
+  if (beside && simOn === 'on' && simOf?.text === oneText(filesNow(), S.name + '.ino').text) return sendTo('blocsArduino', { type: 'simText', off: true });
+  await saveNow(), await readAll();
+  const one = oneText(filesNow(), S.name + '.ino'), fresh = !frames.has('blocsArduino');
+  if (!/\bloop\s*\(/.test(one.text)) return toast('warn', 'Il faut un programme avec setup() et loop().');
+  (simOf = one), (beside = true), (simOn = 'build'), drawSim();
+  if (fresh) void call('command', 'blocsArduino.open'), await new Promise<void>((ok) => { let n = 0; const t = setInterval(() => { if (frames.get('blocsArduino')?.contentDocument?.querySelector('#stage-wrap') || ++n > 60) clearInterval(t), setTimeout(ok, 1200); }, 150); });
+  await go('code');
+  sendTo('blocsArduino', { type: 'simText', code: one.text, fqbn: board() });
+}
+function closeSim() {
+  if (!beside) return;
+  beside = false, simOn = '';
+  sendTo('blocsArduino', { type: 'simText', close: true });
+  $('#pages').classList.remove('beside'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
+}
+function drawSim() {
+  const old = simOn === 'on' && simOf && simOf.text !== oneText(filesNow(), S.name + '.ino').text;
+  $('#c-sim').innerHTML = simOn === 'on' && !old ? `${icon('stop', 16)}Arrêter` : simOn === 'build' ? '<span class="spin"></span>Simuler' : `${icon(old ? 'sync' : 'play', 16)}${old ? 'Relancer' : 'Simuler'}`;
+  $('#c-sim').title = old ? 'Le programme a changé : rejoue la nouvelle version' : 'Joue ce programme sur ton montage, à côté';
+}
+/** What the assembly says of the program that it plays. */
+function simSaid(m: any) {
+  if (m.state === 'close') return closeSim();
+  if (!beside) return;
+  if (m.state === 'serial') { const p = $('#c-text'), low = p.scrollHeight - p.scrollTop - p.clientHeight < 30; p.textContent = (p.textContent + m.text).slice(-20000); if (low) p.scrollTop = p.scrollHeight; return; }
+  if (m.state === 'on') marks.clear(), ed && showMarks(ed, []), ed2 && showMarks(ed2, []), drawTabs(), ($('#c-list').textContent = $('#c-text').textContent = ''), ($('#c-sum').textContent = 'Moniteur série de la simulation'), ($('#c-out').className = ''), $('#p-code').classList.remove('folded');
+  $('#c-say').classList.toggle('on', m.state === 'on');
+  simOn = m.state === 'on' || m.state === 'build' ? m.state : '';
+  drawSim();
+  if (m.state !== 'error' || !simOf) return;
+  // the lines of the single text, given back to their files
+  const files = filesNow(), diags = [...String(m.text).matchAll(/^.*?\.ino:(\d+):(\d+): (?:fatal )?error: (.*)$/gm)].map((x) => ({ severity: 'ERROR', message: x[3], ...simOf!.at(Number(x[1])), here: true, column: Number(x[2]) }));
+  showResult({ ok: false, diags, text: m.text, why: diags.length ? '' : String(m.text).split('\n').find((l) => l.trim())?.slice(0, 300) }, false, files);
+}
+$('#c-sim').onclick = () => void simulate();
+$('#c-say').onsubmit = (e) => { e.preventDefault(); const i = $<HTMLInputElement>('#c-say input'); sendTo('blocsArduino', { type: 'simText', say: i.value }), (i.value = ''); };
+$('#pages').insertAdjacentHTML('beforeend', `<button id="c-simx" title="Fermer le montage" aria-label="Fermer le montage">${icon('close', 14)}</button>`);
+$('#c-simx').onclick = closeSim;
+
+
 /* ---------- rename, search, help on the words ---------- */
 async function rename(pos?: number) {
   if (!ed) return;
@@ -417,14 +580,15 @@ $('#c-opt').onclick = () => tool('options');
 
 /* ---------- debugger ---------- */
 let stopLine: { file: string; line: number } | null = null;
-const allBreaks = () => S.files.flatMap((f) => { const st = f === cur && ed ? ed.state : states.get(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
-setHooks({ files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
+const allBreaks = () => S.files.flatMap((f) => { const st = stateOf(f); return st ? breaksOf(st).map((line) => ({ file: f, line })) : []; });
+setHooks({ since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
   can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
   show: (file, line) => {
     stopLine = line ? { file, line } : null;
-    if (!line) return void (ed && stopAt(ed, null));
+    if (!line) return void (ed && stopAt(ed, null), ed2 && stopAt(ed2, null));
+    if (file === cur2 && file !== cur) return void (ed2 && stopAt(ed2, line));
     if (file !== cur) return void (S.files.includes(file) && openFile(file));
     if (ed) stopAt(ed, line);
   },
@@ -470,15 +634,22 @@ const COLORS = ['#5b9dff', '#ff9f43', '#4cc38a', '#e879c6', '#f4d03f', '#9b8cff'
 $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${icon('play', 16)}Écouter</button><select id="s-port" title="Port"></select><select id="s-baud" title="Vitesse : la même que dans Serial.begin(…)">${BAUDS.map((b) => `<option value="${b}"${b === 9600 ? ' selected' : ''}>${b} bauds</option>`).join('')}</select>
   <span class="seg" id="s-view"><button data-w="texte">Texte</button><button data-w="deux" class="on">Les deux</button><button data-w="courbes">Courbes</button></span><button id="s-more" hidden title="Écouter une autre carte en même temps">${icon('plus', 16)}Autre carte</button><span class="fill"></span>
   <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button></div>
+  <div id="s-find"><input id="s-filter" placeholder="Filtrer : temp, -debug" title="Garde les lignes qui ont un de ces mots. Un tiret devant un mot cache ses lignes." spellcheck="false" autocomplete="off"><button id="s-errs" aria-pressed="false" title="Seulement les erreurs et les avertissements">${icon('warn', 15)}Erreurs <b></b></button><span id="s-favs"></span><button id="s-fav" title="Garder une commande que tu envoies souvent">${icon('plus', 14)}Commande</button></div><div id="s-crash" hidden></div>
   <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas></canvas><div id="s-range"><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
 const curves = new Curves($<HTMLCanvasElement>('#s-plot canvas'));
 let ipSeen = '', mainPort = '', listening: '' | 'on' | 'pause' = '', half = '', plotWait = 0, lines: string[] = [], pendingText = '';
 const sayLine = (l: string) => ($<HTMLInputElement>('#s-time').checked ? new Date().toLocaleTimeString('fr-FR', { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' : '') + l;
+/** What an ESP32 says when it starts: no measure there. */
+const BOOT = /^(ESP-ROM|Build:|rst:|SPIWP|mode:|load:|entry |clock div|configsip|ets |Saved PC|Rebooting|ELF file|[EWIDV] \(\d+\))/;
 function serialText(t: string) {
   const all = (half + t).split(/\r?\n/);
   half = all.pop()!;
-  for (const l of all) curves.feed(l), lines.push(sayLine(l));
+  for (const l of all) {
+    hearCrash(l);
+    if (!crash && !BOOT.test(l)) curves.feed(l);
+    lines.push(sayLine(l.replace(/\x1b\[[\d;]*m/g, '')));
+  }
   // the board says where it is: one click and it can be sent by Wi-Fi
   const ip = all.map((l) => /^Envoi par Wi-Fi pret : (\d+\.\d+\.\d+\.\d+)/.exec(l)?.[1]).find(Boolean);
   if (ip && ip !== '0.0.0.0' && ip !== S.ota?.address && ip !== ipSeen) (ipSeen = ip), toast('info', `Ta carte est joignable par Wi-Fi : ${ip}`, ['Utiliser'], async (v) => {
@@ -488,14 +659,92 @@ function serialText(t: string) {
     void call('remember', 'ota:' + S.folder, S.ota);
     (special = 'wifi'), drawPorts();
   });
-  if (lines.length > 6000) lines = lines.slice(-5000);
+  if (lines.length > 6000) (drawn -= lines.length - 5000), (lines = lines.slice(-5000));
   if (!plotWait) plotWait = window.setTimeout(() => {
     plotWait = 0;
-    const pre = $('#s-text');
-    pre.textContent = lines.slice(-2000).join('\n') + (lines.length ? '\n' : '') + half;
-    if ($<HTMLInputElement>('#s-follow').checked) pre.scrollTop = pre.scrollHeight;
+    drawLines();
     drawPlot();
   }, 60);
+}
+/* only the new lines are added; the filter changed: everything again */
+let drawn = 0, errors = 0, onlyErrs = false, words: { yes: string[]; no: string[] } = { yes: [], no: [] };
+const BAD = /\b(error|erreurs?|fail(ed|ure)?|échec|échoué|panic|abort(ed)?|assert|exception|brownout|Guru Meditation|Backtrace|overflow|timeout|corrupt)\b|\bE \(\d+\)|\[E\]/i, SOFT = /\b(warn(ing)?|attention|avertissement)\b|\bW \(\d+\)|\[W\]/i, NONE = /\b(erreurs?|errors?|fail(ed|ures?)?)\s*[:=]\s*0\b|\b(0|no|aucune|sans|pas d['’]) ?(erreurs?|errors?)\b/i;
+const kindOf = (l: string) => (NONE.test(l) ? '' : BAD.test(l) ? 'e' : SOFT.test(l) ? 'w' : '');
+const shown = (l: string, k: string) => { const t = l.toLowerCase(); return (!onlyErrs || !!k) && (!words.yes.length || words.yes.some((w) => t.includes(w))) && !words.no.some((w) => t.includes(w)); };
+function drawLines(all = false) {
+  const pre = $('#s-text'), f = document.createDocumentFragment();
+  if (all || drawn < 0 || drawn > lines.length) (pre.textContent = ''), (drawn = Math.max(0, all ? 0 : lines.length - 2000)), (errors = 0);
+  pre.querySelector('.half')?.remove();
+  for (; drawn < lines.length; drawn++) {
+    const l = lines[drawn], k = kindOf(l);
+    if (k) errors++;
+    if (!shown(l, k)) continue;
+    const e = document.createElement('div');
+    if (k) e.className = k;
+    e.textContent = l || ' ';
+    f.append(e);
+  }
+  if (half && !onlyErrs && shown(half, '')) { const e = document.createElement('div'); (e.className = 'half'), (e.textContent = half), f.append(e); }
+  pre.append(f);
+  while (pre.childElementCount > 2000) pre.firstElementChild!.remove();
+  $('#s-errs b').textContent = errors ? String(errors) : '';
+  if ($<HTMLInputElement>('#s-follow').checked) pre.scrollTop = pre.scrollHeight;
+}
+$('#s-filter').oninput = (e) => {
+  const w = (e.target as HTMLInputElement).value.toLowerCase().split(/[,;]\s*|\s+/).filter((x) => x && x !== '-');
+  words = { yes: w.filter((x) => x[0] !== '-'), no: w.filter((x) => x[0] === '-').map((x) => x.slice(1)) };
+  drawLines(true);
+};
+$('#s-errs').onclick = () => { onlyErrs = !onlyErrs; $('#s-errs').setAttribute('aria-pressed', String(onlyErrs)); drawLines(true); };
+
+/* the commands often sent: one button each */
+let favs: { name: string; text: string }[] = [];
+async function loadFavs() { favs = (await call('remember', 'cmds:' + S.folder)) ?? []; drawFavs(); }
+function drawFavs() { $('#s-favs').innerHTML = favs.map((f, i) => `<span class="fav"><button data-i="${i}" title="Envoie « ${esc(f.text)} »">${esc(f.name)}</button><button data-del="${i}" title="Enlever ce bouton" aria-label="Enlever ${esc(f.name)}">${icon('close', 11)}</button></span>`).join(''); }
+const keepFavs = () => (drawFavs(), void call('remember', 'cmds:' + S.folder, favs));
+$('#s-favs').onclick = (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+  if (b?.dataset.del) favs.splice(Number(b.dataset.del), 1), keepFavs();
+  else if (b) sendText(favs[Number(b.dataset.i)].text);
+};
+$('#s-fav').onclick = () => {
+  const now = $<HTMLInputElement>('#s-send').value || sent[sent.length - 1] || '';
+  const d = modal(`<form><h2>Une commande en un clic</h2><div class="form"><label>Ce qui est envoyé<input name="t" value="${esc(now)}" maxlength="200" spellcheck="false" placeholder="LED 1"></label><label>Nom du bouton<input name="n" maxlength="24" spellcheck="false" placeholder="Allumer"></label></div><footer><button type="button" data-v="">Annuler</button><button class="main" type="submit">Ajouter</button></footer></form>`, () => {});
+  $('form', d).onsubmit = (e) => { e.preventDefault(); const v = (n: string) => $<HTMLInputElement>(`[name=${n}]`, d).value.trim(); if (!v('t')) return; favs.push({ text: v('t'), name: v('n') || v('t').slice(0, 24) }); d.close(), keepFavs(); };
+};
+
+/* a crash of an ESP32: what it means, and the line of the program */
+let crash: string[] | null = null, crashWait = 0;
+function hearCrash(l: string) {
+  if (!crash && CRASH.test(l)) crash = [];
+  if (!crash) return;
+  crash.push(l);
+  clearTimeout(crashWait);
+  if (crash.length > 400 || (crash.length > 1 && CRASH_END.test(l))) return void tellCrash();
+  crashWait = window.setTimeout(tellCrash, 900); // nothing more comes
+}
+let crashSaid = '', crashTimes = 0;
+async function tellCrash() {
+  clearTimeout(crashWait);
+  const text = crash?.join('\n');
+  crash = null;
+  if (!text) return;
+  const c = await call('crash', text);
+  if (!c) return;
+  const key = c.title + JSON.stringify(c.steps[0] ?? ''), box = $('#s-crash'), at = c.steps[0];
+  crashTimes = key === crashSaid && !box.hidden ? crashTimes + 1 : 1, crashSaid = key;
+  // the program may have changed since it was sent
+  await readAll();
+  const lineNow = (s: { file: string; line: number }) => { const a = c.files?.[s.file], b = textOf(s.file) ?? disk.get(s.file); return a === undefined || b === undefined ? s.line : moved(diff(a.split('\n'), b.split('\n')), s.line); };
+  box.innerHTML = `${icon('warn', 20)}<div><b>${esc(c.title)}</b>${crashTimes > 1 ? ` <small>${crashTimes} fois</small>` : ''}<p>${esc(c.why)}</p>${at ? `<p>${c.unsure ? 'Le plus probable : ' : ''}<code>${esc((c.files?.[at.file] ?? '').split('\n')[at.line - 1]?.trim().slice(0, 90))}</code></p>` : c.id ? '<p class="hint">La ligne n’a pas pu être retrouvée.</p>' : '<p class="hint">Envoie le programme depuis Blocs Studio pour que la ligne soit retrouvée.</p>'}</div>${at ? `<button class="main" data-go="0">Voir la ligne ${lineNow(at)}</button>` : ''}${c.steps.slice(1, 4).map((s: any, i: number) => `<button data-go="${i + 1}" title="${esc(s.file)}">${esc(s.func)}, ligne ${lineNow(s)}</button>`).join('')}<button data-x title="Fermer" aria-label="Fermer">${icon('close', 14)}</button>`;
+  box.hidden = false;
+  box.onclick = async (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button');
+    if (!b) return;
+    if (b.dataset.go === undefined) return void (box.hidden = true);
+    const s = c.steps[Number(b.dataset.go)], t = textOf(s.file) ?? disk.get(s.file) ?? '';
+    await jumpTo(s.file, t.split('\n').slice(0, lineNow(s) - 1).join('\n').length + (lineNow(s) > 1 ? 1 : 0));
+  };
 }
 let namesDrawn = '';
 function drawPlot() {
@@ -551,17 +800,20 @@ $('#s-go').onclick = () => (listening ? void call('monitorStop', mainPort) : voi
 $('#s-baud').onchange = () => void (listening && listen());
 $('#s-port').onchange = (e) => ((portWanted = (e.target as HTMLSelectElement).value), drawPorts(), listening && void listen());
 $('#s-view').onclick = (e) => { const w = (e.target as HTMLElement).dataset.w; if (!w) return; $('#s-body').className = w; $('#s-view').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === w)); drawPlot(); };
-$('#s-clear').onclick = () => ((lines = []), (half = ''), curves.clear(), ($('#s-text').textContent = ''), drawPlot());
+$('#s-clear').onclick = () => ((lines = []), (half = ''), curves.clear(), drawLines(true), ($('#s-crash').hidden = true), drawPlot());
 $('#s-save').onclick = () => void call('saveText', 'moniteur.txt', lines.join('\r\n'));
 $('#s-csv').onclick = () => void call('saveText', 'mesures.csv', '\ufeff' + [curves.names.join(';'), ...curves.rows.map((r) => curves.names.map((_, i) => String(r[i] ?? '').replace('.', ',')).join(';'))].join('\r\n'));
+function sendText(t: string): boolean {
+  if (!listening) return toast('warn', 'Clique d’abord sur « Écouter ».'), false;
+  void call('monitorSend', mainPort, t + $<HTMLSelectElement>('#s-end').value.replace(/\\n/g, '\n').replace(/\\r/g, '\r'));
+  return true;
+}
 const sent: string[] = [];
 let sentAt = 0;
 $('#s-form').onsubmit = (e) => {
   e.preventDefault();
   const i = $<HTMLInputElement>('#s-send');
-  if (!listening) return toast('warn', 'Clique d’abord sur « Écouter ».');
-  const end = $<HTMLSelectElement>('#s-end').value.replace(/\\n/g, '\n').replace(/\\r/g, '\r');
-  void call('monitorSend', mainPort, i.value + end);
+  if (!sendText(i.value)) return;
   if (i.value) sent.push(i.value), (sentAt = sent.length);
   i.value = '';
 };
@@ -673,6 +925,7 @@ function themeNow() {
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   frames.forEach(dress);
   if (ed) restyle(ed, !light, S.settings.fontSize);
+  if (ed2) restyle(ed2, !light, S.settings.fontSize);
   drawPlot();
 }
 window.addEventListener('storage', () => setTimeout(themeNow, 50));
@@ -680,10 +933,12 @@ window.addEventListener('storage', () => setTimeout(themeNow, 50));
 /* ---------- state bar, keys, files dropped ---------- */
 $('#bar').innerHTML = `<span id="b-name"></span><span id="b-work"></span><span class="fill"></span><span id="b-port"></span>`;
 function keys(e: KeyboardEvent) {
+  if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
   if (page === 'code' && !e.ctrlKey && !e.altKey && !$('dialog') && debugKey(e)) return void (e.preventDefault(), e.stopPropagation());
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase(), n = /^Digit([1-6])$/.exec(e.code)?.[1], stop = () => (e.preventDefault(), e.stopPropagation());
   if (n) return stop(), void go(PAGES[Number(n) - 1][0]);
+  if (e.shiftKey && k === 'o' && page === 'code') return stop(), void functions();
   if (e.shiftKey) return k === 'f' ? (stop(), void ($('dialog') || search())) : undefined;
   if (k === 'e' && !$('dialog')) return stop(), void saveNow().then(examples);
   if (k === 'n') stop(), void menu('new');
@@ -692,6 +947,7 @@ function keys(e: KeyboardEvent) {
   else if (k === 'r') stop(), void verify();
   else if (k === 'u') stop(), void verify(false, true);
   else if (k === 't') stop(), tidyNow();
+
   else if (k === 's') stop(), void saveNow().then(() => toast('info', 'Enregistré'));
 }
 document.addEventListener('keydown', keys);
@@ -707,7 +963,7 @@ studio.on((kind, d) => {
     document.title = `${S.name} — Blocs Studio`;
     $('#b-name').textContent = S.name;
     for (const f of frames.values()) f.remove();
-    frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
+    (beside = false), $('#pages').classList.remove('beside'), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
     $('#c-list').innerHTML = $('#c-text').textContent = '';
     $('#c-sum').textContent = 'Sortie';
     $('#c-out').className = '';
@@ -725,7 +981,8 @@ studio.on((kind, d) => {
   else if (kind === 'reveal') PLACE[d.view] !== page && !late(d.view) && void go(PLACE[d.view]);
   else if (kind === 'go') void go(d.page);
   else if (kind === 'showCode') void go('code');
-  else if (kind === 'fileChanged') { if (cur === d.file) saved.delete(d.file), states.delete(d.file), (cur = ''); if (page === 'code') void openFile(d.file); }
+  else if (kind === 'sent') void loadSent();
+  else if (kind === 'fileChanged') { if (cur2 === d.file) { saved.delete(d.file); if (cur !== d.file) void split(); } if (cur === d.file) saved.delete(d.file), states.delete(d.file), (cur = ''); if (page === 'code') void openFile(d.file); }
   else if (kind === 'toast') toast(d.level, d.text);
   else if (kind === 'ask') {
     const answer = (v: unknown) => void call('answer', d.id, v);
