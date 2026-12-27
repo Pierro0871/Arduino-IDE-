@@ -8,10 +8,20 @@ const CLEAR = /^comp_(screen|tft|lcd|oled)_clear$/;
 const OWN = /^comp_(scr_(value|align|title|react|blink|marquee|chart|log|read)|lcd_(bar|center|print|scroll)|(oled|tft)_bar)$/;
 const DRAWS = /^(comp_(scr|lcd|oled|tft)_|photo_show)/;
 const SLOW: [RegExp, string, number][] = [
+  [/^(net_(weather|get|json|time)|web_get)/, 'Demander à Internet prend jusqu’à une seconde : une fois par minute suffit.', 60000],
   [/^comp_dht$/, 'Ce capteur est lent : une mesure toutes les 2 secondes suffit.', 2000],
   [/^comp_distance$/, 'Le capteur attend l’écho : jusqu’à 30 ms par mesure. Mesure moins souvent.', 200],
   [/^comp_(temp|hx711|bmp\w*|mpu)$/, 'Lire ce capteur prend du temps : quelques fois par seconde suffisent.', 250],
 ];
+/** These wait for something outside the chip: as long on every board. */
+export const slowSensor = (b: B) => [b, ...within(b)].some((x) => SLOW.some(([re]) => re.test(x.type)) || /^comp_tone$|melod/.test(x.type));
+/** About how long the same work takes on an ESP32, in cycles of the simulated chip (16 MHz). `bus` was spent sending. */
+export function espTime(calc: number, bus: number, tft: { fast?: boolean; tftSlow?: boolean; tftChip?: string } | null, chip: string): number {
+  const faster = chip === '8266' ? 9 : chip === 'c3' ? 14 : 25;
+  if (!tft) return calc / faster + bus; // the I2C bus has the same speed everywhere
+  const bytes = bus / (tft.tftSlow ? 64 : 16), micros = tft.tftSlow ? 5 : tft.fast ? (tft.tftChip === 'st7735' ? 0.45 : 0.25) : 2; // whole lines at 20 or 40 MHz, or one byte after the other
+  return calc / faster + bytes * micros * 16;
+}
 const chain = (b: B | null) => { const l: B[] = []; for (; b; b = b.getNextBlock()) l.push(b); return l; };
 /** The blocks inside this one (not those that follow it). */
 const within = (b: B) => b.inputList.flatMap((i) => i.connection?.targetBlock()?.getDescendants(false) ?? []);
@@ -36,7 +46,7 @@ export function tipOf(b: B): Tip | null {
   // what never changes needs to be drawn only once, if nothing empties the screen and nothing is drawn under it later
   if (here && DRAWS.test(type) && !clears.length && steady(b) && !/_(marquee|scroll|film|pages|transition|chart|blink|menu|fx|anim|log|splash|message)/.test(type)) return { say: 'Ceci ne change jamais, et c’est redessiné à chaque tour.', fix: { label: 'Dessiner une seule fois', run: () => toStart(b) } };
   for (const [re, say, ms] of SLOW) if ([b, ...within(b)].some((x) => re.test(x.type) && x.outputConnection)) {
-    return { say, ...(here && !/^controls_/.test(b.type) ? { fix: { label: ms >= 1000 ? 'Toutes les 2 secondes' : `Toutes les ${ms} ms`, run: () => {
+    return { say, ...(here && !/^controls_/.test(b.type) ? { fix: { label: ms >= 60000 ? 'Toutes les minutes' : ms >= 1000 ? 'Toutes les 2 secondes' : `Toutes les ${ms} ms`, run: () => {
       const at = prog!.getRelativeToSurfaceXY(), size = (prog as Blockly.BlockSvg).getHeightWidth?.() ?? { width: 300 }, box = Blockly.serialization.blocks.append({ type: 'event_every', x: at.x + size.width + 60, y: at.y, inputs: { MS: { shadow: { type: 'math_number', fields: { NUM: ms } } } } } as any, ws, { recordUndo: true });
       b.unplug(true);
       box.getInput('DO')!.connection!.connect(b.previousConnection!);

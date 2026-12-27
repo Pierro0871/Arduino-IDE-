@@ -10,6 +10,8 @@ import { glyphBits } from './lcdpix';
 import { type Photo, photoRgba } from './photo';
 import { alone, moment, setWay, together, wayOf } from './passages';
 import { contrast, type Fault, faults, readable, type Thing } from './legible';
+import { css565, inkOf565, paperOf } from './tftpaper';
+import { styleDialog } from './screenall';
 import { ECR_ICONES } from './generator';
 import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, startsPage, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
 
@@ -30,6 +32,11 @@ export interface LiveHost {
   colours?: [string, string][]; // the ready-made colours: [name, 0xRRRR]
   speed?: () => void; // plays the program and measures the pictures per second
   look?: (done: () => void) => void; // the same style on every page
+  together?: (f: () => void) => void; // the part and the blocks changed in one Ctrl+Z
+  patch?: (p: Partial<CPart>) => void; // changes the part itself (its default colours)
+  say?: (text: string, ok?: boolean) => void;
+  others?: () => { label: string; run: () => void }[]; // the other screens of the project, checked too
+  kept?: (page: any[] | null, pic: string, put: (blocks: any[], colour?: string) => void) => void; // « Mes pages »
   time?: boolean; // open on the timeline
   where?: (l: { label: string; run: () => void }[]) => void; // the page and the element shown
   select?: string; // a block to show first
@@ -220,7 +227,7 @@ export function titleShape(g: ReturnType<typeof screenGrid>, kind: Kind, s: stri
   }
   const v = Number(o.color), big = o.letters === '2', bold = o.letters === '1' && kind === 'oled';
   const T_ = kind === 'tft', z = T_ ? (big ? (g.k === 1 ? 2 : 3) : g.k) : big ? 2 : 1, h = T_ ? (big ? 16 : 8) * g.k : 8 * z, yt = T_ ? (h - 8 * z) / 2 : 0;
-  const c = T_ ? `rgb(${((v >> 11) & 31) * 8},${((v >> 5) & 63) * 4},${(v & 31) * 8})` : '', ink = st < 2 ? (T_ && ['0x001F', '0xF800', '0x780F', '0x03E0', '0x4208'].includes(o.color) ? '#fff' : 'off') : '';
+  const c = T_ ? `rgb(${((v >> 11) & 31) * 8},${((v >> 5) & 63) * 4},${(v & 31) * 8})` : '', ink = st < 2 ? (T_ && ['0x001F', '0xF800', '0x780F', '0x03E0', '0x4208'].includes(o.color) ? '#fff' : T_ ? '#000' : 'off') : '';
   const w = len(s) * (6 * z + (bold ? 1 : 0)) + (bits ? 7 * (T_ ? z : 1) : 0) - (T_ ? 0 : 1), x = st === 1 ? 4 * g.k : Math.max(0, Math.floor((g.w - w) / 2)), k = g.k;
   return { x: 0, y: 0, w: g.w, h, over: Math.max(0, Math.ceil((x + w - g.w) / (6 * z))), draw: (p) => {
     p.wipe(0, 0, g.w, h);
@@ -289,7 +296,7 @@ const SHAPES: Record<string, Shape> = {
       for (let y = 0; y < 21; y++) for (let x = 0; x < 21; x++) {
         const eye = [[0, 0], [14, 0], [0, 14]].find(([a, b]) => x >= a && x < a + 7 && y >= b && y < b + 7);
         const d = eye ? Math.max(Math.abs(x - eye[0] - 3), Math.abs(y - eye[1] - 3)) : 0;
-        if (eye ? d !== 2 : (x * 7 + y * 13 + x * y) % 5 < 2) p.px(o + x * z, o + y * z, z, z, 'off');
+        if (eye ? d !== 2 : (x * 7 + y * 13 + x * y) % 5 < 2) p.px(o + x * z, o + y * z, z, z, g.kind === 'tft' ? '#000' : 'off');
       }
       if (g.kind !== 'tft') p.text(txt(b, 'TITLE').slice(0, Math.floor((124 - c) / 6)), c + 4, 8, 1);
     } };
@@ -419,10 +426,11 @@ export function screenViews(ws: Blockly.Workspace, part: CPart, t: (s: string) =
   return out;
 }
 
+const inkFor = (p: CPart) => (p.type === 'tft' ? { bg: css565(paperOf(p)), on: css565(inkOf565(p)) } : INK[screenKind(p)!]) as { bg: string; on: string; cell?: string };
 const INK: Record<Kind, { bg: string; on: string; cell?: string }> = { lcd: { bg: '#6fa410', on: '#12220a', cell: 'rgba(0,0,0,.05)' }, oled: { bg: '#05080f', on: '#d6ecff' }, tft: { bg: '#000', on: '#fff' } };
 /** Draws a page as the screen shows it. */
 export function paintView(cv: HTMLCanvasElement, part: CPart, v: View, k: number) {
-  const g = screenGrid(part), ink = INK[screenKind(part)!];
+  const g = screenGrid(part), ink = inkFor(part);
   cv.width = g.w * k;
   cv.height = g.h * k;
   const c = cv.getContext('2d')!;
@@ -522,7 +530,7 @@ export function openLiveScreen(host: LiveHost) {
       <span class="lv-only"><button data-z="-" title="${esc(t('Dézoomer'))} (Ctrl+molette)">${lineIcon('zoomout')}</button><button data-z="0" class="lv-pc" title="${esc(t('Adapter à la fenêtre'))}"></button><button data-z="+" title="${esc(t('Zoomer'))} (Ctrl+molette)">${lineIcon('zoom')}</button><button data-l="grid" title="${esc(t('Grille'))}">${lineIcon('grid')}</button></span>
       ${host.speed ? `<button data-l="speed" title="${esc(t('Mesurer les images par seconde et trouver ce qui ralentit'))}">${lineIcon('pulse')} ${esc(t('Fluidité'))}</button>` : ''}${host.real ? '<button data-l="real" class="lv-real"></button>' : ''}<button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
     <div class="lv-tools"><button data-l="arrow" class="lv-only" title="${esc(t('Choisir et déplacer'))}">${lineIcon('select')}<span>${esc(t('Choisir'))}</span></button><button data-add="text" title="${esc(t('Texte'))}">${lineIcon('text')}<span>${esc(t('Texte'))}</span></button><button data-add="value" title="${esc(t('Valeur'))}">${lineIcon('hash')}<span>${esc(t('Valeur'))}</span></button><button data-add="icon" title="${esc(t('Icône'))}">${lineIcon('smile')}<span>${esc(t('Icône'))}</span></button><button data-add="bar" title="${esc(t('Barre'))}">${lineIcon('bar')}<span>${esc(t('Barre'))}</span></button>${shape('rect', 'rect', 'Rectangle')}${shape('circle', 'circle', 'Cercle')}${shape('line', 'line', 'Ligne')}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">${lineIcon('page')}<span>${esc(t('Nouvelle page'))}</span></button>
-      <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
+      <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${kind === 'lcd' ? '' : `<button data-l="style" title="${esc(t('Changer les couleurs et la taille des textes de toutes les pages'))}">${lineIcon('fill')}<span>${esc(t('Couleurs et tailles'))}</span></button>`}${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
     <div class="lv-main"><div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas class="lv-cv"></canvas><div class="lv-grid" hidden></div><div class="lv-more"></div><div class="lv-sel lv-one" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div><canvas class="lv-rx"></canvas><canvas class="lv-ry"></canvas></div>
     <div class="lv-foot lv-only"><div class="lv-tabs" role="tablist"><button role="tab" data-foot="pages">${lineIcon('page', 15)} ${esc(t('Pages'))}</button><button role="tab" data-foot="time">${lineIcon('anim', 15)} ${esc(t('Ligne de temps'))}</button></div><div class="lv-pages" aria-label="${esc(t('Pages'))}"></div><div class="lv-time" hidden></div></div>
     <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('symbols', 'symbol', 'Symboles')}${tabBtn('try', 'press', 'Essai')}${tabBtn('read', 'eye', 'Lisible')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
@@ -738,16 +746,17 @@ export function openLiveScreen(host: LiveHost) {
     const tx = textInput(b), s = tx ? markup(input(b, tx)).trim() : '', v = b.getInput('VALUE') ? markup(input(b, 'VALUE')) : '';
     return s && v ? `${s} : ${v}` : s || v || t({ rect: 'Rectangle', circle: 'Cercle', line: 'Ligne', bar: 'Barre', icon: 'Icône', pixel: 'Point', draw: 'Dessin', qr: 'QR code' }[b.type.match(/rect|circle|line|bar|icon|pixel|draw|qr/)?.[0] ?? ''] ?? 'Élément');
   };
-  const tryRows = (): TryRow[] => {
+  const tryRows = (v0 = view()): TryRow[] => {
+    const at0 = views.indexOf(v0);
     const seen = new Map<string, any>();
-    for (const { b } of view()?.items ?? []) for (const inp of b.inputList) {
+    for (const { b } of v0?.items ?? []) for (const inp of b.inputList) {
       const x = inp.connection?.targetBlock();
       if (x && x.outputConnection && !/^tft_|^logic_/.test(x.type)) values(x, seen);
     }
     const over = (name: string, v: string) => {
       const old = tries.get(name);
       tries.set(name, v);
-      const bad = screenViews(ws, part, t)[cur]?.items.some((i) => i.over > 0 && i.b.inputList.some((n) => values(n.connection?.targetBlock() ?? null).has(name)));
+      const bad = screenViews(ws, part, t)[at0]?.items.some((i) => i.over > 0 && i.b.inputList.some((n) => values(n.connection?.targetBlock() ?? null).has(name)));
       old === undefined ? tries.delete(name) : tries.set(name, old);
       return bad;
     };
@@ -783,9 +792,81 @@ export function openLiveScreen(host: LiveHost) {
     const letters = !!textInput(i.b) || /_(title|symbol|read)$/.test(i.b.type), own = i.b.type === 'comp_tft_text' ? constant(i.b, 'SIZE') : /^comp_oled_(print|text_xy)$/.test(i.b.type) ? Number(i.b.getFieldValue('SIZE')) : null;
     return { id: i.b.id, x: i.x, y: i.y, w: i.w, h: i.h, over: i.over, draw: i.draw, when, moment: (i.b.getSurroundParent()?.id ?? '') + waits, kind: /_(symbol|qr|marquee|scroll)$/.test(i.b.type) ? 'shape' : letters ? 'text' : /_bar$/.test(i.b.type) ? 'bar' : 'shape', ...(own ? { size: own } : {}) };
   });
-  const lookAt = (v: View) => {
-    const clear = v.blocks.find((b) => b.type === 'comp_tft_clear'), back = clear && hexColor(clear, 'COLOR', ''), ink = INK[kind];
-    return faults(things(v), { w: g.w, h: g.h, bg: ink.bg, on: ink.on, ...(back ? { back } : {}), mm: kind === 'lcd' || (kind === 'oled' && part.oledChip === 'st7567') ? 0 : kind === 'oled' ? 0.17 : part.tftChip === 'st7735' ? 0.219 : part.tftChip === 'st7789' ? 0.127 : 0.18, normal: kind === 'oled' }, behind);
+  const lookAt = (v: View, p = part, under = behind) => {
+    const clear = v.blocks.find((b) => b.type === 'comp_tft_clear'), back = clear && hexColor(clear, 'COLOR', ''), ink = inkFor(p);
+    return faults(things(v), { w: g.w, h: g.h, bg: ink.bg, on: ink.on, ...(back ? { back } : {}), mm: kind === 'lcd' || (kind === 'oled' && part.oledChip === 'st7567') ? 0 : kind === 'oled' ? 0.17 : part.tftChip === 'st7735' ? 0.219 : part.tftChip === 'st7789' ? 0.127 : 0.18, normal: kind === 'oled' }, under);
+  };
+  /* ---- All the pages, with the smallest and the longest values ---- */
+  const TESTS = ['now', 'low', 'high'] as const;
+  type Test = (typeof TESTS)[number];
+  const setTest = (m: Test, v: View, base: Map<string, string>) => {
+    tries.clear();
+    base.forEach((x, k) => tries.set(k, x));
+    if (m !== 'now') for (const r of tryRows(v)) tries.set(r.name, r.text ? (m === 'low' ? 'a' : 'un texte assez long') : String(m === 'low' ? r.min : r.max));
+  };
+  const putBack = (base: Map<string, string>) => (tries.clear(), base.forEach((x, k) => tries.set(k, x)));
+  const scan = () => {
+    const base = new Map(tries), out: { page: number; f: Fault; test: Test }[] = [];
+    const seen = new Set<string>();
+    for (const m of TESTS) for (let k = 0; k < views.length; k++) {
+      if (!views[k].items.length) continue;
+      setTest(m, views[k], base);
+      const v = m === 'now' ? views[k] : screenViews(ws, part, t)[k];
+      for (const f of lookAt(v, part, new Map())) if (!f.idea && !seen.has(k + f.id + f.what)) seen.add(k + f.id + f.what), out.push({ page: k, f, test: m });
+    }
+    putBack(base);
+    return out;
+  };
+  const fixPages = () => {
+    const base = new Map(tries), was = cur, grp = Blockly.utils.idGenerator.genUid();
+    try {
+      for (let k = 0; k < views.length; k++) for (const m of TESTS) {
+        cur = k;
+        if (!view().items.length) break;
+        setTest(m, view(), base), refresh(false);
+        const done = new Set<string>();
+        for (let n = 0; n < 40; n++) {
+          const f = lookAt(view()).find((x) => !x.idea && !done.has(x.id + x.what) && repair(x));
+          if (!f) break;
+          done.add(f.id + f.what), step(repair(f)!, grp);
+        }
+      }
+    } finally {
+      putBack(base), (cur = was), pick(null);
+    }
+  };
+  const checkDialog = () => {
+    document.getElementById('chk-dlg')?.remove();
+    const d = document.createElement('div');
+    d.id = 'chk-dlg', d.className = 'modal-dlg', d.setAttribute('role', 'dialog'), d.setAttribute('aria-label', t('Vérifier toutes les pages'));
+    document.body.append(d);
+    let fixed = -1;
+    const draw = () => {
+      const l = scan(), n = l.length, base = new Map(tries), list = views.map((v, k) => [v, l.filter((x) => x.page === k)] as const);
+      d.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>${esc(t('Vérifier toutes les pages'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+        <p aria-live="polite" class="${n ? '' : 'rd-ok'}">${n ? `<b>${n}</b> ${esc(t(n > 1 ? 'choses à voir' : 'chose à voir'))}` : `${lineIcon('check', 16)} ${esc(t('Tout se lit bien, même avec les plus grandes valeurs.'))}`}${fixed > 0 ? ` · ${fixed} ${esc(t(fixed > 1 ? 'corrigées' : 'corrigée'))} (${esc(t('Ctrl+Z pour annuler'))})` : ''}</p>
+        ${n && fixed < 0 ? `<div class="insp-row"><button data-a="fix" class="primary">${lineIcon('check', 15)} ${esc(t('Tout corriger'))}</button></div>` : n ? `<p class="hint">${esc(t('Le reste demande ton choix : clique sur la page.'))}</p>` : ''}
+        <div class="chk-list">${list.filter(([v]) => v.items.length).map(([v, q]) => `<button data-p="${views.indexOf(v)}"><canvas></canvas><span><b>${esc(v.name)}</b>${q.length ? q.map(({ f, test }) => `<small>⚠ ${esc(layerInfo(f.id).n ?? autoName(ws.getBlockById(f.id)!))} : ${esc(sayFault(f, v))}${test === 'now' ? '' : ` (${esc(t(test === 'low' ? 'avec la plus petite valeur' : 'avec la plus grande valeur'))})`}</small>`).join('') : `<small class="rd-ok">${lineIcon('check', 13)} ${esc(t('Tout va bien'))}</small>`}</span></button>`).join('')}</div>
+        ${(host.others?.() ?? []).map((o, i) => `<button data-o="${i}">${esc(t('Vérifier aussi'))} : ${esc(o.label)}</button>`).join(' ')}</div>`;
+      d.querySelectorAll<HTMLElement>('[data-p]').forEach((b) => { // the page as it is when it goes wrong
+        const k = Number(b.dataset.p), m = l.find((x) => x.page === k)?.test ?? 'now';
+        setTest(m, views[k], base);
+        paintView(b.querySelector('canvas')!, part, screenViews(ws, part, t)[k], kind === 'tft' ? 1 : 2);
+      });
+      putBack(base);
+      d.querySelector<HTMLElement>('button.primary, [data-a=close]')?.focus();
+      return n;
+    };
+    let left = draw();
+    const close = () => (d.remove(), stage.focus());
+    d.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+    d.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest('button')?.dataset;
+      if (e.target === d || b?.a === 'close') return close();
+      if (b?.a === 'fix') return fixPages(), (fixed = Math.max(0, left - scan().length)), void (left = draw());
+      if (b?.p) return close(), (cur = Number(b.p)), (tab = 'read'), pick(null);
+      if (b?.o) return close(), host.others!()[Number(b.o)].run();
+    };
   };
   const lookSoon = () => {
     if (!full || playing || lookTimer) return;
@@ -799,10 +880,10 @@ export function openLiveScreen(host: LiveHost) {
       if (tab === 'read') panels();
     }, 250);
   };
-  const sayName = (id?: string) => { const i = view()?.all.find((x) => x.b.id === id); return i ? layerInfo(i.b.id).n ?? autoName(i.b) : ''; };
+  const sayName = (id?: string, v = view()) => { const i = v?.all.find((x) => x.b.id === id); return i ? layerInfo(i.b.id).n ?? autoName(i.b) : ''; };
   const num1 = (v: number) => v.toLocaleString(document.documentElement.lang === 'en' ? 'en' : 'fr', { maximumFractionDigits: 1 });
-  const sayFault = (f: Fault) => f.what === 'cut' ? t(f.n! > 1 ? '%1 lettres sortent de l’écran' : '%1 lettre sort de l’écran').replace('%1', String(f.n)) : f.what === 'out' ? t('Sort de l’écran') : f.what === 'pale' ? t('Trop pâle sur ce fond (contraste %1, il faut 4,5)').replace('%1', num1(f.n!))
-    : f.what === 'small' ? t(f.idea ? 'Lettres de %1 mm : il y a la place de l’écrire deux fois plus grand' : 'Trop petit : lettres de %1 mm').replace('%1', num1(f.n!)) : t('Caché par « %1 »').replace('%1', sayName(f.by));
+  const sayFault = (f: Fault, v = view()) => f.what === 'cut' ? t(f.n! > 1 ? '%1 lettres sortent de l’écran' : '%1 lettre sort de l’écran').replace('%1', String(f.n)) : f.what === 'out' ? t('Sort de l’écran') : f.what === 'pale' ? t('Trop pâle sur ce fond (contraste %1, il faut 4,5)').replace('%1', num1(f.n!))
+    : f.what === 'small' ? t(f.idea ? 'Lettres de %1 mm : il y a la place de l’écrire deux fois plus grand' : 'Trop petit : lettres de %1 mm').replace('%1', num1(f.n!)) : t('Caché par « %1 »').replace('%1', sayName(f.by, v));
   /** What is done to repair, or nothing when only the person can choose. */
   const repair = (f: Fault): (() => void) | null => {
     const i = view()?.items.find((x) => x.b.id === f.id), b = i?.b;
@@ -849,7 +930,7 @@ export function openLiveScreen(host: LiveHost) {
   const readHtml = () => {
     const l = wrong.get(view()) ?? [], others = views.map((v, k) => [k, (wrong.get(v) ?? []).filter((f) => !f.idea).length]).filter(([k, n]) => k !== cur && n);
     const can = l.filter((f) => !f.idea && repair(f)).length;
-    return `${can > 1 ? `<div class="lv-row"><button data-rd="all" class="primary">${lineIcon('check', 15)} ${esc(t('Tout corriger'))}</button></div>` : ''}${l.length ? `<div class="rd-list">${l.map((f, k) => `<div class="rd${f.idea ? ' idea' : ''}" data-id="${esc(f.id)}"><span>${lineIcon(MARK[f.what], 16)}</span><div><b>${esc(sayName(f.id))}</b><small>${esc(sayFault(f))}</small></div>${repair(f) ? `<button data-rd="${k}">${esc(t(f.idea ? 'Agrandir' : 'Corriger'))}</button>` : ''}</div>`).join('')}</div>` : `<p class="rd-ok">${lineIcon('check', 16)} ${esc(t(view()?.items.length ? 'Tout se lit bien sur cette page.' : 'Rien sur cette page.'))}</p>`}
+    return `<div class="lv-row"><button data-l="check">${lineIcon('page', 15)} ${esc(t('Vérifier toutes les pages'))}</button></div>${can > 1 ? `<div class="lv-row"><button data-rd="all" class="primary">${lineIcon('check', 15)} ${esc(t('Tout corriger'))}</button></div>` : ''}${l.length ? `<div class="rd-list">${l.map((f, k) => `<div class="rd${f.idea ? ' idea' : ''}" data-id="${esc(f.id)}"><span>${lineIcon(MARK[f.what], 16)}</span><div><b>${esc(sayName(f.id))}</b><small>${esc(sayFault(f))}</small></div>${repair(f) ? `<button data-rd="${k}">${esc(t(f.idea ? 'Agrandir' : 'Corriger'))}</button>` : ''}</div>`).join('')}</div>` : `<p class="rd-ok">${lineIcon('check', 16)} ${esc(t(view()?.items.length ? 'Tout se lit bien sur cette page.' : 'Rien sur cette page.'))}</p>`}
       ${others.map(([k, n]) => `<button class="rd-page" data-rp="${k}">${esc(views[k].name)} : ${n} ${esc(t('à voir'))}</button>`).join('')}<p class="hint">${esc(t('Regardé en direct : texte coupé, trop petit, trop pâle ou caché. L’onglet « Essai » vérifie avec d’autres valeurs.'))}</p>`;
   };
   const readClick = (d: DOMStringMap) => {
@@ -1148,7 +1229,7 @@ export function openLiveScreen(host: LiveHost) {
     const turn = () => {
       if (!d.isConnected) return;
       const long = ms + 1700, x = (performance.now() - t0) % long, q = (x - 700) / ms; // the page before, the passage, then the new page
-      cvs.forEach((c, n) => moment(c, a, b, a.width, a.height, list[n].way, q, kind, INK[kind].bg));
+      cvs.forEach((c, n) => moment(c, a, b, a.width, a.height, list[n].way, q, kind, inkFor(part).bg));
       requestAnimationFrame(turn);
     };
     turn();
@@ -1177,7 +1258,7 @@ export function openLiveScreen(host: LiveHost) {
     if (sig !== shown.pages) {
       shown.pages = sig;
       const k = kind === 'tft' ? 1 : 2;
-      strip.innerHTML = views.map((v, i) => `<button class="ps" data-ps="${i}" aria-label="${esc(t('Passage vers cette page'))}" hidden>${lineIcon('split', 14)}</button><div class="pg" data-id="${i}" title="${esc(v.name)}"><canvas></canvas><span>${esc(v.name)}</span><i><button data-pg="dup" title="${esc(t('Dupliquer la page'))}">${lineIcon('copy', 13)}</button><button data-pg="del" title="${esc(t('Supprimer la page'))}">${lineIcon('trash', 13)}</button></i></div>`).join('') + `<button data-add="clear" class="pg-new" title="${esc(t('Nouvelle page'))}">${lineIcon('plus')}</button>`;
+      strip.innerHTML = views.map((v, i) => `<button class="ps" data-ps="${i}" aria-label="${esc(t('Passage vers cette page'))}" hidden>${lineIcon('split', 14)}</button><div class="pg" data-id="${i}" title="${esc(v.name)}"><canvas></canvas><span>${esc(v.name)}</span><i><button data-pg="dup" title="${esc(t('Dupliquer la page'))}">${lineIcon('copy', 13)}</button><button data-pg="del" title="${esc(t('Supprimer la page'))}">${lineIcon('trash', 13)}</button></i></div>`).join('') + `<button data-add="clear" class="pg-new" title="${esc(t('Nouvelle page'))}">${lineIcon('plus')}</button>${host.kept ? `<button data-l="kept" class="pg-new" title="${esc(t('Mes pages : garder celle-ci ou en reprendre une'))}">${lineIcon('library')}</button>` : ''}`;
       strip.dataset.k = String(k);
     }
     strip.querySelectorAll<HTMLElement>('.ps').forEach((b, i) => { const p = passage(i), on = !!p && !!p.now; b.hidden = !p, b.classList.toggle('on', on), (b.title = p ? t('Passage vers cette page') + ' : ' + t(p.list.find((x) => x.value === p.now)?.name ?? 'Sans effet') : ''); });
@@ -1384,6 +1465,8 @@ export function openLiveScreen(host: LiveHost) {
   };
   const refresh = (withProps = true) => {
     choicesNow = host.values();
+    const real = state.circuit.parts.find((p) => p.id === part.id); // a Ctrl+Z makes the parts again
+    if (real && real !== part) (part.tftPaper = real.tftPaper), (part.tftInk = real.tftInk);
     views = screenViews(ws, part, t);
     cur = Math.min(cur, Math.max(0, views.length - 1));
     const s = $<HTMLSelectElement>('[data-l=view]');
@@ -1776,6 +1859,27 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'go' || d.go) full && setFull(false);
     if (d.l === 'go') return go(sel!);
     if (d.al) return arrange(d.al);
+    if (d.l === 'check') return checkDialog();
+    if (d.l === 'style') return styleDialog({ ws, part, t, say: (x) => host.say?.(x),
+      bad: (w, p) => screenViews(w, p, t).reduce((n, v) => n + (v.items.length ? lookAt(v, p, new Map()).filter((f) => !f.idea).length : 0), 0),
+      apply: (f) => (host.together ?? ((x) => x()))(() => (step(() => { const c = f(); if (Object.entries(c).some(([k, x]) => (part as any)[k] !== x)) host.patch?.(c); }), refresh())) });
+    if (d.l === 'kept') {
+      const s = pageOf(view()), l: any[] = [];
+      if (s) for (let x: B | null = s.page ? input(s.first, 'DO') : s.first; x; x = x === s.last && !s.page ? null : x.getNextBlock()) { if (!isClear(x) && x.type !== 'arduino_delay') l.push(saveOne(x)); }
+      else for (const u of new Set(view().items.map((i) => unitOf(i.b)))) l.push(saveOne(u));
+      const clear = view().blocks.find((x) => x.type === 'comp_tft_clear'), cv1 = document.createElement('canvas');
+      paintView(cv1, part, view(), kind === 'tft' ? 1 : 2);
+      return host.kept!(view().items.length && !view().symbol ? [...l, ...(clear ? [{ paper: input(clear, 'COLOR')?.getFieldValue('COLOR') }] : [])] : null, cv1.toDataURL('image/png'), (blocks, colour) => {
+        const grp = Blockly.utils.idGenerator.genUid();
+        step(() => {
+          if (view().items.length || view().symbol) newPage();
+          const own = view().blocks.find((x) => x.type === 'comp_tft_clear');
+          if (own && colour) plug(own, 'COLOR', { type: 'tft_color', fields: { COLOR: colour } });
+          put(chained(blocks));
+        }, grp);
+        pick(null);
+      });
+    }
     if (d.l === 'look') return host.look?.(refresh);
     if (d.l === 'react' || d.l === 'calm') {
       const b0 = item()!.b, j: any = Blockly.serialization.blocks.save(b0, { addCoordinates: false, saveIds: false });

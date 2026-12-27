@@ -12,17 +12,30 @@ const KEY = 'blocs-modeles-ecran';
 const LISTS = ['drawings', 'lcdAnims', 'menus', 'pages', 'sprites', 'fonts'] as const;
 export interface MyModel { id: string; name: string; date: number; on: string; part: string; pic: string; project: Json }
 
-export function myModels(): MyModel[] {
+const PAGES = 'blocs-pages-ecran';
+export const myPages = () => myModels(PAGES);
+export const forgetPage = (id: string) => store(myPages().filter((m) => m.id !== id), PAGES);
+/** One page alone: its blocks become the whole program, then only what it needs is kept. */
+export function keepPage(project: Json, part: CPart, name: string, page: Json[], pic: string): boolean {
+  const p = structuredClone(project), tops: Json[] = p.workspace.blocks?.blocks ?? [], paper = page.find((b) => b.paper)?.paper;
+  const list = structuredClone(page.filter((b) => b.type)), named = new Set(list.flatMap((b) => [...idsIn(b)]));
+  const hats = tops.filter((b) => /^procedures_def/.test(b.type) || (b.type === 'ecran_symbole' && named.has(b.id)));
+  p.workspace.blocks.blocks = [{ type: 'arduino_programme', x: 20, y: 20, inputs: { LOOP: { block: link(list) } } }, ...hats];
+  const small = onlyScreen(p, part.id);
+  if (paper) small.paper = paper;
+  return store([{ id: 'p' + Date.now().toString(36), name, date: Date.now(), on: targetOf(part), part: part.id, pic, project: small }, ...myPages().filter((x) => x.name !== name)], PAGES);
+}
+export function myModels(key = KEY): MyModel[] {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY) ?? '[]');
+    const v = JSON.parse(localStorage.getItem(key) ?? '[]');
     return Array.isArray(v) ? v : [];
   } catch {
     return [];
   }
 }
-function store(list: MyModel[]): boolean {
+function store(list: MyModel[], key = KEY): boolean {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list));
+    localStorage.setItem(key, JSON.stringify(list));
     return true;
   } catch {
     return false; // storage full or blocked
@@ -34,7 +47,7 @@ export const forgetModel = (id: string) => store(myModels().filter((m) => m.id !
 function* tree(b: Json): Generator<Json> {
   for (; b; b = b.next?.block) {
     yield b;
-    for (const i of Object.values<Json>(b.inputs ?? {})) for (const x of [i.block, i.shadow]) if (x) yield* tree(x);
+    for (const i of Object.values<Json>(b.inputs ?? {})) for (const x of [i?.block, i?.shadow]) if (x) yield* tree(x);
   }
 }
 const chainOf = (b: Json): Json[] => { const out: Json[] = []; for (; b; b = b.next?.block) out.push(b); return out; };
@@ -122,7 +135,8 @@ export function asScreenModel(m: MyModel, adopt: (p: CPart, taken: Set<string>) 
         project = r.project;
         notes(r.notes.filter((n) => n.kind === 'off').length);
       }
-      const ids = new Map<string, string>([[m.part, h.part.id]]);
+      const ids = new Map<string, string>([[m.part, h.part.id]]), again = new Map<string, string>();
+      for (const b of project.workspace.blocks.blocks as Json[]) if (b.type === 'ecran_symbole' && b.id) again.set(b.id, Blockly.utils.idGenerator.genUid()); // the blocks « symbole » name it by its id
       const taken = new Set([h.part.id]);
       for (const p of project.circuit.parts as CPart[]) if (p.id !== m.part) { const id = adopt(p, taken); taken.add(id); ids.set(p.id, id); }
       for (const v of project.workspace.variables ?? []) {
@@ -156,7 +170,8 @@ export function asScreenModel(m: MyModel, adopt: (p: CPart, taken: Set<string>) 
       for (const b of blocks) if (/^procedures_def/.test(b.type) && mine.has(b.fields.NAME)) fn.set(b.fields.NAME, b.fields.NAME + ' 2');
       for (const b of blocks) {
         for (const x of tree(b)) {
-          delete x.id;
+          if (again.has(x.id)) x.id = again.get(x.id);
+          else delete x.id;
           if (x.data) for (const [a, c] of ids) if (x.data.endsWith(':' + a)) { x.data = x.data.slice(0, -a.length) + c; break; }
           if (x.extraState?.name && fn.has(x.extraState.name)) x.extraState.name = fn.get(x.extraState.name);
           for (const q of x.extraState?.params ?? []) if (ids.has(q.id)) q.id = ids.get(q.id);
@@ -165,6 +180,7 @@ export function asScreenModel(m: MyModel, adopt: (p: CPart, taken: Set<string>) 
           if (typeof v === 'object' && v) return ids.has(v.id) ? { id: ids.get(v.id) } : v;
           if (k === 'NAME' && /^procedures_def/.test(x.type)) return fn.get(v) ?? v;
           if (k === 'ICON' && x.type === 'comp_lcd_icon') return glyphs.get(String(v)) ?? v;
+          if (k === 'SYMBOL' && again.has(v)) return again.get(v);
           const words = x.type === 'text' || /^(TITLE|NAME|NOM|TEXT|LABEL)$/.test(k); // written by the user: never an id
           return words || h.ws.getVariableMap().getVariableById(ids.get(v) ?? '') ? v : (ids.get(v) ?? v);
         });

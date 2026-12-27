@@ -3,6 +3,7 @@ import { lookIcons, lookTools, menuLookCode, partCpp } from './menulook';
 import { fastTft } from './fasttft';
 import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
 import { filmOf, parseKeys, parseSpans, symbolOf, symbolOrigin } from './film';
+import { applyPaper, paperOf } from './tftpaper';
 import { OLED_NEGATIVE, TFT_ICON, TITLE_CODE, titleCall, reactCode } from './screenlook';
 import { photoBands, photoData, photoNear, photoFar, photoOled, photoTft, photoVar } from './photo';
 import { madctlOf, negOf, oledTurn, shiftOf } from './screentune';
@@ -217,6 +218,8 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
       }
       if (espCode() && /analogRead\(/.test(text)) this.setups = new Map([['adc', 'analogReadResolution(10);  // des mesures de 0 à 1023, comme sur les autres cartes'], ...this.setups]);
     }
+    const colour = state.circuit.parts.find((x) => x.type === 'tft');
+    applyPaper(this.definitions, this.setups, colour, !!colour && tftFast(colour.id));
     const parts: string[] = ['// Code généré par Blocs Arduino', ''];
     // the IDE writes the list of the functions before the first one: the names of the structures must be known there
     const structs = [...new Set([...this.definitions.values(), ...this.functions.values()].flatMap((v) => [...v.matchAll(/^struct (\w+) *\{/gm)].map((m) => m[1])))];
@@ -5568,7 +5571,7 @@ f['sprite_erase'] = (b, g) => {
   const p = s.parts[0];
   const w = s.kind === 'digits' ? 4 * (p.w + 1) : s.kind === 'bar' && scr.kind === 'lcd' ? 5 * (s.cells ?? 8) : p.w;
   if (scr.kind === 'oled') return `oledRectangle(${x}, ${y}, ${w}, ${p.h}, 2);\n${show}`;
-  if (scr.kind === 'tft') return `tftRempli(${x}, ${y}, ${w}, ${p.h}, 0x0000);\n`;
+  if (scr.kind === 'tft') return `tftRempli(${x}, ${y}, ${w}, ${p.h}, ${paperOf(state.circuit.parts.find((q) => q.type === 'tft'))});\n`;
   if (scr.kind === 'lcd') return `for (int j = 0; j < ${Math.floor(p.h / 8)}; j++) { lcdEcrire("", ${x}, ${y} + j); for (int i = 0; i < ${Math.ceil(w / 5)}; i++) lcdSend(' ', 1); }\n`;
   return `for (int j = 0; j < ${p.h}; j++) for (int i = 0; i < ${p.w}; i++) matPixel(${scr.mx!.args}, ${x} + i, ${y} + j, 0, 0, 0);\n${show}`;
 };

@@ -51,7 +51,7 @@ import { lcdFontWithGlyphs } from './simulator';
 import { openDrawings } from './drawings';
 import { type ScreenChoice, type ScreenTemplate, openScreenWizard } from './screenwizard';
 import type { ScreenModel } from './screenmodels';
-import { asScreenModel, forgetModel, keepModel, myModels } from './mymodels';
+import { asScreenModel, forgetModel, forgetPage, keepModel, keepPage, myModels, myPages } from './mymodels';
 import { openMenuEditor } from './menus';
 import { openPageEditor, pageBlocks } from './pageeditor';
 import { openHome, type Page as HomePage } from './home';
@@ -112,7 +112,7 @@ import { FX_PARTS } from './fx';
 import { openFxGallery } from './fxgallery';
 import { blockKeys } from './blockkeys';
 import { goArea, initKeyNav, slides } from './keynav';
-import { tipOf } from './fluid';
+import { espTime, slowSensor, tipOf } from './fluid';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
 import { initTips } from './hovertips';
@@ -490,6 +490,14 @@ function addToProgram(json: any, where: 'SETUP' | 'LOOP') {
   ws.centerOnBlock(block.id);
 }
 
+/** A part that the blocks of a model need: one of the same kind, or a new one. */
+const adoptPart = (p: CPart, taken: Set<string>) => {
+  const have = ed.circuit.parts.find((x) => x.type === p.type && !taken.has(x.id));
+  if (have) return have.id;
+  const { id, type, x, y, ...rest } = p as any;
+  for (const k of Object.keys(rest)) if (/^(want|rot|i2cAddr)$/.test(k)) delete rest[k];
+  return ed.addFunction(p.type, undefined, undefined, ed.autoWire, rest).id;
+};
 /** « Modèles d'écran »: makes sure the screen and the parts exist, then puts the blocks in the program. */
 function screenWizard(first?: string) {
   const mine: ScreenChoice[] = ed.circuit.parts.filter((p) => screenKind(p) || ['tm1637', 'seg4', 'ht16k33', 'max7219'].includes(p.type)).map((p) => ({ id: p.id, label: partLabel(ed.circuit, p), part: p }));
@@ -509,13 +517,7 @@ function screenWizard(first?: string) {
     onPick: (choice, on, replace) => {
       let asleep = 0;
       const own = 'name' in choice ? myModels().find((m) => m.id === choice.id) : undefined;
-      const what = own ? asScreenModel(own, (p, taken) => {
-        const have = ed.circuit.parts.find((x) => x.type === p.type && !taken.has(x.id));
-        if (have) return have.id;
-        const { id, type, x, y, ...rest } = p as any;
-        for (const k of Object.keys(rest)) if (/^(want|rot|i2cAddr)$/.test(k)) delete rest[k];
-        return ed.addFunction(p.type, undefined, undefined, ed.autoWire, rest).id;
-      }, (n) => (asleep = n)) : (choice as ScreenModel | ScreenTemplate);
+      const what = own ? asScreenModel(own, adoptPart, (n) => (asleep = n)) : (choice as ScreenModel | ScreenTemplate);
       const { type, ...extra } = on.part;
       const scr: CPart = on.id.startsWith('+') ? ed.addFunction(type, undefined, undefined, ed.autoWire, extra) : ed.circuit.parts.find((p) => p.id === on.id)!;
       state.circuit = ed.circuit;
@@ -1413,6 +1415,12 @@ function undoButtons() {
   for (const [id, l] of [['#b-undo', acts], ['#b-redo', undone], ['#c-undo', acts], ['#c-redo', undone]] as const) document.querySelector(id)?.toggleAttribute('disabled', !l.length);
   showPast();
 }
+/** What `f` changes in the circuit and in the blocks is one step: the blocks say it a little later. */
+function asOne(f: () => void) {
+  const n = acts.length;
+  f();
+  setTimeout(() => { const at = performance.now(); for (const a of acts.slice(n)) a.at = at; }, 60);
+}
 let pastSoon = 0;
 function showPast() {
   pastSoon ||= requestAnimationFrame(() => {
@@ -2224,8 +2232,60 @@ function writeOnScreen(p: CPart, select?: string, time = false) {
       },
     },
     speed: DRAW ? undefined : () => { closeStudio(); speedDialog(); document.querySelector<HTMLElement>('#spd-dlg [data-a=go]')?.click(); },
+    patch: (c) => (ed.patchPart(ed.circuit.parts.find((x) => x.id === p.id) ?? p, c), Object.assign(p, c)),
+    together: asOne,
+    say: (x, ok = true) => setStatus(x, ok ? 'ok' : 'err'),
+    others: () => ed.circuit.parts.filter((x) => x !== p && screenKind(x)).map((x) => ({ label: partLabel(ed.circuit, x), run: () => { writeOnScreen(x); document.querySelector<HTMLElement>('#live-scr [data-tab=read]')?.click(); document.querySelector<HTMLElement>('#live-scr [data-l=check]')?.click(); } })),
+    kept: (page, pic, put) => pagesDialog(p, page, pic, put),
     look: (done) => lookDialog(ws, p, t, { icons: ICONS_OR_NOT, colors: TITLE_COLORS }, (text, ok) => (setStatus(text, ok ? 'ok' : 'err'), done())),
   });
+}
+/** « Mes pages »: a page kept here can be put in any project, at the size of its screen. */
+function pagesDialog(p: CPart, page: any[] | null, pic: string, put: (blocks: any[], colour?: string) => void) {
+  document.getElementById('pgs-dlg')?.remove();
+  const box = document.createElement('div');
+  box.id = 'pgs-dlg', box.className = 'modal-dlg', box.setAttribute('role', 'dialog'), box.setAttribute('aria-label', t('Mes pages'));
+  document.body.append(box);
+  const draw = () => {
+    const l = myPages();
+    box.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>${esc(t('Mes pages'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="insp-row"><button data-a="keep" class="primary"${page ? '' : ' disabled'}>${icon('library', 15)} ${esc(t('Garder la page affichée'))}</button></div>
+      ${l.length ? `<div class="way-list pgs-list">${l.map((m) => `<div data-id="${esc(m.id)}"><button data-a="put" title="${esc(t('Mettre cette page dans le projet'))}"><img src="${esc(m.pic)}" alt=""><span>${esc(m.name)}</span></button><button data-a="del" title="${esc(t('Supprimer'))}" aria-label="${esc(t('Supprimer'))} ${esc(m.name)}">${icon('trash', 14)}</button></div>`).join('')}</div>` : ''}
+      <p class="hint">${esc(t(l.length ? 'Clique sur une page pour l’ajouter à cet écran. Elle s’adapte à sa taille, avec ses variables et ses composants.' : 'Aucune page gardée. Garde celle que tu regardes : tu la retrouveras dans tous tes projets.'))}</p></div>`;
+  };
+  draw();
+  box.querySelector<HTMLElement>('button:not([disabled])')?.focus();
+  const close = () => box.remove();
+  box.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+  box.onclick = (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>('button'), id = b?.closest<HTMLElement>('[data-id]')?.dataset.id, m = myPages().find((x) => x.id === id);
+    if (e.target === box || b?.dataset.a === 'close') return close();
+    if (b?.dataset.a === 'keep' && page) return void askName(t('Nom de la page'), `${t('Page')} ${myPages().length + 1}`, (name) => {
+      const ok = keepPage(currentProject(), p, name.trim() || t('Page'), page, pic);
+      setStatus(t(ok ? 'Page gardée : tu la retrouves dans tous tes projets' : 'Plus de place pour garder cette page : supprime-en une'), ok ? 'ok' : 'err');
+      draw();
+    });
+    if (b?.dataset.a === 'del' && m) return void confirmBox(`${t('Supprimer cette page gardée')} : « ${m.name} » ?`).then((yes) => yes && (forgetPage(m.id), draw()));
+    if (b?.dataset.a !== 'put' || !m) return;
+    let asleep = 0;
+    const old = Blockly.Events.getGroup();
+    Blockly.Events.setGroup(true);
+    try {
+      const made = asScreenModel(m, adoptPart, (n) => (asleep = n)).make({ part: p, ws, esp: onEsp(), need: () => [], variable: () => '' });
+      state.circuit = ed.circuit;
+      const at = ws.getBlocksBoundingBox();
+      let y = Math.max(20, at.top);
+      for (const j of made.hats ?? []) y += (Blockly.serialization.blocks.append({ ...j, x: Math.round(at.right + 40), y }, ws, { recordUndo: true }) as Blockly.BlockSvg).getHeightWidth().height + 30;
+      const l: any[] = [];
+      for (let j = made.loop?.[0]; j; j = j.next?.block) l.push({ ...j, next: undefined });
+      if (l.length) put(l, m.project.paper);
+    } finally {
+      Blockly.Events.setGroup(old);
+    }
+    close();
+    refreshCode(), scheduleSave(), ws.refreshToolboxSelection();
+    setStatus(`« ${m.name} » ${t('ajoutée')}${asleep ? ` (${asleep} ${t('blocs ne vont pas sur cet écran : ils sont en gris')})` : ''}. ${t('Ctrl+Z pour annuler')}`, 'ok');
+  };
 }
 ed.onSelect = (sel) => {
   const box = $('#inspector');
@@ -4068,10 +4128,10 @@ function showStepbar() {
   requestAnimationFrame(() => $('#stepbar').scrollIntoView({ block: 'nearest' })); // once the variables are in
 }
 /* Where the time goes: each block says when it starts, the time until the next one is its own. */
-let speed: { t0: number; bus0: number; last: number; id: string; self: Map<string, number>; turns: number; pictures: number; busAt: number; first: string; on: boolean } | null = null;
+let speed: { t0: number; bus0: number; last: number; id: string; self: Map<string, number>; bus: Map<string, number>; turns: number; busLast: number; pictures: number; busAt: number; first: string; on: boolean } | null = null;
 function speedStart(r: AVRRunner) {
   const first = ws.getBlocksByType('arduino_programme', false)[0]?.getInputTargetBlock('LOOP')?.id ?? '';
-  speed = { t0: r.cpu.cycles, bus0: r.busCycles, last: r.cpu.cycles, id: '', self: new Map(), turns: 0, pictures: 0, busAt: r.busCycles, first, on: false };
+  speed = { t0: r.cpu.cycles, bus0: r.busCycles, last: r.cpu.cycles, id: '', self: new Map(), bus: new Map(), busLast: r.busCycles, turns: 0, pictures: 0, busAt: r.busCycles, first, on: false };
 }
 function speedMark(r: AVRRunner, id: string) {
   if (!speed) return;
@@ -4085,7 +4145,11 @@ function speedMark(r: AVRRunner, id: string) {
       speed.busAt = r.busCycles;
     }
   }
-  if (speed.on && speed.id) speed.self.set(speed.id, (speed.self.get(speed.id) ?? 0) + now - speed.last);
+  if (speed.on && speed.id) {
+    speed.self.set(speed.id, (speed.self.get(speed.id) ?? 0) + now - speed.last);
+    speed.bus.set(speed.id, (speed.bus.get(speed.id) ?? 0) + r.busCycles - speed.busLast);
+  }
+  speed.busLast = r.busCycles;
   speed.last = now;
   speed.id = id;
 }
@@ -9938,20 +10002,29 @@ function speedDialog() {
   const show = () => {
     const r = runner!, sp = speed!;
     speedMark(r, sp.id || sp.first);
-    const total = r.cpu.cycles - sp.t0, sec = total / 16e6, turns = Math.max(1, sp.turns);
+    const total = r.cpu.cycles - sp.t0, turns = Math.max(1, sp.turns);
     const type = (id: string) => ws.getBlockById(id)?.type ?? '';
-    const wait = [...sp.self].filter(([id]) => WAIT.includes(type(id))).reduce((a, [, c]) => a + c, 0);
-    const bus = Math.min(total - wait, r.busCycles - sp.bus0), calc = Math.max(0, total - wait - bus);
     const hasBus = screens().length > 0;
-    const rate = hasBus && sp.pictures ? sp.pictures / sec : sp.turns / sec;
     const still = hasBus && sp.pictures <= 1 && sp.turns > 20; // the first turn draws, then nothing changes
-    const pc = (v: number) => Math.round((100 * v) / total);
-    const rows = [...sp.self].sort((a, b) => b[1] - a[1]).filter(([, c]) => c / total > 0.02).slice(0, 5);
+    // on an ESP32, the same program: the waits last as long, the calculations and the colour screen go faster
+    const real = onEsp() ? [...sp.self].map(([id, c]) => {
+      const b = Math.min(c, sp.bus.get(id) ?? 0), keep = WAIT.includes(type(id)) || !!(ws.getBlockById(id) && slowSensor(ws.getBlockById(id)!));
+      return [id, keep ? c : espTime(c - b, b, tft() ? screens().find((p) => p.type === 'tft')! : null, chip())] as [string, number];
+    }) : null;
+    const realAll = real?.reduce((a, [, c]) => a + c, 0) ?? 0, was = new Map(sp.self);
+    if (real) sp.self = new Map(real);
+    const all = real ? Math.max(1, realAll) : total;
+    const pc = (v: number) => Math.round((100 * v) / all);
+    const wait = [...sp.self].filter(([id]) => WAIT.includes(type(id))).reduce((a, [, c]) => a + c, 0);
+    const sent = real ? real.reduce((a, [id]) => { const b = Math.min(was.get(id)!, sp.bus.get(id) ?? 0); return a + (WAIT.includes(type(id)) ? 0 : espTime(0, b, tft() ? screens().find((p) => p.type === 'tft')! : null, chip())); }, 0) : r.busCycles - sp.bus0;
+    const bus = Math.min(all - wait, sent), calc = Math.max(0, all - wait - bus), sec = all / 16e6;
+    const rate = hasBus && sp.pictures ? sp.pictures / sec : sp.turns / sec;
+    const rows = [...sp.self].sort((a, b) => b[1] - a[1]).filter(([, c]) => c / all > 0.02).slice(0, 5);
     const slow = screens().filter((p) => !p.fast);
     const verdict = still ? t('L’image ne change pas : rien n’est renvoyé, c’est parfait.') : rate >= 20 ? t('C’est fluide.') : rate >= 8 ? t('C’est correct, un peu saccadé pour une animation.') : t('C’est lent : regarde le premier bloc de la liste.');
     fixes.clear();
     const said = new Set<string>(); // each advice once
-    out.innerHTML = `<div class="spd-big"><b>${still ? '—' : fr(rate)}</b> ${esc(still ? '' : t(hasBus ? 'images par seconde' : 'tours de boucle par seconde'))}${before !== null && !still ? ` <span class="spd-was">(${esc(t('avant'))} : ${fr(before)})</span>` : ''}<div>${esc(verdict)}</div></div>
+    out.innerHTML = `<div class="spd-big"><b>${still ? '—' : real && rate > 100 ? '100+' : fr(rate)}</b> ${esc(still ? '' : t(hasBus ? 'images par seconde' : 'tours de boucle par seconde'))}${before !== null && !still ? ` <span class="spd-was">(${esc(t('avant'))} : ${fr(before)})</span>` : ''}<div>${esc(verdict)}</div></div>
       <div class="spd-bar"><i class="w" style="flex:${pc(wait)}"></i><i class="b" style="flex:${pc(bus)}"></i><i class="c" style="flex:${pc(calc)}"></i></div>
       <div class="spd-key"><span class="w">${esc(t('attente'))} ${pc(wait)} %</span><span class="b">${esc(t(tft() ? 'envoi à l’écran' : 'envoi à l’écran (I2C)'))} ${pc(bus)} %</span><span class="c">${esc(t('calculs et dessin'))} ${pc(calc)} %</span></div>
       <table class="cmp-table"><tbody>${rows.map(([id, c]) => {
@@ -9961,7 +10034,7 @@ function speedDialog() {
         const text = b?.toString() ?? '';
         return `<tr><td><a data-b="${esc(id)}">${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</a>${tip ? `<div class="hint">${esc(t(tip))}</div>` : ''}</td><td><b>${fr(ms)} ms</b></td><td>${pc(c)} %</td><td>${w && n > 20 ? `<button data-w="${esc(id)}">${esc(t('Mettre 20 ms'))}</button>` : more?.fix ? `<button data-f="${esc(id)}">${esc(t(more.fix.label))}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>
-      ${onEsp() ? `<p class="hint">${esc(t('La simulation joue l’ESP32 sur une puce plus lente : sur la vraie carte, les calculs et le dessin iront bien plus vite.'))}</p>` : ''}
+      ${real ? `<p class="hint">${esc(t('Estimation pour ta carte %1 : la simulation compte ce que fait chaque bloc, puis le temps est calculé à la vitesse de cette puce et de cet écran.').replace('%1', espName()))}</p>` : ''}
       ${slow.length ? `<div class="insp-row"><button data-a="fast" class="primary">⚡ ${esc(t('Accélérer l’envoi'))}</button></div><p class="hint">${esc(t(tft() ? 'La carte retient ce qui est affiché et ne redessine que ce qui change. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.' : 'I2C rapide, et sur un OLED seuls les morceaux d’image qui changent sont envoyés. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.'))}</p>` : hasBus ? `<p class="hint">✔ ${esc(t('L’envoi rapide est déjà activé.'))}</p>` : ''}`;
     if (!still) before = rate;
   };
