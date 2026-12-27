@@ -1,3 +1,4 @@
+# Arduino IDE ++ : seuls ces fichiers vont dans l’extension
 **
 !dist/**
 !package.json
