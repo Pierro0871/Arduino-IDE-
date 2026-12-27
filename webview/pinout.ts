@@ -226,7 +226,7 @@ export function initPinout(host: PinoutHost) {
   const under = (e: MouseEvent): [string, HTMLElement] | null => {
     const at = e.target as HTMLElement, item = at.closest?.<HTMLElement>('.palette [data-pal]');
     if (item) return ['l:' + item.dataset.pal, item];
-    if (!at.closest?.('#stage')) return null;
+    if (!at.closest?.('#stage') || document.getElementById('board-menu')) return null;
     const el = document.elementsFromPoint(e.clientX, e.clientY).map((x) => x.closest<HTMLElement>('.cpart')).find(Boolean);
     return el ? ['c:' + el.dataset.id, el] : null;
   };

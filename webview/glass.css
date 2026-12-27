@@ -97,7 +97,7 @@
 :root body.glass #home .hm-card :is(img, .hm-noimg) { border-radius: 16px; background: color-mix(in srgb, var(--bg) 60%, transparent); }
 
 /* ---- what floats above: menus, windows, bubbles ---- */
-:root body.glass :is(.mb-drop, .tb-menu, #more-menu, #pin-menu, .cp-panel, #hover-tip, #pinout, #plug-ask, #code-tip, #tuto, #ideas > .dr-panel, #board-dlg > .dr-panel, #find-bar, #wire-note, #live-scr:not(.full), #phone, #big-scr, #swap-res, #read-dlg, #live-dlg, #ms-bar, .invite, #lock-note, #panels-free > .pk, #help-pane, #hover, #run-bar, #panel-ghost) {
+:root body.glass :is(.mb-drop, .tb-menu, #board-menu, #more-menu, #pin-menu, .cp-panel, #hover-tip, #pinout, #plug-ask, #code-tip, #tuto, #ideas > .dr-panel, #board-dlg > .dr-panel, #find-bar, #wire-note, #live-scr:not(.full), #phone, #big-scr, #swap-res, #read-dlg, #live-dlg, #ms-bar, .invite, #lock-note, #panels-free > .pk, #help-pane, #hover, #run-bar, #panel-ghost) {
   background: var(--float); color: var(--fg); border: 0; border-radius: 16px; box-shadow: var(--rim), 0 18px 50px var(--drop), 0 2px 8px var(--drop); backdrop-filter: var(--blur); }
 :root body.glass :is(.mb-drop, .tb-menu, #more-menu) { padding: 6px; backdrop-filter: var(--lens, ) var(--blur); }
 :root body.glass .mb-item { border-radius: 10px !important; } :root body.glass .mb-sep { background: var(--border); margin: 5px 8px; }

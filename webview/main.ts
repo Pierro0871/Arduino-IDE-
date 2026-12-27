@@ -104,6 +104,7 @@ import { espToSim, irqPins, Piece } from './espsim';
 import { BIG_CONTROLS, closeBigScreen, openBigScreen } from './bigscreen';
 import { nowNames, pageOf } from './webpage';
 import { openWebEditor } from './webedit';
+import { boardFacts } from './webload';
 import { BlackBox, followed, liveCode, LiveFeed, LiveVar, LIVE_BAUD } from './live';
 import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './mirror';
 import { type ValueChoice, closeLiveScreen, openLiveScreen, paintView, screenGrid, screenKind, screenViews } from './livescreen';
@@ -1992,11 +1993,58 @@ function drawSegments(p: CPart, block?: Blockly.Block) {
 function webEditor() {
   if (!onEsp()) return confirmEsp(() => webEditor());
   openWebEditor({
-    ws, t, values: valueChoices,
+    ws, t, values: valueChoices, code: () => (lastCode ||= generate()),
     parts: () => ed.circuit.parts.map((part) => ({ part, label: partLabel(ed.circuit, part) })),
     done: (made) => { scheduleSave(); refreshCode(); setStatus(made ? `${t('Page prête')} · ${made} ${t('bloc(s) ajouté(s)')}` : t('Page prête'), 'ok'); },
   });
 }
+/** What can be done with the board that was clicked in the montage. */
+function boardMenu(at: HTMLElement) {
+  const was = document.getElementById('board-menu');
+  if (was) return was.remove(); // a second click closes it
+  if (runner) return;
+  document.querySelectorAll('#pinout, #hover-tip').forEach((e) => e.remove());
+  const esp = onEsp(), n = esp ? pageOf(ws).items.length : 0, f = esp ? boardFacts() : null;
+  type Row = [id: string, icon: string, name: string, what: string, run: () => void];
+  const rows: Row[] = esp ? [
+    ['web', 'page', n ? 'Modifier la page web' : 'Créer une page web', n ? `${n} ${t(n > 1 ? 'éléments sur la page' : 'élément sur la page')}` : t('Boutons, jauges et courbes sur ton téléphone'), webEditor],
+    ['blocks', 'wifi', 'Blocs Wi-Fi', t('Se connecter, envoyer, demander l’heure'), () => {
+      goStep('programmer');
+      const cat = (ws.getToolbox() as any)?.getToolboxItems().find((i: any) => /^Wi-Fi/.test(i.getName?.() ?? ''));
+      if (cat) (ws.getToolbox() as any).setSelectedItem(cat);
+    }],
+    ['ota', 'upload', 'Téléverser par Wi-Fi (ESP32)…', t('Sans câble, une fois la carte préparée'), wifiUploadDialog],
+    ...(STUDIO ? [['files', 'folder', 'Fichiers dans l’ESP32…', t('Ranger des images, des sons, des réglages'), shellTool('files')] as Row] : []),
+  ] : [['web', 'page', 'Créer une page web', t('Cette carte n’a pas de Wi-Fi : il faut un ESP32 ou un ESP8266'), webEditor]];
+  rows.push(['mem', 'chip', 'Mémoire de la carte…', t('La place prise par ton programme'), () => memoryDialog()], ['test', 'test', 'Tester ma carte…', t('Vérifier que la vraie carte marche'), () => $('#board-test').click()]);
+  const box = document.createElement('div');
+  box.id = 'board-menu';
+  box.setAttribute('role', 'menu');
+  box.innerHTML = `<div class="bm-h"><b>${esc(board.label)}</b>${f ? `<span>Wi-Fi 2,4 GHz · ${esc(t(f.cores === 2 ? '2 cœurs' : '1 cœur'))} · ${f.mhz} MHz · ${f.ram} ${esc(t('ko de mémoire'))}${f.psram ? ' + 8 Mo' : ''}</span>` : ''}</div>
+    ${rows.map(([id, ic, name, what]) => `<button role="menuitem" data-r="${id}"${id === 'web' && esp ? ' class="main"' : ''}>${icon(ic, 18)}<span><b>${esc(t(name))}</b><small>${esc(what)}</small></span></button>`).join('')}`;
+  document.body.append(box);
+  const r = at.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight, m = 8;
+  const left = r.right + m + w < innerWidth ? r.right + m : r.left - m - w > 0 ? r.left - m - w : r.left + r.width / 2 - w / 2;
+  box.style.left = Math.max(m, Math.min(left, innerWidth - w - m)) + 'px';
+  box.style.top = Math.max(m, Math.min(r.top, innerHeight - h - m)) + 'px';
+  const list = Array.from(box.querySelectorAll('button'));
+  const close = () => { box.remove(); document.removeEventListener('pointerdown', out, true); document.removeEventListener('keydown', key, true); };
+  const out = (e: Event) => { if (!box.isConnected || !box.contains(e.target as Node) && !at.contains(e.target as Node)) close(); };
+  const key = (e: KeyboardEvent) => {
+    if (!box.isConnected) return close();
+    const k = list.indexOf(document.activeElement as HTMLButtonElement), step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+    if (e.key === 'Escape') close();
+    else if (step) list[(k + step + list.length) % list.length].focus();
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  document.addEventListener('pointerdown', out, true);
+  document.addEventListener('keydown', key, true);
+  list.forEach((b, i) => (b.onclick = () => { close(); rows[i][4](); }));
+  list[0].focus({ preventScroll: true });
+}
+ed.onBoard = boardMenu;
 /** Wi-Fi, web page: offers to pass the project to the ESP32. */
 function confirmEsp(then: () => void) {
   void confirmBox(t('La page web demande une carte ESP32. Passer ce projet à l’ESP32 ? Les fils et les broches s’adaptent tout seuls.')).then((ok) => {
@@ -7515,7 +7563,7 @@ window.addEventListener('keydown', (e) => {
       { label: 'Mémoire de la carte…', run: soon(memoryDialog) },
     ]],
     ['Carte', [
-      { label: 'Modèle de carte', sub: fromSelect('board') }, { label: 'Carte branchée ?', run: click('board-check') }, '-',
+      { label: 'Modèle de carte', sub: fromSelect('board') }, { label: 'Carte branchée ?', run: click('board-check') }, { label: 'Que faire avec cette carte ?', run: soon(() => { const el = document.querySelector<HTMLElement>('.cpart[data-id=uno]'); if (el) boardMenu(el); }), off: () => !!runner }, '-',
       { label: 'Téléverser', key: 'Ctrl+U', run: click('upload') }, { label: 'Téléverser par Wi-Fi (ESP32)…', run: soon(wifiUploadDialog) }, { label: 'Écrire dans le sketch', run: click('write') }, '-',
       { label: 'Carte en direct', run: click('board-live') }, { label: 'Voir le vrai écran…', run: click('board-mirror') }, { label: 'Tester ma carte…', run: click('board-test') },
       ...(STUDIO ? [{ label: 'Déboguer bloc par bloc (ESP32-S3, C3)', run: soon(debugBlocks), off: () => !canDebug() }] : []), { label: 'Comparer carte et simulation…', run: click('board-compare') }, { label: 'Étalonner les capteurs…', run: click('calibrate') }, '-',

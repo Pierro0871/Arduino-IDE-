@@ -1374,6 +1374,9 @@ export class CircuitEditor {
   autoWire = true;
   onChange: () => void = () => {};
   onPartDouble: (p: CPart) => void = () => {};
+  /** The board itself was clicked. */
+  onBoard: (el: HTMLElement) => void = () => {};
+  private dropped = false; // this click only gave up the wire being drawn
   onSelect: (sel: { part?: CPart; wire?: Wire } | null) => void = () => {};
   onHover: (text: string, ref?: string) => void = () => {};
   wireStyle: 'courbe' | 'droit' = 'courbe';
@@ -2682,9 +2685,14 @@ export class CircuitEditor {
       const p = this.circuit.parts.find((x) => x.id === id);
       if (p) this.onPartDouble(p);
     });
+    if (id === UNO) wrap.addEventListener('click', (e) => {
+      if (this.locked || this.measuring || this.mode !== 'normal' || this.dropped || (e.target as Element).closest('.pin')) return;
+      this.onBoard(wrap);
+    });
     wrap.addEventListener('pointerdown', (e) => {
       if (this.locked || this.measuring || (e.target as Element).closest('.pin, .sensor-ctl')) return; // measuring: the click goes to the board
       e.stopPropagation(); // keep the knob / button from reacting while editing
+      this.dropped = !!this.draft;
       if (this.draft) {
         this.draft = null;
         this.refresh();

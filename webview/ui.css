@@ -348,7 +348,8 @@ body.panel-moving, body.panel-moving * { cursor: grabbing !important; user-selec
 :root body .dr-panel > .dr-head:not(:has(.win-x)) > b { white-space: normal; padding: 14px 8px 14px 0; line-height: 1.35; }
 :root body:not(.contrast) :is(input, textarea, select, button, [tabindex]):focus-visible { outline: 2px solid var(--accent-text) !important; }
 #sm-dlg .sm-body { flex: 1 1 0; min-height: 0; } #sm-dlg .sm-canvas { max-height: none; background: var(--bg); } #sm-dlg .sm-side { overflow: auto; }
-#web-dlg.win-full > .dr-panel > :not(.dr-head) { flex: 1 1 0; min-height: 0; }
+#web-dlg.win-full > .dr-panel > :not(.dr-head, .we-load, .we-end) { flex: 1 1 0; min-height: 0; }
+#web-dlg.win-full > .dr-panel > .we-load { flex: none; padding: 12px 16px; margin: 0; }
 #game-dlg > .dr-panel { width: min(820px, 96vw) !important; }
 :root body .win-foot { background: var(--panel); }
 

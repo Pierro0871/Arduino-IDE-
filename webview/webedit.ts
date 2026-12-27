@@ -4,6 +4,8 @@ import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { CPart } from './circuit';
 import type { ValueChoice } from './livescreen';
+import { boardFacts, isDay, noRoom, webLimits, webLoad } from './webload';
+import { board } from './boards';
 import { WEB_COLORS, WEB_CSS, WEB_THEMES, WebItem, WebKind, WebPage, pageClient, pageOf, pageSpec, isInput } from './webpage';
 
 export interface WebHost {
@@ -12,6 +14,7 @@ export interface WebHost {
   values: () => ValueChoice[];
   parts: () => { part: CPart; label: string }[];
   done: (made: number) => void;
+  code: () => string; // the program as it is now
 }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
 const KINDS: [WebKind, string, string][] = [
@@ -84,6 +87,7 @@ export function openWebEditor(host: WebHost) {
       <select data-a="model"><option value="">${esc(t('Page toute prête…'))}</option>${MODELS.map(([n], i) => `<option value="${i}">${esc(t(n))}</option>`).join('')}</select></div>
       <div class="ph-case we-phone"><div class="ph-web"></div></div>
       <div class="we-right"></div></div>
+    <div class="we-load"></div>
     <div class="we-end"><span class="hint we-note"></span><button data-a="ok" class="primary">${esc(t('Mettre dans le programme'))}</button></div></div>`;
   document.body.appendChild(box);
   const q = <E extends HTMLElement>(s: string) => box.querySelector<E>(s)!;
@@ -109,6 +113,33 @@ export function openWebEditor(host: WebHost) {
     q<HTMLButtonElement>('[data-a=undo]').disabled = !past.length;
     q<HTMLButtonElement>('[data-a=redo]').disabled = !future.length;
     props();
+    weigh();
+  }
+  /** What the page asks of this board, and what it can no longer take. */
+  const code = host.code();
+  let limits = false;
+  function weigh() {
+    const l = webLoad({ title, theme, items }, code, first), more = noRoom(l), day = noRoom(l, true), f = boardFacts();
+    const ko = (n: number) => (n >= 1e6 ? (n / 1048576).toFixed(2).replace('.', ',') + ' Mo' : Math.round(n / 1024) + ' ko');
+    const bar = (id: string, name: string, n: number, max: number, text: string, tip: string) => {
+      const pc = Math.round((n * 100) / max), c = pc >= 97 ? 'bad' : pc >= 80 ? 'mid' : '';
+      return `<div class="we-g ${c}" data-g="${id}" title="${esc(t(tip))}"><span>${esc(t(name))}</span><b>${esc(text)}</b><div><i style="width:${Math.min(100, pc)}%"></i></div></div>`;
+    };
+    const said = !l.fits ? (l.flash > l.flashMax * 0.98 ? t('Trop gros pour cette carte : enlève des éléments ou des blocs.') : t('Trop de mémoire demandée : enlève des courbes sur 24 heures ou des éléments.'))
+      : l.items > l.itemsMax ? t('Trop d’éléments pour cette carte : la page sera lente.') : l.days > l.daysMax ? t('Trop de courbes sur 24 heures pour cette carte.') : '';
+    q('.we-load').innerHTML = `<div class="we-lt ${!l.fits ? 'bad' : said || more ? 'mid' : 'ok'}"><b>${esc(board.label)}</b><span>${esc(said || (more ? t(more) : t('Cette page convient à ta carte.')))}</span></div>
+      ${bar('items', 'Éléments', l.items, l.itemsMax, `${l.items} / ${l.itemsMax}`, 'Nombre d’éléments conseillé au plus sur cette carte')}
+      ${bar('ram', 'Mémoire au travail', l.ram, l.ramMax, `≈ ${ko(l.ram)} / ${ko(l.ramMax)}`, 'Estimation, Wi-Fi allumé et page ouverte. Une marge est gardée pour que la carte ne redémarre pas.')}
+      ${bar('flash', 'Programme', l.flash, l.flashMax, `≈ ${ko(l.flash)} / ${ko(l.flashMax)}`, 'Estimation du programme entier, page comprise')}
+      <div class="we-g plain" data-g="page" title="${esc(t('Temps estimé pour ouvrir la page sur un Wi-Fi ordinaire'))}"><span>${esc(t('Poids de la page'))}</span><b>≈ ${ko(l.page)} · ${l.seconds.toFixed(1).replace('.', ',')} s</b></div>
+      <button data-a="limits" aria-expanded="${limits}">${esc(t('Ce que cette carte ne peut pas faire'))}</button>
+      ${limits ? `<div class="we-no"><p>${f.cores === 2 ? esc(t('2 cœurs')) : esc(t('1 cœur'))} · ${f.mhz} MHz · ${f.ram} ${esc(t('ko de mémoire'))}</p>${webLimits().map(([a, b]) => `<div><b>${esc(t(a))}</b><span>${esc(t(b))}</span></div>`).join('')}</div>` : ''}`;
+    box.querySelectorAll<HTMLButtonElement>('[data-add]').forEach((b) => { b.disabled = !!more; b.title = more ? t(more) : ''; });
+    const copy = box.querySelector<HTMLButtonElement>('[data-a=copy]'), i = cur(), c = i && isDay(i) ? day || more : more;
+    if (copy) { copy.disabled = !!c; copy.title = c ? t(c) : ''; }
+    const d = box.querySelector<HTMLInputElement>('[data-f=day]');
+    if (d && !d.checked && day) { d.disabled = true; d.parentElement!.title = t(day); d.parentElement!.insertAdjacentHTML('afterend', `<p class="hint we-why">${esc(t(day))}</p>`); }
+    if (!l.fits) q<HTMLButtonElement>('[data-a=ok]').disabled = true;
   }
   function props() {
     const right = q('.we-right'), i = cur();
@@ -138,7 +169,8 @@ export function openWebEditor(host: WebHost) {
     q<HTMLButtonElement>('[data-a=ok]').disabled = !!twice || empty;
   }
   const free = (base: string) => { let s = base; for (let n = 2; items.some((i) => i.name === s); n++) s = `${base} ${n}`; return s; };
-  const add = (k: WebKind) => change(() => {
+  const full = () => !!noRoom(webLoad({ title, theme, items }, code, first));
+  const add = (k: WebKind) => !full() && change(() => {
     const d: Draft = { id: next++, kind: k, name: free(t(KINDS.find((x) => x[0] === k)![2])), color: WEB_COLORS[items.length % WEB_COLORS.length], ...(k === 'gauge' || k === 'slider' ? { min: 0, max: 100 } : {}) };
     const at = items.findIndex((i) => i.id === sel);
     items.splice(at < 0 ? items.length : at + 1, 0, d);
@@ -149,6 +181,7 @@ export function openWebEditor(host: WebHost) {
     if (a === 'close') return close();
     if (a === 'undo' && past.length) { future.push(snap()); back(past.pop()!); typing = ''; return draw(); }
     if (a === 'redo' && future.length) { past.push(snap()); back(future.pop()!); typing = ''; return draw(); }
+    if (a === 'limits') { limits = !limits; weigh(); return box.querySelector<HTMLElement>('[data-a=limits]')!.focus(); }
     if (a === 'ok') return save();
     if (n < 0) return;
     if (a === 'up' && n > 0) change(() => items.splice(n - 1, 0, ...items.splice(n, 1)));
