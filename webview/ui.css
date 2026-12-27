@@ -476,3 +476,23 @@ body.mate #phone { max-height: 96vh; }
 #prog-empty.aside { opacity: 0; pointer-events: none; }
 /* « Dessiner un écran » from the page Code: only what draws and wires a screen */
 :root body.drawing :is(#menubar, #docs, #home-open, #home, #run, #steps, [data-l=mini], #crumbs) { display: none !important; }
+
+/* ---------------- Large sizes (up to 200 %) and small windows: nothing on top of something else ---------------- */
+.kp-t { display: block; padding: 12px 14px 0; font-weight: 600; } #key-pick { position: fixed; inset: 0; z-index: 460; background: rgba(0, 0, 0, .4); display: flex; justify-content: center; align-items: flex-start; padding-top: min(12vh, 80px); } #key-pick .cp-it { grid-template-columns: 1fr auto; } #key-pick small { color: var(--muted); }
+:root body .cpart:focus-visible { outline: 3px solid var(--accent-text) !important; outline-offset: 6px; border-radius: 6px; } :root body .blocklySvg:focus-visible { outline: 2px solid var(--accent-text); outline-offset: -2px; } #splitter:focus-visible { background: var(--accent-text); }
+@media (max-width: 860px) {
+  :root body #toolbar { grid-template-columns: auto minmax(0, 1fr) auto; }
+  :root body #toolbar :is(#b-undo, #b-redo, #space-open) { display: none; }
+  :root body #toolbar #steps { justify-self: center; } :root body #toolbar #steps button { padding: 0 9px; }
+  :root body #toolbar #board { min-width: 84px; }
+  :root body #menubar { overflow-x: auto; scrollbar-width: none; } :root body #menubar #find-all { flex: none; }
+  :root body #ctx-opts { overflow-x: auto; scrollbar-width: none; } :root body #ctx-opts > * { flex: none; }
+}
+@media (max-width: 720px) { :root body #toolbar #steps button span { display: none; } :root body #toolbar #plugged { font-size: 0; gap: 0; } :root body #toolbar #run { padding: 0 10px; } .insp-row { flex-wrap: wrap; } }
+@media (max-height: 640px) {
+  :root body #tool-col { max-height: calc(100% - 16px); display: grid; grid-auto-flow: column; grid-template-rows: repeat(5, 34px); overflow: auto; } :root body #tool-col .tc-sep { display: none; }
+  :root body:not([data-step=programmer], [data-step=simuler]) #stage-wrap:has(#tool-col) #stage { left: 118px; }
+  :root body:is([data-step=programmer], [data-step=simuler], [data-step=envoyer]) #tool-col { display: none; }
+  .hm-nav { overflow-y: auto; } .cp-list { max-height: 45vh; } .mb-drop { max-height: calc(100vh - 16px); overflow-y: auto; }
+}
+:root body[data-step=envoyer] :is(#tabs, #stage-wrap, #circuit-bar) { visibility: hidden; } /* under the page of the sending: not for Tab either */

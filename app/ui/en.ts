@@ -2053,4 +2053,7 @@ export const EN_APP: Record<string, string> = {
   "Tes variables sont dans « Valeur ».": "Your variables are in “Value”.",
   "Il n’y a pas encore d’écran : choisis un modèle, ou ajoute un écran dans « Branchements ».": "There is no screen yet: choose a template, or add a screen in “Wiring”.",
   "Il faut setup() et loop() dans le programme pour y mettre l’écran.": "The program needs setup() and loop() to put the screen in it.",
+  "Taille de l’appli": "Size of the app",
+  "Textes, boutons, blocs et fenêtres grandissent ensemble. Partout : Ctrl et + ou −, Ctrl+0 pour revenir à 100 %.": "Texts, buttons, blocks and windows grow together. Everywhere: Ctrl and + or −, Ctrl+0 to go back to 100 %.",
+  "Hauteur de la sortie": "Height of the output",
 };

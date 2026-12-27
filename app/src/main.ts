@@ -757,6 +757,8 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     }
     return out;
   },
+  /** The size of everything in the window (100 to 200 %). */
+  size: (k: number) => { const z = Math.min(2, Math.max(0.8, Number(k) || 1)); void store.update('studio.zoom', z); for (const w of BrowserWindow.getAllWindows()) if (w === win || w.webContents.getURL() === 'about:blank') w.webContents.setZoomFactor(z); return z; },
   set: (name: string, value: unknown) => {
     if (!(name in DEFAULTS)) return;
     void store.update('studio.settings', { ...(store.get<object>('studio.settings') ?? {}), [name]: value });
@@ -818,6 +820,7 @@ app.whenReady().then(() => {
   win.removeMenu();
   if (size.max && !process.env.BLOCS_DATA) win.maximize();
   win.once('ready-to-show', () => win.show());
+  win.webContents.on('did-finish-load', () => win.webContents.setZoomFactor(store.get<number>('studio.zoom') ?? 1));
   win.webContents.on('console-message', (e) => e.level === 'error' && journal!.add('Erreur de la fenêtre', `${e.message} (${path.basename(e.sourceId ?? '')}:${e.lineNumber})`));
   win.webContents.on('render-process-gone', (_e, d) => journal!.add('Fenêtre arrêtée', d.reason));
   // the tools of the browser, for looking into a problem
@@ -832,6 +835,7 @@ app.whenReady().then(() => {
   const out = new Set<BrowserWindow>();
   win.webContents.on('did-create-window', (w, d) => {
     out.add(w);
+    w.webContents.setZoomFactor(store.get<number>('studio.zoom') ?? 1);
     w.removeMenu();
     win.webContents.setBackgroundThrottling(false); // what they show is drawn by the main window, even hidden
     w.webContents.setWindowOpenHandler(outside);

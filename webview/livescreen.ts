@@ -533,7 +533,7 @@ export function openLiveScreen(host: LiveHost) {
   const more = new Set<string>(); // the other chosen elements, besides `sel`
   let guides: { v?: number; h?: number }[] = [], frameNow: { x: number; y: number; w: number; h: number } | null = null;
   let tool: 'sel' | 'rect' | 'circle' | 'line' | 'bar' | 'pipette' = 'sel', tab = remember('tab') || 'layers', grid = remember('grid') === '1', shown = { rows: '', pages: '' };
-  let full = remember('mini') !== '1' && innerWidth > 700;
+  let full = remember('mini') !== '1' && innerWidth > 560;
   const stage = $('.lv-stage'), panel = $('.lv-panel'), strip = $('.lv-pages');
   const locked = (b: B) => !!layerInfo(b.id).l;
   const view = () => views[cur];

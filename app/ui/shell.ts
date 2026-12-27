@@ -41,6 +41,7 @@ import { EditorState } from '@codemirror/state';
 import type { ViewUpdate } from '@codemirror/view';
 
 import { outButton, outOf, outs, takeOut, where } from './outs';
+import { enter, initKeyNav, slides } from '../../webview/keynav';
 import { $, S, askName, call, confirm_, esc, modal, studio, toast, type Port } from './base';
 
 /* ---------- pages ---------- */
@@ -117,6 +118,8 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
+  if (e.data?.shell === 'zone') return enter($('#rail')); // past the last area of a page: the bar on the left
+  if (e.data?.shell === 'size' && e.source === frames.get('blocsArduino')?.contentWindow) return void resize(Number(e.data.k));
   if (/^(board|tool|out|ota|pins|boardPic|circuit)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
@@ -1411,6 +1414,8 @@ function drawSettings() {
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
     <h2>Langue</h2><label class="line">Langue de l’appli <select id="g-lang" aria-label="Langue de l’appli"><option value="fr"${lang === 'fr' ? ' selected' : ''}>Français</option><option value="en"${lang === 'en' ? ' selected' : ''}>English</option></select></label>
     <p class="hint">Toute l’appli change : blocs, code, aide, messages. Le code que tu écris ne change pas.</p>
+    <h2>Taille de l’appli</h2><div id="g-size"><div class="seg" role="radiogroup" aria-label="Taille de l’appli">${SIZES.map((k) => `<button data-zoom="${k}" role="radio" aria-checked="${k === zoomNow()}">${Math.round(k * 100)} %</button>`).join('')}</div></div>
+    <p class="hint">Textes, boutons, blocs et fenêtres grandissent ensemble. Partout : Ctrl et + ou −, Ctrl+0 pour revenir à 100 %.</p>
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
     ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('lineErrors', '<b>Écrire les erreurs au bout de la ligne</b> Avec le bouton « Réparer » quand c’est possible.')}${box('quickCheck', '<b>Chercher les erreurs évidentes sans compiler</b> Point-virgule oublié, parenthèse, faute de frappe : une demi-seconde après la dernière touche, sur toutes les cartes.')}${box('selBar', '<b>Proposer des transformations quand je choisis des lignes</b> Aussi avec un clic droit ou Alt+Entrée.')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
@@ -1447,6 +1452,7 @@ function animDemo() {
   move(b, [{ scale: '.9' }, { scale: '1.08', offset: 0.5 }, { scale: '1' }], 320);
   move(w, [{ opacity: 0, translate: '-118px 0', scale: '.15' }, { opacity: 1, translate: '0 0', scale: '1' }], 420);
 }
+$('#p-reglages').addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-zoom]'); if (b) void resize(Number(b.dataset.zoom)); });
 $('#p-reglages').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest<HTMLElement>('[data-anim]');
   if (!b) return;
@@ -1520,9 +1526,43 @@ function themeNow() {
 }
 window.addEventListener('storage', () => setTimeout(themeNow, 50));
 
+/* ---------- from one area to the next: F6 ---------- */
+const inFrame = () => (pageNow() === 'blocs' || pageNow() === 'biblio' ? $<HTMLIFrameElement>(`#p-${pageNow()} iframe`) : null);
+initKeyNav({
+  areas: () => ['#rail', ...(inFrame() ? [] : [`#p-${pageNow()} > .tools`, '#c-head', '#c-side', '#c-ed .cm-content', '#c-ed2 .cm-content', '#c-out', '#s-find', '#s-all', '#s-form', ...(/code|serie/.test(pageNow()) ? [] : [`#p-${pageNow()}`])])],
+  out: (d) => {
+    const f = inFrame();
+    if (!f || (d < 0 && pageNow() === 'biblio')) return false;
+    f.focus(), f.contentWindow?.postMessage({ type: 'zone', d }, '*');
+    return true;
+  },
+  top: () => (document.querySelector('dialog[open]') as HTMLElement | null),
+  lines: '#c-side li[data-at]',
+});
+slides($('#c-split'), 'Hauteur de la sortie', false, (d) => $('#p-code').style.setProperty('--out', Math.max(90, Math.min(innerHeight * 0.7, $('#c-out').offsetHeight - d)) + 'px'));
+
+/* ---------- the size of everything ---------- */
+const SIZES = [1, 1.1, 1.25, 1.5, 1.75, 2];
+const prefsNow = () => { try { return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}'); } catch { return {}; } };
+const zoomNow = (): number => prefsNow().zoom ?? 1;
+async function resize(k: number) {
+  localStorage.setItem('blocs-prefs', JSON.stringify({ ...prefsNow(), zoom: k, size: undefined })); // the blocks read it too
+  await call('size', k);
+  if (pageNow() === 'reglages') $('#g-size').querySelectorAll<HTMLElement>('[data-zoom]').forEach((b) => b.setAttribute('aria-checked', String(Number(b.dataset.zoom) === k)));
+  $('.zoomed')?.remove();
+  const n = document.createElement('div');
+  n.className = 'zoomed', n.setAttribute('role', 'status'), (n.textContent = Math.round(k * 100) + ' %');
+  document.body.append(n), setTimeout(() => n.remove(), 1200);
+  setTimeout(drawPlot, 60);
+}
+const sizeStep = (d: number) => { const now = zoomNow(), l = d > 0 ? SIZES.filter((x) => x > now + 0.01) : SIZES.filter((x) => x < now - 0.01).reverse(); if (d === 0) void resize(1); else if (l.length) void resize(l[0]); };
+// the size that only the blocks had becomes the one of the whole app
+if (prefsNow().size > 1 && !prefsNow().zoom) void resize(prefsNow().size >= 1.4 ? 1.5 : 1.25);
+
 /* ---------- state bar, keys, files dropped ---------- */
 $('#bar').innerHTML = `<span id="b-name"></span><span id="b-work"></span><span class="fill"></span><span id="b-port"></span>`;
 function keys(e: KeyboardEvent) {
+  if (e.key === 'Escape' && $('#menu')) return void (e.preventDefault(), e.stopPropagation(), $('#menu').remove());
   const page = outOf(e)?.page ?? pageNow();
   if (e.key === 'F11' && !outOf(e) && !(page === 'code' && debugging())) return void (e.preventDefault(), e.stopPropagation(), setZen());
   if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
@@ -1530,6 +1570,9 @@ function keys(e: KeyboardEvent) {
   if (page === 'code' && e.altKey && !e.ctrlKey && e.key === 'Enter' && ed?.hasFocus) { const c = ed.coordsAtPos(ed.state.selection.main.head); return e.preventDefault(), e.stopPropagation(), c ? codeMenu(ed, c.left, c.bottom + 4) : undefined; }
   if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
   const k = e.key.toLowerCase(), n = /^Digit([1-6])$/.exec(e.code)?.[1], stop = () => (e.preventDefault(), e.stopPropagation());
+  if (k === '+' || k === '=' || e.code === 'NumpadAdd') return stop(), sizeStep(1);
+  if (k === '-' || e.code === 'NumpadSubtract' || (e.code === 'Digit6' && k === '-')) return stop(), sizeStep(-1);
+  if (e.code === 'Digit0' || e.code === 'Numpad0') return stop(), sizeStep(0);
   if (n) return stop(), void go(PAGES[Number(n) - 1][0]);
   if (e.shiftKey && k === 'o' && page === 'code') return stop(), void functions();
   if (e.shiftKey && page === 'code' && k === 'h' && !$('dialog')) return stop(), $('#c-past').click();

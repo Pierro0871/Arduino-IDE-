@@ -110,6 +110,8 @@ import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './
 import { type ValueChoice, closeLiveScreen, openLiveScreen, paintView, screenGrid, screenKind, screenViews } from './livescreen';
 import { FX_PARTS } from './fx';
 import { openFxGallery } from './fxgallery';
+import { blockKeys } from './blockkeys';
+import { goArea, initKeyNav, slides } from './keynav';
 import { tipOf } from './fluid';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
@@ -3036,13 +3038,13 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean; glass?: boolean; motion?: number };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; zoom?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean; glass?: boolean; motion?: number };
   } catch {
     return {};
   }
 })();
 function applyPrefs() {
-  const size = prefs.size ?? 1;
+  const size = STUDIO ? 1 : prefs.size ?? 1; // in the app, the whole window grows
   document.body.style.setProperty('--ui-zoom', String(size));
   document.body.classList.toggle('contrast', !!prefs.contrast);
   setGlass(prefs.glass !== false && !prefs.contrast);
@@ -3057,14 +3059,14 @@ function savePrefs() {
   applyPrefs();
 }
 // the setting of the animations can also come from the page « Réglages » of the app
-addEventListener('storage', (e) => { if (e.key === 'blocs-prefs') prefs.motion = chosen(); });
+addEventListener('storage', (e) => { if (e.key !== 'blocs-prefs') return; prefs.motion = chosen(); try { (prefs.zoom = JSON.parse(e.newValue ?? '{}').zoom), delete prefs.size; } catch { /* unreadable */ } });
 function prefsDialog() {
   document.getElementById('prefs-dlg')?.remove();
   const box = document.createElement('div');
   box.id = 'prefs-dlg';
   box.innerHTML = `<div class="dr-panel share-panel"><div class="dr-head"><b>${esc(t('Préférences'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div class="share-row"><div><b>${esc(t('Taille du texte'))}</b></div><div class="insp-row">
-      ${[[1, t('Normale')], [1.2, t('Grande')], [1.4, t('Très grande')]].map(([v, l]) => `<button data-a="size" data-v="${v}" class="${prefs.size === v || (!prefs.size && v === 1) ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
+      ${(STUDIO ? [[1, '100 %'], [1.25, '125 %'], [1.5, '150 %'], [1.75, '175 %'], [2, '200 %']] : [[1, t('Normale')], [1.2, t('Grande')], [1.4, t('Très grande')]]).map(([v, l]) => `<button data-a="size" data-v="${v}" class="${((STUDIO ? prefs.zoom : prefs.size) ?? 1) === v ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Interface'))}</b><div class="hint">${esc(t('Simple : l’essentiel pour débuter. Tes projets ne changent pas, et la recherche trouve toujours tout.'))}</div></div><div class="insp-row">
       ${[[1, t('Simple')], [0, t('Complète')]].map(([v, l]) => `<button data-a="ui" data-v="${v}" class="${!!prefs.simple === !!v ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Effet verre'))}</b><div class="hint">${esc(t('Panneaux transparents et arrondis. Éteins-le si l’appli est lente. Le contraste renforcé l’éteint aussi.'))}</div></div>
@@ -3079,7 +3081,7 @@ function prefsDialog() {
       <label><input type="checkbox" data-a="pinout"${prefs.pinout === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Contrôle après l’envoi'))}</b><div class="hint">${esc(t('Écoute la carte quelques secondes et dit si ton programme tourne. La copie envoyée écrit « @tourne » dans le moniteur série les 15 premières secondes.'))}</div></div>
       <label><input type="checkbox" data-a="check"${prefs.check === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
-    <p class="hint">${esc(t('Navigation au clavier : Tab pour passer d’un bouton à l’autre, Entrée pour l’activer. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
+    <p class="hint">${esc(t('Navigation au clavier : F6 passe d’une zone à l’autre, Tab d’un bouton à l’autre, Entrée l’active. Dans les blocs : flèches, Entrée et A. Les raccourcis sont dans la liste ⌨ (touche ?).'))}</p></div>`;
   document.body.appendChild(box);
   box.onclick = (e) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-a]');
@@ -3087,6 +3089,7 @@ function prefsDialog() {
     if (el.dataset.a === 'close') return box.remove();
     if (el.dataset.a === 'ui') return setInterface(el.dataset.v === '1'), prefsDialog();
     if (el.dataset.a === 'motion') return (prefs.motion = Number(el.dataset.v)), savePrefs(), setLevel(), prefsDialog();
+    if (el.dataset.a === 'size' && STUDIO) return (prefs.zoom = Number(el.dataset.v)), tellApp({ shell: 'size', k: prefs.zoom }), prefsDialog();
     if (el.dataset.a === 'size') prefs.size = Number(el.dataset.v);
     if (el.dataset.a === 'size' || el.dataset.a === 'contrast') {
       if (el.dataset.a === 'size') prefsDialog();
@@ -3403,6 +3406,12 @@ document.addEventListener('pointerdown', (e) => {
 
 $('#kbd-help').onclick = () => toggleShortcuts();
 const SHORTCUTS: [string, string][] = [
+  ['<kbd>F6</kbd> / <kbd>Maj</kbd>+<kbd>F6</kbd>', 'Passer à la zone suivante ou précédente : menus, blocs, montage, panneaux…'],
+  ['Blocs : flèches', 'Aller d’un bloc à l’autre. → entre dans ses valeurs, ← en sort.'],
+  ['Blocs : <kbd>Entrée</kbd>', 'Tout ce qu’on peut faire avec le bloc : changer un nombre, ajouter dedans, déplacer…'],
+  ['Blocs : <kbd>A</kbd>', 'Ajouter un bloc après celui qui est choisi.'],
+  ['Blocs : <kbd>Alt</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd>', 'Monter ou descendre le bloc d’une place.'],
+  ['Montage : <kbd>Tab</kbd>, puis <kbd>Entrée</kbd>', 'Choisir un composant, puis relier une broche ou enlever un fil.'],
   ['Glisser le rond vert d’une extrémité de fil', 'Le brancher sur une autre broche. Le lâcher dans le vide le décâble (Ctrl+Z pour revenir).'],
   ['Clic sur un fil, puis <kbd>Suppr</kbd>', 'Supprimer le fil.'],
   ['Clic sur un composant, puis <kbd>Suppr</kbd>', 'Supprimer le composant.'],
@@ -3428,6 +3437,7 @@ const SHORTCUTS: [string, string][] = [
   ['<kbd>Ctrl</kbd>+<kbd>E</kbd>', 'Montrer ou cacher le C++ à côté des blocs.'],
   ['<kbd>Ctrl</kbd>+<kbd>F</kbd>', 'Chercher un bloc dans le programme.'],
   ['Dans un texte : <kbd>Ctrl</kbd>+<kbd>A</kbd> / <kbd>C</kbd> / <kbd>X</kbd> / <kbd>V</kbd> / <kbd>Z</kbd>', 'Tout choisir, copier, couper, coller, annuler.'],
+  ...(STUDIO ? [['<kbd>Ctrl</kbd> et <kbd>+</kbd> / <kbd>−</kbd> / <kbd>0</kbd>', 'Agrandir ou réduire toute l’appli, revenir à 100 %.'] as [string, string]] : []),
   ['<kbd>?</kbd> ou <kbd>F1</kbd>', 'Afficher ou masquer cette liste.'],
 ];
 const shortcutsBox = document.createElement('div');
@@ -9050,6 +9060,12 @@ function scoreBlock(entry: { text: string; words: string[]; mine: boolean }, wor
   }
   return score;
 }
+/** The blocks of the shelves for these words, best first; all of them without words. */
+function shelf(q: string) {
+  const words = fold(q).split(/[^a-z0-9]+/).filter(Boolean);
+  blockIndex ??= buildBlockIndex();
+  return words.length ? blockIndex.map((x) => ({ x, s: scoreBlock(x, words) })).filter((h) => h.s > 0).sort((a, b) => b.s - a.s).map((h) => h.x) : blockIndex;
+}
 function showBlockSearch(q: string) {
   const tb = ws.getToolbox() as Blockly.Toolbox | null;
   const flyout = tb?.getFlyout();
@@ -10830,3 +10846,14 @@ function searchBlocks() {
 new MutationObserver((muts) => {
   for (const m of muts) for (const n of Array.from(m.addedNodes)) if (n instanceof HTMLElement && n.querySelector?.(':scope > .dr-panel')) setTimeout(() => n.classList.add('shown'), 250);
 }).observe(document.body, { childList: true });
+
+/* ---------------- Everything with the keyboard ---------------- */
+blockKeys(ws, ed, { t, shelf, menu: (items, x, y) => popMenu(items, x, y), busy: () => !!runner });
+initKeyNav({
+  areas: () => ['#studio-bar', ...(document.getElementById('home') ? ['#home'] : document.querySelector('#live-scr.full') ? ['.lv-head', '.lv-tools', '.lv-stage', '.lv-side', '.lv-pages'] : ['#menubar', '#toolbar', '#ctx-opts', '#docs', '#tabs', '#tool-col', '#stage', '.blocklyToolboxDiv', '.blocklySvg', '#dock', '#send-page', '#statusbar'])],
+  out: (d) => { if (!STUDIO || IS_MATE || window.parent === window) return false; tellApp({ shell: 'zone', d }); return true; },
+  top: () => { const l = Array.from(document.querySelectorAll<HTMLElement>('body > :has(> .dr-panel), #cmd-pal, #key-pick')).filter((b) => b.offsetWidth && b.id !== 'shortcuts' && !b.classList.contains('win-side') && !b.classList.contains('win-full')); return l.at(-1); },
+  lines: '.pg, .pv-card, .cp-row, #issues li[data-part]',
+});
+addEventListener('message', (e) => { if (e.data?.type === 'zone') goArea(e.data.d, e.data.d > 0 ? 'start' : 'end'); });
+slides($('#splitter'), t('Largeur des panneaux'), true, (d) => (setDock($('#dock').offsetWidth - d), Blockly.svgResize(ws)));

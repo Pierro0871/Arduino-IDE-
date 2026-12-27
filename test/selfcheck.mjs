@@ -342,4 +342,21 @@ for (const p of [{ type: 'oled' }, { type: 'oled', oledRows: 32 }, { type: 'tft'
   assert(R.contrast(R.readable(0xffff00, 0xffffff), 0xffffff) >= 4.5 && Math.round(R.contrast(0, 0xffffff)) === 21);
 }
 
+/* the blocks with the keyboard: reading order, one place up or down, out of the block around */
+{
+  const { createRequire } = await import('node:module');
+  const fs = await import('node:fs'), out = 'dist/_keys.cjs';
+  await esbuild.build({ stdin: { contents: "export * from './webview/blockkeys'; export * as Blockly from 'blockly';", resolveDir: process.cwd(), loader: 'ts' }, bundle: true, platform: 'node', packages: 'external', format: 'cjs', outfile: out, logLevel: 'error' });
+  const K = createRequire(import.meta.url)(process.cwd() + '/' + out), ws = new K.Blockly.Workspace();
+  fs.rmSync(out);
+  const say = (id, next, inside) => ({ type: 'text_print', id, ...(next ? { next: { block: next } } : {}) });
+  K.Blockly.serialization.blocks.append({ type: 'controls_repeat_ext', id: 'r', inputs: { DO: { block: say('a', say('b')) } }, next: { block: say('c') } }, ws);
+  const order = () => K.lines(ws).map((b) => b.id).join('');
+  assert.equal(order(), 'rabc');
+  assert(K.shift(ws.getBlockById('b'), -1)), assert.equal(order(), 'rbac');
+  assert(K.shift(ws.getBlockById('a'), 1)), assert.equal(order(), 'rbac'), assert.equal(ws.getBlockById('a').getSurroundParent(), null); // out of the loop, before « c »
+  assert(K.shift(ws.getBlockById('a'), 1)), assert.equal(order(), 'rbca');
+  assert(!K.shift(ws.getBlockById('a'), 1) && !K.shift(ws.getBlockById('r'), -1)), assert.equal(order(), 'rbca');
+}
+
 console.log('selfcheck OK');

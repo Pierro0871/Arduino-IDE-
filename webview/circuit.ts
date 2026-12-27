@@ -1564,7 +1564,7 @@ export class CircuitEditor {
     requestAnimationFrame(() => this.fit());
   }
 
-  private changed() {
+  changed() {
     this.computeLinks();
     this.refresh();
     this.onChange();
@@ -1962,6 +1962,7 @@ export class CircuitEditor {
     const wrap = document.createElement('div');
     wrap.className = 'cpart';
     wrap.dataset.id = id;
+    wrap.tabIndex = 0, wrap.setAttribute('role', 'group'); // reached with Tab, wired with Enter (blockkeys.ts)
     wrap.style.left = x + 'px';
     wrap.style.top = y + 'px';
     wrap.appendChild(el);
@@ -2136,8 +2137,10 @@ export class CircuitEditor {
   }
 
   private draw() {
+    this.els.get(UNO)?.wrap.setAttribute('aria-label', 'Arduino');
     // Part positions & rotation
     for (const p of this.circuit.parts) {
+      this.els.get(p.id)?.wrap.setAttribute('aria-label', partLabel(this.circuit, p));
       const entry = this.els.get(p.id);
       if (!entry) continue;
       entry.wrap.style.left = p.x + 'px';
