@@ -393,7 +393,7 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   // « Dessiner un écran »: a file and two calls, without touching what the program already has
   const D = await load('ui/drawn.ts'), main = 'int temp = 20;\nString nom = "x";\nconst int L = 4;\nvoid setup() {\n  Serial.begin(9600);\n}\nvoid loop() {\n  temp++;\n}\n', files = { 'p.ino': main };
   assert.deepEqual(D.varsOf(files).map((v) => v.name).filter((n) => n !== 'L'), ['temp', 'nom']);
-  const { text, loop } = D.screenFile('// Code généré par Blocs Arduino\nfloat temp = 0;\nconst int L = 9;\nvoid setup() {\n  Serial.begin(9600);\n  montre(L);\n}\nvoid loop() {\n  montre(temp);\n}\n', files, 'p.ino', { temp: 'temp' });
+  const { text, loop } = D.screenFile('// Code généré par Arduino IDE ++\nfloat temp = 0;\nconst int L = 9;\nvoid setup() {\n  Serial.begin(9600);\n  montre(L);\n}\nvoid loop() {\n  montre(temp);\n}\n', files, 'p.ino', { temp: 'temp' });
   assert(loop && /void ecranDemarre\(\)/.test(text) && /void ecranAffiche\(\)/.test(text) && !/float temp/.test(text) && !/Serial\.begin/.test(text) && /montre\(LEcr\)/.test(text) && /montre\(temp\)/.test(text));
   const once = D.withCalls(main, true);
   assert(/begin\(9600\);\n  ecranDemarre\(\);/.test(once) && /temp\+\+;\n  ecranAffiche\(\);/.test(once)), assert.equal(D.withCalls(once, true), once);

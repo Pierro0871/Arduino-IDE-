@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Ruban de LEDs WS2812 (NeoPixel) : 3 octets par LED (vert, rouge, bleu), envoyés à 800 kHz
 void rubanEnvoyer(uint8_t broche, const uint8_t *donnees, uint16_t octets) {

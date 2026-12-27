@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Transforme un nombre en texte : 3 → "3", 2.5 → "2,5"
 String texte(const String &s) { return s; }

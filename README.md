@@ -2,11 +2,11 @@
 
 Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **blocs puzzle** (Blockly), voir le code C++ généré, et **simuler le montage** (LEDs, boutons, buzzer, potentiomètre, afficheur 7 segments) directement dans l’IDE, sans carte.
 
-**📘 [Le guide complet en PDF](docs/Blocs-Arduino-guide.pdf)** : toutes les fonctions, 10 tutos en images, des liens cliquables partout.
+**📘 [Le guide complet en PDF](docs/Arduino-IDE-plus-plus-guide.pdf)** : toutes les fonctions, 10 tutos en images, des liens cliquables partout.
 
 ## Arduino IDE ++ : le logiciel indépendant (Windows)
 
-Arduino IDE ++ (avant : Blocs Studio) contient tout Blocs Arduino, sans l’Arduino IDE : les blocs, le montage, la simulation, un éditeur C++, le moniteur et le traceur série, les cartes et les bibliothèques.
+Arduino IDE ++ (avant : Blocs Studio) fonctionne tout seul, sans l’Arduino IDE : les blocs, le montage, la simulation, un éditeur C++, le moniteur et le traceur série, les cartes et les bibliothèques.
 
 1. Télécharge `Arduino-IDE-plus-plus-Installation-….exe` dans la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest), puis ouvre-le.
 2. Windows peut afficher « éditeur inconnu » : clique sur **Informations complémentaires**, puis **Exécuter quand même**.
@@ -51,7 +51,7 @@ Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exis
    - Windows : `C:\Users\<toi>\.arduinoIDE\plugins\`
    - macOS / Linux : `~/.arduinoIDE/plugins/`
 3. Relance l’Arduino IDE. Un bouton **Blocs** apparaît dans la barre d’état en bas à gauche
-   (ou `Ctrl+Maj+P` → « Blocs Arduino : ouvrir l’éditeur de blocs »).
+   (ou `Ctrl+Maj+P` → « Arduino IDE ++ : ouvrir l’éditeur de blocs »).
 
 ## Utilisation
 
@@ -226,15 +226,15 @@ Blocs du montage pour l'écran OLED : texte placé au pixel près (taille 1 à 4
 
 ## Mettre à jour l'extension
 
-« ⟳ Mise à jour » (dans la barre du bas de l'Arduino IDE, à côté de « Blocs », ou commande « Blocs Arduino : chercher une mise à jour ») cherche la dernière version publiée sur GitHub (Releases du dépôt). Si elle est plus récente, elle est téléchargée dans le dossier des plugins de l'Arduino IDE ; l'IDE se ferme puis se rouvre tout seul (il demande d'abord d'enregistrer les fichiers modifiés ; si tu annules, il ne redémarre pas). Chaque redémarrage est noté dans `%USERPROFILE%\.arduinoIDE\blocs-arduino-maj.log`. L'ancienne version n'est retirée qu'une fois la nouvelle enregistrée.
+« ⟳ Mise à jour » (dans la barre du bas de l'Arduino IDE, à côté de « Blocs », ou commande « Arduino IDE ++ : chercher une mise à jour ») cherche la dernière version publiée sur GitHub (Releases du dépôt). Si elle est plus récente, elle est téléchargée dans le dossier des plugins de l'Arduino IDE ; l'IDE se ferme puis se rouvre tout seul (il demande d'abord d'enregistrer les fichiers modifiés ; si tu annules, il ne redémarre pas). Chaque redémarrage est noté dans `%USERPROFILE%\.arduinoIDE\blocs-arduino-maj.log`. L'ancienne version n'est retirée qu'une fois la nouvelle enregistrée.
 
 ## Bibliothèques Arduino
 
-« 📚 Bibliothèques Arduino » ouvre une page entière de l'IDE (depuis la fenêtre d'accueil, le bouton de Blocs ou la commande « Blocs Arduino : bibliothèques »). Elle liste les bibliothèques installées (avec un filtre) avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
+« 📚 Bibliothèques Arduino » ouvre une page entière de l'IDE (depuis la fenêtre d'accueil, le bouton de Blocs ou la commande « Arduino IDE ++ : bibliothèques »). Elle liste les bibliothèques installées (avec un filtre) avec leur version et leur taille, signale celles qui ont une nouvelle version, et permet de les mettre à jour une par une ou toutes d'un coup, de les supprimer (avec confirmation), d'en chercher et d'en installer. Une barre et un journal montrent l'avancement ; en haut, la place prise par les bibliothèques et l'espace libre du disque. Tout passe par arduino-cli (fourni avec l'Arduino IDE).
 
 ## Fenêtre d'accueil
 
-Au démarrage de l'Arduino IDE, l'accueil s'affiche en premier : projet vide, assistant, jeux, exemples en images, mes projets, leçons, « Écrire en C++ », et « Carte et réglages » (ma carte, bibliothèques, mise à jour, préférences). Ton choix ouvre un **nouveau programme** dans une nouvelle fenêtre, puis l'ancienne se ferme ; « Reprendre mon dernier programme » garde celui d'avant. Décoche « Afficher l'accueil au démarrage » pour ne plus le voir ; il reste accessible par 🏠 ou par la commande « Blocs Arduino : accueil » (Ctrl+Maj+P).
+Au démarrage de l'Arduino IDE, l'accueil s'affiche en premier : projet vide, assistant, jeux, exemples en images, mes projets, leçons, « Écrire en C++ », et « Carte et réglages » (ma carte, bibliothèques, mise à jour, préférences). Ton choix ouvre un **nouveau programme** dans une nouvelle fenêtre, puis l'ancienne se ferme ; « Reprendre mon dernier programme » garde celui d'avant. Décoche « Afficher l'accueil au démarrage » pour ne plus le voir ; il reste accessible par 🏠 ou par la commande « Arduino IDE ++ : accueil » (Ctrl+Maj+P).
 
 ## Adresse I2C, rétroéclairage, luminosité
 
@@ -242,7 +242,7 @@ Dans l'inspecteur d'un LCD I2C ou d'un OLED, « Adresse I2C » choisit l'adresse
 
 ## Signaler un problème
 
-Fenêtre d'accueil → « Signaler un problème », ou commande « Blocs Arduino : signaler un problème » : la page GitHub d'un nouveau rapport s'ouvre, déjà remplie avec la version, l'IDE, le système, les cartes branchées et le journal des mises à jour (ton dossier personnel est remplacé par ~). Il reste à décrire le problème. Il faut être connecté à GitHub.
+Fenêtre d'accueil → « Signaler un problème », ou commande « Arduino IDE ++ : signaler un problème » : la page GitHub d'un nouveau rapport s'ouvre, déjà remplie avec la version, l'IDE, le système, les cartes branchées et le journal des mises à jour (ton dossier personnel est remplacé par ~). Il reste à décrire le problème. Il faut être connecté à GitHub.
 
 ## Comment câbler chaque broche
 
@@ -476,3 +476,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.24.0** : les écrans. Dans le Studio, « Couleurs et tailles » change toutes les pages d’un coup (fond clair possible sur un écran couleur), avec un aperçu avant ; « Vérifier toutes les pages » contrôle tout avec les plus petites et les plus grandes valeurs, et corrige en un clic ; « Mes pages » garde une page et la remet dans un autre projet, à la taille de son écran ; « Fluidité » donne une estimation pour ta carte ESP32 et son écran couleur.
 - **4.25.0** : blocs et montage. « Pannes à essayer » (Simulation) débranche un fil, enlève un composant ou fausse une mesure pendant que le programme tourne ; « Alléger mes blocs » (Blocs) trouve ce qui est répété ou inutile, avec l’avant et l’après ; le fil sous la souris s’allume avec le nom de ses deux bouts ; les blocs d’une bibliothèque marchent avec bien plus de bibliothèques (U8g2, IRremote, FastLED, DallasTemperature…) et se branchent entre eux tout seuls.
 - **4.26.0** : code et carte (Arduino IDE ++). « Réglages en direct sur la carte » (Outils) transforme les nombres de ton programme en curseurs pendant qu’il tourne, puis garde les bons dans le code ; « Mesures gardées » (Série) enregistre pendant des jours, à revoir en courbes ou dans Excel ; « Réparer plusieurs erreurs » montre chaque réparation avant et après, à cocher, puis revérifie.
+- **4.26.1** : un seul nom partout, **Arduino IDE ++** : l’extension, les menus, le code écrit, le guide PDF et les pages GitHub. Tes projets, tes réglages et les mises à jour continuent comme avant.

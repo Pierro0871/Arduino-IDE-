@@ -52,7 +52,7 @@ export function activate(context: vscode.ExtensionContext) {
   void atStart(context);
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
   item.text = '$(extensions) Blocs';
-  item.tooltip = 'Ouvrir l’éditeur de blocs Arduino';
+  item.tooltip = 'Ouvrir l’éditeur de blocs';
   item.command = 'blocsArduino.open';
   item.show();
   context.subscriptions.push(item);
@@ -62,7 +62,7 @@ export function activate(context: vscode.ExtensionContext) {
   if (vscode.workspace.getConfiguration('blocsArduino').get('autoUpdate', true)) setTimeout(() => void checkUpdate(context, true), 15000);
   const upd = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
   upd.text = '$(sync) Mise à jour';
-  upd.tooltip = 'Chercher une nouvelle version de Blocs Arduino et l’installer';
+  upd.tooltip = 'Chercher une nouvelle version de Arduino IDE ++ et l’installer';
   upd.command = 'blocsArduino.checkUpdate';
   upd.show();
   context.subscriptions.push(upd);
@@ -392,7 +392,7 @@ async function quickUpload(context: vscode.ExtensionContext, webview: vscode.Web
   if (!r.ok || !signed) again();
   if (r.ok && STUDIO) void vscode.commands.executeCommand('blocsStudio.sent', msg.code, fqbn, quick.buildOf(fqbn)); // what the board has now
   if (!r.ok && r.text) {
-    output ??= vscode.window.createOutputChannel('Blocs Arduino');
+    output ??= vscode.window.createOutputChannel('Arduino IDE ++');
     output.appendLine(r.text);
   }
   const fix = r.ok ? null : explainFix(r.text);
@@ -435,7 +435,7 @@ async function upload(code: string, fqbn: string, big = false) {
   // a quick check first (libraries and board support, without compiling): the IDE's own upload does not tell us why it fails
   const cliCheck = findCli(), folderCheck = sketchFolder();
   if (cliCheck && folderCheck) {
-    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Blocs Arduino : vérification du programme…' }, () =>
+    const r = await vscode.window.withProgress({ location: vscode.ProgressLocation.Window, title: 'Arduino IDE ++ : vérification du programme…' }, () =>
       cliRun(cliCheck, ['compile', '--fqbn', fqbn, '--only-compilation-database', folderCheck]),
     );
     const fix = r.ok ? null : explainFix(r.out + r.err);
@@ -462,7 +462,7 @@ async function upload(code: string, fqbn: string, big = false) {
   }
   const pick = await portFor(ports, fqbn);
   if (!pick) return;
-  output ??= vscode.window.createOutputChannel('Blocs Arduino');
+  output ??= vscode.window.createOutputChannel('Arduino IDE ++');
   output.clear();
   output.show(true);
   const again = await freePort();
@@ -474,7 +474,7 @@ async function upload(code: string, fqbn: string, big = false) {
       const fix = explainFix(stdout + stderr);
       if (fix) output!.appendLine('\n→ ' + fix.text);
       if (fix) void showFix(fix, () => void upload(code, fqbn));
-      else vscode.window.showErrorMessage('Le téléversement a échoué. Regarde la fenêtre « Blocs Arduino » en bas.');
+      else vscode.window.showErrorMessage('Le téléversement a échoué. Regarde la fenêtre « Arduino IDE ++ » en bas.');
     }
     else vscode.window.showInformationMessage('Programme envoyé sur la carte !');
   });
@@ -540,7 +540,7 @@ async function wifiUpload(context: vscode.ExtensionContext, webview: vscode.Webv
     if (sent.ok) times.keep(key, { send: track.elapsed });
     if (sent.ok) return tell('ok', 'Programme envoyé : la carte redémarre.');
     const all = sent.out + sent.err;
-    output ??= vscode.window.createOutputChannel('Blocs Arduino');
+    output ??= vscode.window.createOutputChannel('Arduino IDE ++');
     output.appendLine(all.split(password || '\0').join('•••'));
     tell('error', otaWhy(all, 'a le bloc « accepter le téléversement par Wi-Fi »'));
   } finally {
@@ -888,7 +888,7 @@ async function checkUpdate(context: vscode.ExtensionContext, quiet = false) {
     vscode.window.showInformationMessage(`Tu as déjà la dernière version (${current}).`);
     return;
   }
-  const go = await vscode.window.showInformationMessage(`${quiet ? 'Nouveauté pour Blocs Arduino : l' : 'L'}a version ${asset.version} est disponible (tu as ${current}). L’IDE redémarrera après l’installation.`, 'Installer');
+  const go = await vscode.window.showInformationMessage(`${quiet ? 'Nouveauté pour Arduino IDE ++ : l' : 'L'}a version ${asset.version} est disponible (tu as ${current}). L’IDE redémarrera après l’installation.`, 'Installer');
   if (go !== 'Installer') return;
   try {
     const data = await vscode.window.withProgress(
@@ -1115,7 +1115,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
   }
   pendingTool = tool;
   const media = vscode.Uri.joinPath(context.extensionUri, 'dist');
-  panel = vscode.window.createWebviewPanel('blocsArduino', 'Blocs Arduino', vscode.ViewColumn.Active, {
+  panel = vscode.window.createWebviewPanel('blocsArduino', 'Arduino IDE ++', vscode.ViewColumn.Active, {
     enableScripts: true,
     retainContextWhenHidden: true,
     localResourceRoots: [media],
@@ -1129,7 +1129,7 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${webview.cspSource} data: blob:; style-src ${webview.cspSource} 'unsafe-inline'; font-src ${webview.cspSource} data:; media-src ${webview.cspSource} data: blob:; script-src 'nonce-${nonce}';">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="stylesheet" href="${css}">
-<title>Blocs Arduino</title></head>
+<title>Arduino IDE ++</title></head>
 <body><div id="app"><p style="margin:auto;opacity:.75">Chargement des blocs…</p></div><script nonce="${nonce}" src="${js}" defer></script></body></html>`;
 
   webview.onDidReceiveMessage(async (msg) => {

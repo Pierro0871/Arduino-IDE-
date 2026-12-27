@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Afficheur 7 segments à cathode commune : COM au GND, chaque segment par une résistance de 220 Ω
 const uint8_t SEG7_BROCHES[8] = {7, 6, 5, 4, 3, 8, 12, 13};  // A B C D E F G et le point

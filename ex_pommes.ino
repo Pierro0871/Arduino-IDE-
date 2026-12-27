@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 float panier = 0;
 float pommeX = 0;

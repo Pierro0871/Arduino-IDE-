@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 float tour = 0;
 float valeur = 0;

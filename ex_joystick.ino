@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Moteur à courant continu avec un pont L298N : vitesse de -100 à 100 %
 void moteurVitesse(uint8_t ena, uint8_t in1, uint8_t in2, float vitesse) {

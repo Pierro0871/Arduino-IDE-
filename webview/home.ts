@@ -60,7 +60,7 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
   const link = (p: Page, ic: string, name: string) => `<button data-page="${p}">${icon(ic)}<span>${esc(t(name))}</span></button>`;
   box.innerHTML = `
   <nav class="hm-nav">
-    <div class="hm-brand">${icon('chip', 22)}<b>${document.documentElement.dataset.studio ? 'Arduino IDE ++' : 'Blocs Arduino'}</b></div>
+    <div class="hm-brand">${icon('chip', 22)}<b>Arduino IDE ++</b></div>
     <button class="hm-new primary" data-a="blank">${esc(t('Nouveau projet'))}</button>
     <button class="hm-open" data-a="projects">${esc(t('Ouvrir…'))}</button>
     <div class="hm-links">${link('home', 'home', 'Accueil')}${link('recent', 'folder', 'Mes projets')}${link('examples', 'blocks', 'Exemples')}${link('learn', 'book', 'Apprendre')}${link('tools', 'gear', 'Carte et réglages')}</div>

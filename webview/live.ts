@@ -163,7 +163,7 @@ ${old ? `  const uint8_t causes[] = {1, 5, 4, 5, 3, 0, 0};  // les raisons de l'
   suiviVraie.println();
   suiviNumero(suiviVraie);
   suiviRapport(suiviVraie);
-${wifi && !own ? (o.wifi!.ssid ? `  WiFi.mode(WIFI_STA);\n  WiFi.begin(${cs(o.wifi!.ssid)}${o.wifi!.pass ? `, ${cs(o.wifi!.pass)}` : ''});\n` : '  WiFi.softAP("Blocs-Arduino");\n') : ''}}
+${wifi && !own ? (o.wifi!.ssid ? `  WiFi.mode(WIFI_STA);\n  WiFi.begin(${cs(o.wifi!.ssid)}${o.wifi!.pass ? `, ${cs(o.wifi!.pass)}` : ''});\n` : '  WiFi.softAP("Arduino-IDE++");\n') : ''}}
 void suiviTour() {
   static bool dedans = false;
   static unsigned long dernier = 0;

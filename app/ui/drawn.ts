@@ -3,7 +3,7 @@ import { look, type Decl, type Files } from './lang';
 
 export const DRAWN = 'ecran.ino', START = 'ecranDemarre', SHOW = 'ecranAffiche';
 /** The program comes from the blocks: its screen is drawn there. */
-export const fromBlocksNow = (text: string) => /^\s*\/\/ Code généré par Blocs Arduino/.test(text);
+export const fromBlocksNow = (text: string) => /^\s*\/\/ Code généré par (?:Blocs Arduino|Arduino IDE \+\+)/.test(text);
 const tops = (text: string) => look(text).decls.filter((d) => !d.scope && !d.member);
 const defines = (text: string) => [...text.matchAll(/^[ \t]*#[ \t]*define[ \t]+(\w+)/gm)].map((m) => m[1]);
 export interface Var { name: string; text: boolean }
@@ -25,7 +25,7 @@ const body = (d: Decl) => { let n = d.node.lastChild; while (n && n.name !== 'Co
 const fn = (text: string, name: string) => tops(text).find((d) => d.name === name && d.node.name === 'FunctionDefinition');
 /** The file of the screen. `names`: name in the C++ of the blocks → variable of the program. */
 export function screenFile(code: string, files: Files, main: string, names: Record<string, string>): { text: string; loop: boolean } {
-  let t = code.replace(/^\s*\/\/ Code généré par Blocs Arduino[^\n]*\n+/, '').replace(/^\/\/ (?:empreinte|marque)[^\n]*\n/gim, '');
+  let t = code.replace(/^\s*\/\/ Code généré par (?:Blocs Arduino|Arduino IDE \+\+)[^\n]*\n+/, '').replace(/^\/\/ (?:empreinte|marque)[^\n]*\n/gim, '');
   const others = Object.entries(files).filter(([f]) => f !== DRAWN && /\.(ino|h|hpp)$/.test(f)).map(([, x]) => x);
   const taken = new Set(others.flatMap((x) => [...tops(x).map((d) => d.name), ...defines(x)]));
   // the variables of the program are already there

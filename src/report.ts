@@ -14,7 +14,7 @@ export function reportBody(i: ReportInfo): string {
     '## Ce qui se passe', '', '(décris le problème)', '',
     '## Ce que j’ai fait avant', '', '1. ', '',
     '## Informations', '',
-    `- Blocs Arduino : ${i.version}`,
+    `- Arduino IDE ++ : ${i.version}`,
     `- Arduino IDE : ${i.ide}`,
     `- Système : ${i.system}`,
     `- arduino-cli : ${i.cli ? 'trouvé' : 'introuvable'}`,

@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Bluetooth HC-05 : son TXD va sur la broche 7, son RXD sur la broche 6 (par un pont diviseur 1 kΩ / 2 kΩ : il accepte 3,3 V)
 #include <SoftwareSerial.h>

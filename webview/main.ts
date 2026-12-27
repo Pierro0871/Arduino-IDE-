@@ -152,7 +152,7 @@ app.innerHTML = `
   <button id="home-open" title="Accueil : exemples, leçons, nouveau projet">🏠</button>
   <button id="gallery-open" title="Enregistrer et retrouver tes projets">📁 Mes projets</button>
   <select id="examples" title="Ouvrir un exemple"><option value="">📂 Exemples…</option></select>
-  <select id="board" title="Carte Arduino">${Object.values(BOARDS).map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
+  <select id="board" title="Carte Arduino">${Object.values(BOARDS).map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Arduino IDE ++ et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
   <button id="two-boards" title="Simuler deux montages ensemble : ESP-NOW, fils série, Wi-Fi">⧉ Deux cartes</button><button id="sim-faults" title="Débrancher un fil, enlever un capteur ou fausser une mesure pendant la simulation, pour voir comment ton programme réagit">Pannes à essayer</button>
@@ -1572,7 +1572,7 @@ function showBoards(msg: { noCli?: boolean; ports?: { address: string; name: str
         ? `✓ ${esc(t('c’est la carte choisie dans le projet'))}`
         : id
           ? `${esc(t('le projet est réglé sur'))} ${esc(board.label)} <button data-a="use" data-board="${id}">${esc(t('Utiliser'))} ${esc(BOARDS[id].label)}</button>`
-          : esc(t('carte reconnue mais pas gérée par Blocs Arduino'));
+          : esc(t('carte reconnue mais pas gérée par Arduino IDE ++'));
     return `<li><b>${esc(p.address)}</b> — ${esc(p.name || t('port série'))} : ${what}</li>`;
   });
   boardBox(`<ul>${rows.join('')}</ul>${STUDIO ? '' : `<p class="hint">${esc(t('Pour téléverser, choisis aussi ce port dans la barre de l’Arduino IDE.'))}</p>`}`);
@@ -7708,10 +7708,11 @@ window.addEventListener('keydown', (e) => {
     ]],
   ];
   allMenus = MENUS;
+  (window as any).__menus = MENUS; // handle for the automatic tests
   const mbar = document.createElement('div');
   mbar.id = 'menubar';
   mbar.setAttribute('role', 'menubar');
-  mbar.innerHTML = `<span class="mb-logo" title="Blocs Arduino">${icon('chip', 16)}</span>` + MENUS.map(([name], k) => `<button class="mb-top" data-m="${k}">${esc(t(name))}</button>`).join('') + `<span class="mb-fill"></span><button id="find-all">${icon('search', 14)}<span>${esc(t('Rechercher'))}</span><kbd>Ctrl+K</kbd></button>`;
+  mbar.innerHTML = `<span class="mb-logo" title="Arduino IDE ++">${icon('chip', 16)}</span>` + MENUS.map(([name], k) => `<button class="mb-top" data-m="${k}">${esc(t(name))}</button>`).join('') + `<span class="mb-fill"></span><button id="find-all">${icon('search', 14)}<span>${esc(t('Rechercher'))}</span><kbd>Ctrl+K</kbd></button>`;
   mbar.querySelector<HTMLElement>('#find-all')!.onclick = () => commandPalette();
   app.insertBefore(mbar, app.firstChild);
   let openTop: HTMLElement | null = null;
@@ -8721,7 +8722,7 @@ function renderSendPage() {
       ${tool('screen-speed', 'play', 'Écran plus fluide', 'Images par seconde, et envoi plus rapide')}
       ${tool('calibrate', 'gear', 'Régler les capteurs', 'Mesure les vrais capteurs et corrige les blocs')}
       ${tool('board-compare', 'split', 'Comparer avec la simulation', 'Trouve un fil mal branché')}
-      ${tool('update-check', 'sync', 'Chercher une mise à jour', 'De l’extension Blocs Arduino')}
+      ${tool('update-check', 'sync', 'Chercher une mise à jour', 'De l’extension Arduino IDE ++')}
     </div></section></div>`;
   const go = page.querySelector('.sp-go')!;
   go.append(up);
@@ -8866,7 +8867,7 @@ function espMemoryDialog() {
     <div><b>Flash</b> (${esc(t('le programme'))}) : ${m.real ? '' : '≈ '}${ko(m.flash)} / ${ko(m.part.max)} — <b>${m.pc} %</b></div>${bar(m.flash, m.part.max, m.pc > 90 ? '#e5484d' : '#378ef0')}
     <div><b>RAM</b> (${esc(t('au démarrage'))}) : ${m.real ? '' : '≈ '}${ko(m.ram)} / ${Math.round(espRam() / 1024)} ko — <b>${m.rampc} %</b></div>${bar(m.ram, espRam(), '#2fb67c')}
     <div class="${wait ? 'warn' : 'hint'}">${esc(wait ? t('Trop gros pour la carte : enlève le Bluetooth ou le téléversement par Wi-Fi.') : m.real ? t('Mesuré par le vrai compilateur de l’ESP32.') : t('Estimation. Le vrai compilateur donne la taille exacte.'))}</div>
-    ${m.part.id === 'default' ? '' : `<div class="hint">${esc(t('Le programme dépasse la place normale : Blocs Arduino en réserve plus au téléversement. Dans l’Arduino IDE, choisis'))} : ${esc(t('Outils'))} › Partition Scheme › <b>${esc(m.part.menu)}</b></div>`}
+    ${m.part.id === 'default' ? '' : `<div class="hint">${esc(t('Le programme dépasse la place normale : Arduino IDE ++ en réserve plus au téléversement. Dans l’Arduino IDE, choisis'))} : ${esc(t('Outils'))} › Partition Scheme › <b>${esc(m.part.menu)}</b></div>`}
     <div class="section-head">${esc(t('Ce qui prend de la place'))}</div>${[...m.parts].sort((a, b) => b[1] - a[1]).map(([n, v]) => `<div class="mem-row"><span>${esc(t(n))}</span><b>≈ ${ko(v)}</b></div>`).join('')}
     <div class="insp-row"><button data-a="real" class="primary"${busy || m.real ? ' disabled' : ''}>📏 ${esc(busy ? t('Mesure en cours… (1 à 3 minutes la première fois)') : t('Mesurer exactement'))}</button></div>${espAsk?.error ? `<div class="warn">${esc(espAsk.error)}</div>` : ''}</div>`;
   document.body.appendChild(box);
@@ -10253,7 +10254,7 @@ function livePanelOpen() {
   box.innerHTML = `<div class="live-body"><div class="bl-host"></div>
     <div class="insp-row"><button data-a="join">↺ ${esc(t('Me relier sans renvoyer'))}</button></div>
     ${onEsp() && chip() !== '8266' ? cell('wifi', 'Sans câble (Wi-Fi)', `<label class="lv-net"><input type="checkbox" data-w="on"${localStorage.getItem('blocs-live-wifi') === '1' ? ' checked' : ''}> ${esc(t('La carte montre aussi ses écrans, variables et messages par Wi-Fi'))}</label>
-      <div class="lv-own">${wifiBlock() ? `<p class="hint">${esc(t('Ton programme se connecte déjà au Wi-Fi : la carte utilise ce réseau.'))}</p>` : `<div class="lv-id"><input data-w="ssid" placeholder="${esc(t('Nom du Wi-Fi'))}" aria-label="${esc(t('Nom du Wi-Fi'))}" value="${esc(localStorage.getItem('blocs-live-ssid') ?? '')}"><input data-w="pass" type="password" placeholder="${esc(t('Mot de passe'))}" aria-label="${esc(t('Mot de passe'))}" value="${esc(liveWifiPass)}"></div><p class="hint">${esc(t('Sans nom de Wi-Fi, la carte crée son propre réseau « Blocs-Arduino », ouvert à tous.'))}</p>`}
+      <div class="lv-own">${wifiBlock() ? `<p class="hint">${esc(t('Ton programme se connecte déjà au Wi-Fi : la carte utilise ce réseau.'))}</p>` : `<div class="lv-id"><input data-w="ssid" placeholder="${esc(t('Nom du Wi-Fi'))}" aria-label="${esc(t('Nom du Wi-Fi'))}" value="${esc(localStorage.getItem('blocs-live-ssid') ?? '')}"><input data-w="pass" type="password" placeholder="${esc(t('Mot de passe'))}" aria-label="${esc(t('Mot de passe'))}" value="${esc(liveWifiPass)}"></div><p class="hint">${esc(t('Sans nom de Wi-Fi, la carte crée son propre réseau « Arduino-IDE++ », ouvert à tous.'))}</p>`}
       <div class="lv-id"><input data-w="address" placeholder="192.168.1.42" aria-label="${esc(t('Adresse de la carte'))}" value="${esc(localStorage.getItem('blocs-wifi-adresse') ?? '')}"><button data-a="wifi">📶 ${esc(t('Me relier par Wi-Fi'))}</button></div>
       <p class="lv-phone hint"></p></div>`) : ''}
     ${cell('box', 'Boîte noire', '<div class="lv-box"></div>')}

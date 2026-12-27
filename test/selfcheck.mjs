@@ -60,7 +60,7 @@ assert(r.py.includes('pins[13] = Pin(13, Pin.OUT)') && r.py.includes('time.sleep
 // Problem report: the facts, without the user's folder
 const rp = await load('src/report.ts');
 const body = rp.reportBody({ version: '1.26.0', ide: 'Arduino IDE 1.80', system: 'Windows_NT 10.0 x64', cli: true, ports: ['COM3 Arduino Uno'], log: 'programme C:\\Users\\pierre\\x.exe', home: 'C:\\Users\\pierre' });
-assert(body.includes('- Blocs Arduino : 1.26.0') && body.includes('COM3 Arduino Uno') && body.includes('programme ~\\x.exe') && !body.includes('pierre'));
+assert(body.includes('- Arduino IDE ++ : 1.26.0') && body.includes('COM3 Arduino Uno') && body.includes('programme ~\\x.exe') && !body.includes('pierre'));
 
 // C++ → blocks: switch, pin constants and a plain sketch convert without leftovers
 const im = await load('webview/importer.ts');

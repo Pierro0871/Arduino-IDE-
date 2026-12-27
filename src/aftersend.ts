@@ -26,7 +26,7 @@ export function withSigns(code: string, fqbn: string, serialPinsUsed: boolean): 
 }`;
   return `${code.replace(setup, '$1void blocsSetup()').replace(loop, '$1void blocsLoop()')}
 
-/* Blocs Arduino : signes de vie des 15 premières secondes (seulement dans la copie envoyée) */
+/* Arduino IDE ++ : signes de vie des 15 premières secondes (seulement dans la copie envoyée) */
 ${say}
 void setup() {
   ${bare ? '' : `Serial.begin(${baud});\n  `}blocsSigne(PSTR("\\n${START}\\n"));

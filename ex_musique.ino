@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Mélodies : paires (fréquence en Hz, durée en ms), 0 Hz = silence
 void jouerMelodie(uint8_t broche, const uint16_t *notes, uint16_t nombre) {

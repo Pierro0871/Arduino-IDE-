@@ -8,7 +8,7 @@ CHAPTERS = [
   pg('Installer l’extension', 'Un seul fichier à copier, une seule fois. Les versions suivantes arrivent toutes seules.', [
     ('Télécharger le fichier', f'Prends le fichier .vsix de la <a href="{R}/releases/latest">dernière version sur GitHub</a>.'),
     ('Copier dans le dossier plugins', 'Ferme l’Arduino IDE 2, puis copie le fichier ici (crée le dossier s’il manque). Windows : C:\\Users\\ton nom\\.arduinoIDE\\plugins. Mac et Linux : ~/.arduinoIDE/plugins.'),
-    ('Ouvrir Blocs Arduino', 'Relance l’IDE : l’accueil s’affiche. Le bouton « Blocs », en bas à gauche de l’IDE, ouvre l’éditeur à tout moment.'),
+    ('Ouvrir Arduino IDE ++', 'Relance l’IDE : l’accueil s’affiche. Le bouton « Blocs », en bas à gauche de l’IDE, ouvre l’éditeur à tout moment.'),
     ('Mise à jour automatique', 'L’extension cherche une nouvelle version une fois par jour, l’installe si tu dis oui, et l’IDE redémarre. À la main : Aide › Chercher une mise à jour.'),
     ('Travailler sans Internet', 'Blocs, simulation, exemples et téléversement marchent hors ligne. Il faut Internet pour les mises à jour, ouvrir un lien, Wokwi et Tinkercad.')],
     ['home'], ['led']),

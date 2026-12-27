@@ -5,4 +5,4 @@ export const OTA_SILENT = /Sending invitation[^\n]*\.{3}/;
 export const otaWhy = (all: string, has = 'accepte l’envoi par Wi-Fi') =>
   /Authenticating[^\n]*FAIL|authentication failed/i.test(all) ? 'La carte a refusé le mot de passe : il doit être celui du programme qui tourne déjà dans la carte.'
     : /Sending invitation[^\n]*\.{3}|no response|timed? ?out|unreachable|not (?:found|responding)/i.test(all) ? `La carte ne répond pas : vérifie l’adresse, que l’ordinateur est sur le même Wi-Fi, et que le programme de la carte ${has}.`
-      : 'L’envoi a échoué. Le détail est dans la fenêtre « Blocs Arduino » (Affichage › Sortie).';
+      : 'L’envoi a échoué. Le détail est dans la fenêtre « Arduino IDE ++ » (Affichage › Sortie).';

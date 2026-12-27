@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Clavier 4×4 : on met une ligne à 0 V et on regarde quelle colonne passe à 0 V
 char clavierTouche(uint8_t l1, uint8_t l2, uint8_t l3, uint8_t l4, uint8_t c1, uint8_t c2, uint8_t c3, uint8_t c4) {

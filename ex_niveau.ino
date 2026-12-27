@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Les écrans ne connaissent pas les accents : é → e, ° reste °
 char sansAccent(uint8_t a, uint8_t b) {

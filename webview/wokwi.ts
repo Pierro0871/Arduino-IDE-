@@ -147,5 +147,5 @@ export function toWokwiDiagram(c: Circuit) {
   for (const w of withoutBreadboard(c)) {
     if ([w.a, w.b].every((r) => known.has(r.slice(0, r.indexOf(':')))) && map(w.a) && map(w.b)) wire(map(w.a), map(w.b), color(w.color));
   }
-  return { version: 1, author: 'Blocs Arduino', editor: 'wokwi', parts, connections, dependencies: {} };
+  return { version: 1, author: 'Arduino IDE ++', editor: 'wokwi', parts, connections, dependencies: {} };
 }

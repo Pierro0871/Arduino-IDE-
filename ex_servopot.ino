@@ -1,4 +1,4 @@
-// Code généré par Blocs Arduino
+// Code généré par Arduino IDE ++
  
 // Servomoteurs : impulsion de 0,5 à 2,4 ms toutes les 20 ms (Timer 1)
 const uint8_t SERVO_MAX = 6;

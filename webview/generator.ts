@@ -220,7 +220,7 @@ void blocsAdresse(uint8_t i, void *p) { uint16_t a = (uint16_t)p; GPIOR1 = a & 0
     }
     const colour = state.circuit.parts.find((x) => x.type === 'tft');
     applyPaper(this.definitions, this.setups, colour, !!colour && tftFast(colour.id));
-    const parts: string[] = ['// Code généré par Blocs Arduino', ''];
+    const parts: string[] = ['// Code généré par Arduino IDE ++', ''];
     // the IDE writes the list of the functions before the first one: the names of the structures must be known there
     const structs = [...new Set([...this.definitions.values(), ...this.functions.values()].flatMap((v) => [...v.matchAll(/^struct (\w+) *\{/gm)].map((m) => m[1])))];
     if (structs.length) parts.push(structs.map((x) => `struct ${x};`).join('\n'), '');

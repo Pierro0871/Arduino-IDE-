@@ -121,7 +121,7 @@ export function lcdTemplateFrames(id: string): TplFrame[] {
       for (let k = 0; k < 4; k++) { push(center('ATTENTION'), center('!!!'), 400); push('', '', 250); }
       break;
     case 'fondu': {
-      const a = center('Blocs Arduino'), b = center('Bienvenue');
+      const a = center('Arduino IDE ++'), b = center('Bienvenue');
       const order = Array.from({ length: 32 }, (_, i) => i).sort(() => rnd() - 0.5);
       for (let n = 0; n <= 32; n += 4) {
         const show = new Set(order.slice(0, n));
