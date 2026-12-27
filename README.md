@@ -47,7 +47,7 @@ Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exis
 ## Installation de l’extension
 
 1. Ferme l’Arduino IDE.
-2. Copie le fichier `.vsix` de la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest) dans le dossier `plugins` (crée-le s’il n’existe pas) :
+2. Enlève l’ancien `.vsix` s’il y en a un, puis copie le fichier `Arduino-IDE-plus-plus-extension-….vsix` de la [dernière version](https://github.com/Pierro0871/Arduino-IDE-/releases/latest) dans le dossier `plugins` (crée-le s’il n’existe pas) :
    - Windows : `C:\Users\<toi>\.arduinoIDE\plugins\`
    - macOS / Linux : `~/.arduinoIDE/plugins/`
 3. Relance l’Arduino IDE. Un bouton **Blocs** apparaît dans la barre d’état en bas à gauche
@@ -478,3 +478,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.26.0** : code et carte (Arduino IDE ++). « Réglages en direct sur la carte » (Outils) transforme les nombres de ton programme en curseurs pendant qu’il tourne, puis garde les bons dans le code ; « Mesures gardées » (Série) enregistre pendant des jours, à revoir en courbes ou dans Excel ; « Réparer plusieurs erreurs » montre chaque réparation avant et après, à cocher, puis revérifie.
 - **4.26.1** : un seul nom partout, **Arduino IDE ++** : l’extension, les menus, le code écrit, le guide PDF et les pages GitHub. Tes projets, tes réglages et les mises à jour continuent comme avant.
 - **4.27.0** : plus confortable. À 200 %, chaque petite fenêtre prend toute la hauteur et plus rien n’est coupé. Le menu Outils est rangé par besoin, avec en haut ce qui sert à ton projet. Changer de page est plus rapide avec un gros projet. Lecteur d’écran : chaque bouton, champ, fenêtre et composant a un nom, et les avertissements d’un bloc sont lus.
+- **4.27.1** : le fichier de l’extension s’appelle maintenant `Arduino-IDE-plus-plus-extension-….vsix`. Les extensions déjà installées se mettent à jour comme avant.

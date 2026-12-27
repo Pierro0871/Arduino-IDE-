@@ -12,7 +12,7 @@ import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
 import { OTA_SILENT, otaArgs, otaWhy } from './ota';
 import { QuickUpload } from './quick';
 import { Times, Track, watching } from './progress';
-import { REPO, isNewer, pickVsix, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
+import { REPO, isNewer, pickVsix, VSIX, fetchBuffer, relaunchAfterExit, relaunchWindows } from './update';
 import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
@@ -899,7 +899,7 @@ async function checkUpdate(context: vscode.ExtensionContext, quiet = false) {
     const dir = path.join(os.homedir(), '.arduinoIDE', 'plugins');
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, asset.name), data); // the new one first: an old version stays if this fails
-    for (const f of fs.readdirSync(dir)) if (f !== asset.name && /^blocs-arduino-[\d.]+\.vsix$/.test(f)) fs.rmSync(path.join(dir, f));
+    for (const f of fs.readdirSync(dir)) if (f !== asset.name && VSIX.test(f)) fs.rmSync(path.join(dir, f));
     await restartIde(asset.version);
   } catch (e) {
     vscode.window.showErrorMessage(`La mise à jour a échoué : ${(e as Error).message}. Ta version actuelle est toujours là.`);

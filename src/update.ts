@@ -1,4 +1,4 @@
-/* Updates from the GitHub releases of the project: the newest blocs-arduino-X.Y.Z.vsix. */
+/* Updates from the GitHub releases of the project: the newest Arduino-IDE-plus-plus-extension-X.Y.Z.vsix. */
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const https = require('https') as typeof import('https');
 
@@ -11,10 +11,13 @@ export function isNewer(a: string, b: string): boolean {
   return false;
 }
 
-/** The .vsix of a release, found by its name (blocs-arduino-1.20.0.vsix), or null. */
+/** The names of the extension's file: the one of today, and the one before 4.27.1. */
+export const VSIX = /^(?:Arduino-IDE-plus-plus-extension|blocs-arduino)-(\d+\.\d+\.\d+)\.vsix$/;
+/** The .vsix of a release, found by its name (the name of today first), or null. */
 export function pickVsix(release: any): { url: string; name: string; version: string } | null {
-  for (const a of release?.assets ?? []) {
-    const m = /^blocs-arduino-(\d+\.\d+\.\d+)\.vsix$/.exec(String(a?.name));
+  const old = (a: any) => Number(/^blocs/.test(String(a?.name)));
+  for (const a of [...(release?.assets ?? [])].sort((x, y) => old(x) - old(y))) {
+    const m = VSIX.exec(String(a?.name));
     if (m && /^https:\/\//.test(String(a.browser_download_url))) return { url: a.browser_download_url, name: a.name, version: m[1] };
   }
   return null;
@@ -24,7 +27,7 @@ export function pickVsix(release: any): { url: string; name: string; version: st
 export function fetchBuffer(url: string, limit: number, redirects = 5): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     if (!/^https:\/\//.test(url)) return reject(new Error('adresse non sécurisée'));
-    const req = https.get(url, { timeout: 20000, headers: { 'User-Agent': 'BlocsArduino', Accept: 'application/vnd.github+json, application/octet-stream' } }, (res) => {
+    const req = https.get(url, { timeout: 20000, headers: { 'User-Agent': 'ArduinoIDEpp', Accept: 'application/vnd.github+json, application/octet-stream' } }, (res) => {
       const to = res.headers.location;
       if (res.statusCode && res.statusCode >= 300 && res.statusCode < 400 && to) {
         res.resume();

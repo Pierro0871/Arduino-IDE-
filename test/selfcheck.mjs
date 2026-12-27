@@ -19,6 +19,7 @@ const u = await load('src/update.ts');
 assert(u.isNewer('1.20.0', '1.19.0') && u.isNewer('2.0.0', '1.99.9') && !u.isNewer('1.9.0', '1.19.0') && !u.isNewer('1.2.3', '1.2.3'));
 assert.deepStrictEqual(u.pickVsix({ assets: [{ name: 'notes.txt', browser_download_url: 'https://x/n' }, { name: 'blocs-arduino-1.20.0.vsix', browser_download_url: 'https://github.com/a.vsix' }] }),
   { url: 'https://github.com/a.vsix', name: 'blocs-arduino-1.20.0.vsix', version: '1.20.0' });
+assert.strictEqual(u.pickVsix({ assets: [{ name: 'blocs-arduino-4.27.1.vsix', browser_download_url: 'https://x/old' }, { name: 'Arduino-IDE-plus-plus-extension-4.27.1.vsix', browser_download_url: 'https://x/new' }] }).url, 'https://x/new'); // the name of today first
 assert.strictEqual(u.pickVsix({ assets: [{ name: '../evil.vsix', browser_download_url: 'https://x' }] }), null);
 assert.strictEqual(u.pickVsix({ assets: [{ name: 'blocs-arduino-1.20.0.vsix', browser_download_url: 'http://x' }] }), null);
 const ps = u.windowsRelaunchScript("C:\\Users\\O'Brien\\Arduino IDE.exe", [12, 34.5]);

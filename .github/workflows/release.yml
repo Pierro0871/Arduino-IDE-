@@ -32,7 +32,11 @@ jobs:
       - if: steps.known.outputs.yes != '1'
         run: npm ci && npx tsc -p . --noEmit && npm test && npm run package
       - if: steps.known.outputs.yes != '1'
-        run: gh release create "${{ steps.v.outputs.tag }}" blocs-arduino-*.vsix --target "$GITHUB_SHA" --title "Arduino IDE ++ ${{ steps.v.outputs.tag }}" --generate-notes
+        # l'extension installée avant la 4.27.1 ne cherche que l'ancien nom de fichier : elle le trouve encore, sous un libellé clair
+        run: |
+          V=$(node -p "require('./package.json').version")
+          cp "Arduino-IDE-plus-plus-extension-$V.vsix" "blocs-arduino-$V.vsix"
+          gh release create "${{ steps.v.outputs.tag }}" "Arduino-IDE-plus-plus-extension-$V.vsix" "blocs-arduino-$V.vsix#Mise à jour automatique des extensions déjà installées" --target "$GITHUB_SHA" --title "Arduino IDE ++ ${{ steps.v.outputs.tag }}" --generate-notes
       # l'appli Windows manque encore dans cette Release : la tâche suivante la construit
       - id: app
         run: if ! gh release view "${{ steps.v.outputs.tag }}" --json assets --jq '.assets[].name' | grep -qx latest.yml; then echo "missing=1" >> "$GITHUB_OUTPUT"; fi
