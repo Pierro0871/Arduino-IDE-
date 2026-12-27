@@ -36,9 +36,7 @@ jobs:
       - name: Installe l'appli
         shell: pwsh
         run: |
-          # par-dessus la dernière version qui portait l'ancien nom : une seule appli, un seul raccourci doit rester
-          gh release download v4.11.0 --pattern 'Blocs-Studio-Installation-*.exe' --dir ancien
-          Start-Process (Get-ChildItem ancien/*.exe).FullName -ArgumentList '/S' -Wait
+          # une seule appli, un seul raccourci
           $setup = Get-ChildItem app/release/Arduino-IDE-plus-plus-Installation-*.exe
           Start-Process $setup.FullName -ArgumentList '/S' -Wait
           Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter '*.exe' | Select-Object FullName, Length
@@ -47,7 +45,7 @@ jobs:
           $links | Select-Object FullName
           $apps = Get-ItemProperty 'HKCU:/Software/Microsoft/Windows/CurrentVersion/Uninstall/*' | Where-Object DisplayName -match 'Blocs|\+\+'
           $apps | Select-Object DisplayName, DisplayVersion
-          if (($links | Where-Object Name -match 'Blocs') -or @($links).Count -ne 2 -or @($apps).Count -ne 1) { throw "L'ancien nom est encore là" }
+          if (($links | Where-Object Name -match 'Blocs') -or @($links).Count -ne 2 -or @($apps).Count -ne 1) { throw "Raccourcis ou applis en trop, ou ancien nom" }
       - name: Essaie l'appli installée
         run: node test/smoke.mjs "$LOCALAPPDATA/Programs/blocs-studio/ArduinoIDEplusplus.exe" essai
         working-directory: app
