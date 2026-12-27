@@ -1,3 +1,4 @@
+import { faultTick, faultsEnd, faultsOn, faultsPanel, faultsStart, initFaults, toggleWire } from './faults';
 import { SendCard, Prog, Retry, leftText } from './sendcard';
 import { boardPicture, initPinout, palName, pinFacts } from './pinout';
 import { setGlass, startGlass } from './glass';
@@ -36,6 +37,7 @@ import { resultDialog } from './beforeafter';
 import { setupPad } from './pad';
 import { newRun, paintRun, played, Run, tested, whyBlock, whyDialog, worth } from './whyblock';
 import { extractDialog } from './extractfn';
+import { slimDialog } from './slimmer';
 import { GROUP, foldAll, groupDialog, planHtml, runOf, setupMap, unwrapGroup } from './groups';
 import { defOf, installFn, isCall, isDef, keepFn, keptFn, packFn, syncTints } from './myblocks';
 import { setupMultiSelect } from './multiselect';
@@ -153,7 +155,7 @@ app.innerHTML = `
   <select id="board" title="Carte Arduino">${Object.values(BOARDS).map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select><button id="libs-open" title="Installer et mettre à jour les bibliothèques Arduino, voir la place qu’elles prennent">📚 Bibliothèques Arduino</button><button id="update-check" title="Chercher une nouvelle version de Blocs Arduino et l’installer">⟳ Mise à jour</button><button id="board-check" title="Trouver la carte branchée en USB et repérer les problèmes de connexion">🔌 Ma carte</button>
   <button id="run" class="primary" title="Compiler et lancer la simulation">▶ Simuler</button>
   <select id="sim-speed" title="Vitesse de la simulation : plus lent pour bien voir, plus rapide pour ne pas attendre"><option value="0.1">×0,1</option><option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="1" selected>×1</option><option value="2">×2</option><option value="5">×5</option><option value="10">×10</option></select>
-  <button id="two-boards" title="Simuler deux montages ensemble : ESP-NOW, fils série, Wi-Fi">⧉ Deux cartes</button>
+  <button id="two-boards" title="Simuler deux montages ensemble : ESP-NOW, fils série, Wi-Fi">⧉ Deux cartes</button><button id="sim-faults" title="Débrancher un fil, enlever un capteur ou fausser une mesure pendant la simulation, pour voir comment ton programme réagit">Pannes à essayer</button>
   <button id="sim-pause" title="Mettre la simulation en pause, puis la reprendre (Espace quand le montage est sélectionné)" disabled>⏸</button>
  <button id="board-compare" title="Voir côte à côte les valeurs de la vraie carte et de la simulation, pour trouver un fil mal branché">⚖ Comparer carte et simulation</button>
  <button id="board-live" title="Variables, réglages et boîte noire de la vraie carte, à côté des blocs">📡 Carte en direct</button>
@@ -801,6 +803,16 @@ state.label = (p) => partLabel(ed.circuit, p);
  * which block is running, and where the variables are: the shown and uploaded code stay clean. */
 /** In « mode code » the program is the text the user wrote; otherwise it is made from the blocks. */
 let codeOverride: string | null = null;
+/** « Alléger mes blocs »: what is repeated or useless, before and after. */
+function slim() {
+  if (runner) stopSim();
+  slimDialog({
+    ws, theme, renderer: 'blocs', media: MEDIA, esc,
+    show: (id) => { ws.centerOnBlock(id); (ws.getBlockById(id) as Blockly.BlockSvg | null)?.select(); },
+    done: (n) => setStatus(`${n} ${t('blocs en moins')} · ${t('Ctrl+Z pour annuler')}`, 'ok'),
+    flash: (w) => { const c = generateBlocks(false, w); return `${c.split('\n').filter((l) => l.trim() && !/^\s*\/\//.test(l)).length} ${t('lignes')}`; },
+  });
+}
 function generate(instrument = false): string {
   if (codeOverride !== null) return codeOverride;
   return generateBlocks(instrument);
@@ -4510,7 +4522,9 @@ function stopSim() {
   if (runner && lastRun) lastRun.end = runner.cpu.cycles;
   runner?.stop();
   if (runner) mate?.stop();
+  const wasOn = !!runner;
   runner = null;
+  if (wasOn) faultsEnd();
   showVarBadges(null);
   if (showRun) drawRun();
   clearInterval(step.auto);
@@ -4575,6 +4589,11 @@ function setReading(id: string, o: Reading) {
   ed.syncSensor(id);
   if ('value' in o || 'xValue' in o) el.dispatchEvent(new CustomEvent('input', { detail: o.value }));
 }
+initFaults({
+  ed, runner: () => runner, reading, setReading, esc, start: () => $('#run').click(),
+  addr: (p) => (p.type === 'lcd' ? p.i2cAddr ?? 0x27 : p.type === 'oled' ? p.i2cAddr ?? 0x3c : p.type === 'ht16k33' ? p.i2cAddr ?? 0x70 : p.type === 'pca9685' ? p.i2cAddr ?? 0x40 : i2cOf(p) ?? null),
+});
+ed.onLockedWire = (id) => faultsOn() && toggleWire(id);
 function followCurves(r: AVRRunner, appliers: (() => void)[]) {
   const parts = ed.circuit.parts.filter((p) => p.curves && Object.keys(p.curves).length);
   if (!parts.length) return;
@@ -5171,7 +5190,7 @@ function startSim(hex: string) {
   phone?.close();
   phone = r.phone ? startPhone(r, pageOf(ws), nowNames(ws), t, (name, content) => vscode.postMessage({ type: 'saveFile', name, content }), otherSide() ? { send: (n, v) => otherSide()?.hear(n, v), web: (n) => otherSide()?.web(n) } : undefined) : null;
   // on the C3 and the ESP8266, this LED lights when its pin is LOW
-  const ledPin = onEsp() ? board.led : 13, led13 = ledPin === undefined ? null : new DutyMeter(r, ledPin), upside = ['c3', '8266'].includes(chip());
+  const ledPin = onEsp() ? board.led : 13, led13 = ledPin === undefined ? null : new DutyMeter(r, ledPin, true), upside = ['c3', '8266'].includes(chip());
   updaters.push(() => (uno[onEsp() ? 'led1' : 'led13'] = led13 !== null && (upside ? r.probe(ledPin!).output && led13.sample() < 0.95 : led13.sample() > 0.05)));
 
   let txFlash = 0;
@@ -5431,7 +5450,7 @@ function startSim(hex: string) {
   const csWatched = new Set<number>();
   queueMicrotask(() => spiDevs.forEach((d) => !csWatched.has(d.cs) && (csWatched.add(d.cs), r.onPin(d.cs, (high) => high && busLog?.spiEnd()))));
   r.spi.onByte = (v) => {
-    const d = spiDevs.find((x) => !r.isHigh(x.cs));
+    const d = spiDevs.find((x) => !r.isHigh(x.cs) && !r.cut.pins.has(x.cs));
     const back = d ? d.xfer(v) : 0xff;
     busLog?.spiByte(r.cpu.cycles, d ? d.cs : null, v, back);
     // a real bus takes its time: 8 bits, at the speed that the program chose
@@ -6050,9 +6069,12 @@ function startSim(hex: string) {
   const past = startRewind(r);
   r.start(() => {
     if (past.rw.on) return; // the user looks at the past: nothing moves
+    if (faultsOn()) faultTick();
     for (const u of updaters) u();
+    if (r.cut.pins.size || r.cut.ch.size) r.float();
     past.tick();
   });
+  faultsStart();
   $<HTMLButtonElement>('#stop').disabled = false;
   $<HTMLButtonElement>('#sim-pause').disabled = false;
   const bad = analysis.issues.filter((i) => i.level === 'error' || i.level === 'warn').length;
@@ -7645,7 +7667,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Blocs', [
       { label: 'Chercher un bloc', key: 'Ctrl+F', run: soon(focusBlockSearch) }, { label: 'Nouvelle fonction…', run: click('new-fn') }, { label: 'Blocs d’une bibliothèque…', run: soon(chooseLibrary) }, { label: 'Machine à états…', run: soon(machineEditor) }, { label: 'Éditeur de mélodie…', run: soon(() => editMelody(null)) }, '-',
-      { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Lire mon programme', run: soon(openReader) }, '-',
+      { label: 'Ranger les blocs…', run: click('tidy-blocks') }, { label: 'Alléger mes blocs…', run: soon(slim) }, { label: 'Lire mon programme', run: soon(openReader) }, '-',
       { label: 'C++ à côté des blocs', key: 'Ctrl+E', run: click('split-code'), check: () => !byId('code-pane')!.hidden }, { label: 'Écrire en C++ (mode code)', run: click('mode-code') }, { label: 'Transformer du C++ en blocs…', run: () => { tab('code')(); $('#import').hidden = false; $('#import-src').focus(); } },
     ]],
     ['Écrans', [
@@ -7658,7 +7680,7 @@ window.addEventListener('keydown', (e) => {
     ['Simulation', [
       { label: 'Lancer', key: 'F5', run: click('run'), off: () => (byId('run') as HTMLButtonElement).disabled },
       { label: 'Pause / reprendre', run: click('sim-pause'), off: () => (byId('sim-pause') as HTMLButtonElement).disabled },
-      { label: 'Pas à pas', run: click('step') }, { label: 'Deux cartes…', run: click('two-boards') }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
+      { label: 'Pas à pas', run: click('step') }, { label: 'Deux cartes…', run: click('two-boards') }, { label: 'Pannes à essayer…', run: click('sim-faults'), check: faultsOn }, { label: 'Arrêter', run: click('stop'), off: () => (byId('stop') as HTMLButtonElement).disabled }, { label: 'Vitesse', sub: fromSelect('sim-speed') }, '-',
       { label: 'Grand écran (double-clic sur un écran)', run: soon(() => bigScreen()), off: () => !runner },
       { label: 'Comparer et vérifier', sub: () => [
         { label: 'Avant / après (comparer deux versions)…', run: soon(versusDialog) }, { label: 'Scénarios (enregistrer, rejouer)…', run: soon(scenarios_) }, { label: 'Blocs jamais joués', run: soon(toggleRun), check: () => showRun },
@@ -7766,7 +7788,9 @@ window.addEventListener('keydown', (e) => {
   const run = document.createElement('div');
   run.className = 'tb-seg';
   run.append(byId('sim-pause')!, byId('run')!, byId('stop')!);
-  stash.append(byId('step')!, byId('sim-speed')!, byId('two-boards')!);
+  stash.append(byId('step')!, byId('sim-speed')!, byId('two-boards')!, byId('sim-faults')!);
+  setIcon(byId('sim-faults')!, 'unplug', t('Pannes à essayer'));
+  byId('sim-faults')!.onclick = () => faultsPanel();
   byId('two-boards')!.onclick = () => void twoBoards();
   mid.id = 'steps';
   right.append(run);
@@ -7957,7 +7981,7 @@ window.addEventListener('keydown', (e) => {
   ctx.id = 'ctx-opts';
   const ctxStash = document.createElement('div');
   ctxStash.hidden = true;
-  const own = () => [auto, byId('wire-style')!, byId('see-blocks'), byId('step')!, byId('sim-speed')!, byId('two-boards')!].filter((x): x is HTMLElement => !!x);
+  const own = () => [auto, byId('wire-style')!, byId('see-blocks'), byId('step')!, byId('sim-speed')!, byId('two-boards')!, byId('sim-faults')!].filter((x): x is HTMLElement => !!x);
   ctxStash.append(...own());
   document.body.appendChild(ctxStash);
   cbar.insertBefore(ctx, cbar.firstChild);
@@ -8006,7 +8030,7 @@ window.addEventListener('keydown', (e) => {
     }
     if (curStep === 'simuler') {
       head_('play', runner ? t('Simulation en cours') : t('Simulation'));
-      ctx.append(...own().filter((x) => /^(see-blocks|step|sim-speed|two-boards)$/.test(x.id)));
+      ctx.append(...own().filter((x) => /^(see-blocks|step|sim-speed|two-boards|sim-faults)$/.test(x.id)));
       if (!runner) ctx.insertAdjacentHTML('beforeend', `<span class="ctx-hint">${esc(t('Clique sur « Lancer », puis sers-toi des boutons et des capteurs du montage'))}</span>`);
       return;
     }

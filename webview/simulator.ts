@@ -168,7 +168,8 @@ export class AVRRunner {
           const ls = this.listeners.get(pin);
           if (ls) {
             const high = port.pinState(bit) === PinState.High;
-            for (const l of ls) l(high, this.cpu.cycles);
+            const off = this.cut.pins.has(pin);
+            for (const l of ls) if (!off || (l as any).own) l(high, this.cpu.cycles);
           }
         }
       });
@@ -196,7 +197,7 @@ export class AVRRunner {
         after(1, () => twi.completeStop());
       },
       connectToSlave: (addr: number, write: boolean) => {
-        current = this.i2c.get(addr) ?? null;
+        current = this.cut.i2c.has(addr) ? null : this.i2c.get(addr) ?? null;
         current?.begin();
         this.tap?.i2cAddr(this.cpu.cycles, addr, write, !!current);
         const ok = !!current;
@@ -222,6 +223,30 @@ export class AVRRunner {
     return po ? [this.ports.get(po[0])!, po[1]] : null;
   }
 
+  /** Unplugged on purpose (« Pannes à essayer »): what was joined to these pins neither sees nor gives anything. */
+  readonly cut = { pins: new Set<number>(), ch: new Set<number>(), i2c: new Set<number>() };
+  private given = new Map<number, boolean>(); // the level that each part gives
+  private kept = new Map<number, number>(); // the voltage of the analog inputs before the cut
+  unplug(pins: Set<number>, ch: Set<number>, i2c: Set<number>) {
+    const { cut } = this, off = [...pins].filter((p) => !cut.pins.has(p)), on = [...cut.pins].filter((p) => !pins.has(p));
+    for (const c of ch) if (!cut.ch.has(c)) this.kept.set(c, this.adc.channelValues[c]);
+    for (const c of [...cut.ch]) if (!ch.has(c)) this.adc.channelValues[c] = this.kept.get(c) ?? 0;
+    for (const p of off) for (const l of this.listeners.get(p) ?? []) if (!(l as any).own) l(false, this.cpu.cycles);
+    Object.assign(cut, { pins: new Set(pins), ch: new Set(ch), i2c: new Set(i2c) });
+    for (const p of on) {
+      if (this.given.has(p)) this.setInput(p, this.given.get(p)!);
+      else if (this.isHigh(p)) for (const l of this.listeners.get(p) ?? []) if (!(l as any).own) l(true, this.cpu.cycles);
+    }
+  }
+  /** Each picture: a pin in the air stays high with its internal resistor, else it catches anything. */
+  float() {
+    for (const p of this.cut.pins) {
+      const at = this.portFor(p);
+      if (at && !this.probe(p).output) at[0].setPin(at[1], at[0].pinState(at[1]) === PinState.InputPullUp || Math.random() < 0.5);
+    }
+    for (const c of this.cut.ch) this.adc.channelValues[c] = Math.random() * 5;
+  }
+
   onPin(pin: number, l: PinListener) {
     if (!this.listeners.has(pin)) this.listeners.set(pin, []);
     this.listeners.get(pin)!.push(l);
@@ -242,6 +267,8 @@ export class AVRRunner {
   }
 
   setInput(pin: number, high: boolean) {
+    this.given.set(pin, high);
+    if (this.cut.pins.has(pin)) return;
     this.portFor(pin)?.[0].setPin(this.portFor(pin)![1], high);
   }
 
@@ -334,16 +361,17 @@ export class DutyMeter {
   private highSince: number | null = null;
   private acc = 0;
   private frameStart = 0;
-  constructor(private runner: AVRRunner, pin: number) {
+  /** own: the light of the board itself, that no wire can unplug. */
+  constructor(private runner: AVRRunner, pin: number, own = false) {
     this.frameStart = runner.cpu.cycles;
     if (runner.isHigh(pin)) this.highSince = this.frameStart;
-    runner.onPin(pin, (high, c) => {
+    runner.onPin(pin, Object.assign((high: boolean, c: number) => {
       if (high && this.highSince === null) this.highSince = c;
       if (!high && this.highSince !== null) {
         this.acc += c - this.highSince;
         this.highSince = null;
       }
-    });
+    }, { own }));
   }
   /** Returns the duty cycle (0…1) since the previous call. */
   sample(): number {

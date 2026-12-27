@@ -734,7 +734,7 @@ export function suggestResistor(color?: string, mA = onEsp() ? 8 : 15, supply = 
 }
 export const formatOhms = (v: number) => (v >= 1000 ? `${v / 1000} kΩ`.replace('.', ',') : `${v} Ω`);
 
-const splitRef = (ref: string): [string, string] => {
+export const splitRef = (ref: string): [string, string] => {
   const i = ref.indexOf(':');
   return [ref.slice(0, i), ref.slice(i + 1)];
 };
@@ -2138,7 +2138,49 @@ export class CircuitEditor {
     this.afterRefresh();
   }
 
+  /** « Pannes à essayer »: what is unplugged for now, in the simulation only. */
+  unplugged: { wires: Set<string>; parts: Set<string>; dead: Set<string> } | null = null;
+  /** A wire clicked while the simulation runs. */
+  onLockedWire: ((id: string) => void) | null = null;
+  markUnplugged() {
+    const u = this.unplugged;
+    this.svg.querySelectorAll<SVGGElement>('g.wire').forEach((g) => g.classList.toggle('cut', !!u?.wires.has(g.dataset.id!)));
+    for (const [id, { wrap }] of this.els) wrap.classList.toggle('gone', !!u?.parts.has(id)), wrap.classList.toggle('dead', !!u?.dead.has(id) && !u.parts.has(id));
+  }
+  /** The wires under the mouse (or those of the pin): bright, with their two ends named; the rest fades. */
+  private hot = '';
+  private hotTimer = 0;
+  light(ids: string[]) {
+    const key = ids.join();
+    if (key === this.hot && this.svg.classList.contains('focus') === !!key) return;
+    this.hot = key;
+    this.pinLayer.querySelectorAll('.wtip').forEach((x) => x.remove());
+    this.svg.classList.toggle('focus', !!key);
+    this.stage.classList.toggle('wire-focus', !!key);
+    this.svg.querySelectorAll<SVGGElement>('g.wire').forEach((g) => { const on = ids.includes(g.dataset.id!); g.classList.toggle('lit', on); if (on && g.nextElementSibling) this.svg.append(g); });
+    const seen = new Set<string>();
+    for (const w of this.circuit.wires) if (ids.includes(w.id)) for (const [ref, other] of [[w.a, w.b], [w.b, w.a]]) {
+      const pos = this.pinPos(ref), far = this.pinPos(other);
+      if (!pos || seen.has(ref)) continue;
+      seen.add(ref);
+      const el = document.createElement('div'), pin = splitRef(ref)[1].replace(/\.(l|r|\d)$/, '');
+      el.className = 'wtip' + (far && far.x < pos.x ? ' right' : '');
+      el.style.left = pos.x + 'px', (el.style.top = pos.y + 'px');
+      el.style.setProperty('--c', w.color);
+      if (ids.length < 4) el.append(Object.assign(document.createElement('b'), { textContent: pin }));
+      this.pinLayer.append(el);
+    }
+  }
+  private lightAt(target: Element | null) {
+    clearTimeout(this.hotTimer);
+    const busy = this.draft || this.grab || this.band || this.pencil, g = busy ? null : target?.closest<SVGGElement>('g.wire'), pin = busy ? undefined : (target?.closest('.pin, .wend') as HTMLElement | null)?.dataset;
+    const ids = g ? [g.dataset.id!] : pin?.wire ? [pin.wire] : pin?.ref ? this.circuit.wires.filter((w) => w.a === pin.ref || w.b === pin.ref).map((w) => w.id) : [];
+    this.hotTimer = window.setTimeout(() => this.light(ids), ids.length ? 90 : 160);
+  }
+
   private draw() {
+    this.hot = '', this.svg.classList.remove('focus'), this.stage.classList.remove('wire-focus');
+    const lanes = this.lanes();
     this.els.get(UNO)?.wrap.setAttribute('aria-label', 'Arduino');
     // Part positions & rotation
     for (const p of this.circuit.parts) {
@@ -2168,7 +2210,7 @@ export class CircuitEditor {
       connected.add(w.a);
       connected.add(w.b);
       if (this.grab?.wire === w) continue; // the end being carried is drawn as the draft
-      const d = w.style === 'libre' ? this.freehand(a, b, w.pts ?? []) : w.style === 'droit' || w.pts?.length ? this.elbow(a, b, w.pts ?? []) : this.curve(a, b);
+      const d = w.style === 'libre' ? this.freehand(a, b, w.pts ?? []) : w.style === 'droit' || w.pts?.length ? this.elbow(a, b, w.pts ?? []) : this.curve(a, b, lanes.get(w.id));
       const sel = this.selected?.wire === w.id || this.multi.has('w:' + w.id) ? ' selected' : '';
       paths += `<g class="wire${sel}" data-id="${w.id}"><path class="halo" d="${d}"/><path class="core" d="${d}" stroke="${w.color}"/><path class="hit" d="${d}"/></g>`;
     }
@@ -2195,6 +2237,7 @@ export class CircuitEditor {
       }
     }
     this.svg.innerHTML = paths;
+    this.markUnplugged();
     // Pins
     const linked = new Set((this.circuit.links ?? []).flat());
     this.pinLayer.innerHTML = '';
@@ -2281,9 +2324,22 @@ export class CircuitEditor {
     pts.splice(best, 0, [Math.round(x / 5) * 5, Math.round(y / 5) * 5]);
   }
 
-  private curve(a: { x: number; y: number; dir: [number, number] }, b: { x: number; y: number; dir: [number, number] }) {
+  /** Wires between the same two things: the longest one goes the furthest around, so they do not lie on each other. */
+  private lanes(): Map<string, number> {
+    const groups = new Map<string, { id: string; d: number }[]>(), out = new Map<string, number>();
+    for (const w of this.circuit.wires) {
+      if (w.style || w.pts?.length) continue;
+      const a = this.pinPos(w.a), b = this.pinPos(w.b);
+      if (!a || !b) continue;
+      const key = [splitRef(w.a)[0], splitRef(w.b)[0]].sort().join('|');
+      groups.set(key, [...(groups.get(key) ?? []), { id: w.id, d: Math.hypot(b.x - a.x, b.y - a.y) }]);
+    }
+    for (const l of groups.values()) if (l.length > 1) l.sort((x, y) => x.d - y.d).forEach((x, i) => out.set(x.id, i * Math.min(9, 60 / l.length)));
+    return out;
+  }
+  private curve(a: { x: number; y: number; dir: [number, number] }, b: { x: number; y: number; dir: [number, number] }, lane = 0) {
     const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const k = Math.min(70, dist / 2.2) + 8;
+    const k = Math.min(70, dist / 2.2) + 8 + lane * Math.min(1, dist / 160);
     return `M${a.x},${a.y} C${a.x + a.dir[0] * k},${a.y + a.dir[1] * k} ${b.x + b.dir[0] * k},${b.y + b.dir[1] * k} ${b.x},${b.y}`;
   }
 
@@ -2542,7 +2598,7 @@ export class CircuitEditor {
       }
       const wire = t.closest('.wire') as SVGGElement | null;
       if (wire) {
-        if (this.locked) return;
+        if (this.locked) return void this.onLockedWire?.(wire.dataset.id!);
         const w = this.circuit.wires.find((x) => x.id === wire.dataset.id);
         const now = performance.now();
         if (w && lastWire.id === w.id && now - lastWire.t < 400) {
@@ -2575,6 +2631,8 @@ export class CircuitEditor {
       pan = { x: e.clientX, y: e.clientY, vx: this.view.x, vy: this.view.y };
       try { this.stage.setPointerCapture(e.pointerId); } catch { /* no real pointer */ }
     });
+    this.stage.addEventListener('pointerover', (e) => e.pointerType !== 'touch' && this.lightAt(e.target as Element));
+    this.stage.addEventListener('pointerleave', () => this.lightAt(null));
     this.stage.addEventListener('pointermove', (e) => {
       if (this.band) {
         const w = this.toWorld(e);

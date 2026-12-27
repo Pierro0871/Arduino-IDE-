@@ -3,6 +3,7 @@ import { onEsp } from './boards';
 import * as Blockly from 'blockly/core';
 import { state } from './state';
 import type { PartType } from './circuit';
+import { wanted } from './libblocks';
 
 export interface BlockIssue { block: Blockly.BlockSvg; text: string; fixLabel?: string; fix?: () => void }
 
@@ -74,6 +75,9 @@ export function lintBlocks(ws: Blockly.WorkspaceSvg, probe: (b: Blockly.Block) =
       });
       continue;
     }
+    // an object of a library that waits for another one
+    const other = b.type.startsWith('lib_') ? ((b as any).api?.ps ?? []).find((_: unknown, k: number) => wanted(b, k) === null) : undefined;
+    if (other) out.push({ block: b, text: `« ${short(b)} » attend un objet ${String(other.t).replace(/^const |\s*[*&]$/g, '')} : crée-le avec un bloc « créer ». Il se branchera tout seul.` });
     // 4. what the code generator already says (not wired, wrong screen…)
     let code = '';
     try {

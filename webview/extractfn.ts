@@ -6,7 +6,7 @@ export const BLOCK_TINTS: [string, string][] = [['#3f7fd6', 'bleu'], ['#2a9d74',
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 type Json = any;
-interface Const { path: string; json: Json; text: string; parent: string }
+export interface Const { path: string; json: Json; text: string; parent: string }
 
 /** This block and those below it, in the same slot. */
 export function chain(b: Blockly.Block): Blockly.Block[] {
@@ -14,7 +14,7 @@ export function chain(b: Blockly.Block): Blockly.Block[] {
   for (let n = b.getNextBlock(); n; n = n.getNextBlock()) out.push(n);
   return out;
 }
-const save = (b: Blockly.Block): Json => Blockly.serialization.blocks.save(b, { addCoordinates: false, addNextBlocks: false, addInputBlocks: true, doFullSerialization: false });
+export const save = (b: Blockly.Block): Json => Blockly.serialization.blocks.save(b, { addCoordinates: false, addNextBlocks: false, addInputBlocks: true, doFullSerialization: false });
 
 /** Goes through the value blocks written in the JSON: f gets the holder ({block} or {shadow}) and its path. */
 function walk(j: Json, path: string, parent: string, f: (holder: Json, path: string, parent: string) => void) {
@@ -29,7 +29,7 @@ function walk(j: Json, path: string, parent: string, f: (holder: Json, path: str
 const isConst = (j: Json) => j?.type === 'math_number' || j?.type === 'text';
 const constText = (j: Json) => (j.type === 'text' ? `« ${j.fields.TEXT} »` : String(j.fields.NUM).replace('.', ','));
 
-function constants(group: Json[]): Const[] {
+export function constants(group: Json[]): Const[] {
   const out: Const[] = [];
   group.forEach((j, i) => walk(j, String(i), j.type, (h, path, parent) => {
     const v = h.block ?? h.shadow;
@@ -38,7 +38,7 @@ function constants(group: Json[]): Const[] {
   return out;
 }
 /** Two runs are the same when this text is the same: no ids, and « ¤ » in place of the values that become parameters. */
-function canon(group: Json[], params: Set<string>): string {
+export function canon(group: Json[], params: Set<string>): string {
   const copy: Json[] = JSON.parse(JSON.stringify(group));
   copy.forEach((j, i) => walk(j, String(i), j.type, (h, path) => {
     if (params.has(path) && isConst(h.block ?? h.shadow)) for (const k of Object.keys(h)) delete h[k];
@@ -97,7 +97,8 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
   const paths = plan.params.flatMap((p) => p.paths);
   const runs = plan.everywhere ? occurrences(first, plan.count, paths) : [chain(first).slice(0, plan.count)];
   const outer = outerParams(first, runs[0]);
-  Blockly.Events.setGroup(true);
+  const outside = Blockly.Events.getGroup();
+  if (!outside) Blockly.Events.setGroup(true);
   try {
     const vars = plan.params.map((p) => ws.getVariable(p.name, '') ?? ws.createVariable(p.name, ''));
     const all = [...outer, ...vars];
@@ -132,7 +133,7 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
       const consts = new Map(constants(run.map(save)).map((c) => [c.path, clean(c.json)]));
       const inputs: Json = {};
       outer.forEach((v, i) => (inputs['ARG' + i] = { block: { type: 'variables_get', fields: { VAR: { id: v.getId() } } } }));
-      plan.params.forEach((p, i) => (inputs['ARG' + (outer.length + i)] = { block: consts.get(p.paths[0]) }));
+      plan.params.forEach((p, i) => (inputs['ARG' + (outer.length + i)] = { shadow: consts.get(p.paths[0]) }));
       const above = run[0].previousConnection?.targetConnection ?? null;
       const below = run[run.length - 1].getNextBlock();
       const pos = (run[0] as Blockly.BlockSvg).getRelativeToSurfaceXY();
@@ -145,7 +146,7 @@ export function extract(ws: Blockly.WorkspaceSvg, first: Blockly.Block, plan: Pl
     }
     return def;
   } finally {
-    Blockly.Events.setGroup(false);
+    Blockly.Events.setGroup(outside || false);
   }
 }
 

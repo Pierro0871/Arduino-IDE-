@@ -1,4 +1,4 @@
-import { kindOf, objectOf, type LibCall, type Par } from './libblocks';
+import { kindOf, objectOf, type LibCall, type Par, wanted } from './libblocks';
 import { lookIcons, lookTools, menuLookCode, partCpp } from './menulook';
 import { fastTft } from './fasttft';
 import { FX_TURN, type FxUse, fxCode, fxDir, fxDraw, fxGrid, fxOf } from './fx';
@@ -3542,12 +3542,16 @@ f['arduino_raw_def'] = (b, g) => {
 
 /* ---- Blocs d'une bibliothèque installée (libblocks.ts) ---- */
 const libArgs = (b: Blockly.Block, g: Gen, ps: Par[], top = false) => ps.map((p, k) => {
+  const need = wanted(b, k);
+  if (need) return f['lib_new'](need, g), (/\*$/.test(p.t) ? '&' : '') + libName(need, g);
   const k0 = kindOf(p.t), v = g.value(b, 'P' + k, Order.NONE, p.d ?? (k0 === 'text' ? '""' : '0'));
+  // several functions have this name: the type says which one
+  if (p.c && k0 === 'number' && !(/^(int|int16_t)$/.test(p.t) && /^-?\d+$/.test(v))) { const ty = p.t.replace(/^const |&$/g, '').trim(); return /^\w+$/.test(v) ? `(${ty})${v}` : `(${ty})(${v})`; }
   if (k0 !== 'text' || top || /^"(?:[^"\\]|\\.)*"$|^F\(/.test(v)) return v;
   useTexte(g);
   return /String/.test(p.t) ? `texte(${v})` : `texte(${v}).c_str()`;
 }).join(', ');
-const libHead = (a: LibCall, g: Gen) => g.definitions.set('lib:' + a.header, `#include <${a.header}>`);
+const libHead = (a: LibCall, g: Gen) => a.header.split(',').forEach((h) => g.definitions.set('lib:' + h, `#include <${h}>`));
 const libName = (b: Blockly.Block, g: Gen): string => (g as any).nameDB_.getName(String(b.getFieldValue('NAME')), 'LIB');
 f['lib_new'] = (b, g) => {
   const a = (b as any).api as LibCall | undefined;

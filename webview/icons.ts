@@ -22,6 +22,7 @@ const P: Record<string, string> = {
   bulb: '<path d="M7.5 14.5c0-2-2.5-3-2.5-6a5 5 0 0 1 10 0c0 3-2.5 4-2.5 6zM8 17h4"/>',
   copy: '<rect x="7" y="7" width="10" height="10" rx="1"/><path d="M13 7V3H3v10h4"/>',
   close: '<path d="M5 5l10 10M15 5 5 15"/>',
+  unplug: '<path d="M7 3v3M11 3v3M5 6h8v3a4 4 0 0 1-8 0zM9 13v2M9 17.500v.01M14 14l4 4M18 14l-4 4"/>',
   help: '<circle cx="10" cy="10" r="7"/><path d="M7.8 8a2.2 2.2 0 1 1 3.2 2c-.8.4-1 .8-1 1.600M10 14v.3"/>',
   wifi: '<path d="M2.5 8a11 11 0 0 1 15 0M5 11a7 7 0 0 1 10 0M7.5 14a3.5 3.5 0 0 1 5 0"/><circle cx="10" cy="16.5" r=".6"/>',
   home: '<path d="M3 8.5 10 3l7 5.5V17H3z"/><path d="M8 17v-5h4v5"/>',
