@@ -6,6 +6,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { baudOf, judge, type Verdict, withoutSigns, withSigns } from './aftersend';
 import { watchPorts } from './plugged';
+import { isHand, oneText } from './onetext';
 import { BoardMemory, findPort, fqbnOf, MAYBE_ESP, readChip as askChip, stopTree, usable } from './boards';
 import { execFile, spawn, type ChildProcess } from 'child_process';
 import { Port, parsePorts, explainFix, Fix } from './uploadHelp';
@@ -98,7 +99,23 @@ async function atStart(context: vscode.ExtensionContext) {
   if (hasBlocks() || sketchIsEmpty()) openPanel(context);
 }
 
-const hasBlocks = () => !!sketchFolder() && fs.existsSync(path.join(sketchFolder()!, PROJECT_FILE));
+const hasBlocks = () => {
+  const file = sketchFolder() && path.join(sketchFolder()!, PROJECT_FILE);
+  return !!file && fs.existsSync(file) && !isHand(fs.readFileSync(file, 'utf8'));
+};
+/** The program written by hand in one text, and the board known for it: the assembly is made from them. */
+function handCode(): { code?: string; fqbn?: string } {
+  const folder = sketchFolder();
+  if (!folder || !mainInoUri() || sketchIsEmpty()) return {};
+  const read = (f: string) => fs.readFileSync(path.join(folder, f), 'utf8');
+  try {
+    const files = Object.fromEntries(fs.readdirSync(folder).filter((f) => /\.(ino|h|hpp|cpp|c)$/i.test(f)).map((f) => [f, read(f)]));
+    const yaml = fs.existsSync(path.join(folder, 'sketch.yaml')) ? /^default_fqbn:\s*(\S+)/m.exec(read('sketch.yaml'))?.[1] : undefined;
+    return { code: oneText(files, path.basename(folder) + '.ino').text, fqbn: vscode.workspace.getConfiguration('blocsArduino').get<string>('sketchBoard') ?? yaml };
+  } catch {
+    return {};
+  }
+}
 /** Nothing written yet: only the empty setup and loop. */
 function sketchIsEmpty(): boolean {
   const ino = mainInoUri();
@@ -1136,10 +1153,12 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
     switch (msg.type) {
       case 'ready': {
         const mode = starting ? { fresh: setting('newSketchAtStart') && !!(await newSketchCommand()), resume: hasBlocks() || !sketchIsEmpty() } : undefined;
+        const project = loadProject(context) as { hand?: true } | undefined;
         if (mode && !mode.fresh) starting = false; // no new sketch: the choice goes in this one, as with the « home » button
         webview.postMessage({
           type: 'load',
-          project: loadProject(context),
+          project,
+          ...(!project || project.hand ? handCode() : {}),
           sketch: sketchFolder() ? path.basename(sketchFolder()!) : null,
           docs: docsOf(context),
           start: mode,
@@ -1150,6 +1169,9 @@ function openPanel(context: vscode.ExtensionContext, tool?: string) {
         pendingTool = undefined;
         break;
       }
+      case 'handCode':
+        webview.postMessage({ type: 'handCode', then: msg.then, ...handCode() });
+        break;
       case 'atStart':
         await context.globalState.update(HOME_KEY, !!msg.on);
         break;

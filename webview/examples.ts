@@ -5,6 +5,7 @@ import type { Drawing, LcdAnim, MenuApp, ScreenPage, Sprite, UserFont } from './
 
 export interface Project {
   version: 1;
+  hand?: true; // the program is written in C++: only the assembly is here
   workspace: any;
   circuit: Part[] | Circuit | any[];
   drawings?: Drawing[];

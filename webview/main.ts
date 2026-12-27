@@ -11,6 +11,7 @@ import { StateMachine, machineBlocks, newMachine, openMachineEditor } from './st
 import { Demo, playDemo } from './demos';
 import { ask, askName, confirmBox, tell, keepBlock, manageLibrary } from './blocklib';
 import { explainLine } from './codehelp';
+import { readParts } from './fromcode';
 import { BlockIssue, lintBlocks } from './blocklint';
 import { GAMES } from './games';
 import { openFonts } from './fonts';
@@ -89,7 +90,7 @@ import { ficheOf, datasheetUrl, FICHES } from './fiches';
 import { decodeFile, toIndices } from './imageimport';
 import { platformioIni, platformioMain, toMicroPython } from './exports';
 import { schematicSvg, billOfMaterials } from './schematic';
-import { fedApart, oledShift, tftDim, screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
+import { setBus, fedApart, oledShift, tftDim, screenAddresses, ledCurrent, suggestResistor, formatOhms as fmtOhms, partPins , sizeOf } from './circuit';
 import { tftPinNames } from './newparts';
 import { TRY_COLORS, type TftWires, tftAdvice, tftTestCode, tftTries } from './tftfix';
 import { LCD_SIGHTS, OLED_SIGHTS, Sight, isLcdAddress, isOledAddress, oledPicture, otherModule, screenTestCode, wiresAdvice } from './screenfix';
@@ -1136,8 +1137,8 @@ function keepNow() {
   if (!doc.saved) doc.saved = json;
   doc.project = project;
   doc.dirty = json !== doc.saved;
-  if (doc.sketch) vscode.postMessage({ type: 'save', project });
-  else keepDocs();
+  if (!doc.sketch) keepDocs();
+  else if (!untouched || doc.dirty) (untouched = false), vscode.postMessage({ type: 'save', project });
   drawDocs();
 }
 const keepDocs = () => vscode.postMessage({ type: 'docs', items: docs.filter((d) => !d.sketch).map(({ id, name, gallery, project, dirty }) => ({ id, name, gallery, project, dirty })) });
@@ -1664,6 +1665,73 @@ function importReport(r: Imported & { added: string[] }) {
     if (blk) Blockly.common.setSelected(blk), ws.centerOnBlock(blk.id);
   };
 }
+/* ---------------- A project written by hand: its assembly is made from its program ---------------- */
+/** The C++ of the project when its program is not made of blocks. */
+let handSource: string | null = null;
+let untouched = false; // its assembly was just made: no file is added to the project before a change
+const noBlocks = () => { const p = ws.getBlocksByType('arduino_programme', false)[0]; return !p?.getInputTargetBlock('SETUP') && !p?.getInputTargetBlock('LOOP') && ws.getTopBlocks(false).length <= 1; };
+const handProgram = () => (handSource !== null && doc.sketch && noBlocks() ? handSource : null);
+let made: { n: number; text: string } | null = null, building = false;
+/** The pin of this board for the one of the program: on the ESP8266, 5 is the pin marked D1. */
+function place(v: string): string | null {
+  const FIXED: Record<string, string> = { GND: 'GND.1', SDA: board.sdaPin, SCL: board.sclPin, MOSI: pinName(board.mosi), MISO: pinName(board.miso), SCK: pinName(board.sck), SS: onEsp() ? 'D5' : board.id.startsWith('mega') ? '53' : '10' };
+  if (/^(5V|3\.3V)$/.test(v)) return v;
+  if (FIXED[v]) return FIXED[v];
+  const k = /^\d+$/.test(v) && chip() === '8266' ? 'D' + GPIO_8266.indexOf(Number(v)) : onEsp() && /^\d+$/.test(v) ? 'D' + v : onEsp() && chip() !== '8266' && /^A\d$/.test(v) ? 'D' + (board.id === 'esp32' ? [36, , , 39, 32, 33, 34, 35][Number(v[1])] : board.esp!.analog[Number(v[1])]) : !onEsp() && /^1[4-9]$/.test(v) && !board.id.startsWith('mega') ? 'A' + (Number(v) - 14) : v;
+  const n = pinNumber(k);
+  return n !== null && boardPins().includes(n) ? pinName(n) : null;
+}
+function readBus(b?: [string, string]) {
+  const [sda, scl] = (b ?? []).map((v) => pinNumber(place(v) ?? ''));
+  setBus(typeof sda === 'number' && typeof scl === 'number' ? { sda, scl } : undefined);
+}
+/** Adds the parts that the program drives, wired on the pins that it uses; those already there stay as they are. */
+function assembleFromCode(code: string, fqbn?: string) {
+  const mine = FQBN_BOARD.find(([re]) => re.test(String(fqbn)))?.[1], esp = (id?: BoardId) => !!id && !!BOARDS[id].esp;
+  let r = readParts(code, mine ? { esp: esp(mine) } : {});
+  // the board chosen by the person, unless the program cannot be for it
+  const told = r.board ?? (!esp(mine) && r.parts.some((p) => Object.values(p.pins).some((v) => /^[2-5]\d$/.test(v))) ? 'mega' : undefined);
+  const want = !told ? mine : told === 'mega' ? (esp(mine) ? mine : 'mega') : esp(mine) && (told === 'esp8266') === (mine === 'esp8266') ? mine : told;
+  if (esp(want) !== esp(mine)) r = readParts(code, { esp: esp(want) });
+  const bare = !ed.circuit.parts.length;
+  if (want && bare && !sameBoard(want)) (boardSel.value = want), boardSel.dispatchEvent(new Event('change'));
+  readBus(r.bus);
+  const added: string[] = [], check = new Set<string>(), was = loading;
+  loading = true;
+  try {
+    const kept = [...ed.circuit.parts], used = new Set<string>();
+    for (const f of r.parts) {
+      const pins: Record<string, string> = {};
+      let lost = false;
+      for (const [k, v] of Object.entries(f.pins)) { const p = place(v); if (p) pins[k] = p; else lost = true; }
+      const signals = Object.entries(pins).filter(([, v]) => pinNumber(v) !== null);
+      const there = kept.find((p) => !used.has(p.id) && p.type === f.type && p.custom?.label === f.extra?.custom?.label && (f.extra?.i2cAddr === undefined || (p.i2cAddr ?? f.extra.i2cAddr) === f.extra.i2cAddr) && signals.every(([k, v]) => netSignals(ed.circuit, `${p.id}:${k}`).sigs.includes(pinNumber(v)!)));
+      if (there) { used.add(there.id); continue; }
+      const part = ed.addPart(f.type, { ...f.extra });
+      ed.wireAs(part, pins, f.pull);
+      const label = partLabel(ed.circuit, part);
+      added.push(label);
+      if (lost || r.vague.includes(f.extra?.custom?.label ?? f.type)) check.add(label);
+    }
+  } finally {
+    loading = was;
+  }
+  building = true;
+  try { ed.changed(); } finally { building = false; }
+  ed.fit();
+  const n = added.length;
+  const text = [
+    n ? `${t('Montage fait d’après ton programme :')} ${added.join(', ')}.` : bare ? t(r.builtin ? 'Ton programme n’utilise que la LED de la carte : rien à brancher.' : 'Je n’ai trouvé aucun composant dans ce programme.') : t('Ton montage a déjà tous les composants du programme.'),
+    check.size ? `${t('Broche à choisir toi-même :')} ${[...check].join(', ')}.` : '',
+    r.unknown.length ? `${t('Pas reconnu :')} ${r.unknown.join(', ')}.` : '',
+  ].filter(Boolean).join(' ');
+  setStatus(text, check.size || r.unknown.length ? 'busy' : 'ok');
+  made = { n, text };
+  tellBoard(!!told);
+}
+/** The program as it is now in its file, then what to do with it. */
+const askHand = (then: 'build' | 'play') => vscode.postMessage({ type: 'handCode', then });
+
 /** The code written in « mode code » becomes blocks again. */
 function takeCodeIntoBlocks(src: string) {
   try {
@@ -1864,7 +1932,7 @@ function wiringNote(before: string | undefined, after: Circuit) {
 ed.onChange = () => {
   const json = JSON.stringify(ed.circuit);
   if (json !== history.now) {
-    wiringNote(history.now, ed.circuit);
+    if (!building) wiringNote(history.now, ed.circuit);
     noteArt();
     note({ k: 'montage', at: performance.now(), say: sayCircuit(history.now, ed.circuit, t) });
     history.past.push(history.now);
@@ -1889,7 +1957,7 @@ ed.onHover = (t, ref) => {
 let analysis = analyze(ed.circuit, ed);
 function runChecks() {
   queueMicrotask(renderPower);
-  analysis = analyze(ed.circuit, ed, programPinsFromCode(lastCode || generate()));
+  analysis = analyze(ed.circuit, ed, programPinsFromCode(handProgram() ?? (lastCode || generate())));
   ed.partState = analysis.partState;
   ed.refresh();
   const list = $('#checks');
@@ -3779,7 +3847,7 @@ function showHome(page?: HomePage, start?: { resume?: string }) {
 function maybeHome() {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   const empty = ed.circuit.parts.length === 0 && ws.getAllBlocks(false).length <= 1 && !prog?.getInputTargetBlock('SETUP') && !prog?.getInputTargetBlock('LOOP');
-  if (empty && homeOn() && !demoRunning && !choiceComing && !document.getElementById('home')) showHome();
+  if (empty && handSource === null && homeOn() && !demoRunning && !choiceComing && !document.getElementById('home')) showHome();
 }
 
 /** A random error on a sensor reading, in fraction (e.g. ±0.1 for 10 %). */
@@ -6302,13 +6370,15 @@ function playText(m: any) {
   stepBefore ??= curStep;
   document.body.classList.add('beside');
   if (curStep !== 'simuler') goStep('simuler');
+  // only the assembly, made when the project was opened
+  if (m.show) return for2(() => ed.fit()), void tellSim({ state: 'made', n: made?.n ?? 0, parts: ed.circuit.parts.length, text: made?.text ?? '' });
   // the board of the page « Code », if the assembly is still empty
   const id = FQBN_BOARD.find(([re]) => re.test(String(m.fqbn)))?.[1];
   if (id && !sameBoard(id)) {
     if (!ed.circuit.parts.some((p) => p.id !== UNO)) (boardSel.value = id), boardSel.dispatchEvent(new Event('change'));
     else setStatus(`${t('Ton montage utilise une')} ${board.label}`, 'busy');
   }
-  for (const ms of [60, 450]) setTimeout(() => ed.fit(), ms); // once the page has its new width
+  for2(() => ed.fit()); // once the page has its new width
   foreign = codeOverride = String(m.live ?? m.code), heardLive.plain = m.live ? String(m.code) : '', heardLive.knobs.clear();
   playForeign();
 }
@@ -6348,6 +6418,7 @@ function sayLive() {
   tellSim({ state: 'live', line: h.line, vals: [...h.fresh].map((k) => [k, h.vals.get(k)]) });
   h.fresh.clear();
 }
+const for2 = (f: () => void) => { for (const ms of [60, 450]) setTimeout(f, ms); };
 let lastPlay = false, besideText = '', besideWait = 0;
 function sayBeside(ch: string) {
   besideText += ch;
@@ -6355,6 +6426,7 @@ function sayBeside(ch: string) {
 }
 $('#run').onclick = () => {
   step.on = false;
+  if (codeOverride === null && handProgram() !== null) return askHand('play');
   if (simOut && codeOverride === null) return runOut();
   const hand = codeOverride !== null && onEsp() ? handCode() : undefined;
   if (hand === null) return;
@@ -7023,7 +7095,7 @@ $('#widen').onclick = () => goStep('monter');
 
 /* ---------------- Gallery of projects ---------------- */
 function currentProject(): Project {
-  return { version: 1, workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, photos: state.photos.length ? state.photos : undefined, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(libPicks().length ? { libs: libPicks() } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
+  return { version: 1, ...(handProgram() !== null ? { hand: true as const } : {}), workspace: Blockly.serialization.workspaces.save(ws), circuit: ed.circuit, drawings: state.drawings, lcdAnims: state.lcdAnims, photos: state.photos.length ? state.photos : undefined, web: state.web ?? undefined, lcdGlyphs: state.lcdGlyphs, menus: state.menus, pages: state.pages, sprites: state.sprites, fonts: state.fonts, machine, dashboard, wiredRef, ...(state.light ? { light: true } : {}), ...(libPicks().length ? { libs: libPicks() } : {}), ...(scenarios.length ? { scenarios } : {}), ...(screenTests.length ? { screenTests } : {}), ...(breakpoints.size ? { breakpoints: [...breakpoints] } : {}), ...(state.swatches.length ? { swatches: state.swatches } : {}), ...(Object.keys(state.layers).length ? { layers: state.layers } : {}), ...(tuned.size ? { tuned: [...tuned] } : {}) };
 }
 async function thumbnail(): Promise<string> {
   try {
@@ -7116,7 +7188,14 @@ window.addEventListener('message', (event) => {
       if (msg.sketch && !msg.from) (docs[0].name = msg.sketch), (sketchName = msg.sketch);
       if (msg.docs) for (const d of msg.docs) if (d?.id && d.project && !docs.some((x) => x.id === d.id)) docs.push({ id: String(d.id), name: String(d.name ?? ''), gallery: d.gallery, project: d.project, dirty: !!d.dirty, saved: d.dirty ? '-' : '', sketch: false });
       if (msg.from && !msg.version) openDoc(msg.project, String(msg.from).replace(/\.json$|\.blocs/g, ''), msg.gallery);
-      else loadProject(msg.project), msg.from || markSaved();
+      else {
+        if (!msg.from) handSource = typeof msg.code === 'string' ? msg.code : null, made = null, untouched = false;
+        loadProject(msg.project);
+        // a project of the Arduino IDE opened for the first time: nothing is saved until something is changed
+        if (handSource !== null && !msg.project && !msg.from) assembleFromCode(handSource, msg.fqbn), (untouched = true), resetHistory();
+        else if (!msg.from) readBus(handSource === null ? undefined : readParts(handSource).bus), runChecks();
+        if (!msg.from) markSaved();
+      }
       if (msg.choice || msg.start) setTimeout(() => {
         choiceComing = false;
         if (msg.choice) startChoice(msg.choice.kind, msg.choice.arg);
@@ -7126,7 +7205,7 @@ window.addEventListener('message', (event) => {
       if (msg.sketch) sketchName = msg.sketch;
       tellBoard(false);
       tellPins();
-      setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? `Sketch : ${msg.sketch}` : '');
+      setStatus(msg.from ? `Projet ouvert : ${msg.from}` : msg.sketch ? made?.text ?? `Sketch : ${msg.sketch}` : '');
       break;
     case 'askBoard':
       void boardPicture().then((pic) => tellApp({ shell: 'boardPic', of: board.id, pic }));
@@ -7172,6 +7251,11 @@ window.addEventListener('message', (event) => {
     case 'debugState':
       heardDebug(msg.d);
       break;
+    case 'handCode':
+      if (typeof msg.code !== 'string') { setStatus(t('Ce projet n’a pas encore de programme .ino.'), 'err'); break; }
+      if (msg.then === 'play') (handSource = foreign = msg.code), playForeign();
+      else handSource !== null && (handSource = msg.code), assembleFromCode(msg.code, msg.fqbn);
+      break;
     case 'importCode': // the app: the program of the page « Code » becomes blocks
       document.getElementById('home')?.remove();
       goStep('programmer');
@@ -7194,7 +7278,7 @@ window.addEventListener('message', (event) => {
       $<HTMLButtonElement>('#run').disabled = false;
       flashUse(msg.hex, msg.sizes);
       lastCompileError = '';
-      if (foreign !== null && document.body.classList.contains('beside')) {
+      if (foreign !== null && (document.body.classList.contains('beside') || foreign === handProgram())) {
         codeOverride = foreign;
         try { startSim(msg.hex); } finally { codeOverride = null; }
         tellSim({ state: 'on' });
@@ -7663,7 +7747,7 @@ window.addEventListener('keydown', (e) => {
     ]],
     ['Montage', [
       { label: 'Ajouter un composant…', key: 'A', run: soon(showParts) }, { label: 'Bibliothèque de composants…', run: click('open-library') }, '-',
-      { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') }, '-',
+      { label: 'Montage d’après le code', run: () => askHand('build') }, { label: 'Ranger les composants', run: click('c-tidy') }, { label: 'Monter sur une plaque d’essai', run: click('bb-mount') }, { label: 'Vue photo du montage', run: click('photo-view'), check: () => $('#stage-wrap').classList.contains('photo') }, '-',
       { label: 'Mesurer', key: 'M', run: click('measure') },
       { label: 'Annoter', sub: () => [{ label: 'Ajouter une étiquette…', run: click('note-label') }, { label: 'Ajouter un cadre…', run: click('note-frame') }] }, '-',
       { label: 'Tout effacer…', run: click('c-clear') },
@@ -8472,6 +8556,7 @@ emptyStage.onclick = (e) => {
 };
 const emptyProg = invite('#center', 'prog-empty', '');
 emptyProg.onclick = (e) => {
+  if ((e.target as HTMLElement).closest('[data-a=hand]')) return handSource !== null && takeCodeIntoBlocks(handSource);
   const a = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.a;
   if (a === 'phrase') phraseAssistant();
   else if (a === 'parts') showParts();
@@ -8484,7 +8569,10 @@ function drawProject() {
   emptyStage.hidden = ed.circuit.parts.length > 0 || !!runner;
   emptyProg.hidden = !!(top?.getInputTargetBlock('LOOP') || top?.getInputTargetBlock('SETUP')) || ws.getTopBlocks(false).length > 1 || codeOverride !== null || !!runner;
   const some = ed.circuit.parts.length > 0;
-  if (!emptyProg.hidden && emptyProg.dataset.some !== String(some)) {
+  if (!emptyProg.hidden && handProgram() !== null) {
+    emptyProg.dataset.some = 'hand';
+    emptyProg.innerHTML = `<b>${esc(t('Ton programme est écrit en C++'))}</b><p>${esc(t('Le montage est fait d’après lui, et « Simuler » le joue dessus.'))}</p><div class="iv-row"><button class="primary" data-a="hand">${esc(t('Transformer en blocs'))}</button></div>`;
+  } else if (!emptyProg.hidden && emptyProg.dataset.some !== String(some)) {
     emptyProg.dataset.some = String(some);
     emptyProg.innerHTML = `<b>${esc(some ? t('Glisse un bloc dans « répéter indéfiniment »') : t('Choisis d’abord tes composants'))}</b><p>${esc(some ? t('Les blocs de tes composants sont dans « Mon montage ».') : t('Chaque composant apporte ses propres blocs.'))}</p>
       <div class="iv-row"><button class="primary" data-a="${some ? 'mine' : 'parts'}">${esc(some ? t('Voir les blocs de mon montage') : t('Ajouter un composant'))}</button><button data-a="phrase">${esc(t('Dis-moi ce que tu veux'))}</button></div>`;
@@ -8497,7 +8585,7 @@ function drawProject() {
   const prog = ws.getBlocksByType('arduino_programme', false)[0];
   const parts = ed.circuit.parts.filter((p) => p.type !== 'resistor' && p.type !== 'breadboard').length;
   const bad = analysis.issues.filter((i) => i.level === 'error').length;
-  const blocks = !!(prog?.getInputTargetBlock('LOOP') || prog?.getInputTargetBlock('SETUP')) || codeOverride !== null;
+  const blocks = !!(prog?.getInputTargetBlock('LOOP') || prog?.getInputTargetBlock('SETUP')) || codeOverride !== null || handProgram() !== null;
   const todo: [boolean, string, string][] = [
     [parts > 0, t('Ajouter un composant'), 'parts'],
     [parts > 0 && !bad, bad ? `${t('Corriger le câblage')} (${bad})` : t('Relier les fils'), 'wires'],

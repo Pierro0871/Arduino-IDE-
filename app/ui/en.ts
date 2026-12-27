@@ -2142,4 +2142,6 @@ export const EN_APP: Record<string, string> = {
   "%1 nombres à régler": "%1 numbers to adjust",
   "Programme C++": "C++ program",
   "Exemple de programme": "Example program",
+  "Ce programme vient des blocs : son montage est déjà dans la page Blocs.": "This program comes from the blocks: its assembly is already in the Blocks page.",
+  "Montage d’après le code": "Assembly from the code",
 };

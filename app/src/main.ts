@@ -1,4 +1,5 @@
 /* Arduino IDE ++: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
+import { isHand } from '../../src/onetext';
 import { lineTool, SentLog } from './sent';
 import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerSaveBlocker, protocol, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
@@ -49,7 +50,7 @@ const tell = (kind: string, d: unknown = {}) => {
 const T = (s: string) => (store.get('studio.lang') === 'en' ? toEnglish(s) : s);
 const WARN = ['none', 'default', 'more', 'all'];
 const DEFAULTS: Record<string, unknown> = { warnings: 'default', verbose: false, verboseSend: false, autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, codeDark: 'verre', codeLight: 'verre-clair', codeFont: '', codeLine: 1.55, codeJoined: false, glide: true, braces: true, guides: true, zenDim: true, fontSize: 14, cliPath: '', projects: '' };
-const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
+const setting = (name: string) => name === 'sketchBoard' ? store.get('studio.board:' + folder) ?? undefined : name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
 const exe = process.platform === 'win32' ? 'arduino-cli.exe' : 'arduino-cli';
@@ -145,7 +146,8 @@ function newProject(name: string, files: Record<string, string>, main: string): 
 }
 const isProject = (d: string) => fs.existsSync(path.join(d, path.basename(d) + '.ino')) || fs.existsSync(path.join(d, 'blocs.json'));
 const recents = () => (store.get<{ dir: string; at: number }[]>('studio.recents') ?? []).filter((r) => fs.existsSync(r.dir));
-const state = () => ({ folder, name: folder && path.basename(folder), blocks: !!folder && fs.existsSync(path.join(folder, 'blocs.json')), recents: recents().map((r) => ({ ...r, name: path.basename(r.dir) })), files: files() });
+const withBlocks = () => { const f = folder && path.join(folder, 'blocs.json'); return !!f && fs.existsSync(f) && !isHand(fs.readFileSync(f, 'utf8')); };
+const state = () => ({ folder, name: folder && path.basename(folder), blocks: withBlocks(), recents: recents().map((r) => ({ ...r, name: path.basename(r.dir) })), files: files() });
 
 /** Opens a project: a new session of the extension, as a new window of the Arduino IDE would do. */
 function openFolder(dir: string) {
@@ -551,6 +553,8 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     if (cliPath()) await tools.seed().catch(() => false);
     if (!folder) {
       const file = given(process.argv), last = recents()[0]?.dir;
+      // a file opened from Windows is wanted at once: no home page before it
+      if (file) void store.update('blocsArduino.newSketch', { run: process.ppid, at: Date.now() });
       if (!(file && openPath(file))) openFolder(last ?? newFolder());
     }
     followPorts();

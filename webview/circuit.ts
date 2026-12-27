@@ -892,6 +892,9 @@ const PIN_LABEL: Record<string, string> = { A: 'A (patte longue, +)', C: 'C (pat
 /** What each pin of a part must reach. */
 export const pinNeeds = (p: CPart): Record<string, Need> =>
   PIN_NEEDS[p.type] ? Object.fromEntries(Object.entries(PIN_NEEDS[p.type]!).map(([k, v]) => [k, v[0]])) : p.type === 'alim' ? { '5V': '5V', '3.3V': '3.3V', GND: 'GND', 'GND.2': 'GND' } : specOf(p) ?? {};
+/** The I2C pins that a program written by hand chooses: « Wire.begin(4, 15) » on an ESP32. */
+let bus: { sda: number; scl: number } | undefined;
+export const setBus = (b: typeof bus) => (bus = b);
 /** For each pin of a part: where it is wired now, where it must go, and whether that is right. */
 export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; now: string; need: string; ok: boolean }[] {
   const spec: Record<string, [Need, string?]> = PIN_NEEDS[p.type] ?? Object.fromEntries(Object.entries(specOf(p) ?? {}).map(([k, v]) => [k, [v]]));
@@ -908,8 +911,8 @@ export function wiringGuide(c: Circuit, p: CPart): { pin: string; raw: string; n
         need === '3.3V' ? sigs.includes('3.3V') :
         need === 'analog' ? d !== undefined && d >= A :
         need === 'pwm' ? d !== undefined && board.pwm.has(d) :
-        need === 'sda' ? d === board.sda :
-        need === 'scl' ? d === board.scl :
+        need === 'sda' ? d === (bus?.sda ?? board.sda) :
+        need === 'scl' ? d === (bus?.scl ?? board.scl) :
         need === 'mosi' ? d === board.mosi :
         need === 'miso' ? d === board.miso :
         need === 'sck' ? d === board.sck : d !== undefined;
@@ -1205,7 +1208,7 @@ export function analyze(c: Circuit, ed: CircuitEditor | null, programPins?: Prog
             need === 'digital' ? d !== undefined && !board.analogOnly.includes(d) :
             need === 'pwm' ? d !== undefined && board.pwm.has(d) :
             need === 'analog' ? d !== undefined && d >= A :
-            need === 'sda' ? d === board.sda : need === 'mosi' ? d === board.mosi : need === 'miso' ? d === board.miso : need === 'sck' ? d === board.sck : d === board.scl;
+            need === 'sda' ? d === (bus?.sda ?? board.sda) : need === 'mosi' ? d === board.mosi : need === 'miso' ? d === board.miso : need === 'sck' ? d === board.sck : d === (bus?.scl ?? board.scl);
           if (d !== undefined) used.add(d);
           if (ok) {
             if (d !== undefined) got[pin] = d;
@@ -1840,7 +1843,20 @@ export class CircuitEditor {
     return [...prefs, ...rest].find((p) => !used.has(p)) ?? prefs[0];
   }
 
-  private wirePart(part: CPart, pin?: number, extra?: { clock?: number; latch?: number }) {
+  /** Wires a part on these very pins (read in a program): a signal without its pin stays free, so that it is seen. */
+  wireAs(part: CPart, pins: Record<string, string>, pull?: 'down') {
+    const n = (k: string) => (pins[k] === undefined ? undefined : pinNumber(pins[k]) ?? undefined), first = { led: 'A', button: '1.l', buzzer: '2', pot: 'SIG', display: 'DATA' }[part.type as string];
+    if (first && n(first) === undefined) return;
+    this.wirePart(part, first ? n(first) : undefined, { clock: n('CLK'), latch: n('LATCH') }, pins);
+    if (pull !== 'down') return;
+    // INPUT without PULLUP: the button gives 5 V, and a resistor holds the pin at 0 V when it is released
+    const gnd = this.circuit.wires.find((w) => w.a === `${part.id}:2.r`)!, r = this.addPart('resistor', { x: part.x + 28, y: part.y + 62, value: 10000 });
+    this.circuit.wires = this.circuit.wires.filter((w) => w !== gnd);
+    this.addWire(`${part.id}:2.r`, `${UNO}:${silk(onEsp() ? '3.3V' : '5V')}`);
+    this.addWire(`${part.id}:1.r`, `${r.id}:1`), this.addWire(`${r.id}:2`, `${UNO}:${silk('GND.1')}`);
+  }
+
+  private wirePart(part: CPart, pin?: number, extra?: { clock?: number; latch?: number }, pins?: Record<string, string>) {
     // on the ESP32: the names printed on the board, and 3.3 V instead of 5 V for the parts that accept it
     const U = (p: string) => `${UNO}:${silk(p === '5V' && onEsp() && !ESP_5V.has(part.type) ? '3.3V' : p)}`;
     const P = (p: string) => `${part.id}:${p}`;
@@ -1878,7 +1894,7 @@ export class CircuitEditor {
         (['R', 'G', 'B'] as const).forEach((c, i) => {
           const r = this.addPart('resistor', { x: part.x - 8 + i * 22, y: part.y + 100 });
           this.addWire(P(c), `${r.id}:1`);
-          this.addWire(`${r.id}:2`, U(pinName(pwm[i] ?? firstPins([9, 10, 11])[i])));
+          this.addWire(`${r.id}:2`, U(pins ? pins[c] : pinName(pwm[i] ?? firstPins([9, 10, 11])[i])));
         });
         this.addWire(P('COM'), U('GND.1'));
         break;
@@ -1894,7 +1910,9 @@ export class CircuitEditor {
         let chosen = pin ?? part.want; // the pin picked by the user goes to the first signal pin
         for (const [name, need] of Object.entries(specOf(part)!)) {
           let target: string;
-          if (need === 'pwm') {
+          if (pins?.[name] !== undefined) target = pins[name];
+          else if (pins && ['pwm', 'digital', 'analog'].includes(need)) continue;
+          else if (need === 'pwm') {
             target = pinName(chosen !== undefined && board.pwm.has(chosen) ? chosen : freePwm.shift() ?? 9);
             chosen = undefined;
           } else if (need === 'digital' || need === 'analog') {
@@ -1912,6 +1930,9 @@ export class CircuitEditor {
         }
         break;
       }
+      case 'custom':
+        for (const [name, to] of Object.entries(pins ?? {})) this.addWire(P(name), U(to));
+        break;
       case 'alim':
         this.addWire(P('GND'), U('GND.1')); // the 5 V and the 3.3 V stay apart from those of the board
         break;

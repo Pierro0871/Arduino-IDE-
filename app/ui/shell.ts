@@ -815,13 +815,29 @@ const tune = {
   board: () => new Promise<any>((ok) => { gotPic = ok; sendTo('blocsArduino', { type: 'askBoard' }); setTimeout(() => ok(null), 1500); }),
 };
 let simOf: { at(line: number): { file: string; line: number }; text: string } | undefined, simOn = '';
-/** Plays a text on the assembly, beside the program. */
-async function play(code: string, live?: string) {
+/** The assembly made from a program written by hand, beside it. `again`: the parts added to the program since are added. */
+async function showAssembly(again = false) {
+  const main = S.name + '.ino', mine = begun;
+  await saveNow(), await readAll();
+  const bare = (textOf(main) ?? disk.get(main) ?? '').replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, '').replace(/\s+/g, '');
+  if (begun !== mine || (!again && (page !== 'code' || beside)) || !bare.replace('voidsetup(){}', '').replace('voidloop(){}', '')) return;
+  if (S.blocks) return void toast('info', 'Ce programme vient des blocs : son montage est déjà dans la page Blocs.');
+  const had = frames.has('blocsArduino');
+  await openBeside();
+  if (again && had) sendTo('blocsArduino', { type: 'handCode', then: 'build', code: oneText(filesNow(), main).text, fqbn: board() });
+  sendTo('blocsArduino', { type: 'simText', show: true });
+}
+async function openBeside() {
   const fresh = !frames.has('blocsArduino');
-  (beside = true), (simOn = 'build'), drawSim();
+  beside = true;
   if (fresh) void call('command', 'blocsArduino.open'), await new Promise<void>((ok) => { let n = 0; const t = setInterval(() => { if (frames.get('blocsArduino')?.contentDocument?.querySelector('#stage-wrap') || ++n > 60) clearInterval(t), setTimeout(ok, 1200); }, 150); });
   await go('code');
   if (outs.has('code')) await go('blocs'), $('#pages').classList.add('closing');
+}
+/** Plays a text on the assembly, beside the program. */
+async function play(code: string, live?: string) {
+  (simOn = 'build'), drawSim();
+  await openBeside();
   sendTo('blocsArduino', { type: 'simText', code, live, fqbn: board() });
 }
 async function simulate() {
@@ -852,6 +868,7 @@ function drawSim() {
 function simSaid(m: any) {
   if (m.state === 'close') return closeSim();
   if (!beside) return;
+  if (m.state === 'made') { if (!m.parts) closeSim(); return void (m.text && toast('info', m.text)); }
   if (m.state === 'live') { hereNow = m.line; for (const [k, x] of m.vals) heard.set(k, x); return drawLive(); }
   if (m.state === 'plain') return void ((traced = { code: '', watches: [], knobs: [] }), heard.clear());
   if (m.state === 'serial' && trying) return tryHeard(m.text);
@@ -1053,6 +1070,7 @@ const tuner_ = new Tuning({
   go: (f, l) => void jumpTo(f, (textOf(f) ?? disk.get(f) ?? '').split('\n').slice(0, l - 1).join('\n').length + (l > 1 ? 1 : 0)),
 });
 setShell({
+  mount: () => void showAssembly(true),
   tune: () => void tuner_.open(),
   board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), send: () => void verify(false, true), search: () => void search(),
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
@@ -1662,6 +1680,8 @@ studio.on((kind, d) => {
     // a program written by hand opens on its code
     if (seen('code')) setTimeout(() => seen('code') && void openCode(), 0);
     else if (page === 'blocs') setTimeout(() => page === 'blocs' && !frames.size && void go('code'), 1500);
+    // … with its assembly beside, made from it
+    if (!S.blocks) { const at = begun; setTimeout(() => begun === at && void showAssembly(), 1800); }
     // the editor is made while nothing happens: the first visit to the code does not wait for it
     const mine = begun;
     setTimeout(() => requestIdleCallback(() => { if (!ed && begun === mine && !seen('code')) void openFile(S.files.find((f) => CPP.test(f)) ?? ''); }), 2500);
@@ -1674,7 +1694,7 @@ studio.on((kind, d) => {
   else if (kind === 'toView') sendTo(d.view, d.msg);
   else if (kind === 'reveal') PLACE[d.view] !== page && !late(d.view) && void go(PLACE[d.view]);
   else if (kind === 'go') void go(d.page);
-  else if (kind === 'showCode') void go('code');
+  else if (kind === 'showCode') void go('code').then(() => S.blocks || showAssembly());
   else if (kind === 'sent') void loadSent();
   else if (kind === 'fileChanged') { if (cur2 === d.file) { saved.delete(d.file); if (cur !== d.file) void split(); } if (cur === d.file) saved.delete(d.file), states.delete(d.file), (cur = ''); if (seen('code')) void openFile(d.file); }
   else if (kind === 'toast') toast(d.level, d.text);
