@@ -26,15 +26,16 @@ export function backOne(now: string, was: string, name: string): string | null {
   const t = was.slice(a.from, a.to);
   return b ? now.slice(0, b.from) + t + now.slice(b.to) : now.trimEnd() + '\n\n' + t + '\n';
 }
-function table(was: string, now: string): string {
+/** Two texts side by side. `take`: each change can be taken from the left. */
+export function table(was: string, now: string, heads: [string, string] = ['Cette version', 'Maintenant'], take = false): string {
   const a = was.split('\n'), b = now.split('\n'), h = diff(a, b);
   if (!h.length) return '<p class="hint">Pareil que maintenant.</p>';
   let html = '', ia = 0, ib = 0;
   const row = (l: string | undefined, ln: number, r: string | undefined, rn: number, cls = '') => (html += `<tr${cls ? ` class="${cls}"` : ''}><td>${l === undefined ? '' : ln}</td><td class="${cls && l !== undefined ? 'was' : ''}"><code>${l === undefined ? '' : coloured(l) || ' '}</code></td><td>${r === undefined ? '' : rn}</td><td class="${cls && r !== undefined ? 'now' : ''}"><code>${r === undefined ? '' : coloured(r) || ' '}</code></td></tr>`);
   const same = (n: number, first: boolean, last: boolean) => { for (let i = 0; i < n; i++, ia++, ib++) { if (n > 7 && (first ? i < n - 3 : last ? i > 2 : i > 2 && i < n - 3)) { if (i === (first ? 0 : 3)) html += '<tr class="gap"><td colspan="4">⋯</td></tr>'; continue; } row(a[ia], ia + 1, b[ib], ib + 1); } };
-  h.forEach((k, i) => { same(k.a0 - ia, !i, false); for (let j = 0; j < Math.max(k.a1 - k.a0, k.b1 - k.b0); j++) row(k.a0 + j < k.a1 ? a[k.a0 + j] : undefined, k.a0 + j + 1, k.b0 + j < k.b1 ? b[k.b0 + j] : undefined, k.b0 + j + 1, 'dif'); (ia = k.a1), (ib = k.b1); });
+  h.forEach((k, i) => { same(k.a0 - ia, !i, false); if (take) html += `<tr class="take"><td colspan="4"><button data-grab="${i}">${k.a1 === k.a0 ? 'Enlever ces lignes chez moi' : k.b1 === k.b0 ? 'Ajouter ces lignes chez moi' : 'Reprendre ces lignes'}</button></td></tr>`; for (let j = 0; j < Math.max(k.a1 - k.a0, k.b1 - k.b0); j++) row(k.a0 + j < k.a1 ? a[k.a0 + j] : undefined, k.a0 + j + 1, k.b0 + j < k.b1 ? b[k.b0 + j] : undefined, k.b0 + j + 1, 'dif'); (ia = k.a1), (ib = k.b1); });
   same(a.length - ia, false, true);
-  return `<table><thead><tr><th></th><th>Cette version</th><th></th><th>Maintenant</th></tr></thead><tbody>${html}</tbody></table>`;
+  return `<table><thead><tr><th></th><th>${esc(heads[0])}</th><th></th><th>${esc(heads[1])}</th></tr></thead><tbody>${html}</tbody></table>`;
 }
 export async function showPast(h: Host) {
   let file = h.file, l: Version[] = [], at = 0, fn = '', was = '', turn = 0;

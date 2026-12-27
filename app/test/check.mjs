@@ -156,6 +156,30 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual(said.slice(1), ['« temp » dépasse 30', 'La carte ne répond plus', 'La carte répond de nouveau']);
 }
 
+/* where the memory goes, a program in several files, two projects */
+{
+  const [sp, sf, cp, pa] = await Promise.all(['src/space.ts', 'ui/split.ts', 'ui/diff.ts', 'ui/past.ts'].map(load));
+  const r = sp.readNm(['42000080 00000166 T loop()\t/p/bilan.ino:16', '42000080 00000166 T _stext\t/p/bilan.ino:16', '3fc9505c 00000004 B avant\t/p/bilan.ino:14', '3c000020 000d0000 B _flash_rodata_dummy_start', '420b1b16 0000234c T _vfprintf_r\t/builds/idf/x.c:5', '42001000 00000100 T Servo::attach(int)\tC:\\\\u\\\\libraries\\\\Servo\\\\src\\\\Servo.cpp:4', '42000020 00000028 T setup()\t/p/bilan.ino:15'].join('\n'), false, ['bilan.ino'], 'bilan.ino');
+  assert.deepEqual([r.flash.map((i) => i.name + ':' + i.from + ':' + (i.lib ?? i.line ?? '')), r.ram.map((i) => i.name)], [['_vfprintf_r:system:', 'loop:mine:16', 'Servo::attach:lib:Servo', 'setup:mine:15'], ['avant']]);
+  const u = sp.readNm('0000057c 0000030c T main\t/x/packages/arduino/cores/arduino/main.cpp:33\n0080013f 0000009d b Serial\t/x/cores/arduino/S.cpp:7\n00800100 00000010 d t', true, ['p.ino'], 'p.ino');
+  assert.deepEqual([u.flash[0].name, u.flash[0].from, u.flash.length, u.ram.length], ['setup + loop', 'mine', 2, 2]);
+
+  const src = '#include <Servo.h>\nServo bras;\nint v = 0;\n\n// lève le bras\nvoid lever(int a) {\n  bras.write(a);\n  delay(20);\n  v = a;\n}\n\nvoid baisser() {\n  bras.write(0);\n}\n\n#ifdef ESP32\nvoid wifiOn() {\n  WiFi.begin();\n}\n#endif\nvoid afficherMenu(int n = 1) {\n  v = n;\n}\n\nvoid setup() {\n  bras.attach(9);\n}\n\nvoid loop() {\n  lever(90);\n}\n';
+  const l = sf.pieces(src);
+  assert.deepEqual(l.map((p) => p.name + ':' + p.to_ + (p.why ? '!' : '')), ['lever:moteurs', 'baisser:moteurs', 'wifiOn:!', 'afficherMenu:!', 'setup:!', 'loop:!']);
+  const out = sf.split({ 'p.ino': src }, 'p.ino', l);
+  assert.deepEqual(Object.keys(out).sort(), ['moteurs.ino', 'p.ino']);
+  assert.match(out['moteurs.ino'], /^\/\/ lève le bras\nvoid lever[\s\S]*\n}\n\nvoid baisser\(\) \{\n  bras\.write\(0\);\n}\n$/);
+  assert.ok(!/lever\(int|baisser/.test(out['p.ino']) && /int v = 0;\n\n#ifdef/.test(out['p.ino']));
+  const words = (o) => Object.values(o).join(' ').split(/\s+/).filter(Boolean).sort().join(' ');
+  assert.equal(words(out), words({ a: src }));
+  assert.equal(sf.fileName(' Écran n°2.ino '), 'Ecran_n_2');
+
+  const p = cp.pairs({ name: 'b', files: { 'b.ino': 'x', 'c.h': '1' } }, { 'a.ino': 'y', 'd.h': '2' }, 'a.ino');
+  assert.deepEqual(p.map((x) => x.file + ':' + x.state), ['a.ino:changed', 'c.h:other', 'd.h:mine']);
+  assert.match(pa.table('a\nb', 'a\nc', ['un', 'deux'], true), /<th>un<\/th>[\s\S]*data-grab="0">Reprendre ces lignes/);
+}
+
 /* files in the ESP32, battery */
 {
   const [fl, bat] = await Promise.all(['src/flash.ts', '../webview/battery.ts'].map(load));

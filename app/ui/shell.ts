@@ -10,6 +10,9 @@ import { counted, drawSide, onTips, setupSide, showSide, sideCursor } from './si
 import { check } from './check';
 import { doOption, optionsAt, type Changer } from './say';
 import { showPast } from './past';
+import { compare } from './compare';
+import { space } from './space';
+import { tidyFiles } from './tidyfiles';
 import { dress as looksOf, FONTS, LOOKS, styleOf, tint, type Style } from './looks';
 import { ease, everywhere } from './smooth';
 import { outcomes, timeText, trial, type Trial } from './try';
@@ -184,7 +187,7 @@ $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compil
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
   ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
   <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-tips" title="Ce qui peut être mieux dans ce programme, avec la correction">${icon('check', 15)}Conseils<i hidden></i></button><button id="c-past" title="Toutes les versions de ce fichier (Ctrl+Maj+H)" aria-label="Historique du fichier">${icon('clock', 15)}</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-zen" title="Mode concentration : le code seul, en plein écran (F11)" aria-label="Mode concentration">${icon('focus', 15)}</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><section id="c-try" hidden aria-label="Essayer"></section><div id="c-split"></div>
-  <div id="c-out"><header><b id="c-sum">Sortie</b><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
+  <div id="c-out"><header><b id="c-sum">Sortie</b><button id="c-size" hidden title="Ce qui remplit la mémoire de la carte">${icon('chart', 14)}Où part la place…</button><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
 let ed2: EditorView | undefined, cur2 = ''; // the other half
 const states = new Map<string, EditorState>(), saved = new Map<string, string>(), marks = new Map<string, Mark[]>();
@@ -496,7 +499,7 @@ function showResult(r: any, quiet: boolean, files: Files) {
   if (r.header) void offerLib(r.header);
   const size = (r.sizes ?? []).map((s: any) => `${s.name === 'text' ? 'programme' : 'mémoire vive'} ${s.max ? Math.round((100 * s.size) / s.max) + ' %' : s.size + ' o'}`).join(', ');
   const sum = r.ok ? (r.sent ? 'Programme envoyé' : 'Aucune erreur') + (size ? ` · ${size}` : '') : errs.length ? `${errs.length} erreur${errs.length > 1 ? 's' : ''}` : r.sent === false ? 'L’envoi a échoué' : 'La compilation a échoué';
-  $('#c-sum').textContent = sum;
+  $('#c-sum').textContent = sum, ($('#c-size').hidden = !r.ok || !size);
   if (r.boards) shut(); // the list says it for each board
   else if (card?.state === 'bad' && r.why) card.finish(false, 'L’envoi a échoué', r.why, retry);
   $('#c-out').className = r.ok ? 'good' : 'bad';
@@ -638,12 +641,15 @@ setupSide({ box: $('#c-side'), view: () => ed, file: () => cur, files: filesNow,
   fix: async (a) => { await change(a.file, a.fix!.changes); toast('info', `${a.fix!.label} : fait. Ctrl+Z pour annuler.`); }, hidden: () => S.hiddenTips ?? [], hide: (id) => { S.hiddenTips = id ? [...(S.hiddenTips ?? []), id] : []; void call('remember', 'conseils:' + S.folder, S.hiddenTips); } });
 onTips((n) => { const i = $('#c-tips i'); i.hidden = !n, (i.textContent = String(n)); });
 $('#c-tips').onclick = () => showSide('tips', true);
-const past = () => showPast({ files: S.files.filter((f) => CPP.test(f)), file: cur, icon, list: (f) => call('pastList', f), read: (f, at) => call('pastRead', f, at), now: (f) => textOf(f) ?? disk.get(f) ?? '', modal: (html) => modal(html, () => {}), put: async (f, text, what) => {
+async function putText(f: string, text: string, what: string) {
+  if (!S.files.includes(f)) return void (await putTexts({ [f]: text }), toast('info', what + '.'));
   // the smallest changes: the cursor and the marks stay in place, and Ctrl+Z undoes
   const now = textOf(f) ?? disk.get(f) ?? '', a = now.split('\n'), b = text.split('\n'), at = (n: number) => a.slice(0, n).reduce((x, l) => x + l.length + 1, 0);
   await change(f, diff(a, b).map((k) => { const end = k.a1 >= a.length, from = Math.min(now.length, at(k.a0)), to = end ? now.length : at(k.a1), ins = b.slice(k.b0, k.b1).join('\n'); return end && k.a0 > 0 && k.b0 === k.b1 ? { from: from - 1, to, insert: '' } : { from, to, insert: (from === now.length && k.a0 >= a.length ? '\n' : '') + ins + (!end && k.b1 > k.b0 ? '\n' : '') }; }));
   await saveNow(), toast('info', what + '. Ctrl+Z pour annuler.');
-} });
+}
+const past = () => showPast({ files: S.files.filter((f) => CPP.test(f)), file: cur, icon, list: (f) => call('pastList', f), read: (f, at) => call('pastRead', f, at), now: (f) => textOf(f) ?? disk.get(f) ?? '', modal: (html) => modal(html, () => {}), put: putText });
+$('#c-size').onclick = () => tool('space');
 $('#c-past').onclick = async () => { await saveNow(), await readAll(), await past(); };
 $('#c-plan').onclick = () => showSide('plan', true);
 $('#c-why').onclick = () => showSide('why', true);
@@ -997,6 +1003,18 @@ setShell({
   board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), send: () => void verify(false, true), search: () => void search(),
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
   files: (l) => { S.files = l; if (!l.includes(cur) || states.has('envoi_wifi.cpp') || cur === 'envoi_wifi.cpp') states.delete('envoi_wifi.cpp'), cur === 'envoi_wifi.cpp' && ((cur = ''), void openFile(S.files[0])); drawTabs(), void readAll(); },
+  space: async () => { await saveNow(), await readAll(); if (!fq) return toast('warn', 'Choisis d’abord une carte dans la page Code.'); await space({ fqbn: fq, files: filesNow(), go: (f, l) => { const t = textOf(f) ?? disk.get(f) ?? ''; void jumpTo(f, t.split('\n').slice(0, l - 1).reduce((a, x) => a + x.length + 1, 0)); }, fix: async (a) => { await go('code'), await change(a.file, a.fix!.changes); toast('info', `${a.fix!.label} : fait. Ctrl+Z pour annuler.`); } }); },
+  split: async () => {
+    if (S.blocks) return toast('warn', 'Ce programme vient des blocs : range-le plutôt dans la page Blocs (bouton « Ranger »).');
+    await saveNow(), await readAll();
+    const main = S.name + '.ino';
+    tidyFiles({ files: filesNow(), main, apply: async (now, before) => {
+      await go('code'), await putTexts(now), await openFile(main);
+      const back = async () => { await putTexts(before); for (const f of Object.keys(now)) if (before[f] === undefined) states.delete(f), saved.delete(f), disk.delete(f), (S.files = await call('remove', f)); await openFile(main), drawTabs(); };
+      toast('info', `Programme rangé en ${Object.keys(now).length} fichiers.`, ['Vérifier', 'Annuler'], (v) => (v === 'Annuler' ? void back() : v && void verify(false)));
+    } });
+  },
+  compare: async () => { await saveNow(), await readAll(); await compare({ name: S.name, files: () => filesNow(), put: putText, projects: S.recents.filter((x) => x.dir !== S.folder) }); },
   urls: (l) => set('urls', l), set, page: (n) => void go(n as 'code'),
   tab: (n, text) => putTexts({ [n]: text }),
 });
@@ -1458,6 +1476,7 @@ document.addEventListener('mousemove', (e) => { if (!zen) return; const p = $('#
 $('#c-zen').onclick = () => void setZen();
 
 /* ---------- theme: the one chosen in the blocks ---------- */
+let dressed = false; // the colours of the code are set once, even when the theme does not change
 function themeNow() {
   const th = localStorage.getItem('blocs-theme') ?? 'adobe', b = frames.get('blocsArduino')?.contentDocument?.body;
   // the frame has its class « dark » or not once its page is made
@@ -1471,7 +1490,8 @@ function themeNow() {
   const root = document.documentElement, glass = p.glass !== false && !p.contrast;
   if (root.classList.contains('glass') !== glass) root.classList.toggle('glass', glass), frames.forEach(dress);
   document.body.classList.toggle('nomap', !S.settings?.minimap);
-  if (dark() !== light) return;
+  if (dark() !== light && (dressed || !S.settings)) return;
+  dressed = !!S.settings;
   document.documentElement.dataset.theme = light ? 'light' : 'dark';
   frames.forEach(dress);
   dressAll();

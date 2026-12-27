@@ -52,3 +52,11 @@ export function oneText(files: Record<string, string>, main: string): { text: st
   for (const f of rest) add(f);
   return { text: out.join('\n'), at: (line) => { const x = from[Math.max(0, Math.min(from.length - 1, line - 1))] ?? [main, 1]; return { file: x[0], line: x[1] }; } };
 }
+
+/* two projects */
+export interface Other { name: string; files: Record<string, string> }
+/** The main program of the other one is compared with this one's, whatever their names. */
+export function pairs(other: Other, mine: Record<string, string>, main: string): { file: string; was: string; now: string; state: 'same' | 'changed' | 'other' | 'mine' }[] {
+  const o = Object.fromEntries(Object.entries(other.files).map(([f, t]) => [f === other.name + '.ino' ? main : f, t]));
+  return [...new Set([main, ...Object.keys(o), ...Object.keys(mine)])].filter((f) => o[f] !== undefined || mine[f] !== undefined).map((file) => ({ file, was: o[file] ?? '', now: mine[file] ?? '', state: o[file] === undefined ? 'mine' : mine[file] === undefined ? 'other' : o[file] === mine[file] ? 'same' : 'changed' }));
+}

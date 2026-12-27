@@ -15,6 +15,7 @@ import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } fr
 import { toEnglish } from '../ui/words';
 import { makeOnline } from './online';
 import { checkup } from './checkup';
+import { space } from './space';
 import { makeTools } from './tools';
 import { Install, got, planIn, size } from './install';
 import { Journal, reportText, secretsIn } from './journal';
@@ -617,6 +618,23 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   boards: async () => (json((await cli(['board', 'listall', '--json'])).out).boards ?? []).map((b: any) => ({ name: b.name, fqbn: b.fqbn, of: b.platform?.release?.name ?? '' })),
   monitor: (port: string, baud: number) => startMonitor(String(port), Number(baud) || 9600), monitorStop: (port: string) => (stopMonitor(String(port)), tell('serial', { port, state: 'off' })),
   monitorSend: (port: string, text: string) => monitors.get(port)?.p.stdin?.write(String(text)),
+  /** Another project, only read: its programs. */
+  peek: async (dir?: string) => {
+    const d = dir ? recents().find((r) => r.dir === dir)?.dir : (await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openDirectory'] })).filePaths[0];
+    if (!d) return null;
+    if (folder && path.resolve(d) === path.resolve(folder)) throw new Error('C’est le projet ouvert : choisis-en un autre.');
+    const l = fs.readdirSync(d).filter((f) => /\.(ino|h|hpp|c|cpp)$/i.test(f) && fs.statSync(path.join(d, f)).size < 2e6);
+    if (!l.some((f) => /\.ino$/i.test(f))) throw new Error('Ce dossier n’a pas de programme .ino.');
+    const main_ = path.basename(d) + '.ino', name = l.includes(main_) ? path.basename(d) : l.find((f) => /\.ino$/i.test(f))!.slice(0, -4);
+    return { dir: d, name, files: Object.fromEntries(l.map((f) => [f, fs.readFileSync(path.join(d, f), 'utf8').replace(/\r\n/g, '\n')])) };
+  },
+  space: async (fqbn: string) => {
+    stopped = false;
+    const v = await verify(fqbn, { quiet: false });
+    if (!v?.ok) return { ok: false, why: v?.why || 'Le programme a une erreur : corrige-la d’abord (page Code).' };
+    const elf = path.join(buildDir(fqbn), main() + '.elf'), s = fs.existsSync(elf) ? await space(await tools.dataDir(), elf, files(), main(), v.sizes ?? []) : null;
+    return s ? { ok: true, ...s } : { ok: false };
+  },
   /** The check-up of the board: what listens to the ports waits. */
   checkup: async (fqbn: string, port: string) => {
     if (!okFqbn(fqbn) || !rawPorts.some((p) => p.address === port) && port !== '') throw new Error('Branche d’abord la carte en USB.');
