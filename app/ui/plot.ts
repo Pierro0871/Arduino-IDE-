@@ -18,22 +18,27 @@ export class Curves {
   /** The part being measured, in rows. */
   zone: { a: number; b: number } | null = null;
   other: Kept | null = null;
+  /** What is looked at comes from a recording, with its dates; the live measures go on beside, unseen. */
+  aside: { names: string[]; rows: Row[]; times: number[] } | null = null;
   constructor(private cv: HTMLCanvasElement) {}
-  clear() { (this.names = []), (this.rows = []), (this.times = []), (this.view = this.zone = null); }
+  clear() { (this.names = []), (this.rows = []), (this.times = []), (this.view = this.zone = null), (this.aside = null); }
+  look(k: Kept) { const live = this.aside ?? { names: this.names, rows: this.rows, times: this.times }; this.load(k), (this.aside = live); }
+  back() { const a = this.aside; if (a) this.clear(), (this.names = a.names), (this.rows = a.rows), (this.times = a.times); }
   /** A full line of the board. The names and numbers read: none when there is no number in it. */
   feed(line: string, at = Date.now()): [string, number][] {
     const row = readLine(line);
     if (!row.length) return row;
-    const r: Row = [];
+    const r: Row = [], to = this.aside ?? this;
     for (const [name, v] of row) {
-      let k = this.names.indexOf(name);
-      if (k < 0) { if (this.names.length >= 10) continue; k = this.names.push(name) - 1; }
+      let k = to.names.indexOf(name);
+      if (k < 0) { if (to.names.length >= 10) continue; k = to.names.push(name) - 1; }
       r[k] = v;
     }
-    this.rows.push(r), this.times.push(at);
-    if (this.rows.length > MAX) {
+    to.rows.push(r), to.times.push(at);
+    if (to.rows.length > MAX) {
       const n = 5000;
-      this.rows.splice(0, n), this.times.splice(0, n);
+      to.rows.splice(0, n), to.times.splice(0, n);
+      if (this.aside) return row;
       // what is looked at stays the same, or is gone
       if (this.view) { const w = this.view.to - this.view.from; this.view.from = Math.max(0, this.view.from - n), (this.view.to = this.view.from + w); }
       if (this.zone) (this.zone.a -= n), (this.zone.b -= n), Math.min(this.zone.a, this.zone.b) < 0 && (this.zone = null);
@@ -110,7 +115,7 @@ export class Curves {
     }
     // the time: 0 is the last measure; from the beginning when two recordings are compared
     g.textAlign = 'center';
-const end = this.times[this.times.length - 1], said = (n: number) => { if (other) { const l = this.times[n] !== undefined ? this.times : other.times; return l[n] === undefined ? '' : l[n] === l[0] ? '0 s' : secs(l[n] - l[0]); } const t = this.times[n]; return t === undefined ? '' : t === end ? '0 s' : '−' + secs(end - t); };
+const end = this.times[this.times.length - 1], said = (n: number) => { if (this.aside) return this.times[n] === undefined ? '' : when(this.times[n], this.times[Math.min(this.rows.length - 1, Math.round(b))] - this.times[Math.max(0, Math.round(a))]); if (other) { const l = this.times[n] !== undefined ? this.times : other.times; return l[n] === undefined ? '' : l[n] === l[0] ? '0 s' : secs(l[n] - l[0]); } const t = this.times[n]; return t === undefined ? '' : t === end ? '0 s' : '−' + secs(end - t); };
     for (let p = 0; p <= 4; p++) (g.textAlign = p === 4 ? 'right' : p ? 'center' : 'left'), g.fillText(said(Math.round(a + ((b - a) * p) / 4)), p === 4 ? W - 10 : x(Math.round(a + ((b - a) * p) / 4)), H - 8);
     g.save();
     g.beginPath(), g.rect(L, 0, W - L - 8, H), g.clip();
@@ -122,6 +127,8 @@ const end = this.times[this.times.length - 1], said = (n: number) => { if (other
       const to = (X: number, Y: number) => (pen ? g.lineTo(X, Y) : g.moveTo(X, Y), (pen = true));
       for (let n = s; n < e; n++) {
         const v = rows[n][i];
+        // the board said nothing for a while: a hole, not a line
+        if (!rows[n].length) { if (dense && px >= 0) to(px, y(mn)), to(px, y(mx)); (pen = false), (px = -1); continue; }
         if (v === undefined) continue;
         if (!dense) { to(x(n), y(v)); continue; }
         const X = Math.round(x(n));
@@ -147,8 +154,11 @@ const end = this.times[this.times.length - 1], said = (n: number) => { if (other
 }
 const nice = (x: number) => { const p = 10 ** Math.floor(Math.log10(x)), f = x / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
 let point = ',';
+let place: string | undefined;
+/** A date as short as what is shown allows: the hour, or the day with it. */
+export const when = (t: number, span = 0) => new Date(t).toLocaleString(place, span > 36 * 3600e3 ? { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit', ...(span < 600e3 ? { second: '2-digit' as const } : {}) });
 /** The decimal sign of the language of the window. */
-export const decimals = (p: string) => void (point = p);
+export const decimals = (p: string, loc?: string) => void ((point = p), (place = loc));
 export const num = (v: number) => String(Number(v.toPrecision(5))).replace('.', point);
 export const secs = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${num(Math.round(ms / 100) / 10)} s` : ms < 3600000 ? `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s` : `${Math.floor(ms / 3600000)} h ${Math.round((ms % 3600000) / 60000)} min`);
 export function readLine(line: string): [string, number][] {

@@ -34,6 +34,8 @@ import { moved, diff, oneText } from './diff';
 import { examples, meetIde, setShell, tool, TOOLS, unpack, zip, probeFor, fwSays, type Ways } from './tools';
 import { Alerts, NONE as NO_RULES, type Rules } from './alerts';
 import { whyLine } from './crashwhy';
+import { dates, Keeper } from './keeper';
+import { Tuning } from './tuning';
 import { Curves, decimals, fromCsv, num, readLine, secs, toCsv, type Kept } from './plot';
 import { CRASH, CRASH_END } from '../src/crash';
 import type { Card } from '../src/cards';
@@ -474,9 +476,10 @@ $('#c-port').onchange = (e) => {
 };
 let busy = false;
 interface Diag { severity: string; message: string; file: string; here: boolean; line: number; column: number }
-let fixes: { file: string; fix: Fix }[] = [], based: Files = {};
+let fixes: { file: string; fix: Fix; line: number; say: string; bad: boolean }[] = [], based: Files = {}, missing = '', round = 0;
 /** Repairs, then looks again. The program changed since: only looks again. */
-async function repair(list: typeof fixes) {
+async function repair(list: typeof fixes) { await applyFixes(list), await verify(); }
+async function applyFixes(list: typeof fixes) {
   const now = filesNow();
   if (list.every((x) => now[x.file] === based[x.file])) for (const f of new Set(list.map((x) => x.file))) {
     let end = Infinity;
@@ -484,7 +487,35 @@ async function repair(list: typeof fixes) {
     const ok = list.filter((x) => x.file === f).map((x) => x.fix).sort((a, b) => b.from - a.from || b.to - a.to).filter((x) => x.to < end && ((end = x.from), true));
     await change(f, ok.map(({ from, to, insert }) => ({ from, to, insert })));
   }
-  await verify();
+}
+/** « Réparer plusieurs erreurs »: every repair that is known, with its line before and after, to tick. Then the program is compiled again; what appears next is offered too. */
+async function mendAll() {
+  round = 0;
+  for (;;) {
+    round++;
+    const l = fixes, header = missing, libs = header ? (libsOf.has(header) ? libsOf.get(header)! : (libsOf.set(header, await call('libsFor', header)), libsOf.get(header)!)).slice(0, 1) : [];
+    if (!l.length && !libs.length) break;
+    const row = (x: (typeof fixes)[number], i: number) => {
+      const t = based[x.file], a = t.lastIndexOf('\n', x.fix.from - 1) + 1, e = t.indexOf('\n', x.fix.to), was = t.slice(a, e < 0 ? undefined : e), now = t.slice(a, x.fix.from) + x.fix.insert + t.slice(x.fix.to, e < 0 ? undefined : e);
+      return `<label class="mend"><input type="checkbox" data-i="${i}" ${x.bad || round === 1 ? 'checked' : ''}><span><b>${esc(x.fix.label)}</b><small>${esc(x.file)}, ligne ${x.line} · ${esc(x.say)}</small><code class="was">${esc(was.trim() || ' ')}</code><code class="now">${esc(now.trim().split('\n').slice(0, 3).join('\n') || '(ligne enlevée)')}</code></span></label>`;
+    };
+    const ok = await new Promise<{ fix: number[]; lib: boolean } | undefined>((done) => {
+      let out: { fix: number[]; lib: boolean } | undefined;
+      const d = modal(`<h2>Réparer plusieurs erreurs</h2><p class="hint">${round > 1 ? 'La vérification a trouvé la suite. ' : ''}Coche ce qui est juste. Le programme est vérifié de nouveau après.</p><div class="mends">${libs.map((x) => `<label class="mend"><input type="checkbox" data-lib checked><span><b>Installer « ${esc(x.name)} »</b><small>${esc(header)} · ${esc(x.text)}</small></span></label>`).join('')}${l.map(row).join('')}</div><footer><button data-v="">Annuler</button><button class="main" data-ok></button></footer>`, () => done(out));
+      d.classList.add('wide');
+      const ticks = () => [...d.querySelectorAll<HTMLInputElement>('.mend input')].filter((x) => x.checked), b = $<HTMLButtonElement>('[data-ok]', d), draw = () => ((b.textContent = `Réparer et vérifier (${ticks().length})`), (b.disabled = !ticks().length));
+      $('.mends', d).onchange = draw, draw();
+      b.onclick = () => ((out = { fix: ticks().filter((x) => x.dataset.i).map((x) => Number(x.dataset.i)), lib: ticks().some((x) => x.dataset.lib !== undefined) }), d.close());
+    });
+    if (!ok) return;
+    const before = JSON.stringify(l.map((x) => x.fix)) + header;
+    if (ok.fix.length) await applyFixes(ok.fix.map((i) => l[i]));
+    if (ok.lib) { works.set('lib', `Installation de « ${libs[0].name} »…`), drawWorks(); const r = await call('installLib', libs[0].name).finally(() => (works.delete('lib'), drawWorks())); if (!r.ok) return toast('error', `Installation impossible : ${r.text}`); (incl = ''), void loadSymbols(); }
+    await verify();
+    if (before === JSON.stringify(fixes.map((x) => x.fix)) + missing || round > 8) break; // nothing changes any more
+  }
+  const left = $('#c-list').querySelectorAll('.err').length;
+  if (round > 1 || left) toast(left ? 'warn' : 'info', left ? `Il reste ${left} erreur${left > 1 ? 's' : ''} sans réparation toute faite : clique dessus pour voir la ligne.` : 'Tout est réparé : le programme se compile. Ctrl+Z annule une réparation.');
 }
 function showResult(r: any, quiet: boolean, files: Files) {
   const diags: Diag[] = r.diags ?? [], errs = diags.filter((d) => d.severity !== 'WARNING' && d.severity !== 'NOTE');
@@ -494,7 +525,7 @@ function showResult(r: any, quiet: boolean, files: Files) {
   if (r.ok && !diags.some((d) => d.severity !== 'WARNING' && d.severity !== 'NOTE')) for (const f of Object.keys(files)) if (CPP.test(f)) for (const e of quickErrors(files, f)) if (!TRAP[e.message]) allowed.add(e.message + rowOf(files[f], e.line));
   marks.clear(), (fixes = []), (based = files);
   const rows = [...errs, ...odd, ...diags.filter((d) => d.severity === 'WARNING' && d.here)].slice(0, 30).map((d) => {
-    const fix = d.here && files[d.file] !== undefined ? fixOf(d, files[d.file], names) : null, n = fix && !fixes.some((x) => x.file === d.file && x.fix.from === fix.from && x.fix.label === fix.label) ? fixes.push({ file: d.file, fix }) - 1 : -1, one = n < 0 ? undefined : fixes[n];
+    const fix = d.here && files[d.file] !== undefined ? fixOf(d, files[d.file], names) : null, n = fix && !fixes.some((x) => x.file === d.file && x.fix.from === fix.from && x.fix.label === fix.label) ? fixes.push({ file: d.file, fix, line: d.line, say: said(d), bad: d.severity !== 'WARNING' }) - 1 : -1, one = n < 0 ? undefined : fixes[n];
     if (d.here) marks.set(d.file, [...(marks.get(d.file) ?? []), { line: placeOf(d, fix, files[d.file] ?? ''), column: placeOf(d, fix, files[d.file] ?? '') === d.line ? d.column : 1e6, error: d.severity !== 'WARNING', text: short(d.message, fix) ?? said(d), ...(one ? { fix: { label: one.fix.label, run: () => void repair([one]) } } : {}) }]);
     return `<div><button data-f="${esc(d.here ? d.file : '')}" data-l="${d.line}" data-c="${d.column}" class="${d.severity === 'WARNING' ? 'warn' : 'err'}">${icon('warn', 14)}<span>${esc(said(d))}</span><small>${esc(d.file)} ligne ${d.line}</small></button>${one ? `<button class="fix" data-fix="${n}">${icon('check', 13)}${esc(one.fix.label)}</button>` : ''}</div>`;
   });
@@ -502,7 +533,8 @@ function showResult(r: any, quiet: boolean, files: Files) {
   if (ed2) showMarks(ed2, marks.get(cur2) ?? []);
   drawTabs();
   const boards = (r.boards ?? []).map((b: any) => `<p class="why">${icon(b.ok ? 'check' : 'warn', 14)} <b>${esc(b.port)}</b> ${b.ok ? 'programme envoyé' : esc(b.why || 'l’envoi a échoué')}</p>`).join('');
-  $('#c-list').innerHTML = boards + (fixes.length > 1 ? `<div><button class="fix all" data-fix="all">${icon('check', 13)}Tout réparer (${fixes.length})</button></div>` : '') + (rows.join('') || (r.why && !boards ? `<p class="why">${esc(r.why)}</p>` : ''));
+  $('#c-list').innerHTML = boards + (fixes.length > 1 ? `<div><button class="fix all" data-fix="all">${icon('check', 13)}Réparer plusieurs erreurs (${fixes.length})…</button></div>` : '') + (rows.join('') || (r.why && !boards ? `<p class="why">${esc(r.why)}</p>` : ''));
+  missing = r.header ?? '';
   if (r.header) void offerLib(r.header);
   const size = (r.sizes ?? []).map((s: any) => `${s.name === 'text' ? 'programme' : 'mémoire vive'} ${s.max ? Math.round((100 * s.size) / s.max) + ' %' : s.size + ' o'}`).join(', ');
   const sum = r.ok ? (r.sent ? 'Programme envoyé' : 'Aucune erreur') + (size ? ` · ${size}` : '') : errs.length ? `${errs.length} erreur${errs.length > 1 ? 's' : ''}` : r.sent === false ? 'L’envoi a échoué' : 'La compilation a échoué';
@@ -548,7 +580,7 @@ const said = (d: Diag) => { if (TRAP[d.message]) return TRAP[d.message]; const x
 $('#c-list').onclick = async (e) => {
   const b = (e.target as HTMLElement).closest('button');
   if (b?.dataset.lib) return void installLib(b.dataset.lib);
-  if (b?.dataset.fix) return void repair(b.dataset.fix === 'all' ? fixes : [fixes[Number(b.dataset.fix)]]);
+  if (b?.dataset.fix) return void (b.dataset.fix === 'all' ? mendAll() : repair([fixes[Number(b.dataset.fix)]]));
   if (!b?.dataset.f) return;
   keepPlace();
   if (b.dataset.f !== cur && b.dataset.f === cur2) swap();
@@ -1007,7 +1039,15 @@ async function blockDebug(m: any) {
   } catch { no('Le débogueur n’a pas démarré.'), (byBlocks = false); } finally { starting = false; }
 }
 $('#c-debug').onclick = () => (debugging() ? void act('close') : void startDebug());
+const tuner_ = new Tuning({
+  icon, files: () => filesNow(true), fqbn: () => fq, ready: async () => { await go('code'), await saveNow(), await readAll(); },
+  port: async () => (portNow() ? portToSend() : (toast('warn', 'Aucune carte trouvée : branche-la en USB. Si rien ne se passe, essaie un autre câble : certains ne font que charger.'), '')),
+  listen: async (p, baud) => { (picked = portWanted = p), drawPorts(), ($<HTMLSelectElement>('#s-port').value = p), ($<HTMLSelectElement>('#s-baud').value = String(baud)); if ($<HTMLSelectElement>('#s-baud').value !== String(baud)) $('#s-baud').insertAdjacentHTML('beforeend', `<option value="${baud}" selected>${baud} bauds</option>`); await listen(); },
+  write: (p, t) => void call('monitorSend', p, t), change, save: saveNow, send: () => void verify(false, true),
+  go: (f, l) => void jumpTo(f, (textOf(f) ?? disk.get(f) ?? '').split('\n').slice(0, l - 1).join('\n').length + (l > 1 ? 1 : 0)),
+});
 setShell({
+  tune: () => void tuner_.open(),
   board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), send: () => void verify(false, true), search: () => void search(),
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
   files: (l) => { S.files = l; if (!l.includes(cur) || states.has('envoi_wifi.cpp') || cur === 'envoi_wifi.cpp') states.delete('envoi_wifi.cpp'), cur === 'envoi_wifi.cpp' && ((cur = ''), void openFile(S.files[0])); drawTabs(), void readAll(); },
@@ -1049,9 +1089,9 @@ $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${i
   <span class="seg" id="s-view"><button data-w="texte">Texte</button><button data-w="deux" class="on">Les deux</button><button data-w="courbes">Courbes</button></span><button id="s-more" hidden title="Écouter une autre carte en même temps">${icon('plus', 16)}Autre carte</button><span class="fill"></span>
   <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button>${outButton('serie')}</div>
   <div id="s-find"><input id="s-filter" placeholder="Filtrer : temp, -debug" title="Garde les lignes qui ont un de ces mots. Un tiret devant un mot cache ses lignes." spellcheck="false" autocomplete="off"><button id="s-errs" aria-pressed="false" title="Seulement les erreurs et les avertissements">${icon('warn', 15)}Erreurs <b></b></button><span id="s-favs"></span><button id="s-fav" title="Garder une commande que tu envoies souvent">${icon('plus', 14)}Commande</button></div><div id="s-crash" hidden></div>
-  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas tabindex="0" aria-label="Courbes" title="Molette : agrandir. Glisser : mesurer. Double-clic : revenir au direct."></canvas><p id="s-tip" hidden></p><div id="s-zone" hidden></div><div id="s-range"><span id="s-zoom" class="seg" hidden><button data-z="in" title="Agrandir (+)" aria-label="Agrandir">+</button><button data-z="out" title="Réduire (-)" aria-label="Réduire">−</button><button data-z="live" id="s-live" hidden>En direct</button></span><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><button id="s-comp">Comparer…</button><button id="s-bell">Alertes… <b></b></button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
+  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas tabindex="0" aria-label="Courbes" title="Molette : agrandir. Glisser : mesurer. Double-clic : revenir au direct."></canvas><p id="s-tip" hidden></p><div id="s-zone" hidden></div><div id="s-range"><span id="s-zoom" class="seg" hidden><button data-z="in" title="Agrandir (+)" aria-label="Agrandir">+</button><button data-z="out" title="Réduire (-)" aria-label="Réduire">−</button><button data-z="live" id="s-live" hidden>En direct</button></span><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><button id="s-rec" title="Garde les mesures sur l’ordinateur pendant des heures ou des jours"><i class="rec"></i>Mesures gardées… <b></b></button><button id="s-comp">Comparer…</button><button id="s-bell">Alertes… <b></b></button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
-decimals(lang === 'en' ? '.' : ',');
+decimals(lang === 'en' ? '.' : ',', LOC);
 const curves = new Curves($<HTMLCanvasElement>('#s-plot canvas'));
 let ipSeen = '', mainPort = '', listening: '' | 'on' | 'pause' = '', half = '', plotWait = 0, lines: string[] = [], pendingText = '';
 const sayLine = (l: string) => ($<HTMLInputElement>('#s-time').checked ? new Date().toLocaleTimeString(LOC, { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' : '') + l;
@@ -1063,7 +1103,7 @@ function serialText(t: string) {
   half = all.pop()!;
   for (const l of all) {
     hearCrash(l);
-    if (!crash && !BOOT.test(l)) for (const [name, v] of curves.feed(l)) alerts.value(name, v, Date.now());
+    if (!crash && !BOOT.test(l)) { const row = curves.feed(l); if (row.length) keeper.take(row); for (const [name, v] of row) alerts.value(name, v, Date.now()); }
     lines.push(sayLine(l.replace(/\x1b\[[\d;]*m/g, '')));
   }
   // the board says where it is: one click and it can be sent by Wi-Fi
@@ -1186,14 +1226,15 @@ $('#s-range input').oninput = () => (curves.live(), drawPlot());
 let hover: number | undefined, dragging: number | undefined;
 function drawZone() {
   const z = curves.stats(), box = $('#s-zone'), t = $('#s-tip'), C = dark() ? COLORS : COLORS_L;
-  $('#s-live').hidden = !curves.view;
+  $('#s-live').hidden = !curves.view || !!curves.aside;
+  $('#s-none').hidden = !!curves.names.length || !!curves.aside;
   $('#s-zoom').hidden = curves.rows.length < 3;
-  box.hidden = !z && !curves.other;
-  const html = (curves.other ? `<p><i class="dash"></i>En pointillés : ${esc(curves.other.title)} <button data-x="other" title="Enlever la comparaison" aria-label="Enlever la comparaison">${icon('close', 12)}</button></p>` : '') + (z ? `<p><b>${secs(z.ms)}</b> · ${z.count} mesures <button data-x="near">Agrandir cette partie</button><button data-x="zone" title="Enlever la mesure" aria-label="Enlever la mesure">${icon('close', 12)}</button></p><table><tr><th></th><th>Début</th><th>Fin</th><th>Écart</th><th>Mini</th><th>Maxi</th><th>Moyenne</th></tr>${z.of.map((s) => `<tr><th><i style="background:${C[s.i % C.length]}"></i>${esc(s.name)}</th>${[s.first, s.last, s.last - s.first, s.min, s.max, s.mean].map((v) => `<td>${num(v)}</td>`).join('')}</tr>`).join('')}</table>` : '');
+  box.hidden = !z && !curves.other && !curves.aside;
+  const html = (curves.aside ? `<p>${icon('clock', 13)}Mesures gardées, ${esc(dates(curves.times[0], curves.times[curves.times.length - 1]))} <button data-x="back">Revenir au direct</button></p>` : '') + (curves.other ? `<p><i class="dash"></i>En pointillés : ${esc(curves.other.title)} <button data-x="other" title="Enlever la comparaison" aria-label="Enlever la comparaison">${icon('close', 12)}</button></p>` : '') + (z ? `<p><b>${secs(z.ms)}</b> · ${z.count} mesures <button data-x="near">Agrandir cette partie</button><button data-x="zone" title="Enlever la mesure" aria-label="Enlever la mesure">${icon('close', 12)}</button></p><table><tr><th></th><th>Début</th><th>Fin</th><th>Écart</th><th>Mini</th><th>Maxi</th><th>Moyenne</th></tr>${z.of.map((s) => `<tr><th><i style="background:${C[s.i % C.length]}"></i>${esc(s.name)}</th>${[s.first, s.last, s.last - s.first, s.min, s.max, s.mean].map((v) => `<td>${num(v)}</td>`).join('')}</tr>`).join('')}</table>` : '');
   if (box.dataset.h !== html) (box.dataset.h = html), (box.innerHTML = html);
   const n = hover === undefined ? -1 : Math.round(hover), r = curves.rows[n];
   t.hidden = !r;
-  if (r) t.textContent = `−${secs(curves.times[curves.times.length - 1] - curves.times[n])}   ` + curves.names.map((x, i) => (r[i] === undefined || curves.hidden.has(x) ? '' : `${x} ${num(r[i]!)}`)).filter(Boolean).join('   ');
+  if (r) t.textContent = (curves.aside ? new Date(curves.times[n]).toLocaleString(LOC) + '   ' : `−${secs(curves.times[curves.times.length - 1] - curves.times[n])}   `) + curves.names.map((x, i) => (r[i] === undefined || curves.hidden.has(x) ? '' : `${x} ${num(r[i]!)}`)).filter(Boolean).join('   ');
 }
 {
   const cv = $('#s-plot canvas'), at = (e: PointerEvent | WheelEvent | MouseEvent) => curves.rowAt(e.clientX - cv.getBoundingClientRect().left);
@@ -1212,7 +1253,7 @@ function drawZone() {
 $('#s-zoom').onclick = (e) => { const w = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.z; if (!w) return; w === 'in' ? curves.zoom(0.6) : w === 'out' ? curves.zoom(1.7) : curves.live(); drawPlot(); };
 $('#s-zone').onclick = (e) => {
   const w = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.x, z = curves.zone;
-  if (w === 'other') curves.other = null; else if (w === 'zone') curves.zone = null; else if (w === 'near' && z) curves.show(Math.min(z.a, z.b), Math.max(z.a, z.b), ), (curves.zone = null);
+  if (w === 'back') curves.back(); else if (w === 'other') curves.other = null; else if (w === 'zone') curves.zone = null; else if (w === 'near' && z) curves.show(Math.min(z.a, z.b), Math.max(z.a, z.b), ), (curves.zone = null);
   if (w) drawPlot();
 };
 /** Another run beside this one: the one on the screen, or one kept in a file. */
@@ -1231,6 +1272,9 @@ $('#s-comp').onclick = () => {
 const alerts = new Alerts((title, text) => (toast('warn', `${title}. ${text}`), void call('notify', title, text)));
 setInterval(() => alerts.tick(Date.now()), 1000);
 const drawBell = () => { const n = alerts.rules.list.length + Number(!!alerts.rules.quiet); $('#s-bell b').textContent = n ? String(n) : ''; $('#s-bell').classList.toggle('on', !!n); };
+/* the measures kept on the disk, for days */
+const keeper = new Keeper({ curves, modal, icon, show: () => { if ($('#s-body').className === 'texte') $<HTMLElement>('#s-view [data-w=deux]').click(); drawPlot(); }, listening: () => listening === 'on', listen: async (quiet) => { if (!quiet) await go('serie'); if (!listening && (!quiet || $<HTMLSelectElement>('#s-port').value)) await listen(); } });
+$('#s-rec').onclick = () => void keeper.open();
 async function loadAlerts() { alerts.set((await call('remember', 'alerts:' + S.folder)) ?? { ...NO_RULES, list: [] }); drawBell(); }
 $('#s-bell').onclick = () => {
   const r: Rules = { list: alerts.rules.list.map((x) => ({ ...x })), quiet: alerts.rules.quiet };
@@ -1651,8 +1695,10 @@ studio.on((kind, d) => {
     const other = sides.get(d.port);
     if (other) return other.hear(d);
     if (d.port !== mainPort) return;
-    if (d.text !== undefined) return serialText(d.text);
-    drawSerial(d.state === 'off' ? '' : d.state);
+    if (d.text !== undefined) return serialText(tuner_.hear(d.text));
+    drawSerial(d.state === 'off' ? '' : d.state), tuner_.state(d.state);
+    if (d.state === 'on') keeper.heard();
+    if (keeper.state(d)) return;
     if (d.error) toast('error', d.error);
   } else if (kind === 'debug') { if (starting && d.state !== 'off') starting = false; told(d); if (byBlocks && !starting) sendTo('blocsArduino', { type: 'debugState', d }), d.state === 'off' && (byBlocks = false); }
   else if (kind === 'report') tool('report');
@@ -1700,6 +1746,7 @@ void call('start').then((r) => {
   $('#b-name').textContent = S.name;
   if (S.noCli) toast('warn', 'arduino-cli n’est pas à côté de l’appli : la simulation et l’envoi utilisent celui de l’Arduino IDE s’il est installé.');
   void loadBoards();
+  setTimeout(() => void keeper.load(), 2500);
   void welcome().then(meetIde).then(async () => {
     const w = await call('remember', 'toInstall');
     if (w?.id) toast('info', `L’installation de la carte ${w.id.split(':')[1].toUpperCase()} n’est pas finie. Ce qui est téléchargé est gardé.`, ['Reprendre', 'Plus tard'], async (v) => {

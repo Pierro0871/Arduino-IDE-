@@ -13,6 +13,24 @@ const load = async (f) => { const outfile = path.join(tmp, f.replace(/\W/g, '_')
 const together = async (...l) => { const outfile = path.join(tmp, l[0].replace(/\W/g, '_') + '_t.cjs'); await esbuild.build({ stdin: { contents: l.map((f) => `export * from './${f}';`).join('\n'), resolveDir: path.join(here), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile, logLevel: 'error' }); return createRequire(import.meta.url)(outfile); };
 const [opt, bins, ide, pack, gdb, fast, lang, fixes, dif, cra, sen] = await Promise.all(['src/options.ts', 'src/bins.ts', 'src/ide.ts', 'src/pack.ts', 'src/gdb.ts', 'src/fast.ts', 'ui/lang.ts', 'ui/fixes.ts', 'ui/diff.ts', 'src/crash.ts', 'src/sent.ts'].map(load));
 
+/* live settings, kept measures */
+{
+  const lt = await load('ui/livetune.ts'), { Records } = await load('src/records.ts');
+  const f = { 'a.ino': '#include <Servo.h>\n#define PAUSE 500\n#define T 8\nconst int SEUIL = 600;\nint n = 0;\nint t[T] = {1, 2};\nvoid setup() { delay(50); }\nvoid loop() {\n  n++;\n  if (n > SEUIL) delay(PAUSE);\n  switch (n) { case 12: t[3] = 40; }\n  for (int i = 0; i < 5; i++) digitalWrite(13, HIGH);\n}\n' }, l = lt.movable(f, 'a.ino');
+  assert.deepEqual(l.map((p) => p.text), ['500', '600', '40']);
+  const r = lt.direct(f, 'a.ino', l, false), a = r.files['a.ino'].split('\n');
+  assert.equal(r.shift, 0), assert.equal(a[0], '#include "reglage_direct.h"'), assert.equal(a[3], '      int SEUIL = 600;'), assert.ok(/void loop\(\) \{ reglageTour\(\);/.test(a[7])), assert.equal(r.baud, 115200);
+  assert.equal(lt.written({ text: '1.50f' }, 2), '2.00f'), assert.equal(lt.written({ text: '500' }, 12.4), '12'), assert.equal(lt.written({ text: '0.5' }, 0.25), '0.25');
+  const got = [], ears = new lt.Ears((...x) => got.push(x));
+  assert.equal(ears.hear('ab\x02R0') + ears.hear('112.5\x03cd'), 'abcd'), assert.deepEqual(got, [['R', 1, 12.5]]);
+  const rec = new Records(path.join(tmp, 'mes')), id = rec.begin('/p', 1), t = Number(id);
+  rec.add('/p', id, ['a'], [[t, 1], [t + 1000, 2]]), rec.add('/p', id, ['b;c'], [[t + 60000, 3.5, 4]]);
+  const x = await rec.rows('/p', id, 100);
+  assert.deepEqual(x.names, ['a', 'b;c']), assert.deepEqual(x.rows.map((r) => r.length), [3, 3, 1, 3]), assert.equal((await rec.list('/p'))[0].count, 3);
+  await rec.sheet('/p', id, path.join(tmp, 'x.csv'), true, 'Date'), assert.ok(/^\ufeffDate;a;"b;c"\r\n[^\n]*;1;\r\n[^\n]*;2;\r\n[^\n]*;3,5;4\r\n$/.test(fs.readFileSync(path.join(tmp, 'x.csv'), 'utf8')));
+  assert.throws(() => rec.remove('/p', '../../x'));
+}
+
 /* options of the board */
 assert.equal(opt.withOpts('esp32:esp32:esp32c3:A=1', { CDCOnBoot: 'cdc' }), 'esp32:esp32:esp32c3:CDCOnBoot=cdc');
 assert.equal(opt.baseOf('a:b:c:x=1,y=2'), 'a:b:c');

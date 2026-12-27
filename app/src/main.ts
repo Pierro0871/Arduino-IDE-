@@ -1,6 +1,6 @@
 /* Arduino IDE ++: the window, the projects, the C++ editor's tools, the serial monitor and the boards. The blocks come from the extension, unchanged. */
 import { lineTool, SentLog } from './sent';
-import { app, BrowserWindow, dialog, ipcMain, net, Notification, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, net, Notification, powerSaveBlocker, protocol, screen, shell } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { spawn, type ChildProcess } from 'child_process';
 import * as crypto from 'crypto';
@@ -21,6 +21,7 @@ import { Install, got, planIn, size } from './install';
 import { Journal, reportText, secretsIn } from './journal';
 import { adopt, hashOf, prune } from './fast';
 import { Copies } from './backup';
+import { Records, type Row as RecRow } from './records';
 import { Versions } from './versions';
 import { watchPorts } from '../../src/plugged';
 import { BoardMemory, choose, dropFresh, findPort, readChip, retryOf, stopTree, usable, withHow, type How as Way } from '../../src/boards';
@@ -317,6 +318,9 @@ async function tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p
 }
 /** The text of every file of the project, as it is on the disk. */
 const texts = () => Object.fromEntries(files().map((f) => [f, fs.readFileSync(path.join(folder!, f), 'utf8').replace(/\r\n/g, '\n')]));
+const records = new Records(data('mesures'));
+/** While measures are kept, the computer does not go to sleep (its screen may). */
+let awake = -1;
 const sentLog = () => new SentLog(data('envois'));
 const versions = () => new Versions(data('versions'));
 /** What the board has now: the window shows what changed since. */
@@ -653,6 +657,42 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   },
   /** A measure went past its limit: Windows says it when the person is in another window. */
   notify: (title: string, text: string) => { if (!BrowserWindow.getFocusedWindow()) told(String(title).slice(0, 120), String(text).slice(0, 300)); },
+  recBegin: (every: number) => { if (!folder) throw new Error('Ouvre d’abord un projet.'); return records.begin(folder, Math.max(0, Number(every) || 0)); },
+  recAdd: (id: string, names: string[], rows: RecRow[]) => records.add(folder!, String(id), names.map(String), rows),
+  recList: () => (folder ? records.list(folder) : []), recRows: (id: string) => records.rows(folder!, String(id), 15000), recRemove: (id: string) => records.remove(folder!, String(id)),
+  recAwake: (on: boolean) => { if (on === (awake >= 0)) return; if (on) awake = powerSaveBlocker.start('prevent-app-suspension'); else powerSaveBlocker.stop(awake), (awake = -1); },
+  /** In the project, folder « mesures », then opened by what opens such files: Excel, LibreOffice… */
+  recSheet: async (id: string, comma: boolean, date: string) => {
+    const d = new Date(Number(id)), f = path.join(folder!, 'mesures', `mesures ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}h${String(d.getMinutes()).padStart(2, '0')}.csv`);
+    try { await records.sheet(folder!, String(id), f, !!comma, String(date)); } catch (e) { throw /EBUSY|EPERM|EACCES/.test(String((e as any).code)) ? new Error('Ce fichier est déjà ouvert dans le tableur : ferme-le d’abord.') : e; }
+    if (process.env.BLOCS_NOOPEN) return { file: f, opened: true };
+    const bad = await shell.openPath(f);
+    if (bad) shell.showItemInFolder(f);
+    return { file: f, opened: !bad };
+  },
+  /** « Réglages en direct »: a copy of the program, changed by the window, goes to the board. The project stays as it is. */
+  tuneSend: async (fqbn: string, port: string, all: Record<string, string>) => {
+    if (!folder || !okFqbn(fqbn)) return { ok: false, text: 'Choisis d’abord une carte.' };
+    if (!rawPorts.some((p) => p.address === port)) throw new Error('Branche d’abord la carte en USB.');
+    stopped = false;
+    const dir = data('reglage', path.basename(folder)), b = buildDir(fqbn + '#reglage');
+    fs.rmSync(data('reglage'), { recursive: true, force: true }), fs.mkdirSync(dir, { recursive: true });
+    for (const [f, t] of Object.entries(all)) { const to = path.resolve(dir, f); if (!to.startsWith(dir + path.sep)) throw new Error('Nom de fichier impossible.'); fs.mkdirSync(path.dirname(to), { recursive: true }), fs.writeFileSync(to, String(t)); }
+    const made = await inLine(async () => {
+      if (!fs.existsSync(b)) prune(compiled(), 24), adopt(compiled(), b, dir, fqbn, false);
+      return cli(['compile', '--fqbn', fqbn, '--build-path', b, '--json', dir], undefined, undefined, begun);
+    });
+    if (stopped) return { ok: false, stopped: true, text: '' };
+    if (!made.ok) {
+      const j = json(made.out), d = (j.builder_result?.diagnostics ?? []).find((x: any) => x.severity !== 'WARNING' && x.severity !== 'NOTE');
+      return { ok: false, text: d ? String(d.message).split('\n')[0] : explainFix([j.compiler_err, j.error, made.err].join('\n'))?.text ?? 'La compilation a échoué.', file: d && path.basename(d.file ?? ''), line: d?.line };
+    }
+    const p = rawPorts.find((x) => x.address === port)!, was = boardMemory().of(p);
+    freePort();
+    const r = await tracked(fqbn, (h, g) => cli(['upload', '-p', port, '--fqbn', withHow(fqbn, was && fqbn.startsWith(was.fqbn) ? was.how : undefined), '--input-dir', b, ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), dir], h, undefined, g), { port });
+    if (r.ok) keepSent(folder, fqbn, texts(), path.join(b, path.basename(dir) + '.ino.elf')); // the same lines: a crash still finds its place
+    return { ok: r.ok, stopped, text: r.ok ? '' : explainFix(r.out + r.err)?.text ?? 'L’envoi a échoué' };
+  },
   openCsv: async () => {
     const f = (await dialog.showOpenDialog(win, { defaultPath: folder ?? base(), properties: ['openFile'], filters: [{ name: T('Mesures'), extensions: ['csv', 'txt', 'tsv'] }] })).filePaths[0];
     if (!f) return null;
