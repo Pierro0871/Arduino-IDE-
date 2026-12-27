@@ -9,6 +9,7 @@ export interface Lib {
   dir?: string;
   user: boolean; // installed by the user (the IDE's own libraries cannot be removed)
   size?: number; // bytes on disk
+  held?: boolean; // its version was chosen: left out of « update all »
 }
 
 const entries = (data: any) => (Array.isArray(data) ? data : data?.installed_libraries ?? []);
@@ -40,6 +41,20 @@ export function parseSearch(stdout: string, max = 30): { name: string; latest: s
     return { name: String(l.name), latest: String(latest), sentence: String(sentence) };
   });
 }
+
+/** « lib search <name> --format json »: every version of this library, the newest first. */
+export function parseVersions(stdout: string, name: string): string[] {
+  const l = (JSON.parse(stdout || '{}').libraries ?? []).find((x: any) => x.name === name);
+  const all: string[] = [...new Set<string>([...(l?.available_versions ?? []), ...Object.keys(l?.releases ?? {})].map(String))].filter(safeVersion);
+  return all.sort((a, b) => newer(b, a));
+}
+/** Compares two versions number by number; a test version (« 2.0.0-beta ») comes before its final one. */
+export function newer(a: string, b: string): number {
+  const cut = (v: string) => v.split('+')[0].split('-'), [x, xt] = cut(a), [y, yt] = cut(b), m = x.split('.').map(Number), n = y.split('.').map(Number);
+  for (let i = 0; i < Math.max(m.length, n.length); i++) if ((m[i] || 0) !== (n[i] || 0)) return (m[i] || 0) - (n[i] || 0);
+  return xt === yt ? 0 : !xt ? 1 : !yt ? -1 : xt < yt ? -1 : 1;
+}
+export const safeVersion = (v: unknown): v is string => typeof v === 'string' && /^\d[\w.+-]{0,39}$/.test(v);
 
 /** A library name is passed to arduino-cli as one argument: never something that looks like an option. */
 export const safeLibName = (s: unknown): s is string =>

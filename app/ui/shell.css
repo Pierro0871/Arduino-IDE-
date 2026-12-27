@@ -300,3 +300,5 @@ body.zen #c-row { padding-top: 10px; } body.zen .cm-content { padding-bottom: 40
   @keyframes p-in { from { translate: -26px 0; } 70% { translate: 2px 0; } } #b-plug.in .wire { animation: p-in .5s ease-in; } @keyframes p-lit { 0%, 45% { fill: var(--muted); } 60% { fill: #fff; } } #b-plug.in .led { animation: p-lit 1s; }
   @keyframes p-off { from { translate: 0 0; opacity: 1; } 30% { translate: 1px 0; opacity: 1; } } #b-plug.off .wire { animation: p-off .5s ease-out; }
 }
+dialog .form > label { min-width: 0; } dialog .form select { width: 100%; min-width: 0; }
+dialog.certs .row input { flex: 1; min-width: 0; } dialog.certs .doing:empty { display: none; } dialog.certs #ct-list { max-height: 30vh; } #cl-list button { display: flex; gap: 8px; align-items: center; width: 100%; text-align: left; margin: 4px 0; } #cl-list .hint { margin-left: auto; }

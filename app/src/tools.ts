@@ -24,7 +24,7 @@ export interface Ctx {
   verify(fqbn: string, o?: { quiet?: boolean; sends?: boolean; debug?: boolean; fresh?: boolean }): Promise<any>;
   buildDir(fqbn: string, debug?: boolean): string;
   /** Shows how far a long job is, in the output of the C++ page. */
-  tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p: ChildProcess) => void) => Promise<Run>, o?: { port?: string; kind?: 'wifi'; file?: boolean }): Promise<Run>;
+  tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p: ChildProcess) => void) => Promise<Run>, o?: { port?: string; kind?: 'wifi'; file?: boolean; programmer?: boolean }): Promise<Run>;
   freePort(): () => void;
   newProject(name: string, files: Record<string, string>, main: string): string;
   open(dir: string): void;
@@ -222,6 +222,7 @@ export function makeTools(c: Ctx) {
     for (const b of breaks) { const r = await gdb!.cmd(`-break-insert -h ${JSON.stringify(`${b.file}:${b.line}`)}`); if (!r.ok) bad.push(`${b.file} ligne ${b.line}`); }
     if (bad.length) c.tell('toast', { level: 'warn', text: `Point d’arrêt impossible : ${bad.join(', ')}. La ligne ne fait rien, ou la carte n’en accepte pas plus (2 sur une S3, 8 sur une C3).` });
   }
+  let arm = false; // the chip: ARM (Zero, MKR, R4), or that of an ESP32
   const value = async (x: string) => { const r = await gdb!.cmd('-data-evaluate-expression ' + JSON.stringify(x)); return r.ok ? plain(r.data.value) : null; };
   async function show(s: Stop) {
     const g = gdb!;
@@ -254,7 +255,7 @@ export function makeTools(c: Ctx) {
         if (k > 0 && (await gdb.cmd('-stack-select-frame ' + (k - 1))).ok && (await gdb.cmd('-exec-finish')).ok) return void (leaving = true);
         // a function of the chip itself, unknown to gdb: the address where it goes back
         if (k < 0 && !s.file) {
-          const b = (await gdb.cmd('-break-insert -t -h *$ra')).data.bkpt;
+          const b = (await gdb.cmd(`-break-insert -t -h *$${arm ? 'lr' : 'ra'}`)).data.bkpt;
           if (mine(b?.file ?? b?.fullname)) return (leaving = true), void gdb.cmd('-exec-continue');
           if (b) await gdb.cmd('-break-delete ' + b.number);
         }
@@ -280,28 +281,43 @@ export function makeTools(c: Ctx) {
     quietStop = false;
     await g.cmd('-exec-continue');
   }
-  async function debug(fqbn: string, port: string) {
+  const infoOf = async (fqbn: string, more: string[]) => json((await c.cli(['debug', '--info', '--json', '-b', fqbn, ...more, c.folder()!])).out);
+  const programmersOf = async (base: string) => (json((await c.cli(['board', 'details', '--fqbn', baseOf(base), '--json'])).out).programmers ?? []).map((p: any) => ({ id: String(p.id), name: String(p.name) })) as { id: string; name: string }[];
+  /** How this board can be debugged: with what it has, or with which probes. */
+  async function debugWays(fqbn: string): Promise<{ ok: boolean; own: boolean; probes: { id: string; name: string }[] }> {
+    const check = async (more: string[]) => json((await c.cli(['debug', 'check', '--json', '-b', fqbn, ...more])).out).debugging_supported === true;
+    if (!(await check([]))) return { ok: false, own: false, probes: [] };
+    const all = await programmersOf(fqbn), good = await Promise.all(all.map((p) => check(['-P', p.id])));
+    return { ok: true, own: /:arduino_zero_edbg/.test(fqbn), probes: all.filter((p, i) => good[i] && p.id !== 'edbg') };
+  }
+  async function debug(fqbn: string, port: string, probeId = '') {
+    if (probeId && !/^[\w-]+$/.test(probeId)) throw new Error('Sonde inconnue.');
     stopDebug();
+    arm = !fqbn.startsWith('esp32:');
     const me = turn, on = () => me === turn, say = (text: string) => on() && c.tell('debug', { state: 'wait', text }), fail = (text: string) => { if (on()) stopDebug(), c.tell('debug', { state: 'off', error: text }); return { ok: false, text }; };
     say('Compilation pour le débogueur');
     const v = await c.verify(fqbn, { debug: true, sends: true });
     if (!on()) return;
     if (!v?.ok) return on() && stopDebug(), v;
-    const dir = c.buildDir(fqbn, true), info = json((await c.cli(['debug', '--info', '--json', '-b', fqbn, '-p', port, '--input-dir', dir, c.folder()!])).out), elf = path.join(dir, path.basename(c.folder()!) + '.ino.elf');
+    const dir = c.buildDir(fqbn, true), info = await infoOf(fqbn, [...(okPort(port) ? ['-p', port] : []), ...(probeId ? ['-P', probeId] : []), '--input-dir', dir]), elf = path.join(dir, path.basename(c.folder()!) + '.ino.elf');
     const s = info.server_configuration;
     if (!info.toolchain_path || !s?.path || !s.scripts?.length) return fail(`Cette carte ne peut pas être déboguée ici${info.error ? ' : ' + info.error : ''}.`);
+    if (s.scripts.some((x: string) => x.includes('{'))) return fail('Choisis d’abord la sonde branchée à la carte.'); // a name left to fill
     say('Lecture du programme');
     const g = (gdb = new Gdb(path.join(info.toolchain_path, info.toolchain_prefix + '-gdb'), [elf], (x) => void stopped(x), () => { if (!quietStop) c.tell('debug', { state: 'running' }); }, (why) => { if (gdb === g) fail('Le débogueur s’est arrêté. ' + why.trim().split('\n').pop()); }));
     for (const x of ['mi-async on', 'trust-readonly-sections on', 'backtrace limit 12', 'print elements 80', 'breakpoint pending off']) await g.cmd('-gdb-set ' + x);
     // reading the names of the system takes a few seconds: during the sending, not at the first stop
     const warm = (async () => { for (const x of ['vPortTaskWrapper', 'loopTask', 'println']) await g.cmd('info scope ' + x, 60000); })();
     const testing = process.env.BLOCS_GDB; // the tests: a simulated board
+    const byUsb = okPort(port);
     if (!testing) {
-      say('Envoi sur la carte');
-      const back = c.freePort(), r = await c.tracked(fqbn, (h, b) => c.cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', dir, c.folder()!], h, undefined, b), { port });
-      back();
-      if (!r.ok) return fail(explainFix(r.out + r.err)?.text ?? 'L’envoi a échoué : ' + last(r));
-      if (!on()) return;
+      if (byUsb) {
+        say('Envoi sur la carte');
+        const back = c.freePort(), r = await c.tracked(fqbn, (h, b) => c.cli(['upload', '-p', port, '--fqbn', fqbn, '--input-dir', dir, c.folder()!], h, undefined, b), { port });
+        back();
+        if (!r.ok) return fail(explainFix(r.out + r.err)?.text ?? 'L’envoi a échoué : ' + last(r));
+        if (!on()) return;
+      }
       say('Connexion à la carte');
       const args = ['-s', s.scripts_dir, ...s.scripts.flatMap((f: string) => ['-f', f]), '-c', 'gdb_port 3333', '-c', 'telnet_port disabled', '-c', 'tcl_port disabled'];
       const text = await new Promise<string>((done) => {
@@ -312,13 +328,23 @@ export function makeTools(c: Ctx) {
         setTimeout(() => done(out), 15000);
       });
       if (!on()) return;
-      if (!/Listening on port 3333/.test(text)) return fail(whyNoProbe(text));
+      if (!/Listening on port 3333/.test(text)) return fail(whyNoProbe(text, arm));
     }
     await warm;
     if (!on()) return;
     quietStop = true;
-    if (!(await g.cmd('-target-select extended-remote localhost:' + (testing ?? 3333), 20000)).ok) return (quietStop = false), fail(whyNoProbe(''));
-    if (!testing) await g.cmd('monitor reset halt'), await g.cmd('maintenance flush register-cache');
+    if (!(await g.cmd('-target-select extended-remote localhost:' + (testing ?? 3333), 20000)).ok) return (quietStop = false), fail(whyNoProbe('', arm));
+    if (!testing) {
+      await g.cmd('monitor reset halt');
+      // no USB cable: the probe writes the program itself, and leaves the bootloader as it is
+      if (!byUsb) {
+        say('Envoi par la sonde');
+        const r = await g.cmd('-target-download', 90000);
+        if (!r.ok) return (quietStop = false), fail('La sonde n’a pas pu écrire le programme : ' + (r.data?.msg ?? ''));
+        await g.cmd('monitor reset halt');
+      }
+      await g.cmd('maintenance flush register-cache');
+    }
     await setBreaks();
     quietStop = false;
     await g.cmd('-exec-continue');
@@ -352,7 +378,17 @@ export function makeTools(c: Ctx) {
         const back = c.freePort(), r = await run(await esptool(), ['--port', port, 'erase_flash']).finally(back);
         return r.ok ? { ok: true } : { ok: false, text: explainFix(r.out + r.err)?.text ?? last(r) };
       },
-      programmers: async (base: string) => (json((await c.cli(['board', 'details', '--fqbn', baseOf(base), '--json'])).out).programmers ?? []).map((p: any) => ({ id: p.id, name: p.name })),
+      programmers: programmersOf, debugWays,
+      /** Straight into the chip, through its programming pins: it no longer has its bootloader, the program starts at once. */
+      sendProg: async (fqbn: string, programmer: string, port?: string) => {
+        if (!/^[\w-]+$/.test(programmer)) throw new Error('Programmateur inconnu.');
+        const v = await c.verify(fqbn, { sends: true });
+        if (!v?.ok) return v;
+        const back = c.freePort(), r = await c.tracked(fqbn, (h, b) => c.cli(['upload', '-P', programmer, ...(okPort(port) ? ['-p', port] : []), '--fqbn', fqbn, '--input-dir', c.buildDir(fqbn), '--verbose', c.folder()!], h, undefined, b), { port: okPort(port) ? port : undefined, programmer: true });
+        back();
+        const t = r.out + r.err;
+        return { ...v, ok: r.ok, sent: r.ok, text: t, why: r.ok ? '' : whyNoProgrammer(t) || explainFix(t)?.text || last(r) };
+      },
       bootloader: async (fqbn: string, programmer: string, port?: string) => {
         if (!/^[\w-]+$/.test(programmer)) throw new Error('Programmateur inconnu.');
         const back = c.freePort(), r = await c.cli(['burn-bootloader', '--fqbn', full(fqbn), '-P', programmer, ...(okPort(port) ? ['-p', port] : [])], (t) => c.tell('output', { text: t })).finally(back);
@@ -487,6 +523,13 @@ export function makeTools(c: Ctx) {
       return true;
     },
   };
+}
+/** What the programmer says when it fails, in plain words. */
+export function whyNoProgrammer(t: string): string {
+  if (/could not find USB|no device found|unable to open programmer|did not find any USB|usbdev_open|unable to find a matching CMSIS-DAP|No J-Link|port_open|can't open device/i.test(t)) return 'Le programmateur n’est pas trouvé : vérifie son câble USB, et son pilote dans Windows.';
+  if (/signature/i.test(t) && /expected|0x000000|doesn't match/i.test(t)) return 'Le programmateur répond, mais pas la puce attendue : vérifie les 6 fils, l’alimentation et le modèle de carte choisi.';
+  if (/not in sync|programmer is not responding|initialization failed|rc=-1|target .*not (responding|examined)|cannot read IDR/i.test(t)) return 'La carte ne répond pas au programmateur : vérifie les fils et l’alimentation. Une carte Arduino utilisée comme programmateur doit d’abord recevoir « ArduinoISP ».';
+  return '';
 }
 /** The files of a library that cannot be downloaded, 3 MB at most. */
 function folderIn(dir: string): Record<string, string> {

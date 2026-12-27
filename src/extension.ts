@@ -17,7 +17,7 @@ import { reportBody } from './report';
 import { libsPageHtml } from './libsPage';
 import { LIBRARIES } from '../webview/libraries';
 import { apiOf } from './libapi';
-import { Lib, parseLibList, parseUpdatable, parseSearch, safeLibName, dirSize } from './libs';
+import { Lib, parseLibList, parseUpdatable, parseSearch, parseVersions, safeLibName, safeVersion, dirSize } from './libs';
 
 /** Arduino IDE ++: the same extension, in our own app (app/) instead of the Arduino IDE. */
 const STUDIO = vscode.env.appName === 'Arduino IDE ++';
@@ -705,6 +705,8 @@ function openLibsPage(context: vscode.ExtensionContext) {
       view.webview.postMessage({ type: 'needs', libs: projectLibs(context) });
       await sendLibs(view.webview, true);
     } else if (msg?.type === 'libSearch') await searchLibs(view.webview, msg.q);
+    else if (msg?.type === 'libVersions') await libVersions(view.webview, msg.name);
+    else if (msg?.type === 'libFree') await holdLib(msg.name), await sendLibs(view.webview);
     else if (msg?.type === 'libRun') await libRun(view.webview, msg);
   });
 }
@@ -729,6 +731,21 @@ async function searchLibs(webview: vscode.Webview, query: unknown) {
     /* not JSON: shown as an error below */
   }
   webview.postMessage({ type: 'libSearch', items, error: r.ok ? undefined : 'Recherche impossible : vérifie la connexion Internet.' });
+}
+
+/** The versions that were chosen: « update all » leaves these libraries alone. */
+const held = () => memory?.get<Record<string, string>>('blocsArduino.libsHeld', {}) ?? {};
+async function holdLib(name: unknown, version?: string) {
+  const { [String(name)]: _, ...rest } = held();
+  await memory?.update('blocsArduino.libsHeld', version ? { ...rest, [String(name)]: version } : rest);
+}
+async function libVersions(webview: vscode.Webview, name: unknown) {
+  const cli = findCli();
+  if (!cli || !safeLibName(name)) return;
+  const r = await cliRun(cli, ['lib', 'search', name, '--format', 'json']);
+  let versions: string[] = [];
+  try { versions = parseVersions(r.out, name); } catch { /* unreadable: said below */ }
+  webview.postMessage({ type: 'libVersions', name, versions, error: versions.length ? undefined : 'Versions introuvables : vérifie la connexion Internet.' });
 }
 
 /** Runs arduino-cli; each line it prints (out or err) can be followed as it comes. */
@@ -763,6 +780,7 @@ async function sendLibs(webview: vscode.Webview, refreshIndex = false) {
     for (const l of items) {
       const v = newer.get(l.name);
       if (v && v !== l.version) l.latest = v;
+      if (l.user && held()[l.name] === l.version) l.held = true;
       if (l.user && l.dir && fs.existsSync(l.dir)) l.size = dirSize(l.dir);
     }
   } catch {
@@ -796,8 +814,10 @@ async function libRun(webview: vscode.Webview, msg: any) {
   const failed: string[] = [];
   for (let i = 0; i < names.length; i++) {
     webview.postMessage({ type: 'libProgress', done: i, total: names.length, current: names[i], op });
-    const r = await cliRun(cli, ['lib', op, names[i]], (line) => webview.postMessage({ type: 'libProgress', line }));
+    const version = op === 'install' && names.length === 1 && safeVersion(msg.version) ? msg.version : undefined;
+    const r = await cliRun(cli, ['lib', op, names[i] + (version ? '@' + version : '')], (line) => webview.postMessage({ type: 'libProgress', line }));
     if (!r.ok) failed.push(names[i]);
+    else await holdLib(names[i], msg.hold ? version : undefined);
   }
   webview.postMessage({ type: 'libProgress', done: names.length, total: names.length, finished: true, failed, op });
   await sendLibs(webview);

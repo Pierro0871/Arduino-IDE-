@@ -258,4 +258,23 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual(E.outcomes('bla\x02[\x03\x02an:0\x03\x02<:-L-\x03ok\n\x02=4.00\x03\x02~:12\x03\x02bn:1\x03\x02>:-HL\x03\x02]\x03\x02[\x03\x02a'), [{ said: 'ok\n', changed: [{ name: 'n', was: '0', now: '1' }], pins: [{ pin: '1', out: true, high: true }, { pin: '2', out: true, high: false }], done: true, value: '4.00', time: 12 }, { said: '', changed: [], pins: [], done: false }]);
 }
 
+{
+  const on = await load('src/online.ts'), z = await load('src/zip.ts');
+  assert.equal(on.siteOf('https://api.meteo.fr/v1?x=1'), 'api.meteo.fr:443');
+  assert.equal(on.siteOf('Api.Meteo.fr:8443'), 'api.meteo.fr:8443');
+  assert.equal(on.siteOf('-u'), undefined), assert.equal(on.siteOf('a.fr:99999'), undefined);
+  assert.deepEqual(on.sitesIn('// "non.fr"\nx = "api.a.fr"; y = "photo.bmp"; z = "https://b.org/k"; h = "http://c.org"; n = "pool.ntp.org";'), ['api.a.fr:443', 'b.org:443']);
+  assert.match(on.whyNoFw('Error during certificates flashing: dial tcp: lookup x.zz: no such host'), /site ne répond pas/);
+  assert.match(on.whyNoFw('Error: opening port at 1200bps'), /port ne s’ouvre pas/);
+  assert.equal(on.forCloud('arduino_secrets.h', '#define SECRET_PASS "abc"\n'), '#define SECRET_PASS ""\n');
+  const b = z.writeZip([['été/été.ino', Buffer.from('void setup() {}')], ['été/a.h', Buffer.alloc(0)]]), l = z.readZip(b);
+  assert.deepEqual(l.map((f) => [f.name, f.read().toString()]), [['été/été.ino', 'void setup() {}'], ['été/a.h', '']]);
+  assert.equal(z.sketchIn(l).main, 'été.ino');
+  assert.equal(z.sketchIn([{ name: 'L/library.properties' }, { name: 'L/examples/a/a.ino' }]), undefined);
+  assert.throws(() => z.readZip(Buffer.from('rien')), /abîmé/);
+  b[45] ^= 255;
+  assert.throws(() => z.readZip(b)[0].read());
+  const g = await load('src/gdb.ts');
+  assert.match(g.whyNoProbe('Error: unable to find a matching CMSIS-DAP device', true), /Programming/);
+}
 console.log('app check OK');

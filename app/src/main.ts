@@ -12,6 +12,7 @@ import { makeSession, Memento, type Host, type Session } from './vscode';
 import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards';
 import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uploadHelp';
 import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } from '../../src/progress';
+import { makeOnline } from './online';
 import { makeTools } from './tools';
 import { Install, got, planIn, size } from './install';
 import { Journal, reportText, secretsIn } from './journal';
@@ -40,7 +41,8 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
-const DEFAULTS: Record<string, unknown> = { autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, codeDark: 'verre', codeLight: 'verre-clair', codeFont: '', codeLine: 1.55, codeJoined: false, glide: true, braces: true, guides: true, zenDim: true, fontSize: 14, cliPath: '', projects: '' };
+const WARN = ['none', 'default', 'more', 'all'];
+const DEFAULTS: Record<string, unknown> = { warnings: 'default', verbose: false, verboseSend: false, autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, codeDark: 'verre', codeLight: 'verre-clair', codeFont: '', codeLine: 1.55, codeJoined: false, glide: true, braces: true, guides: true, zenDim: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
 
 /* ---------- arduino-cli ---------- */
@@ -169,7 +171,7 @@ function openPath(p: string): boolean {
       fs.copyFileSync(p, path.join(made, path.basename(made) + '.ino'));
       return openFolder(made), true;
     }
-    if (/\.zip$/i.test(name)) return tell('zip', { file: p }), true;
+    if (/\.zip$/i.test(name)) return online.openZip(p) || (tell('zip', { file: p }), true); // a project, or else a library
     if (!/\.(blocs|json)$/i.test(name)) return false;
     if (name === path.basename(dir) + '.blocs' && fs.existsSync(path.join(dir, 'blocs.json'))) return openFolder(dir), true;
     if (name === 'blocs.json') return openFolder(dir), true;
@@ -235,9 +237,16 @@ let wanted = 0;
 const known = new Map<string, { hash: string; result: any }>();
 let ahead: { hash: string; p?: ChildProcess } | undefined;
 interface How { quiet?: boolean; sends?: boolean; debug?: boolean; fresh?: boolean }
+/** The compiler only tells the warnings of what it compiles again: with another level, the program is compiled again (not the core nor the libraries). */
+function sameWarnings(b: string) {
+  const at = path.join(b, 'avertissements.txt'), now = String(setting('warnings')), was = fs.existsSync(at) ? fs.readFileSync(at, 'utf8') : 'default', dir = path.join(b, 'sketch');
+  if (was === now) return;
+  if (fs.existsSync(dir)) for (const f of fs.readdirSync(dir)) if (f.endsWith('.o')) fs.unlinkSync(path.join(dir, f));
+  fs.mkdirSync(b, { recursive: true }), fs.writeFileSync(at, now);
+}
 async function verify(fqbn: string, { quiet = false, sends = false, debug = false, fresh = false }: How = {}) {
   if (!folder || !okFqbn(fqbn)) return { ok: false, text: 'Choisis d’abord une carte.', diags: [] };
-  const mine = ++wanted, dir = folder, b = buildDir(fqbn, debug), hash = b + hashOf(dir);
+  const mine = ++wanted, dir = folder, b = buildDir(fqbn, debug), hash = b + hashOf(dir) + setting('warnings') + setting('verbose');
   // a compilation ahead of an older text is of no use any more
   if (ahead && ahead.hash !== hash) ahead.p?.kill();
   if (!quiet) work({ step: 'build', percent: null, left: null });
@@ -249,6 +258,7 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
     if (old?.hash === hash && !fresh && fs.existsSync(path.join(b, path.basename(dir) + '.ino.elf'))) return quiet || sends || work({ done: true, ok: true }), { ...old.result, again: true };
     known.delete(b);
     if (!fs.existsSync(b)) prune(compiled(), 24), adopt(compiled(), b, dir, fqbn, debug); // the libraries compiled for another project serve again
+    sameWarnings(b);
     const first = !fs.existsSync(path.join(b, 'core')), since = Date.now() - 1000;
     const track = new Track(times.of(key, first), fqbn.startsWith('esp32'), sends), show = (v: View) => !quiet && work(v);
     track.kind = kindOf(fqbn);
@@ -256,7 +266,7 @@ async function verify(fqbn: string, { quiet = false, sends = false, debug = fals
     const me = (quiet ? (ahead = { hash }) : undefined) as typeof ahead;
     // ahead: slowly, the computer stays free
     const spare = quiet && !fqbn.startsWith('arduino:avr') ? ['--jobs', String(Math.max(1, os.cpus().length - 1))] : [];
-    const r = await watching(track, show, () => cli(['compile', '--fqbn', fqbn, '--build-path', b, '--warnings', 'default', '--json', ...(debug ? ['--optimize-for-debug'] : []), ...spare, dir], undefined, undefined, (p) => {
+    const r = await watching(track, show, () => cli(['compile', '--fqbn', fqbn, '--build-path', b, '--warnings', WARN.includes(setting('warnings') as string) ? (setting('warnings') as string) : 'default', '--json', ...(setting('verbose') ? ['--verbose'] : []), ...(debug ? ['--optimize-for-debug'] : []), ...spare, dir], undefined, undefined, (p) => {
       if (!me) return quiet ? undefined : begun(p);
       me.p = p;
       try { os.setPriority(p.pid!, os.constants.priority.PRIORITY_BELOW_NORMAL); } catch { /* not allowed: at the usual speed */ }
@@ -280,15 +290,15 @@ const times = { get t() { return new Times(data('durees.json')); }, of(k: string
 /** The compilation just made for a sending: the same bar goes on. */
 let going: Track | undefined;
 /** A sending, with its percentage. */
-async function tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p: ChildProcess) => void) => Promise<{ ok: boolean; out: string; err: string }>, o: { port?: string; nth?: number; of?: number; kind?: Kind; file?: boolean } = {}) {
-  const { kind, file, ...where } = o, key = (kind === 'wifi' ? 'wifi ' : 'code ') + fqbn, made = file ? undefined : going;
+async function tracked(fqbn: string, job: (heard: (t: string) => void, begun: (p: ChildProcess) => void) => Promise<{ ok: boolean; out: string; err: string }>, o: { port?: string; nth?: number; of?: number; kind?: Kind; file?: boolean; programmer?: boolean } = {}) {
+  const { kind, file, programmer, ...where } = o, key = (kind === 'wifi' ? 'wifi ' : 'code ') + fqbn, made = file ? undefined : going;
   going = undefined;
   const track = made ?? new Track(times.of(key, false), fqbn.startsWith('esp32') && kind !== 'wifi', true, fqbn.startsWith('esp') ? 15000 : 6000);
   (track.kind = kind ?? kindOf(fqbn)), (track.only = !!file);
   track.begin('send', !!made);
   const r = await inLine(() => watching(track, (x) => work({ ...x, ...where }), () => job((x) => track.heard(x), begun)));
   const halt = stopped && !r.ok;
-  work({ done: true, ok: r.ok, sent: true, ...(halt ? { stopped: true } : r.ok || file || kind === 'wifi' ? {} : { retry: retryOf(r.out + r.err, fqbn) }), ...where });
+  work({ done: true, ok: r.ok, sent: true, ...(halt ? { stopped: true } : r.ok || file || programmer || kind === 'wifi' ? {} : { retry: retryOf(r.out + r.err, fqbn) }), ...where });
   if (r.ok) times.keep(key, { send: track.elapsed });
   return r;
 }
@@ -307,12 +317,12 @@ async function sendCode(fqbn: string, to: string[], how?: Way) {
   const v = await verify(fqbn, { sends: true });
   if (!v || !v.ok) return v;
   const again = freePort(), sent: { port: string; ok: boolean; why: string }[] = [];
-  let text = '';
+  let text = setting('verbose') ? v.text + '\n' : '';
   for (const port of to) {
     if (stopped) break;
     const p = rawPorts.find((x) => x.address === port), was = p && boardMemory().of(p), way = how ?? (was && fqbn.startsWith(was.fqbn) ? was.how : undefined), full = withHow(fqbn, way);
     if (to.length > 1) tell('progress', { id: 'envois', title: `Envoi ${sent.length + 1} sur ${to.length} : ${port}` });
-    const r = await tracked(fqbn, (h, b) => cli(['upload', '-p', port, '--fqbn', full, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') ? ['--verbose'] : []), folder!], h, undefined, b), { port, nth: sent.length + 1, of: to.length });
+    const r = await tracked(fqbn, (h, b) => cli(['upload', '-p', port, '--fqbn', full, '--input-dir', buildDir(fqbn), ...(fqbn.startsWith('arduino:') || setting('verboseSend') ? ['--verbose'] : []), folder!], h, undefined, b), { port, nth: sent.length + 1, of: to.length });
     text += r.out + r.err;
     if (p && r.ok) boardMemory().learn(p, fqbn, { how: way }), tellPorts();
     else if (p && !stopped && !boardMemory().name([p])[0].sure) boardMemory().forget(p), tellPorts();
@@ -370,6 +380,11 @@ const tools = makeTools({
   home: app.getPath('home'), documents: app.getPath('documents'),
   texts: () => texts(), sent: keepSent,
   libsChanged: () => ((libDirs = undefined), symsOf.clear(), known.clear()),
+});
+
+const online = makeOnline({
+  dir: data('outils'), downloads: process.env.BLOCS_DOWNLOADS ?? app.getPath('downloads'), home: app.getPath('home'), fetch: (u) => net.fetch(u), tell, freePort, folder: () => folder, texts: () => texts(), newProject, open: openFolder,
+  show: (f) => shell.showItemInFolder(f), pick: async (label, extensions) => (await dialog.showOpenDialog(win, { defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: label, extensions }] })).filePaths[0],
 });
 
 /* ---------- dated copies in another folder ---------- */
@@ -512,7 +527,7 @@ async function cliPlaces() {
 }
 const freeAt = (dir: string) => { for (let d = dir; ; d = path.dirname(d)) try { const s = fs.statfsSync(d); return s.bavail * s.bsize; } catch { if (d === path.dirname(d)) return Infinity; } };
 const calls: Record<string, (...a: any[]) => unknown> = {
-  ...tools.calls, ...copyCalls,
+  ...tools.calls, ...copyCalls, ...online.calls,
   start: async () => {
     if (cliPath()) await tools.seed().catch(() => false);
     if (!folder) {
@@ -777,7 +792,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('call', async (e, name: string, args: unknown[]) => {
     if (e.senderFrame !== win.webContents.mainFrame || !Object.hasOwn(calls, name)) throw new Error('refusé');
-    if (['verify', 'send', 'otaSend', 'sendBin', 'debug'].includes(name) && !(name === 'verify' && args[1])) stopped = false; // a new work
+    if (['verify', 'send', 'sendProg', 'otaSend', 'sendBin', 'debug'].includes(name) && !(name === 'verify' && args[1])) stopped = false; // a new work
     return calls[name](...args);
   });
   void win.loadURL('blocs://app/index.html');

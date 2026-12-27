@@ -106,7 +106,8 @@ export class Gdb {
 /** A value of gdb made easy to read: « 0x3fc8 "bras" » → « "bras" », « 97 'a' » stays. */
 export const plain = (v: unknown) => String(v ?? '…').replace(/^0x[0-9a-f]+ (<[^>]*> )?(?=")/, '').replace(/^0x[0-9a-f]+ <([^>+]+)[^>]*>$/, '$1').replace(/\\000/g, '').replace(/(, )?'\\0' <repeats \d+ times>/g, '');
 /** What openocd says when it cannot reach the board → plain words. */
-export function whyNoProbe(text: string): string {
+export function whyNoProbe(text: string, arm = false): string {
+  if (arm && !/address already in use|couldn't bind/i.test(text)) return /unable to find|no device found|could not find|unable to open|No J-Link/i.test(text) ? 'La sonde n’est pas trouvée. Zero : branche la prise « Programming ». MKR, Nano 33 IoT, Uno R4 : branche une sonde (Atmel-ICE, J-Link…) en USB.' : 'La sonde est là, mais la puce ne répond pas : vérifie les fils SWDIO, SWCLK, RESET, GND et l’alimentation de la carte.';
   if (/could not find or open device|unable to open|LIBUSB_ERROR_(NOT_SUPPORTED|NOT_FOUND|ACCESS)|no device found|esp_usb_jtag: (?!serial)/i.test(text) && !/Listening on port/.test(text)) return 'La carte n’est pas joignable pour le débogage. Il faut une ESP32-S3 ou C3 branchée par sa propre prise USB (sur une S3, celle marquée « USB », pas « UART »). Sous Windows, il manque peut-être son pilote : Windows Update l’installe d’habitude à la première connexion, débranche et rebranche la carte avec Internet.';
   if (/address already in use|couldn't bind/i.test(text)) return 'Un autre débogueur est déjà ouvert : ferme-le, puis réessaie.';
   return 'Le débogueur n’a pas pu parler à la carte. Débranche-la, rebranche-la, puis réessaie.';

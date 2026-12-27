@@ -25,7 +25,7 @@ import { fixOf, traps, TRAP, type Fix } from './fixes';
 import { baseOf } from '../src/options';
 import { act, debugKey, debugging, setupDebug, start as startDebug, told } from './debug';
 import { moved, diff, oneText } from './diff';
-import { examples, meetIde, setShell, tool, TOOLS, unpack, zip } from './tools';
+import { examples, meetIde, setShell, tool, TOOLS, unpack, zip, probeFor, fwSays, type Ways } from './tools';
 import { Curves, readLine } from './plot';
 import { CRASH, CRASH_END } from '../src/crash';
 import type { Card } from '../src/cards';
@@ -441,7 +441,7 @@ function drawPorts() {
   $<HTMLSelectElement>('#s-port').value = portNow();
   $('#b-port').innerHTML = `${icon('usb', 14)} ${S.ports.length ? S.ports.map((p) => esc(portText(p))).join(' · ') : 'Aucune carte branchée'}`;
   $('#s-more').hidden = S.ports.length < 2;
-  $('#c-debug').hidden = !/^esp32:/.test(board());
+  $('#c-debug').hidden = !/^esp32:/.test(board()) && !ways()?.ok;
 }
 /** A board comes or goes: a small cable is plugged in, or out, at the bottom of the window. */
 function plug(on: boolean) {
@@ -940,7 +940,7 @@ const easy = { glide: () => !!S.settings.glide, braces: () => !!S.settings.brace
 setHooks({ tune, changer, ease: easy, cursor: sideCursor, fileOf: (v) => (v === ed2 ? cur2 : cur), set: (n) => S.settings[n], since: () => (sentNow ? 'envoyé ' + when(sentNow.at) : ''), files: filesNow, file: () => cur, go: (f, pos) => void jumpTo(f, pos), rename: (pos) => void rename(pos), breaks: () => { if (debugging()) void call('debugBreaks', allBreaks()); else if (allBreaks().length === 1 && !/^esp32:/.test(board())) toast('info', 'Point d’arrêt posé. Le débogueur marche avec les ESP32-S3 et C3, par leur prise USB.'); } });
 setupDebug({
   names: () => globalsOf(filesNow()),
-  can: () => (!/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2 : ils ont ce qu’il faut dans la puce. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : busy ? 'Attends la fin de ce qui est en cours.' : ''),
+  can: () => (busy ? 'Attends la fin de ce qui est en cours.' : ways()?.ok ? '' : !/^esp32:esp32:.*(s3|c3|c6|h2)/i.test(board()) ? 'Le débogueur marche avec les ESP32-S3, C3, C6 et H2, et avec une sonde sur les Zero, MKR, Nano 33 IoT et Uno R4. Choisis ta carte dans la liste.' : !portNow() ? 'Branche d’abord la carte en USB.' : ''),
   show: (file, line) => {
     stopLine = line ? { file, line } : null;
     if (!line) return void (ed && stopAt(ed, null), ed2 && stopAt(ed2, null));
@@ -948,8 +948,20 @@ setupDebug({
     if (file !== cur) return void (S.files.includes(file) && openFile(file));
     if (ed) stopAt(ed, line);
   },
-  start: () => job(async () => { await call('debugBreaks', allBreaks()); return call('debug', fq, portNow()); }),
+  start: async () => {
+    const w = ways(), probe = w?.ok ? await probeFor(board(), w) : '';
+    if (probe === undefined) return { ok: false };
+    return job(async () => { await call('debugBreaks', allBreaks()); return call('debug', fq, portNow(), probe); });
+  },
 });
+/** The other boards: whether the tools of Arduino can debug them, asked once for each. */
+const waysOf = new Map<string, Ways | null>();
+function ways(): Ways | undefined {
+  const b = board();
+  if (!b || /^esp|^arduino:avr/.test(b)) return undefined;
+  if (!waysOf.has(b)) waysOf.set(b, null), void call('debugWays', b).then((w: Ways) => (waysOf.set(b, w), drawPorts()), () => waysOf.delete(b));
+  return waysOf.get(b) ?? undefined;
+}
 /** The debugger asked by the blocks: they know their lines, the board and its port are here. */
 let byBlocks = false, starting = false;
 /** The options that the board of the blocks needs (flash of the C3 SuperMini…), and those that the person chose. */
@@ -978,10 +990,10 @@ async function blockDebug(m: any) {
 }
 $('#c-debug').onclick = () => (debugging() ? void act('close') : void startDebug());
 setShell({
-  board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), search: () => void search(),
+  board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), send: () => void verify(false, true), search: () => void search(),
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
   files: (l) => { S.files = l; if (!l.includes(cur) || states.has('envoi_wifi.cpp') || cur === 'envoi_wifi.cpp') states.delete('envoi_wifi.cpp'), cur === 'envoi_wifi.cpp' && ((cur = ''), void openFile(S.files[0])); drawTabs(), void readAll(); },
-  urls: (l) => set('urls', l),
+  urls: (l) => set('urls', l), set,
   tab: (n, text) => putTexts({ [n]: text }),
 });
 
@@ -1286,6 +1298,9 @@ function drawSettings() {
     <p class="hint">Plusieurs curseurs : Alt+clic en ajoute un, Alt+glisser choisit une colonne, Ctrl+D prend le même mot plus loin, Ctrl+Maj+L les prend tous, Échap revient à un seul.</p>
     <h2>Animations</h2><div id="g-anim"><div class="seg" role="radiogroup" aria-label="Animations">${LEVELS.map((n, i) => `<button data-anim="${i}" role="radio" aria-checked="${i === chosen()}">${n}</button>`).join('')}</div><div id="g-demo" aria-hidden="true"><i class="d-btn">${icon('gear', 15)}</i><div class="d-win"><b></b><s></s><s></s></div></div></div>
     <p class="hint">${asked() ? 'Windows demande de réduire les animations : elles restent éteintes. Pour les revoir : Paramètres de Windows, Accessibilité, Effets visuels.' : 'Boutons, menus, fenêtres et pages, partout dans l’appli. « Aucune » convient aussi à un ordinateur lent.'}</p>
+    <h2>Compilation</h2><label class="line">Avertissements du compilateur <select data-s="warnings">${[['none', 'Aucun'], ['default', 'Les plus utiles'], ['more', 'Plus'], ['all', 'Tous']].map(([v, n]) => `<option value="${v}"${v === s.warnings ? ' selected' : ''}>${n}</option>`).join('')}</select></label>
+    <p class="hint">Un avertissement n’empêche pas le programme de marcher, mais montre souvent un oubli.</p>
+    ${box('verbose', '<b>Messages détaillés pendant la compilation</b> Toutes les commandes du compilateur, dans la sortie sous le code.')}${box('verboseSend', '<b>Messages détaillés pendant l’envoi</b> Utile pour comprendre un envoi qui échoue.')}
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
     <h2>Cartes</h2><label class="col">Adresses des autres cartes, une par ligne<textarea data-s="urls" rows="4" spellcheck="false">${esc(s.urls.join('\n'))}</textarea></label>
@@ -1381,7 +1396,7 @@ window.addEventListener('storage', () => setTimeout(themeNow, 50));
 $('#bar').innerHTML = `<span id="b-name"></span><span id="b-work"></span><span class="fill"></span><span id="b-port"></span>`;
 function keys(e: KeyboardEvent) {
   const page = outOf(e)?.page ?? pageNow();
-  if (e.key === 'F11' && !outOf(e)) return void (e.preventDefault(), e.stopPropagation(), setZen());
+  if (e.key === 'F11' && !outOf(e) && !(page === 'code' && debugging())) return void (e.preventDefault(), e.stopPropagation(), setZen());
   if (page === 'code' && e.altKey && !e.ctrlKey && /^Arrow(Left|Right)$/.test(e.key) && !$('dialog')) return void (e.preventDefault(), e.stopPropagation(), walk(e.key === 'ArrowLeft' ? -1 : 1));
   if (page === 'code' && !e.ctrlKey && !e.altKey && !$('dialog') && debugKey(e)) return void (e.preventDefault(), e.stopPropagation());
   if (page === 'code' && e.altKey && !e.ctrlKey && e.key === 'Enter' && ed?.hasFocus) { const c = ed.coordsAtPos(ed.state.selection.main.head); return e.preventDefault(), e.stopPropagation(), c ? codeMenu(ed, c.left, c.bottom + 4) : undefined; }
@@ -1471,6 +1486,7 @@ studio.on((kind, d) => {
   } else if (kind === 'debug') { if (starting && d.state !== 'off') starting = false; told(d); if (byBlocks && !starting) sendTo('blocsArduino', { type: 'debugState', d }), d.state === 'off' && (byBlocks = false); }
   else if (kind === 'report') tool('report');
   else if (kind === 'zip') void zip(d.file);
+  else if (kind === 'fw') fwSays(d.text);
   else if (kind === 'pack') setTimeout(() => unpack(d), 600);
   else if (kind === 'card') {
     if (d.done) return;

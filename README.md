@@ -36,6 +36,10 @@ Pour remplacer l’Arduino IDE :
 - **Fiche du projet** (Fichier) : un PDF avec le montage, le matériel, le câblage fil par fil, le schéma, les blocs et le code.
 - **Débogueur** : sur ESP32-S3, C3, C6 et H2 par leur prise USB. Clique à gauche d’une ligne, puis `F5` : la carte s’y arrête et montre ses variables. Il marche aussi sur les blocs : « Bloc suivant » allume le bloc que la carte va faire.
 - **Blocs et C++** : côte à côte, change un nombre d’un côté ou de l’autre. Un programme C++ devient des blocs, et les fonctions d’une bibliothèque installée aussi.
+- **Sonde et programmateur** : le débogueur marche aussi sur la Zero (prise « Programming »), et avec une sonde sur les MKR, Nano 33 IoT et Uno R4. « Téléverser avec un programmateur » écrit le programme sans le chargeur.
+- **Bibliothèques** : « Version… » installe une version précise et la garde.
+- **Certificats** (Outils) : ceux des sites https de ton programme, pour les cartes Arduino avec Wi-Fi.
+- **Projets en ligne** (Outils) : dossier OneDrive, Google Drive ou Dropbox, et échange de projets avec le site d'Arduino Cloud.
 - **Projets** : exemples Arduino et ceux de chaque bibliothèque, bibliothèques `.zip`, projets de l’Arduino IDE ouverts à leur place, projet complet dans un seul fichier.
 
 Le logiciel se met à jour tout seul. L’extension ci-dessous continue d’exister, avec les mêmes fonctions.
@@ -463,3 +467,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.16.0** : l'appli prend vie. Lumière et onde sur les boutons, icônes animées, cases en interrupteurs, fenêtres qui sortent de leur bouton sur un fond flou, menus en cascade, messages à jeter, repère qui glisse, panneaux qui poussent le code, dessin au démarrage, bouton vert quand tout va bien, câble qui se branche avec la carte, blocs et composants qui se posent. Réglages › Animations : Aucune, Discrètes, Normales, Généreuses.
 - **4.16.1** : corrige l'éditeur de page web qui pouvait s'ouvrir écrasé, les cases des blocs réduites à un trait, le bouton « Refaire » caché et le conseil qui recouvrait la liste des blocs.
 - **4.17.0** : clique sur la carte dans le montage pour voir ce qu'elle propose. Avec un ESP32 ou un ESP8266 : créer la page web directement. L'éditeur montre le poids de la page, la mémoire et la place du programme, bloque ce qui est de trop et dit ce que la carte ne peut pas faire.
+- **4.18.0** : téléverser avec un programmateur, débogueur avec sonde (Zero, MKR WiFi 1010, Nano 33 IoT, Uno R4), choisir la version d'une bibliothèque, niveau d'avertissements et messages détaillés, certificats des sites pour les cartes Arduino Wi-Fi, projets en ligne (OneDrive, Google Drive, Dropbox, échange avec Arduino Cloud). Corrigé : F11 pendant un débogage entre de nouveau dans la fonction.

@@ -1,6 +1,7 @@
 /* The windows of the « Outils » menu: options of the board, Wi-Fi, several boards, compiled files, rescue, examples, projects of the IDE, complete projects. */
 import { icon } from '../../webview/icons';
 import type { Opt } from '../src/options';
+import { CERT_BOARDS } from '../src/certs';
 import { boardFiles } from './boardfiles';
 import { $, S, call, confirm_, esc, modal, toast, type Port } from './base';
 
@@ -18,7 +19,10 @@ export interface Shell {
   /** Puts a file in the program (a new tab, or its new text). */
   tab(name: string, text: string): Promise<void>;
   urls(l: string[]): void;
+  set(name: string, value: unknown): void;
   debug(): void;
+  /** The program of the project to the board. */
+  send(): void;
   search(): void;
 }
 let sh: Shell;
@@ -35,15 +39,16 @@ const on = (d: HTMLElement, q: string, f: (b: HTMLButtonElement) => void) => { c
 
 export const TOOLS: [string, string, string, string?][] = [
   ['options', 'gear', 'Options de la carte…'], ['ota', 'wifi', 'Envoi par Wi-Fi…'], ['many', 'board', 'Envoyer à plusieurs cartes…'], ['debug', 'pulse', 'Déboguer pas à pas'], ['', '', ''],
-  ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['', '', ''],
+  ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['cloud', 'export', 'Projets en ligne (Arduino Cloud)…'], ['', '', ''],
   ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
+  ['prog', 'chip', 'Téléverser avec un programmateur…'], ['certs', 'check', 'Certificats et Wi-Fi de la carte…'],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
   ['copies', 'clock', 'Copies de sûreté…'], ['', '', ''],
   ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…'],
 ];
 export function tool(id: string) {
-  if (/^(options|ota|many|debug|pack|save|send|files)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ report, copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+  if (/^(options|ota|many|debug|pack|save|send|files|prog|certs)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
+  ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
 }
 
 /* ---------- a problem to tell ---------- */
@@ -156,6 +161,118 @@ async function sendBin() {
   if (!sh.port()) return toast('warn', 'Aucune carte trouvée : branche-la en USB.');
   const r = await sh.job(() => call('sendBin', sh.full(), sh.port()));
   if (r?.ok) toast('info', `« ${r.name} » est sur la carte.`);
+}
+
+/* ---------- programmer ---------- */
+const PROG: Record<string, string> = { arduinoasisp: 'Une carte Arduino (ArduinoISP)', arduinoasispatmega32u4: 'Une carte Leonardo ou Micro (ArduinoISP)', usbasp: 'USBasp', atmel_ice: 'Atmel-ICE', edbg: 'La sonde de la carte (prise « Programming »)', jlink: 'J-Link' };
+/** These ones speak through a serial port, the others are found on the USB. */
+const byPort = (id: string) => /asisp|stk500|buspirate/.test(id);
+/** The program goes straight into the chip, as « Upload Using Programmer » does. */
+async function programmer() {
+  const board = sh.board(), list: { id: string; name: string }[] = /^esp/.test(board) ? [] : await call('programmers', board);
+  if (!list.length) return toast('info', 'Cette carte ne s’envoie pas avec un programmateur : utilise « Téléverser ».');
+  const last = (await call('remember', 'prog:' + board)) ?? (list.some((p) => p.id === 'arduinoasisp') ? 'arduinoasisp' : list[0].id), avr = /^arduino:avr/.test(board);
+  const d = modal(`<h2>Téléverser avec un programmateur</h2><p>Le programme va directement dans la puce, sans passer par son chargeur (bootloader). Il démarre plus vite et a un peu plus de place.</p>
+    <div class="form"><label>Programmateur<select data-f="prog">${list.map((p) => `<option value="${esc(p.id)}"${p.id === last ? ' selected' : ''}>${esc(PROG[p.id] ?? p.name)}</option>`).join('')}</select></label>
+      <label data-of="port">Port du programmateur<select data-f="port">${S.ports.map((p) => `<option value="${esc(p.address)}"${p.address === sh.port() ? ' selected' : ''}>${esc(portText(p))}</option>`).join('') || '<option value="">Aucune carte branchée</option>'}</select></label></div>
+    <div class="note"><p>${icon('warn', 15)} <b>Le chargeur est effacé.</b> Ensuite, « Téléverser » par le câble USB ne marche plus sur cette carte. Pour le retrouver : Outils, « Ma carte ne répond plus », « Regrave le chargeur ».</p></div>
+    ${avr ? `<p class="hint" data-of="isp">Avec une carte Arduino comme programmateur : elle doit d’abord recevoir « ArduinoISP ». Les fils à poser sont dans Outils, « Ma carte ne répond plus ».</p>` : ''}
+    <footer><button data-v="">Annuler</button><button class="main" data-a="go">Téléverser</button></footer>`, () => {});
+  const prog = $<HTMLSelectElement>('[data-f=prog]', d), port = $<HTMLSelectElement>('[data-f=port]', d);
+  const draw = () => { $('[data-of=port]', d).hidden = !byPort(prog.value); const i = d.querySelector<HTMLElement>('[data-of=isp]'); if (i) i.hidden = !/asisp/.test(prog.value); };
+  prog.onchange = draw, draw();
+  on(d, '[data-a=go]', () => {
+    const p = byPort(prog.value) ? port.value : '';
+    if (byPort(prog.value) && !p) return toast('warn', 'Branche d’abord le programmateur en USB.');
+    void call('remember', 'prog:' + board, prog.value);
+    d.close();
+    void sh.job(() => call('sendProg', sh.full(), prog.value, p)).then((r) => { if (r?.ok) toast('info', 'Programme envoyé dans la puce. Il démarre tout de suite.'); });
+  });
+}
+
+/* ---------- certificates of the sites, for the boards that keep them in their Wi-Fi chip ---------- */
+/** What the tool of Arduino is doing, in the window that asked. */
+export const fwSays = (text: string) => { const e = document.querySelector<HTMLElement>('dialog.certs .doing'); if (e) e.innerHTML = `<span class="spin"></span>${esc(text)}…`; };
+async function certs() {
+  const board = sh.board(), base = board.split(':').slice(0, 3).join(':');
+  if (/^esp/.test(board)) return toast('info', 'Ta carte n’en a pas besoin : avec un ESP32 ou un ESP8266, le certificat se met dans le programme, ou client.setInsecure() pour un essai.');
+  if (!CERT_BOARDS[base]) return toast('info', `Seulement pour les cartes Arduino avec Wi-Fi : ${Object.values(CERT_BOARDS).join(', ')}.`);
+  const seen: string[] = await call('certSites'), kept: string[] = (await call('remember', 'certs')) ?? [], short = (s: string) => s.replace(/:443$/, '');
+  const list = [...new Set([...seen, ...kept, 'arduino.cc:443'])], chosen = new Set(seen.length ? seen : kept);
+  const d = modal(`<h2>Certificats : ${esc(CERT_BOARDS[base])}</h2><p>Pour parler à un site en sécurisé (https), cette carte vérifie son certificat. Coche les sites de ton programme : leurs certificats vont dans sa puce Wi-Fi.</p>
+    <div class="row"><input class="fill" id="ct-new" placeholder="Un autre site, par exemple api.meteo.fr" aria-label="Ajouter un site" spellcheck="false"><button data-a="add">Ajouter</button></div>
+    <div class="scroll" id="ct-list"></div>
+    <p class="hint">Port : <b>${esc(sh.port() || 'aucune carte branchée')}</b>. Les anciens certificats de la carte sont remplacés, et son programme aussi : renvoie le tien ensuite.</p>
+    <p class="doing" role="status"></p>
+    <footer><button data-a="fw" title="Une version plus récente du programme de la puce Wi-Fi">Mettre à jour le Wi-Fi</button><span class="fill"></span><button data-v="">Fermer</button><button class="main" data-a="go">Envoyer dans la carte</button></footer>`, () => {});
+  d.classList.add('certs');
+  const input = $<HTMLInputElement>('#ct-new', d), say = $('.doing', d), go = $<HTMLButtonElement>('[data-a=go]', d);
+  const draw = () => { $('#ct-list', d).innerHTML = list.map((s) => `<label class="big"><input type="checkbox" value="${esc(s)}"${chosen.has(s) ? ' checked' : ''}><span><b>${esc(short(s))}</b>${seen.includes(s) ? ' Dans ton programme' : ''}</span></label>`).join(''); go.disabled = !chosen.size; };
+  const add = () => {
+    const m = /^(?:https?:\/\/)?([a-z0-9.-]+\.[a-z]{2,})(:\d+)?(?:\/.*)?$/i.exec(input.value.trim());
+    if (!m) return toast('warn', 'Écris une adresse de site, par exemple api.meteo.fr');
+    const s = m[1].toLowerCase() + (m[2] ?? ':443');
+    if (!list.includes(s)) list.unshift(s);
+    chosen.add(s), (input.value = ''), draw();
+  };
+  draw();
+  $('#ct-list', d).onchange = (e) => { const i = e.target as HTMLInputElement; i.checked ? chosen.add(i.value) : chosen.delete(i.value); go.disabled = !chosen.size; };
+  input.onkeydown = (e) => { if (e.key === 'Enter') e.preventDefault(), add(); };
+  on(d, '[data-a=add]', add);
+  const work = async (name: string, args: unknown[], done: string) => {
+    if (!sh.port()) return toast('warn', 'Branche d’abord la carte en USB.');
+    d.querySelectorAll('button').forEach((b) => (b.disabled = true));
+    d.oncancel = (e) => e.preventDefault(); // the chip must not be left half written
+    const r = await sh.job(() => call(name, sh.full(), sh.port(), ...args)).catch(() => undefined);
+    d.oncancel = null, d.querySelectorAll('button').forEach((b) => (b.disabled = false)), (go.disabled = !chosen.size);
+    say.innerHTML = r?.ok ? `${icon('check', 15)} ${esc(done)} <button data-a="mine">Renvoyer mon programme</button>` : `${icon('warn', 15)} ${esc(r?.why || 'Cela n’a pas marché.')}`;
+    if (r?.ok) on(d, '[data-a=mine]', () => { d.close(); sh.send(); });
+  };
+  on(d, '[data-a=go]', () => { void call('remember', 'certs', [...chosen]); void work('certSend', [[...chosen]], chosen.size > 1 ? 'Certificats envoyés.' : 'Certificat envoyé.'); });
+  on(d, '[data-a=fw]', () => void work('wifiProgram', [], 'Le Wi-Fi de la carte est à jour.'));
+}
+
+/* ---------- projects on the Internet ---------- */
+async function cloud() {
+  const r: { list: { file: string; name: string; at: number; files: number }[]; synced: { name: string; dir: string }[] } = await call('cloudList'), now = S.settings.projects;
+  const d = modal(`<h2>Projets en ligne</h2>
+    <h3>Le même projet sur tous mes ordinateurs</h3>
+    ${r.synced.length ? `<p>Mets le dossier de tes projets dans un dossier en ligne : tout suit tout seul.</p>${r.synced.map((s, i) => `<div class="row"><span class="fill"><b>${esc(s.name)}</b> <span class="hint">${esc(s.dir)}</span></span>${now === s.dir ? `${icon('check', 15)} Choisi` : `<button data-sync="${i}">Utiliser</button>`}</div>`).join('')}<p class="hint">Les projets déjà faits restent où ils sont et s’ouvrent toujours. N’ouvre pas le même projet sur deux ordinateurs à la fois.</p>` : '<p class="hint">Avec OneDrive, Google Drive ou Dropbox installé sur cet ordinateur, tes projets peuvent suivre tout seuls. Aucun n’a été trouvé ici.</p>'}
+    <h3>Arduino Cloud</h3>
+    <p>Arduino réserve la liaison directe à ses propres logiciels. L’échange passe donc par son site, avec un fichier.</p>
+    <div class="row"><span class="fill">Envoyer ce projet vers Arduino Cloud</span><button data-a="out">Préparer le fichier</button></div><div id="cl-out" role="status"></div>
+    <div class="row"><span class="fill">Reprendre un projet d’Arduino Cloud</span><button data-a="site">Ouvrir le site</button><button data-a="pick">Choisir un fichier…</button></div>
+    <p class="hint">Sur le site, le menu « … » du projet le télécharge. Il apparaît ensuite ici.</p>
+    <div class="scroll" id="cl-list">${r.list.map((p, i) => `<button data-i="${i}">${icon('book', 15)} <b>${esc(p.name)}</b> <span class="hint">${p.files > 1 ? `${p.files} fichiers · ` : ''}téléchargé le ${new Date(p.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span></button>`).join('')}</div>
+    <footer><button data-v="">Fermer</button></footer>`, () => {});
+  d.classList.add('wide', 'cloud');
+  const site = () => void call('link', 'https://app.arduino.cc/sketches');
+  on(d, '[data-a=site]', site);
+  on(d, '[data-a=pick]', async () => { if (await call('cloudOpen').catch(() => false)) d.close(); });
+  on(d, '[data-a=out]', (b) => void busy(b, 'Un instant…', async () => {
+    const f: { file: string; long: boolean; secret: boolean } = await call('cloudSave');
+    $('#cl-out', d).innerHTML = `<div class="note"><p>${icon('check', 15)} <b>${esc(f.file)}</b> est dans tes Téléchargements.</p><p>1. Ouvre le site et connecte-toi. 2. Clique sur « Create », puis « Import local file ». 3. Choisis ce fichier.</p>
+      <p class="hint">Les mots de passe d’arduino_secrets.h ne partent pas : le site te les redemande.</p>${f.secret ? `<p class="warn">${icon('warn', 15)} Ton programme semble contenir un mot de passe écrit en clair. Enlève-le avant d’envoyer si tu partages ce projet.</p>` : ''}${f.long ? `<p class="warn">${icon('warn', 15)} Le nom de ce projet dépasse 32 lettres : le site peut le refuser.</p>` : ''}
+      <button class="main" data-a="site">Ouvrir le site</button></div>`;
+    $<HTMLButtonElement>('#cl-out [data-a=site]', d).onclick = site;
+  }));
+  $('#cl-list', d).onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) void call('cloudOpen', r.list[Number(b.dataset.i)].file).then(() => d.close()); };
+  d.querySelectorAll<HTMLElement>('[data-sync]').forEach((b) => (b.onclick = () => { const s = r.synced[Number(b.dataset.sync)]; sh.set('projects', s.dir); d.close(); toast('info', `Tes nouveaux projets iront dans ${s.name}.`); }));
+}
+
+/* ---------- debugger: which probe ---------- */
+export interface Ways { ok: boolean; own: boolean; probes: { id: string; name: string }[] }
+/** The probe of the boards that are not ESP32: its own (Zero), or one plugged to it. Undefined: given up. */
+export async function probeFor(board: string, w: Ways): Promise<string | undefined> {
+  const last = await call('remember', 'probe:' + board);
+  return new Promise((done) => {
+    const l = [...(w.own ? [{ id: '', name: 'Celle de la carte : prise USB « Programming »' }] : []), ...w.probes];
+    const d = modal(`<h2>Déboguer avec une sonde</h2><p>${w.own ? 'La Zero a déjà sa sonde : branche la prise marquée « Programming ».' : 'Cette carte a besoin d’une sonde entre elle et l’ordinateur : Atmel-ICE, J-Link ou une autre du même genre.'}</p>
+      ${l.map((p, i) => `<label class="big"><input type="radio" name="probe" value="${esc(p.id)}"${(last === null || last === undefined ? i === 0 : last === p.id) ? ' checked' : ''}><span><b>${esc(p.name)}</b></span></label>`).join('')}
+      ${w.own ? '' : '<p class="hint">Fils de la sonde : SWDIO, SWCLK, RESET, GND et la référence 3,3 V. Garde aussi la carte branchée en USB : le programme part par là.</p>'}
+      <footer><button data-v="">Annuler</button><button class="main" data-a="go">Déboguer</button></footer>`, () => done(undefined));
+    on(d, '[data-a=go]', () => { const v = d.querySelector<HTMLInputElement>('input:checked')?.value ?? ''; void call('remember', 'probe:' + board, v); done(v); d.close(); });
+  });
 }
 
 /* ---------- rescue ---------- */
