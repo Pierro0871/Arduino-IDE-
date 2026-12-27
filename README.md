@@ -479,3 +479,4 @@ Simulateur : la mémoire EEPROM est maintenant simulée (avant, un programme qui
 - **4.26.1** : un seul nom partout, **Arduino IDE ++** : l’extension, les menus, le code écrit, le guide PDF et les pages GitHub. Tes projets, tes réglages et les mises à jour continuent comme avant.
 - **4.27.0** : plus confortable. À 200 %, chaque petite fenêtre prend toute la hauteur et plus rien n’est coupé. Le menu Outils est rangé par besoin, avec en haut ce qui sert à ton projet. Changer de page est plus rapide avec un gros projet. Lecteur d’écran : chaque bouton, champ, fenêtre et composant a un nom, et les avertissements d’un bloc sont lus.
 - **4.27.1** : le fichier de l’extension s’appelle maintenant `Arduino-IDE-plus-plus-extension-….vsix`. Les extensions déjà installées se mettent à jour comme avant.
+- **4.27.2** : dans l’éditeur C++, taper un texte devant une suggestion grise n’efface plus le retour à la ligne suivant (l’accolade restait collée).

@@ -1,6 +1,6 @@
 /* The rest of the line, in grey, before it is typed. Everything comes from the program itself, from the wiring and from a few habits of Arduino: nothing leaves the computer. */
 import { completionStatus, hasNextSnippetField, snippet } from '@codemirror/autocomplete';
-import { type EditorState, StateEffect, StateField, type Extension, Facet } from '@codemirror/state';
+import { type EditorState, StateEffect, StateField, type Extension, Facet, Prec } from '@codemirror/state';
 import { Decoration, type DecorationSet, EditorView, WidgetType } from '@codemirror/view';
 import { functionsOf } from './lang';
 import { callAt, headerOf, HEADERS, hasInclude, pinChoices, pinNames, pinWanted, theWiring, values } from './smart';
@@ -181,4 +181,6 @@ export function acceptWord(v: EditorView): boolean {
   return true;
 }
 export const hideGhost = (v: EditorView) => !!v.state.field(ghost, false) && (v.dispatch({ effects: hide.of(null) }), false);
-export const ghostly = (o: () => { on: boolean; more: string }): Extension => [ghostOn.of(o), ghost, under];
+// the grey text leaves before each letter: with it, the browser would write over the line break that follows
+const away = Prec.highest(EditorView.domEventHandlers({ keydown: (e, v) => e.key.length === 1 && (!e.ctrlKey || e.altKey) && !e.metaKey && hideGhost(v) }));
+export const ghostly = (o: () => { on: boolean; more: string }): Extension => [ghostOn.of(o), ghost, under, away];
