@@ -35,6 +35,14 @@ class Constants extends Blockly.zelos.ConstantProvider {
     this.SELECTED_GLOW_COLOUR = '#ffd84a';
     this.REPLACEMENT_GLOW_COLOUR = '#ffd84a';
   }
+  /** The height of the text is measured once, in the page: with nothing laid out it is 0, and every field of every block stays crushed. */
+  override setFontConstants_(theme: Blockly.Theme) {
+    super.setFontConstants_(theme);
+    if (this.FIELD_TEXT_HEIGHT > 8) return;
+    const px = (this.FIELD_TEXT_FONTSIZE * 4) / 3;
+    this.FIELD_TEXT_HEIGHT = Math.round(px * 1.21), this.FIELD_TEXT_BASELINE = Math.round(px * 0.97);
+    this.FIELD_DROPDOWN_BORDER_RECT_HEIGHT = this.FIELD_BORDER_RECT_HEIGHT = this.FIELD_TEXT_HEIGHT + 2 * this.FIELD_BORDER_RECT_Y_PADDING;
+  }
 }
 /** Blocks wider than this go on with a second line (units of the workspace). */
 const WRAP = 600;

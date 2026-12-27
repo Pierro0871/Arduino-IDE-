@@ -62,15 +62,18 @@ function watch(box: HTMLElement) {
   const panel = () => box.querySelector<HTMLElement>(':scope > .dr-panel');
   if (!panel()) return;
   seen.add(box);
-  let soon = 0;
+  box.classList.toggle('win-full', FULL.includes(box.id)); // its size, at once
+  let soon = 0, late = 0;
   const run = () => {
-    soon = 0;
+    cancelAnimationFrame(soon), clearTimeout(late), (soon = 0);
     const p = panel();
     if (p) dress(box, p);
   };
   // on the next frame: after the translation, before the user sees anything
-  new MutationObserver(() => (soon ||= requestAnimationFrame(run))).observe(box, { childList: true, subtree: true });
-  soon = requestAnimationFrame(run);
+  // (and without a frame, when the window is not being drawn, a little later)
+  const ask = () => { if (!soon) (soon = requestAnimationFrame(run)), (late = window.setTimeout(run, 150)); };
+  new MutationObserver(ask).observe(box, { childList: true, subtree: true });
+  ask();
 }
 
 const top = () => Array.from(document.querySelectorAll<HTMLElement>('body > *')).filter((b) => b.querySelector(':scope > .dr-panel') && b.offsetWidth && b.id !== 'shortcuts').pop();

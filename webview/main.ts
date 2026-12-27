@@ -427,6 +427,9 @@ const MEDIA = (() => {
   const src = document.querySelector<HTMLScriptElement>('script[src*="webview.js"]')?.src;
   return src ? new URL('media/', src).href : 'media/';
 })();
+// first of all: the windows stay right even if something later goes wrong
+initWindows();
+setupMotion();
 const ws = Blockly.inject('blockly', {
   toolbox: toolbox as any,
   theme,
@@ -8295,6 +8298,8 @@ emptyProg.onclick = (e) => {
   else if (a === 'parts') showParts();
   else if (a) ws.getToolbox()?.selectItemByPosition(0);
 };
+// the list of blocks is open: the advice would be in the way
+ws.addChangeListener((e: any) => { if (e.type === Blockly.Events.TOOLBOX_ITEM_SELECT) emptyProg.classList.toggle('aside', !!e.newItem); });
 function drawProject() {
   const top = ws.getBlocksByType('arduino_programme', false)[0];
   emptyStage.hidden = ed.circuit.parts.length > 0 || !!runner;
@@ -10740,8 +10745,6 @@ function searchBlocks() {
   bar.querySelector('input')!.focus();
 }
 
-initWindows();
-setupMotion();
 /* Dialogs redraw their inside on each click: the « pop » animation only plays when they open. */
 new MutationObserver((muts) => {
   for (const m of muts) for (const n of Array.from(m.addedNodes)) if (n instanceof HTMLElement && n.querySelector?.(':scope > .dr-panel')) setTimeout(() => n.classList.add('shown'), 250);

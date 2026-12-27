@@ -324,7 +324,7 @@ body.panel-moving, body.panel-moving * { cursor: grabbing !important; user-selec
 :root body > .win-full > .dr-panel > .dr-head { margin: 0; padding: 0 12px 0 16px; min-height: 46px; flex: none; }
 :root body > .win-full .ps3 { flex: 1 1 0; min-height: 0; margin: 0; border-width: 1px 0; border-radius: 0; }
 :root body > .win-full > .dr-panel:has(> .ps3:last-child) { padding-bottom: 0; }
-:root body > .win-full > .has-main > .dr-head { padding-right: 230px; }
+:root body > .win-full > .has-main > .dr-head { padding-right: 290px; }
 :root body > .win-full .win-main { position: absolute; top: 6px; right: 16px; z-index: 7; margin: 0; }
 :root body:not(.studio) > .win-full > .has-main .win-x { position: absolute; right: 12px; top: 7px; }
 :root body:not(.studio) > .win-full .win-main { right: 56px; }
@@ -348,7 +348,7 @@ body.panel-moving, body.panel-moving * { cursor: grabbing !important; user-selec
 :root body .dr-panel > .dr-head:not(:has(.win-x)) > b { white-space: normal; padding: 14px 8px 14px 0; line-height: 1.35; }
 :root body:not(.contrast) :is(input, textarea, select, button, [tabindex]):focus-visible { outline: 2px solid var(--accent-text) !important; }
 #sm-dlg .sm-body { flex: 1 1 0; min-height: 0; } #sm-dlg .sm-canvas { max-height: none; background: var(--bg); } #sm-dlg .sm-side { overflow: auto; }
-#web-dlg > .dr-panel > :not(.dr-head) { flex: 1 1 0; min-height: 0; }
+#web-dlg.win-full > .dr-panel > :not(.dr-head) { flex: 1 1 0; min-height: 0; }
 #game-dlg > .dr-panel { width: min(820px, 96vw) !important; }
 :root body .win-foot { background: var(--panel); }
 
@@ -472,3 +472,4 @@ html:has(body.mate:not(.alone)), :root body.mate:not(.alone), :root body.mate.gl
 body.mate #phone { max-height: 96vh; }
 
 #out-bar { position: fixed; left: 12px; top: 12px; z-index: 40; display: flex; gap: 8px; }
+#prog-empty.aside { opacity: 0; pointer-events: none; }
