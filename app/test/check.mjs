@@ -105,6 +105,57 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   assert.deepEqual([log.list('/p').length, log.list('/p')[0].files['p.ino'], log.list('/p')[1].files['p.ino']], [15, 'a19', 'a18']);
 }
 
+/* the cause of a crash, read in the line; curves, alerts */
+{
+  const [cw, pl, al] = await Promise.all(['ui/crashwhy.ts', 'ui/plot.ts', 'ui/alerts.ts'].map(load));
+  const why = (t, line, title, want, fixed) => {
+    const w = cw.whyLine({ 'p.ino': t }, 'p.ino', line, title);
+    if (!want) return assert.equal(w, null, t);
+    assert.match(w?.say ?? '', want, t);
+    if (fixed !== undefined) assert.equal(w.fix && lang.put(t, w.fix.edits.map((e) => ({ from: e.from, to: e.to })), w.fix.edits[0].insert).split('\n')[line - 1], fixed);
+  };
+  const MEM = 'Accès à une mémoire interdite', WDT = 'Le programme est resté bloqué';
+  why('int n = 0;\nint r = 100 / n;', 2, 'Division par zéro', /« n » vaut 0/, 'int r = (n != 0 ? 100 / n : 0);');
+  why('int r = 100 / 4;', 1, 'Division par zéro');
+  why('int t[5];\nvoid loop() {\n  t[i] = 3;\n}', 3, MEM, /5 cases, numérotées de 0 à 4/, '  if (i >= 0 && i < 5) t[i] = 3;');
+  why('#define N 8\nint t[N];\nvoid loop() {\n  for (int i = 0; i <= N; i++) t[i] = 3;\n}', 4, MEM, /une case trop loin/, '  for (int i = 0; i < N; i++) t[i] = 3;');
+  why('int t[5];\nvoid loop() {\n  t[2] = 3;\n}', 3, MEM);
+  why('Capteur *c;\nvoid loop() {\n  c = trouve();\n  c->lire();\n}', 4, MEM, /« c » est vide/, '  if (c) c->lire();');
+  why('int *a = nullptr;\nint lire(int n) {\n  return *(a + n);\n}', 3, MEM, /pointeur vide/);
+  why('TFT_eSPI tft;\nvoid loop() {\n  tft.fillScreen(0);\n}', 3, MEM, /tft\.begin\(\) ou tft\.init\(\)/);
+  why('TFT_eSPI tft;\nvoid setup() { tft.init(); }\nvoid loop() {\n  tft.fillScreen(0);\n}', 4, MEM);
+  why('void loop() {\n  while (digitalRead(4)) {\n    x++;\n  }\n}', 3, WDT, /sans jamais laisser la carte respirer/);
+  why('void loop() {\n  while (digitalRead(4));\n}', 2, WDT, /attend/, '  while (digitalRead(4)) delay(1);');
+  why('void loop() {\n  while (a) { delay(2); }\n}', 2, WDT);
+  why('int f(int n) {\n  return f(n + 1);\n}', 2, 'La pile est pleine', /s’appelle elle-même/);
+  why('void loop() {\n  int t[4000];\n  t[0] = 1;\n}', 3, 'La pile est pleine', /4000 cases/);
+  why('void tic() {\n  n++;\n}\nvoid setup() { attachInterrupt(2, tic, RISING); }', 1, 'Une interruption est trop lente', /mémoire rapide/, 'void IRAM_ATTR tic() {');
+
+  const c = new pl.Curves({ clientWidth: 566, clientHeight: 200 });
+  for (let k = 0; k < 100; k++) c.feed(`temp:${k} lum:${100 - k}`, 1000 + k * 50);
+  assert.deepEqual([c.names, c.rows.length, c.span()], [['temp', 'lum'], 100, [-200, 99]]);
+  c.show(20, 40), c.mark(20, 30);
+  assert.deepEqual([c.stats().ms, c.stats().of[0].min, c.stats().of[0].max, c.stats().of[0].mean, c.stats().of[1].last], [500, 20, 30, 25, 70]);
+  c.zoom(0.5, 30);
+  assert.deepEqual(c.span(), [25, 35]);
+  c.pan(-9);
+  assert.deepEqual(c.span(), [0, 10]);
+  const k = pl.fromCsv(pl.toCsv(c), 'avant');
+  assert.deepEqual([k.names, k.rows.length, k.rows[5], k.times[5]], [['temp', 'lum'], 100, [5, 95], 250]);
+  assert.deepEqual(pl.fromCsv('a,b\n1.5,2\n3,4', 'x').rows, [[1.5, 2], [3, 4]]);
+  assert.equal(pl.fromCsv('bonjour\nmonde', 'x'), null);
+  assert.deepEqual([pl.secs(250), pl.secs(1500), pl.secs(61000), pl.secs(3660000)], ['250 ms', '1,5 s', '1 min 1 s', '1 h 1 min']);
+
+  const said = [], a = new al.Alerts((t) => said.push(t));
+  a.set({ list: [{ name: 'temp', op: '>', value: 30 }], quiet: 5 });
+  a.tick(99999), a.begin(1000);
+  a.text(2000), a.value('temp', 31, 2000), a.value('temp', 32, 2100), a.value('temp', 29.9, 2200), a.value('temp', 31, 2300), a.value('lum', 99, 2300);
+  assert.deepEqual(said, ['« temp » dépasse 30']);
+  a.value('temp', 20, 9000), a.value('temp', 31, 9100);
+  a.tick(6000), a.tick(7000), a.tick(8000), a.text(12000);
+  assert.deepEqual(said.slice(1), ['« temp » dépasse 30', 'La carte ne répond plus', 'La carte répond de nouveau']);
+}
+
 /* files in the ESP32, battery */
 {
   const [fl, bat] = await Promise.all(['src/flash.ts', '../webview/battery.ts'].map(load));
@@ -283,6 +334,10 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   const dir = (d) => fs.readdirSync(path.join(here, d)).filter((f) => f.endsWith('.ts') && f !== 'en.ts').map((f) => path.join(here, d, f)), blocks = fs.readFileSync(path.join(here, '../webview/i18n.ts'), 'utf8') + fs.readFileSync(path.join(here, '../webview/i18n_en.ts'), 'utf8');
   const missing = texts([...dir('ui'), ...dir('src'), path.join(here, '../webview/errors.ts')]).filter((x) => !(x in EN_APP) && toEnglish(x) === x && !blocks.includes(`'${x.replace(/'/g, "\\\\'")}':`));
   assert.deepEqual(missing, [], 'textes sans anglais (app/ui/en.ts)');
+  // a longer shape may translate only a piece of a text
+  const LEFT = /(?<![\p{L}\w’'])(le|les|une|des|du|sont|pas|pour|dans|avec|elle|qui|que|cette|ces|ton|ta|tes|et|aux|mais|sans|plus|tout)(?![\p{L}\w])/iu;
+  const half = texts([...dir('ui'), ...dir('src')]).filter((x) => { const e = toEnglish(x); return e !== x && LEFT.test(e.replace(/“[^”]*”/g, '')); });
+  assert.deepEqual(half, [], 'textes traduits à moitié (app/ui/en.ts)');
   // the page of the blocks; examples and exported code are the person's
   globalThis.localStorage = { getItem: () => 'en', setItem() {} };
   const { known } = await load('../webview/i18n.ts'), FR = /(?<![\p{L}'’])(la|le|les|des|est|une|un|du|dans|pour|avec|sur|et|ou|pas|sans)(?![\p{L}'’])/iu, order = (s) => { const m = {}; let k = 0; return s.replace(/%\d+/g, (x) => (m[x] ??= '%' + ++k)); };

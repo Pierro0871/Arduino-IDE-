@@ -14,6 +14,7 @@ import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uplo
 import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } from '../../src/progress';
 import { toEnglish } from '../ui/words';
 import { makeOnline } from './online';
+import { checkup } from './checkup';
 import { makeTools } from './tools';
 import { Install, got, planIn, size } from './install';
 import { Journal, reportText, secretsIn } from './journal';
@@ -224,8 +225,11 @@ function onIcon(d: Going) {
   if (!away || !d.sent || d.stopped || !setting('tellEnd') || (d.of ?? 1) > (d.nth ?? 1)) return;
   win.flashFrame(true);
   win.once('focus', () => win.flashFrame(false));
+  told(d.ok ? 'Programme envoyé' : 'L’envoi a échoué', d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Arduino IDE ++ pour voir quoi faire.');
+}
+function told(title: string, body: string) {
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: T(d.ok ? 'Programme envoyé' : 'L’envoi a échoué'), body: T(d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Arduino IDE ++ pour voir quoi faire.') });
+  const n = new Notification({ title: T(title), body: T(body) });
   n.on('click', () => (win.isMinimized() && win.restore(), win.focus()));
   n.show();
 }
@@ -613,6 +617,28 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   boards: async () => (json((await cli(['board', 'listall', '--json'])).out).boards ?? []).map((b: any) => ({ name: b.name, fqbn: b.fqbn, of: b.platform?.release?.name ?? '' })),
   monitor: (port: string, baud: number) => startMonitor(String(port), Number(baud) || 9600), monitorStop: (port: string) => (stopMonitor(String(port)), tell('serial', { port, state: 'off' })),
   monitorSend: (port: string, text: string) => monitors.get(port)?.p.stdin?.write(String(text)),
+  /** The check-up of the board: what listens to the ports waits. */
+  checkup: async (fqbn: string, port: string) => {
+    if (!okFqbn(fqbn) || !rawPorts.some((p) => p.address === port) && port !== '') throw new Error('Branche d’abord la carte en USB.');
+    stopped = false;
+    const back = freePort(), both = (r: { ok: boolean; out: string; err: string }) => ({ ok: r.ok, text: r.out + r.err });
+    try {
+      return await inLine(() => checkup({
+        dir: data('bilan'), port: (a) => rawPorts.find((p) => p.address === a), chip: (a, usb) => tools.calls.readBoard(a, usb),
+        compile: async (s, b) => both(await cli(['compile', '--fqbn', fqbn, '--build-path', b, s], undefined, undefined, begun)),
+        upload: async (s, b) => { const p = rawPorts.find((x) => x.address === port), was = p && boardMemory().of(p); return both(await cli(['upload', '-p', port, '--fqbn', withHow(fqbn, was && fqbn.startsWith(was.fqbn) ? was.how : undefined), '--input-dir', b, s], undefined, undefined, begun)); },
+        listen: (baud) => start(['monitor', '-p', port, '--config', 'baudrate=' + baud, '--quiet']), halted: () => stopped, say: (s) => tell('checkup', s),
+      }, fqbn, port));
+    } finally { back(); }
+  },
+  /** A measure went past its limit: Windows says it when the person is in another window. */
+  notify: (title: string, text: string) => { if (!BrowserWindow.getFocusedWindow()) told(String(title).slice(0, 120), String(text).slice(0, 300)); },
+  openCsv: async () => {
+    const f = (await dialog.showOpenDialog(win, { defaultPath: folder ?? base(), properties: ['openFile'], filters: [{ name: T('Mesures'), extensions: ['csv', 'txt', 'tsv'] }] })).filePaths[0];
+    if (!f) return null;
+    if (fs.statSync(f).size > 20e6) throw new Error('Ce fichier est trop gros.');
+    return { name: path.basename(f), text: fs.readFileSync(f, 'utf8') };
+  },
   saveText: async (name: string, text: string) => {
     const r = await dialog.showSaveDialog(win, { defaultPath: path.join(folder ?? base(), path.basename(String(name))) });
     if (r.filePath) fs.writeFileSync(r.filePath, String(text));

@@ -3,6 +3,7 @@ import { LOC } from './tr';
 import { icon } from '../../webview/icons';
 import type { Opt } from '../src/options';
 import { CERT_BOARDS } from '../src/certs';
+import { checkup } from './checkup';
 import { boardFiles } from './boardfiles';
 import { $, S, call, confirm_, esc, modal, toast, type Port } from './base';
 
@@ -25,6 +26,7 @@ export interface Shell {
   /** The program of the project to the board. */
   send(): void;
   search(): void;
+  page(name: string): void;
 }
 let sh: Shell;
 export const setShell = (s: Shell) => (sh = s);
@@ -45,11 +47,11 @@ export const TOOLS: [string, string, string, string?][] = [
   ['prog', 'chip', 'Téléverser avec un programmateur…'], ['certs', 'check', 'Certificats et Wi-Fi de la carte…'],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
   ['copies', 'clock', 'Copies de sûreté…'], ['', '', ''],
-  ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…'],
+  ['checkup', 'pulse', 'Bilan de ma carte…'], ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…'],
 ];
 export function tool(id: string) {
-  if (/^(options|ota|many|debug|pack|save|send|files|prog|certs)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue } as Record<string, () => void>)[id]?.();
+  if (/^(options|ota|many|debug|pack|save|send|files|prog|certs|checkup)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
+  ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue, checkup: () => checkup(sh.full, sh.port, (a) => (a === 'cards' ? void sh.page('cartes') : tool(a)), sh.send) } as Record<string, () => void>)[id]?.();
 }
 
 /* ---------- a problem to tell ---------- */

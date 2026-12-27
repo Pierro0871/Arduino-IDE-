@@ -27,7 +27,9 @@ import { baseOf } from '../src/options';
 import { act, debugKey, debugging, setupDebug, start as startDebug, told } from './debug';
 import { moved, diff, oneText } from './diff';
 import { examples, meetIde, setShell, tool, TOOLS, unpack, zip, probeFor, fwSays, type Ways } from './tools';
-import { Curves, readLine } from './plot';
+import { Alerts, NONE as NO_RULES, type Rules } from './alerts';
+import { whyLine } from './crashwhy';
+import { Curves, decimals, fromCsv, num, readLine, secs, toCsv, type Kept } from './plot';
 import { CRASH, CRASH_END } from '../src/crash';
 import type { Card } from '../src/cards';
 import { EditorState } from '@codemirror/state';
@@ -995,7 +997,7 @@ setShell({
   board, full: () => fq, setFull, port: portNow, job, debug: () => void startDebug(), send: () => void verify(false, true), search: () => void search(),
   card: async (id, v) => { await go('cartes'); if (!cards) await loadCards(true); return runCard('install', id, v); },
   files: (l) => { S.files = l; if (!l.includes(cur) || states.has('envoi_wifi.cpp') || cur === 'envoi_wifi.cpp') states.delete('envoi_wifi.cpp'), cur === 'envoi_wifi.cpp' && ((cur = ''), void openFile(S.files[0])); drawTabs(), void readAll(); },
-  urls: (l) => set('urls', l), set,
+  urls: (l) => set('urls', l), set, page: (n) => void go(n as 'code'),
   tab: (n, text) => putTexts({ [n]: text }),
 });
 
@@ -1006,19 +1008,21 @@ $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${i
   <span class="seg" id="s-view"><button data-w="texte">Texte</button><button data-w="deux" class="on">Les deux</button><button data-w="courbes">Courbes</button></span><button id="s-more" hidden title="Écouter une autre carte en même temps">${icon('plus', 16)}Autre carte</button><span class="fill"></span>
   <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button>${outButton('serie')}</div>
   <div id="s-find"><input id="s-filter" placeholder="Filtrer : temp, -debug" title="Garde les lignes qui ont un de ces mots. Un tiret devant un mot cache ses lignes." spellcheck="false" autocomplete="off"><button id="s-errs" aria-pressed="false" title="Seulement les erreurs et les avertissements">${icon('warn', 15)}Erreurs <b></b></button><span id="s-favs"></span><button id="s-fav" title="Garder une commande que tu envoies souvent">${icon('plus', 14)}Commande</button></div><div id="s-crash" hidden></div>
-  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas></canvas><div id="s-range"><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
+  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas tabindex="0" aria-label="Courbes" title="Molette : agrandir. Glisser : mesurer. Double-clic : revenir au direct."></canvas><p id="s-tip" hidden></p><div id="s-zone" hidden></div><div id="s-range"><span id="s-zoom" class="seg" hidden><button data-z="in" title="Agrandir (+)" aria-label="Agrandir">+</button><button data-z="out" title="Réduire (-)" aria-label="Réduire">−</button><button data-z="live" id="s-live" hidden>En direct</button></span><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><button id="s-comp">Comparer…</button><button id="s-bell">Alertes… <b></b></button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
+decimals(lang === 'en' ? '.' : ',');
 const curves = new Curves($<HTMLCanvasElement>('#s-plot canvas'));
 let ipSeen = '', mainPort = '', listening: '' | 'on' | 'pause' = '', half = '', plotWait = 0, lines: string[] = [], pendingText = '';
 const sayLine = (l: string) => ($<HTMLInputElement>('#s-time').checked ? new Date().toLocaleTimeString(LOC, { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' : '') + l;
 /** What an ESP32 says when it starts: no measure there. */
 const BOOT = /^(ESP-ROM|Build:|rst:|SPIWP|mode:|load:|entry |clock div|configsip|ets |Saved PC|Rebooting|ELF file|[EWIDV] \(\d+\))/;
 function serialText(t: string) {
+  alerts.text(Date.now());
   const all = (half + t).split(/\r?\n/);
   half = all.pop()!;
   for (const l of all) {
     hearCrash(l);
-    if (!crash && !BOOT.test(l)) curves.feed(l);
+    if (!crash && !BOOT.test(l)) for (const [name, v] of curves.feed(l)) alerts.value(name, v, Date.now());
     lines.push(sayLine(l.replace(/\x1b\[[\d;]*m/g, '')));
   }
   // the board says where it is: one click and it can be sent by Wi-Fi
@@ -1107,11 +1111,18 @@ async function tellCrash() {
   // the program may have changed since it was sent
   await readAll();
   const lineNow = (s: { file: string; line: number }) => { const a = c.files?.[s.file], b = textOf(s.file) ?? disk.get(s.file); return a === undefined || b === undefined ? s.line : moved(diff(a.split('\n'), b.split('\n')), s.line); };
-  box.innerHTML = `${icon('warn', 20)}<div><b>${esc(c.title)}</b>${crashTimes > 1 ? ` <small>${crashTimes} fois</small>` : ''}<p>${esc(c.why)}</p>${at ? `<p>${c.unsure ? 'Le plus probable : ' : ''}<code>${esc((c.files?.[at.file] ?? '').split('\n')[at.line - 1]?.trim().slice(0, 90))}</code></p>` : c.id ? '<p class="hint">La ligne n’a pas pu être retrouvée.</p>' : '<p class="hint">Envoie le programme depuis Arduino IDE ++ pour que la ligne soit retrouvée.</p>'}</div>${at ? `<button class="main" data-go="0">Voir la ligne ${lineNow(at)}</button>` : ''}${c.steps.slice(1, 4).map((s: any, i: number) => `<button data-go="${i + 1}" title="${esc(s.file)}">${esc(s.func)}, ligne ${lineNow(s)}</button>`).join('')}<button data-x title="Fermer" aria-label="Fermer">${icon('close', 14)}</button>`;
+  // the cause, read in the program as it was sent; the change is offered only if the line is still the same
+  const seen = c.steps.map((s: any) => ({ s, w: c.files && whyLine(c.files, s.file, s.line, c.title) })).find((x: any) => x.w), fix = seen?.w?.fix, same = fix && (textOf(fix.file) ?? disk.get(fix.file)) === c.files[fix.file];
+  box.innerHTML = `${icon('warn', 20)}<div><b>${esc(c.title)}</b>${crashTimes > 1 ? ` <small>${crashTimes} fois</small>` : ''}<p>${esc(seen?.w ? seen.w.say : c.why)}</p>${at ? `<p>${c.unsure ? 'Le plus probable : ' : ''}<code>${esc((c.files?.[at.file] ?? '').split('\n')[at.line - 1]?.trim().slice(0, 90))}</code></p>` : c.id ? '<p class="hint">La ligne n’a pas pu être retrouvée.</p>' : '<p class="hint">Envoie le programme depuis Arduino IDE ++ pour que la ligne soit retrouvée.</p>'}</div>${same ? `<button class="main" data-fix>${esc(fix.label)}</button>` : ''}${at ? `<button${same ? '' : ' class="main"'} data-go="0">Voir la ligne ${lineNow(at)}</button>` : ''}${c.steps.slice(1, 4).map((s: any, i: number) => `<button data-go="${i + 1}" title="${esc(s.file)}">${esc(s.func)}, ligne ${lineNow(s)}</button>`).join('')}<button data-x title="Fermer" aria-label="Fermer">${icon('close', 14)}</button>`;
   box.hidden = false;
   box.onclick = async (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button');
     if (!b) return;
+    if (b.dataset.fix !== undefined && fix) {
+      box.hidden = true;
+      await go('code'), await openFile(fix.file), await change(fix.file, fix.edits), await saveNow();
+      return void toast('info', 'Corrigé. Téléverse pour essayer.', ['Téléverser'], (v) => v && $('#c-send').click());
+    }
     if (b.dataset.go === undefined) return void (box.hidden = true);
     const s = c.steps[Number(b.dataset.go)], t = textOf(s.file) ?? disk.get(s.file) ?? '';
     await jumpTo(s.file, t.split('\n').slice(0, lineNow(s) - 1).join('\n').length + (lineNow(s) > 1 ? 1 : 0));
@@ -1123,13 +1134,86 @@ function drawPlot() {
   $('#s-none').hidden = !!curves.names.length;
   if (key !== namesDrawn) (namesDrawn = key), ($('#s-names').innerHTML = curves.names.map((n, i) => `<button data-n="${esc(n)}" class="${curves.hidden.has(n) ? 'off' : ''}" title="Montrer ou cacher"><i style="background:${C[i % C.length]}"></i>${esc(n)} <b></b></button>`).join(''));
   const last = curves.rows[curves.rows.length - 1] ?? [];
-  document.querySelectorAll('#s-names b').forEach((b, i) => (b.textContent = last[i] === undefined ? '' : String(last[i]).replace('.', ',')));
-  curves.draw(Number($<HTMLInputElement>('#s-range input').value), C, d ? '#a6a6a6' : '#555', d ? '#333' : '#ddd');
+  document.querySelectorAll('#s-names b').forEach((b, i) => (b.textContent = last[i] === undefined ? '' : num(last[i]!)));
+  curves.width = Number($<HTMLInputElement>('#s-range input').value);
+  curves.draw({ colors: C, text: d ? '#a6a6a6' : '#555', grid: d ? '#333' : '#ddd', back: d ? '#1b1b1b' : '#fff', limits: alerts.rules.list }, hover);
+  drawZone();
 }
 $('#s-names').onclick = (e) => { const n = (e.target as HTMLElement).closest('button')?.dataset.n; if (n) curves.hidden.has(n) ? curves.hidden.delete(n) : curves.hidden.add(n), drawPlot(); };
-$('#s-range input').oninput = drawPlot;
+$('#s-range input').oninput = () => (curves.live(), drawPlot());
+/* looking closer: the wheel goes nearer, dragging measures, a double click comes back to the live curves */
+let hover: number | undefined, dragging: number | undefined;
+function drawZone() {
+  const z = curves.stats(), box = $('#s-zone'), t = $('#s-tip'), C = dark() ? COLORS : COLORS_L;
+  $('#s-live').hidden = !curves.view;
+  $('#s-zoom').hidden = curves.rows.length < 3;
+  box.hidden = !z && !curves.other;
+  const html = (curves.other ? `<p><i class="dash"></i>En pointillés : ${esc(curves.other.title)} <button data-x="other" title="Enlever la comparaison" aria-label="Enlever la comparaison">${icon('close', 12)}</button></p>` : '') + (z ? `<p><b>${secs(z.ms)}</b> · ${z.count} mesures <button data-x="near">Agrandir cette partie</button><button data-x="zone" title="Enlever la mesure" aria-label="Enlever la mesure">${icon('close', 12)}</button></p><table><tr><th></th><th>Début</th><th>Fin</th><th>Écart</th><th>Mini</th><th>Maxi</th><th>Moyenne</th></tr>${z.of.map((s) => `<tr><th><i style="background:${C[s.i % C.length]}"></i>${esc(s.name)}</th>${[s.first, s.last, s.last - s.first, s.min, s.max, s.mean].map((v) => `<td>${num(v)}</td>`).join('')}</tr>`).join('')}</table>` : '');
+  if (box.dataset.h !== html) (box.dataset.h = html), (box.innerHTML = html);
+  const n = hover === undefined ? -1 : Math.round(hover), r = curves.rows[n];
+  t.hidden = !r;
+  if (r) t.textContent = `−${secs(curves.times[curves.times.length - 1] - curves.times[n])}   ` + curves.names.map((x, i) => (r[i] === undefined || curves.hidden.has(x) ? '' : `${x} ${num(r[i]!)}`)).filter(Boolean).join('   ');
+}
+{
+  const cv = $('#s-plot canvas'), at = (e: PointerEvent | WheelEvent | MouseEvent) => curves.rowAt(e.clientX - cv.getBoundingClientRect().left);
+  cv.addEventListener('wheel', (e) => { if (!curves.rows.length) return; e.preventDefault(); e.shiftKey ? curves.pan(Math.sign(e.deltaY || e.deltaX) * 0.15) : curves.zoom(e.deltaY > 0 ? 1.25 : 0.8, at(e)); drawPlot(); }, { passive: false });
+  cv.onpointerdown = (e) => { if (e.button || !curves.rows.length) return; if (!curves.view) { const [a, b] = curves.span(); curves.show(a, b); } (dragging = at(e)), cv.setPointerCapture(e.pointerId); };
+  cv.onpointermove = (e) => { hover = at(e); if (dragging !== undefined) curves.mark(dragging, hover); drawPlot(); };
+  cv.onpointerup = cv.onpointercancel = () => { if (dragging !== undefined && !curves.zone && !curves.view) curves.live(); dragging = undefined; drawPlot(); };
+  cv.onpointerleave = () => ((hover = undefined), drawPlot());
+  cv.ondblclick = () => (curves.live(), (curves.zone = null), drawPlot());
+  cv.onkeydown = (e) => {
+    const k = e.key;
+    if (k === '+' || k === '=') curves.zoom(0.8); else if (k === '-') curves.zoom(1.25); else if (k === 'ArrowLeft') curves.pan(-0.15); else if (k === 'ArrowRight') curves.pan(0.15); else if (k === 'End' || k === 'Escape') curves.live(), (curves.zone = null); else return;
+    e.preventDefault(), e.stopPropagation(), drawPlot();
+  };
+}
+$('#s-zoom').onclick = (e) => { const w = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.z; if (!w) return; w === 'in' ? curves.zoom(0.6) : w === 'out' ? curves.zoom(1.7) : curves.live(); drawPlot(); };
+$('#s-zone').onclick = (e) => {
+  const w = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.x, z = curves.zone;
+  if (w === 'other') curves.other = null; else if (w === 'zone') curves.zone = null; else if (w === 'near' && z) curves.show(Math.min(z.a, z.b), Math.max(z.a, z.b), ), (curves.zone = null);
+  if (w) drawPlot();
+};
+/** Another run beside this one: the one on the screen, or one kept in a file. */
+$('#s-comp').onclick = () => {
+  const d = modal(`<h2>Comparer deux enregistrements</h2><p class="hint">Le premier reste en pointillés, le nouveau se dessine par-dessus.</p><div class="pick"><button data-w="now"${curves.rows.length ? '' : ' disabled'}><b>Garder les courbes de l’écran</b><small>Puis recommencer les mesures à zéro, pour comparer avec elles.</small></button><button data-w="file"><b>Ouvrir des mesures enregistrées (.csv)</b><small>Elles se mettent derrière les courbes de l’écran.</small></button></div><footer><button data-v="">Annuler</button></footer>`, () => {});
+  $('.pick', d).onclick = async (e) => {
+    const w = (e.target as HTMLElement).closest<HTMLElement>('button')?.dataset.w;
+    if (!w) return;
+    let k: Kept | null = null;
+    if (w === 'now') (k = curves.keep(`courbes gardées à ${new Date().toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' })}`)), curves.clear();
+    else { const f = await call('openCsv'); if (!f) return; k = fromCsv(f.text, f.name); if (!k) return toast('warn', 'Ce fichier ne contient pas de mesures.'); if (!curves.rows.length) return curves.load(k), d.close(), drawPlot(); }
+    (curves.other = k), d.close(), drawPlot();
+  };
+};
+/* the alerts: a limit on a value, or a silent board */
+const alerts = new Alerts((title, text) => (toast('warn', `${title}. ${text}`), void call('notify', title, text)));
+setInterval(() => alerts.tick(Date.now()), 1000);
+const drawBell = () => { const n = alerts.rules.list.length + Number(!!alerts.rules.quiet); $('#s-bell b').textContent = n ? String(n) : ''; $('#s-bell').classList.toggle('on', !!n); };
+async function loadAlerts() { alerts.set((await call('remember', 'alerts:' + S.folder)) ?? { ...NO_RULES, list: [] }); drawBell(); }
+$('#s-bell').onclick = () => {
+  const r: Rules = { list: alerts.rules.list.map((x) => ({ ...x })), quiet: alerts.rules.quiet };
+  const row = (x: { name: string; op: string; value: number | string }) => `<div class="row al"><span>Prévenir si</span><input data-f="name" list="al-names" value="${esc(x.name)}" placeholder="temp" aria-label="Nom de la valeur" spellcheck="false"><select data-f="op" aria-label="Sens"><option value=">"${x.op === '>' ? ' selected' : ''}>dépasse</option><option value="<"${x.op === '<' ? ' selected' : ''}>est sous</option></select><input data-f="value" inputmode="decimal" value="${esc(String(x.value).replace('.', ','))}" aria-label="Limite"><button type="button" data-del title="Enlever" aria-label="Enlever">${icon('close', 13)}</button></div>`;
+  const d = modal(`<form><h2>Alertes</h2><p class="hint">Pendant l’écoute, un message apparaît, et une notification Windows si tu es dans une autre fenêtre. La limite se dessine sur la courbe.</p><datalist id="al-names">${curves.names.map((n) => `<option value="${esc(n)}">`).join('')}</datalist><div id="al-list">${r.list.map(row).join('')}</div><div class="row"><button type="button" data-add>${icon('plus', 15)}Ajouter une limite</button></div>
+    <label class="big"><input type="checkbox" id="al-q"${r.quiet ? ' checked' : ''}><span><b>Prévenir si la carte ne dit plus rien</b> pendant <input id="al-s" inputmode="numeric" value="${r.quiet || 10}" aria-label="Secondes"> secondes.</span></label><footer><button type="button" data-v="">Annuler</button><button class="main" type="submit">Enregistrer</button></footer></form>`, () => {});
+  const list = $('#al-list', d), add = () => { list.insertAdjacentHTML('beforeend', row({ name: curves.names[0] ?? '', op: '>', value: '' })); $<HTMLInputElement>('.al:last-child [data-f=value]', list).focus(); };
+  if (!r.list.length) add();
+  d.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest('button'); if (b?.hasAttribute('data-add')) add(); else if (b?.hasAttribute('data-del')) b.closest('.al')!.remove(); });
+  $('form', d).onsubmit = (e) => {
+    e.preventDefault();
+    const out: Rules = { list: [], quiet: $<HTMLInputElement>('#al-q', d).checked ? Math.max(2, Math.min(3600, Number($<HTMLInputElement>('#al-s', d).value) || 10)) : 0 };
+    for (const x of list.querySelectorAll<HTMLElement>('.al')) {
+      const v = (f: string) => $<HTMLInputElement>(`[data-f=${f}]`, x).value.trim(), value = Number(v('value').replace(',', '.'));
+      if (!v('value')) continue;
+      if (!v('name') || Number.isNaN(value)) return void $<HTMLInputElement>(`[data-f=${v('name') ? 'value' : 'name'}]`, x).focus();
+      out.list.push({ name: v('name'), op: v('op') as '>', value });
+    }
+    alerts.set(out), void call('remember', 'alerts:' + S.folder, out), drawBell(), drawPlot(), d.close();
+  };
+};
 new ResizeObserver(drawPlot).observe($('#s-plot'));
 function drawSerial(state: typeof listening) {
+  if ((state === 'on') !== (listening === 'on')) alerts.begin(state === 'on' ? Date.now() : 0);
   listening = state;
   $('#s-go').innerHTML = state ? `${icon('stop', 16)}Arrêter` : `${icon('play', 16)}Écouter`;
   $('#s-go').classList.toggle('main', !state);
@@ -1173,7 +1257,7 @@ $('#s-port').onchange = (e) => ((picked = portWanted = (e.target as HTMLSelectEl
 $('#s-view').onclick = (e) => { const w = (e.target as HTMLElement).dataset.w; if (!w) return; $('#s-body').className = w; $('#s-view').querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.w === w)); drawPlot(); };
 $('#s-clear').onclick = () => ((lines = []), (half = ''), curves.clear(), drawLines(true), ($('#s-crash').hidden = true), drawPlot());
 $('#s-save').onclick = () => void call('saveText', 'moniteur.txt', lines.join('\r\n'));
-$('#s-csv').onclick = () => void call('saveText', 'mesures.csv', '\ufeff' + [curves.names.join(';'), ...curves.rows.map((r) => curves.names.map((_, i) => String(r[i] ?? '').replace('.', ',')).join(';'))].join('\r\n'));
+$('#s-csv').onclick = () => void call('saveText', 'mesures.csv', toCsv(curves));
 function sendText(t: string): boolean {
   if (!listening) return toast('warn', 'Clique d’abord sur « Écouter ».'), false;
   void call('monitorSend', mainPort, t + $<HTMLSelectElement>('#s-end').value.replace(/\\n/g, '\n').replace(/\\r/g, '\r'));
@@ -1436,7 +1520,7 @@ studio.on((kind, d) => {
     document.title = `${S.name} — Arduino IDE ++`;
     $('#b-name').textContent = S.name;
     for (const f of frames.values()) f.remove();
-    (beside = false), $('#pages').classList.remove('beside', 'closing'), outs.forEach((o) => (o.w.document.title = o.w.document.title.replace(/— .*$/, '— ' + S.name))), (askedOf = ''), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
+    (beside = false), $('#pages').classList.remove('beside', 'closing'), outs.forEach((o) => (o.w.document.title = o.w.document.title.replace(/— .*$/, '— ' + S.name))), (askedOf = ''), ed2?.destroy(), (ed2 = undefined), (cur2 = ''), $('#c-ed2').hidden = true, (trail.length = trailAt = 0), (sentNow = undefined), void loadSent(), void loadFavs(), void loadAlerts(), ($('#s-crash').hidden = true), frames.clear(), states.clear(), saved.clear(), disk.clear(), marks.clear(), (special = ''), (stopLine = null), sides.forEach((x) => x.close()), listening && drawSerial(''), ($('#c-dbg').hidden = true), (cur = ''), (incl = ''), clearTimeout(saveTimer), clearTimeout(checkTimer);
     $('#c-list').innerHTML = $('#c-text').textContent = '';
     $('#c-sum').textContent = 'Sortie';
     $('#c-out').className = '';
