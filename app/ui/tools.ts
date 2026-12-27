@@ -1,4 +1,5 @@
 /* The windows of the « Outils » menu: options of the board, Wi-Fi, several boards, compiled files, rescue, examples, projects of the IDE, complete projects. */
+import { LOC } from './tr';
 import { icon } from '../../webview/icons';
 import type { Opt } from '../src/options';
 import { CERT_BOARDS } from '../src/certs';
@@ -243,7 +244,7 @@ async function cloud() {
     <div class="row"><span class="fill">Envoyer ce projet vers Arduino Cloud</span><button data-a="out">Préparer le fichier</button></div><div id="cl-out" role="status"></div>
     <div class="row"><span class="fill">Reprendre un projet d’Arduino Cloud</span><button data-a="site">Ouvrir le site</button><button data-a="pick">Choisir un fichier…</button></div>
     <p class="hint">Sur le site, le menu « … » du projet le télécharge. Il apparaît ensuite ici.</p>
-    <div class="scroll" id="cl-list">${r.list.map((p, i) => `<button data-i="${i}">${icon('book', 15)} <b>${esc(p.name)}</b> <span class="hint">${p.files > 1 ? `${p.files} fichiers · ` : ''}téléchargé le ${new Date(p.at).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' })}</span></button>`).join('')}</div>
+    <div class="scroll" id="cl-list">${r.list.map((p, i) => `<button data-i="${i}">${icon('book', 15)} <b>${esc(p.name)}</b> <span class="hint">${p.files > 1 ? `${p.files} fichiers · ` : ''}téléchargé le ${new Date(p.at).toLocaleDateString(LOC, { day: 'numeric', month: 'long' })}</span></button>`).join('')}</div>
     <footer><button data-v="">Fermer</button></footer>`, () => {});
   d.classList.add('wide', 'cloud');
   const site = () => void call('link', 'https://app.arduino.cc/sketches');
@@ -360,7 +361,7 @@ export async function ide() {
   if (!r.sketches.length && !urls.length) return toast('info', `Aucun projet trouvé${r.root ? ' dans ' + r.root : ' : l’Arduino IDE ne semble pas installé ici'}.`);
   const d = modal(`<h2>Mes projets de l’Arduino IDE</h2><p class="hint">Ils restent à leur place${r.root ? ` (${esc(r.root)})` : ''} : tu peux continuer à les ouvrir dans les deux.</p>${urls.length ? `<div class="note"><p>Tu avais aussi ajouté ${urls.length > 1 ? 'ces adresses de cartes' : 'cette adresse de cartes'} dans l’IDE :<br>${urls.map(esc).join('<br>')}</p><button data-a="urls">Reprendre</button></div>` : ''}<input id="i-find" placeholder="Chercher un projet" spellcheck="false"><div class="scroll pick" id="i-list"></div><footer><button data-v="">Fermer</button></footer>`, () => {});
   d.classList.add('wide');
-  const q = $<HTMLInputElement>('#i-find', d), draw = () => { const w = plainText(q.value); $('#i-list', d).innerHTML = r.sketches.map((s, i) => [s, i] as const).filter(([s]) => plainText(s.name).includes(w)).slice(0, 200).map(([s, i]) => `<button data-i="${i}" title="${esc(s.dir)}"><b>${esc(s.name)}</b><small>${new Date(s.at).toLocaleDateString('fr-FR')}</small></button>`).join('') || '<p class="hint">Aucun projet.</p>'; };
+  const q = $<HTMLInputElement>('#i-find', d), draw = () => { const w = plainText(q.value); $('#i-list', d).innerHTML = r.sketches.map((s, i) => [s, i] as const).filter(([s]) => plainText(s.name).includes(w)).slice(0, 200).map(([s, i]) => `<button data-i="${i}" title="${esc(s.dir)}"><b>${esc(s.name)}</b><small>${new Date(s.at).toLocaleDateString(LOC)}</small></button>`).join('') || '<p class="hint">Aucun projet.</p>'; };
   draw();
   q.oninput = draw;
   $('#i-list', d).onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-i]'); if (b) d.close(), void call('openPath', r.sketches[Number(b.dataset.i)].dir); };
@@ -398,8 +399,8 @@ export function unpack(m: { core?: string; libs: { name: string; version: string
 async function copies(name?: string): Promise<void> {
   const c = await call('copies', name), mine = c.name === c.mine;
   $('dialog.copies')?.remove();
-  const day = (at: number) => { const d = new Date(at), n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400e3); return n === 0 ? 'Aujourd’hui' : n === 1 ? 'Hier' : d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', ...(n > 300 ? { year: 'numeric' } : {}) }); };
-  const hour = (at: number) => new Date(at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }), ko = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} Ko` : `${(n / 1048576).toFixed(1).replace('.', ',')} Mo`);
+  const day = (at: number) => { const d = new Date(at), n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 86400e3); return n === 0 ? 'Aujourd’hui' : n === 1 ? 'Hier' : d.toLocaleDateString(LOC, { weekday: 'long', day: 'numeric', month: 'long', ...(n > 300 ? { year: 'numeric' } : {}) }); };
+  const hour = (at: number) => new Date(at).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' }), ko = (n: number) => (n < 1e6 ? `${Math.max(1, Math.round(n / 1024))} Ko` : `${(n / 1048576).toFixed(1).replace('.', ',')} Mo`);
   let last = '';
   const rows = c.list.map((x: any) => `${day(x.at) !== last ? `<small>${esc((last = day(x.at)))}</small>` : ''}<div class="copy"><b>${hour(x.at)}</b><span>${x.files} fichier${x.files > 1 ? 's' : ''}, ${ko(x.size)}${x.hand ? ' · faite à la main' : ''}</span>${mine ? `<button data-back="${esc(x.id)}">Revenir à cette date</button>` : ''}<button data-open="${esc(x.id)}">Ouvrir à part</button></div>`).join('');
   const d = modal(`<h2>Copies de sûreté</h2><p class="hint">Une copie datée de tes projets dans un autre dossier : OneDrive, une clé USB… Elle se fait toute seule quand quelque chose a changé, toutes les dix minutes, et quand tu quittes le projet.</p>
@@ -417,7 +418,7 @@ async function copies(name?: string): Promise<void> {
   $('.copy-list', d).onclick = async (e) => {
     const b = (e.target as HTMLElement).closest<HTMLElement>('button'), x = c.list.find((y: any) => y.id === (b?.dataset.back ?? b?.dataset.open));
     if (!b || !x) return;
-    if (b.dataset.back && !(await confirm_(`Remettre le projet comme le ${new Date(x.at).toLocaleDateString('fr-FR')} à ${hour(x.at)} ? Le projet actuel est copié avant.`, 'Revenir'))) return;
+    if (b.dataset.back && !(await confirm_(`Remettre le projet comme le ${new Date(x.at).toLocaleDateString(LOC)} à ${hour(x.at)} ? Le projet actuel est copié avant.`, 'Revenir'))) return;
     d.close();
     await call(b.dataset.back ? 'copyBack' : 'copyOpen', c.name, x.id);
     toast('info', b.dataset.back ? 'Projet remis à cette date. Ce que tu avais avant est la dernière copie de la liste.' : 'Copie ouverte comme un nouveau projet.');

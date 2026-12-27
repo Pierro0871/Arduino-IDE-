@@ -1,6 +1,8 @@
 /* French → English. The interface is written in French; in English mode every known text is swapped. */
 
 import { EN_MORE } from './i18n_en';
+import { EN_LATE } from './i18n_late';
+import { dictionary } from './shapes';
 
 export const lang: 'fr' | 'en' = (() => {
   try {
@@ -205,7 +207,7 @@ const EN: Record<string, string> = {
   'Simulation en cours': 'Simulation running', 'Simulation arrêtée': 'Simulation stopped', 'Compilation…': 'Compiling…', 'Code copié': 'Code copied',
 };
 
-export const t = (fr: string) => (lang === 'en' ? EN[fr] ?? EN_MORE[fr] ?? fr : fr);
+export const t = (fr: string) => (lang === 'en' ? EN[fr] ?? EN_MORE[fr] ?? EN_LATE[fr] ?? fr : fr);
 
 /** Translates the texts of a Blockly JSON block definition (messages, tooltips, menus). */
 export function translateBlockJson<T>(o: T): T {
@@ -244,15 +246,21 @@ const PATTERNS: [RegExp, string][] = [
   [/^(.*)\((\d+) mA au maximum\)( ?:)?$/, '$1($2 mA at most):'],
   [/^(.+) \(par une résistance\)$/, '$1 (through a resistor)'],
 ];
-function known(s: string): string {
+export function known(s: string): string {
   const m = /^([^\p{L}\p{N}(«%°]*)(.*?)(\s*[:›▾]?)$/su.exec(s);
   const whole = t(s);
   if (whole !== s || !m) return whole;
   for (const [re, to] of PATTERNS) if (re.test(s)) return s.replace(re, to);
-  return m[1] + t(m[2]) + (m[3].includes(':') ? ':' : m[3]);
+  const plain = m[1] + t(m[2]) + (m[3].includes(':') ? ':' : m[3]);
+  if (plain !== s) return plain;
+  byShape ??= dictionary({ ...EN_LATE, ...shaped(EN), ...shaped(EN_MORE) });
+  return byShape(s, t);
 }
+let byShape: ReturnType<typeof dictionary> | undefined;
+/** Only the texts with something that changes: the others are found as they are. */
+const shaped = (o: Record<string, string>) => Object.fromEntries(Object.entries(o).filter(([k]) => /%\d/.test(k) && k.replace(/%\d/g, '').replace(/[^\p{L}]/gu, '').length > 7));
 /** What the user writes, the code and the blocks are left alone. */
-const OWN = '#blockly, .blocklyWidgetDiv, .blocklyDropDownDiv, #code, #code-pane, #serial, pre, code, textarea, script, style';
+const OWN = '#blockly, .blocklyWidgetDiv, .blocklyDropDownDiv, #code, #code-pane > :not(.code-pane-head), #serial, pre, code, textarea, script, style';
 /** Translates the texts of the page (text, title, placeholder). */
 export function translateDom(root: HTMLElement) {
   if (lang === 'fr' || root.closest(OWN)) return;

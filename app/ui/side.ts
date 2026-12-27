@@ -1,4 +1,5 @@
 /* The panel beside the program: « Plan », all that it holds, or « Expliquer », the chosen lines in plain French. */
+import { say } from './tr';
 import type { EditorView } from '@codemirror/view';
 import { advise, KINDS, type Advice } from './advice';
 import { coloured } from './bits';
@@ -103,4 +104,5 @@ function why() {
   h.box.innerHTML = html;
   if (same) h.box.querySelector('.sl')!.scrollTop = top;
 }
-const rich = (t: string) => esc(t).replace(/« ([^»]+) »/g, '<b>$1</b>');
+/** The whole sentence is put in the chosen language before its names go in bold. */
+const rich = (t: string) => esc(say(t)).replace(/« ([^»]+) »|“([^”]+)”/g, (_, a, b) => `<b data-own>${a ?? b}</b>`);

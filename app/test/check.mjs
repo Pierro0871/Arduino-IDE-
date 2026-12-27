@@ -277,4 +277,19 @@ assert.deepEqual(lang.functionsOf('int a(int x) { return x; }\nclass M { public:
   const g = await load('src/gdb.ts');
   assert.match(g.whyNoProbe('Error: unable to find a matching CMSIS-DAP device', true), /Programming/);
 }
+{
+  // English: nothing left in French, and the shapes in the right order
+  const { toEnglish } = await load('ui/words.ts'), { EN_APP } = await load('ui/en.ts'), { texts } = await import('./texts.mjs');
+  const dir = (d) => fs.readdirSync(path.join(here, d)).filter((f) => f.endsWith('.ts') && f !== 'en.ts').map((f) => path.join(here, d, f)), blocks = fs.readFileSync(path.join(here, '../webview/i18n.ts'), 'utf8') + fs.readFileSync(path.join(here, '../webview/i18n_en.ts'), 'utf8');
+  const missing = texts([...dir('ui'), ...dir('src'), path.join(here, '../webview/errors.ts')]).filter((x) => !(x in EN_APP) && toEnglish(x) === x && !blocks.includes(`'${x.replace(/'/g, "\\\\'")}':`));
+  assert.deepEqual(missing, [], 'textes sans anglais (app/ui/en.ts)');
+  // the page of the blocks; examples and exported code are the person's
+  globalThis.localStorage = { getItem: () => 'en', setItem() {} };
+  const { known } = await load('../webview/i18n.ts'), FR = /(?<![\p{L}'’])(la|le|les|des|est|une|un|du|dans|pour|avec|sur|et|ou|pas|sans)(?![\p{L}'’])/iu, order = (s) => { const m = {}; let k = 0; return s.replace(/%\d+/g, (x) => (m[x] ??= '%' + ++k)); };
+  const keys = new Set([...blocks.matchAll(/^\s*(?:'((?:[^'\\]|\\.)*)'|"([^"]*)"):/gm)].map((m) => order((m[1] ?? m[2]).replace(/\\'/g, "'"))));
+  const page = fs.readdirSync(path.join(here, '../webview')).filter((f) => f.endsWith('.ts') && !/^(i18n|shapes|examples|exports|generator|blocks|letters|phrase)/.test(f)).map((f) => path.join(here, '../webview', f));
+  const left = texts(page).filter((x) => !keys.has(x) && x !== 'la#' && !/[a-z]\([^)]*\);|=>|\/\/ /.test(x) && FR.test(known(x).replace(/[“`][^”`]*[”`]/g, '')));
+  assert.deepEqual(left, [], 'textes des blocs sans anglais (webview/i18n_late.ts)');
+  for (const [fr, en] of [['Vérifier', 'Verify'], ['12 lignes', '12 lines'], ['Aucune erreur · programme 9 %, mémoire vive 13 %', 'No errors · program 9%, RAM 13%'], ['1,5 Mo sur 4 Mo', '1.5 MB of 4 MB'], ['Met le nombre écrit dans « mot » dans « n ».', 'Puts the number written in “mot” into “n”.'], ['Si « x » est plus grand que 3 :', 'If “x” is greater than 3:'], ['Hello world', 'Hello world'], ['Compiler et envoyer (Ctrl+U)', 'Compile and upload (Ctrl+U)']]) assert.equal(toEnglish(fr), en);
+}
 console.log('app check OK');

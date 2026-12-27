@@ -1,4 +1,5 @@
 /* « Historique du fichier »: a line of time, what differs from now, and the way back for all the file or for one function. */
+import { LOC } from './tr';
 import { coloured } from './bits';
 import { diff } from './diff';
 import { look } from './lang';
@@ -6,8 +7,8 @@ import { look } from './lang';
 export interface Version { at: number; size: number }
 interface Host { files: string[]; file: string; list(f: string): Promise<Version[]>; read(f: string, at: number): Promise<string>; now(f: string): string; put(f: string, text: string, what: string): Promise<void>; modal(html: string): HTMLDialogElement; icon(n: string, s?: number): string }
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const day = (t: number) => { const d = new Date(t), n = new Date(), y = new Date(Date.now() - 864e5); return d.toDateString() === n.toDateString() ? 'aujourd’hui' : d.toDateString() === y.toDateString() ? 'hier' : d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' }); };
-const hour = (t: number) => new Date(t).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+const day = (t: number) => { const d = new Date(t), n = new Date(), y = new Date(Date.now() - 864e5); return d.toDateString() === n.toDateString() ? 'aujourd’hui' : d.toDateString() === y.toDateString() ? 'hier' : d.toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' }); };
+const hour = (t: number) => new Date(t).toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
 /** The functions of a text, each with the comment stuck above it. */
 export function blocksOf(text: string): Map<string, { from: number; to: number }> {
   const out = new Map<string, { from: number; to: number }>();

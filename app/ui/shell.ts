@@ -1,4 +1,5 @@
 /* The window of Arduino IDE ++: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
+import { follow as speakIn, lang, LOC, say, speak } from './tr';
 import { cheer, follow, asked, chosen, LEVELS, lively, move, setLevel } from '../../webview/lively';
 import { pushed, setupMotion } from '../../webview/motion';
 import { redrawBits, setupBits, showBits } from './bits';
@@ -76,7 +77,8 @@ async function detach(p: Page) {
   if (page !== p) await go(p);
   if (p === 'code' && beside) closeSim();
   const views = () => { for (const v of [ed, ed2]) v?.setRoot(v.dom.ownerDocument); };
-  const o = takeOut(p, `${p === 'code' ? 'Code' : 'Moniteur série'} — ${S.name}`, $('#p-' + p), (d) => {
+  const o = takeOut(p, `${p === 'code' ? 'Code' : say('Moniteur série')} — ${S.name}`, $('#p-' + p), (d) => {
+    speakIn(d);
     lively(d), pushed(d.querySelector<HTMLElement>('.toasts')!);
     d.addEventListener('keydown', keys), d.addEventListener('mousedown', noMenu), d.addEventListener('focusin', otherHalf);
     d.addEventListener('dragover', (e) => e.preventDefault()), d.addEventListener('drop', dropped);
@@ -681,7 +683,7 @@ $('#c-fn').onclick = () => void functions();
 /* ---------- what changed since the last sending ---------- */
 interface Sent { id: string; at: number; fqbn: string; files: Files; crashed?: string }
 let sentNow: Sent | undefined;
-const when = (at: number) => { const d = new Date(at), h = d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? `à ${h}` : `le ${d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${h}`; };
+const when = (at: number) => { const d = new Date(at), h = d.toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' }); return d.toDateString() === new Date().toDateString() ? `à ${h}` : `le ${d.toLocaleDateString(LOC, { day: 'numeric', month: 'short' })} à ${h}`; };
 const baseOfFile = (f: string) => (sentNow ? sentNow.files[f] ?? '' : null);
 async function loadSent() {
   S.hiddenTips = (await call('remember', 'conseils:' + S.folder)) ?? [];
@@ -1008,7 +1010,7 @@ $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${i
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
 const curves = new Curves($<HTMLCanvasElement>('#s-plot canvas'));
 let ipSeen = '', mainPort = '', listening: '' | 'on' | 'pause' = '', half = '', plotWait = 0, lines: string[] = [], pendingText = '';
-const sayLine = (l: string) => ($<HTMLInputElement>('#s-time').checked ? new Date().toLocaleTimeString('fr-FR', { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' : '') + l;
+const sayLine = (l: string) => ($<HTMLInputElement>('#s-time').checked ? new Date().toLocaleTimeString(LOC, { hour12: false }) + '.' + String(Date.now() % 1000).padStart(3, '0') + '  ' : '') + l;
 /** What an ESP32 says when it starts: no measure there. */
 const BOOT = /^(ESP-ROM|Build:|rst:|SPIWP|mode:|load:|entry |clock div|configsip|ets |Saved PC|Rebooting|ELF file|[EWIDV] \(\d+\))/;
 function serialText(t: string) {
@@ -1285,6 +1287,8 @@ async function welcome() {
 function drawSettings() {
   const s = S.settings, box = (k: string, t: string) => `<label class="big"><input type="checkbox" data-s="${k}"${s[k] ? ' checked' : ''}><span>${t}</span></label>`;
   $('#p-reglages').innerHTML = `<div class="page"><h1>Réglages</h1>
+    <h2>Langue</h2><label class="line">Langue de l’appli <select id="g-lang" aria-label="Langue de l’appli"><option value="fr"${lang === 'fr' ? ' selected' : ''}>Français</option><option value="en"${lang === 'en' ? ' selected' : ''}>English</option></select></label>
+    <p class="hint">Toute l’appli change : blocs, code, aide, messages. Le code que tu écris ne change pas.</p>
     <h2>Éditeur C++</h2>${box('liveCheck', '<b>Chercher les erreurs pendant que je tape</b> Pour les cartes Uno, Nano et Mega.')}${box('tellEnd', '<b>Me prévenir quand l’envoi est fini</b> Une notification de Windows, seulement si tu es dans une autre fenêtre.')}${box('prepare', '<b>Préparer la compilation pendant que je tape</b> Pour les ESP32 et les autres grosses cartes : dès que tu fais une pause, l’appli compile doucement en arrière-plan. L’envoi démarre ensuite presque tout de suite.')}
     ${box('ghost', '<b>Montrer la suite probable en gris</b> Tab l’accepte, Ctrl+→ prend un seul mot. Tout se passe sur ton ordinateur.')}${box('formatType', '<b>Mettre en forme pendant que je tape</b> Les espaces, les décalages et les accolades, à chaque Entrée.')}${box('formatPaste', '<b>Mettre en forme ce que je colle</b> Enlève aussi les numéros de ligne copiés d’une page web.')}${box('formatSave', '<b>Mettre en forme quand j’enregistre (Ctrl+S)</b>')}
     ${box('tuner', '<b>Régler d’un clic</b> Un clic sur un nombre montre un curseur, sur une couleur un nuancier, sur une broche la carte.')}${box('liveVals', '<b>Montrer les valeurs pendant la simulation</b> Au bout de chaque ligne ; la ligne en cours est éclairée.')}${box('uses', '<b>Au survol d’un nom, éclairer tous les endroits où il est</b>')}${box('lineErrors', '<b>Écrire les erreurs au bout de la ligne</b> Avec le bouton « Réparer » quand c’est possible.')}${box('quickCheck', '<b>Chercher les erreurs évidentes sans compiler</b> Point-virgule oublié, parenthèse, faute de frappe : une demi-seconde après la dernière touche, sur toutes les cartes.')}${box('selBar', '<b>Proposer des transformations quand je choisis des lignes</b> Aussi avec un clic droit ou Alt+Entrée.')}${box('minimap', '<b>Montrer la miniature du programme à droite</b>')}
@@ -1443,7 +1447,7 @@ studio.on((kind, d) => {
   } else if (kind === 'view') {
     showView(d.view);
     const f = frames.get(d.view)!;
-    f.addEventListener('load', () => adopt(f));
+    f.addEventListener('load', () => (adopt(f), d.view !== 'blocsArduino' && f.contentDocument && speakIn(f.contentDocument)));
     if (page !== PLACE[d.view] && !late(d.view)) void go(PLACE[d.view]);
   } else if (kind === 'viewClosed') frames.get(d.view)?.remove(), frames.delete(d.view);
   else if (kind === 'toView') sendTo(d.view, d.msg);
@@ -1505,10 +1509,25 @@ const booting = setInterval(() => {
   const b = $('#boot');
   b?.classList.add('done'), setTimeout(() => b?.remove(), 260);
 }, 60);
+/** The language changes everywhere at once: the window starts again, with the same project. */
+async function talk(l: string) {
+  await saveNow();
+  speak(l);
+  await call('lang', l);
+  // the pages are asked again by the new window
+  for (const v of frames.keys()) await call('viewClosed', v);
+  location.reload();
+}
+$('#p-reglages').addEventListener('change', (e) => { const i = e.target as HTMLSelectElement; if (i.id === 'g-lang') void talk(i.value); });
+// chosen in the page of the blocks
+addEventListener('storage', (e) => { if (e.key === 'blocs-lang' && (e.newValue ?? 'fr') !== lang) void talk(e.newValue ?? 'fr'); });
+speakIn(document);
 addEventListener('error', (e) => void studio.call('noted', `${e.message} (${e.lineno})`).catch(() => {}));
 void go('blocs');
 void call('start').then((r) => {
   Object.assign(S, r);
+  // the first time, the language of the computer
+  if (r.firstTime && lang === 'fr' && !/^fr/i.test(navigator.language)) return void talk('en');
   drawPorts();
   document.title = `${S.name} — Arduino IDE ++`;
   $('#b-name').textContent = S.name;

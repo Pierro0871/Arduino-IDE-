@@ -12,6 +12,7 @@ import { makeSession, Memento, type Host, type Session } from './vscode';
 import { headersOf, installStep, parseCards, symbolsOf, type Sym } from './cards';
 import { LIB_OF_HEADER, explainFix, parsePorts, type Port } from '../../src/uploadHelp';
 import { Track, Times, watching, filesMade, kindOf, making, Kind, type View } from '../../src/progress';
+import { toEnglish } from '../ui/words';
 import { makeOnline } from './online';
 import { makeTools } from './tools';
 import { Install, got, planIn, size } from './install';
@@ -41,6 +42,8 @@ const tell = (kind: string, d: unknown = {}) => {
 };
 
 /* ---------- settings ---------- */
+/** What Windows shows itself (notifications, choice of a file). */
+const T = (s: string) => (store.get('studio.lang') === 'en' ? toEnglish(s) : s);
 const WARN = ['none', 'default', 'more', 'all'];
 const DEFAULTS: Record<string, unknown> = { warnings: 'default', verbose: false, verboseSend: false, autoUpdate: true, newSketchAtStart: true, urls: URLS, liveCheck: true, prepare: true, tellEnd: true, ghost: true, formatType: true, formatPaste: true, formatSave: false, tuner: true, liveVals: true, uses: true, minimap: true, lineErrors: true, quickCheck: true, selBar: true, codeDark: 'verre', codeLight: 'verre-clair', codeFont: '', codeLine: 1.55, codeJoined: false, glide: true, braces: true, guides: true, zenDim: true, fontSize: 14, cliPath: '', projects: '' };
 const setting = (name: string) => name === 'boardOptions' ? store.get('studio.options') : (store.get<Record<string, unknown>>('studio.settings') ?? {})[name] ?? DEFAULTS[name];
@@ -171,7 +174,12 @@ function openPath(p: string): boolean {
       fs.copyFileSync(p, path.join(made, path.basename(made) + '.ino'));
       return openFolder(made), true;
     }
-    if (/\.zip$/i.test(name)) return online.openZip(p) || (tell('zip', { file: p }), true); // a project, or else a library
+    if (/\.zip$/i.test(name)) {
+      // a project, or else a library; a damaged file goes the second way, which says what is wrong
+      let project = false;
+      try { project = online.openZip(p); } catch { /* not readable as a project */ }
+      return project || (tell('zip', { file: p }), true);
+    }
     if (!/\.(blocs|json)$/i.test(name)) return false;
     if (name === path.basename(dir) + '.blocs' && fs.existsSync(path.join(dir, 'blocs.json'))) return openFolder(dir), true;
     if (name === 'blocs.json') return openFolder(dir), true;
@@ -217,7 +225,7 @@ function onIcon(d: Going) {
   win.flashFrame(true);
   win.once('focus', () => win.flashFrame(false));
   if (!Notification.isSupported()) return;
-  const n = new Notification({ title: d.ok ? 'Programme envoyé' : 'L’envoi a échoué', body: d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Arduino IDE ++ pour voir quoi faire.' });
+  const n = new Notification({ title: T(d.ok ? 'Programme envoyé' : 'L’envoi a échoué'), body: T(d.ok ? `« ${path.basename(folder ?? '')} » est sur la carte.` : 'Ouvre Arduino IDE ++ pour voir quoi faire.') });
   n.on('click', () => (win.isMinimized() && win.restore(), win.focus()));
   n.show();
 }
@@ -374,8 +382,8 @@ function freePort(): () => void {
 const tools = makeTools({
   trash: (p) => shell.trashItem(p),
   cli, tell, get: (n) => store.get('studio.' + n), put: (n, v) => void store.update('studio.' + n, v), setting, folder: () => folder, files: () => files(), verify, buildDir, tracked, freePort, newProject, open: openFolder,
-  save: async (name, ext, label) => (await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: label, extensions: [ext] }] })).filePath || undefined,
-  pick: async (label, extensions) => (await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: label, extensions }] })).filePaths[0],
+  save: async (name, ext, label) => (await dialog.showSaveDialog(win, { defaultPath: path.join(app.getPath('documents'), name), filters: [{ name: T(label), extensions: [ext] }] })).filePath || undefined,
+  pick: async (label, extensions) => (await dialog.showOpenDialog(win, { properties: ['openFile'], filters: [{ name: T(label), extensions }] })).filePaths[0],
   resource: (n) => path.join(app.isPackaged ? process.resourcesPath : ROOT, n),
   home: app.getPath('home'), documents: app.getPath('documents'),
   texts: () => texts(), sent: keepSent,
@@ -384,7 +392,7 @@ const tools = makeTools({
 
 const online = makeOnline({
   dir: data('outils'), downloads: process.env.BLOCS_DOWNLOADS ?? app.getPath('downloads'), home: app.getPath('home'), fetch: (u) => net.fetch(u), tell, freePort, folder: () => folder, texts: () => texts(), newProject, open: openFolder,
-  show: (f) => shell.showItemInFolder(f), pick: async (label, extensions) => (await dialog.showOpenDialog(win, { defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: label, extensions }] })).filePaths[0],
+  show: (f) => shell.showItemInFolder(f), pick: async (label, extensions) => (await dialog.showOpenDialog(win, { defaultPath: app.getPath('downloads'), properties: ['openFile'], filters: [{ name: T(label), extensions }] })).filePaths[0],
 });
 
 /* ---------- dated copies in another folder ---------- */
@@ -529,13 +537,15 @@ const freeAt = (dir: string) => { for (let d = dir; ; d = path.dirname(d)) try {
 const calls: Record<string, (...a: any[]) => unknown> = {
   ...tools.calls, ...copyCalls, ...online.calls,
   start: async () => {
+    // never used on this computer: the window may take its language
+    const firstTime = store.get('studio.lang') === undefined && !recents().length && !folder;
     if (cliPath()) await tools.seed().catch(() => false);
     if (!folder) {
       const file = given(process.argv), last = recents()[0]?.dir;
       if (!(file && openPath(file))) openFolder(last ?? newFolder());
     }
     followPorts();
-    return { ...state(), version: app.getVersion(), settings: Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, setting(k)])), ports, noCli: !cliPath(), platform: process.platform };
+    return { ...state(), version: app.getVersion(), settings: Object.fromEntries(Object.keys(DEFAULTS).map((k) => [k, setting(k)])), ports, noCli: !cliPath(), platform: process.platform, firstTime };
   },
   toExtension: (view: string, m: unknown) => session?.heard(view, m),
   viewClosed: (view: string) => session?.closed(view),
@@ -543,7 +553,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
   command: (id: string) => (/^blocsArduino\.\w+$/.test(id) ? session?.api.commands.executeCommand(id) : undefined),
   newProject: (name?: string) => openFolder(newFolder(name)),
   openProject: async () => {
-    const r = await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openFile'], filters: [{ name: 'Projet ou programme', extensions: ['blocs', 'ino', 'json', 'zip'] }] });
+    const r = await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openFile'], filters: [{ name: T('Projet ou programme'), extensions: ['blocs', 'ino', 'json', 'zip'] }] });
     if (r.filePaths[0]) openPath(r.filePaths[0]);
   },
   openPath: (p: string) => openPath(String(p)),
@@ -706,6 +716,7 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     void store.update('studio.settings', { ...(store.get<object>('studio.settings') ?? {}), [name]: value });
     if (name === 'cliPath' || name === 'urls') followPorts();
   },
+  lang: (l: string) => store.update('studio.lang', l === 'en' ? 'en' : 'fr'),
   remember: (name: string, value?: unknown) => (value === undefined ? store.get('studio.' + name) : store.update('studio.' + name, value)),
   pickFolder: async () => (await dialog.showOpenDialog(win, { defaultPath: base(), properties: ['openDirectory', 'createDirectory'] })).filePaths[0],
   update: () => update(false), link: (u: string) => /^https:\/\//.test(u) && shell.openExternal(u),
