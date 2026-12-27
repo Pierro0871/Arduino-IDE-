@@ -1,4 +1,4 @@
-# Blocs Arduino
+# Arduino IDE ++
 
 Extension pour l’**Arduino IDE 2.x** : programmer l’Arduino Uno avec des **blocs puzzle** (Blockly), voir le code C++ généré, et **simuler le montage** (LEDs, boutons, buzzer, potentiomètre, afficheur 7 segments) directement dans l’IDE, sans carte.
 
