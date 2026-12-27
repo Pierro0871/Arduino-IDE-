@@ -88,6 +88,10 @@ Une version du projet est gardée au plus toutes les 10 minutes, pendant 7 jours
 
 L'onglet Aide propose 11 projets complets, du débutant à l'avancé (clignotement, compte à rebours, serrure à code, robot simple…). Chacun se lance avec des bulles qui expliquent les étapes. Le glossaire explique les mots techniques (PWM, I2C, pull-up…).
 
+## Exemples de code
+
+Le dossier [`exemples`](exemples) contient 37 programmes faits avec les blocs (radar, météo, horloge, jeux…). Chacun a son dossier : ouvre son fichier `.ino` dans l’IDE.
+
 ## Erreurs de compilation
 
 Quand le programme ne compile pas, l'extension explique l'erreur en français simple, indique la ligne, et surligne le bloc fautif. Le message original du compilateur reste disponible.
