@@ -31,7 +31,7 @@ import { fixOf, traps, TRAP, type Fix } from './fixes';
 import { baseOf } from '../src/options';
 import { act, debugKey, debugging, setupDebug, start as startDebug, told } from './debug';
 import { moved, diff, oneText } from './diff';
-import { examples, meetIde, setShell, tool, TOOLS, unpack, zip, probeFor, fwSays, type Ways } from './tools';
+import { examples, forNow, meetIde, setShell, tool, TOOLS, unpack, zip, probeFor, fwSays, type Ways } from './tools';
 import { Alerts, NONE as NO_RULES, type Rules } from './alerts';
 import { whyLine } from './crashwhy';
 import { dates, Keeper } from './keeper';
@@ -44,6 +44,8 @@ import type { ViewUpdate } from '@codemirror/view';
 
 import { outButton, outOf, outs, takeOut, where } from './outs';
 import { enter, initKeyNav, slides } from '../../webview/keynav';
+import { initNames } from '../../webview/names';
+import { movable } from './livetune';
 import { $, S, askName, call, confirm_, esc, modal, studio, toast, type Port } from './base';
 
 /* ---------- pages ---------- */
@@ -173,7 +175,11 @@ $('#r-tools').onclick = () => {
   if (old) return old.remove();
   const m = document.createElement('div');
   m.id = 'menu', m.className = 'low';
-  m.innerHTML = '<b>Outils</b>' + TOOLS.map(([id, ic, t, k]) => (id ? `<button data-t="${id}">${icon(ic, 15)}${esc(t)}${k ? `<kbd>${k}</kbd>` : ''}</button>` : '<hr>')).join('');
+  m.classList.add('needs'), m.setAttribute('role', 'menu'), m.setAttribute('aria-label', 'Outils');
+  const files = filesNow(), all = TOOLS.flatMap((g) => g[1]), now = forNow(Object.values(files).join('\n'), Object.keys(files).length, board(), S.ports.filter((p) => p.fqbn).length, () => { try { return movable(files, S.name + '.ino').length; } catch { return 0; } });
+  const line = ([id, ic, t, k]: (typeof all)[0], why = '') => `<button role="menuitem" data-t="${id}">${icon(ic, 15)}<span>${esc(t)}${why ? `<small>${esc(why)}</small>` : ''}</span>${k ? `<kbd>${k}</kbd>` : ''}</button>`;
+  m.innerHTML = (now.length ? `<section class="now" role="group" aria-label="Pour ce projet"><b>Pour ce projet</b><div>${now.map(([id, why]) => line(all.find((x) => x[0] === id)!, why)).join('')}</div></section>` : '')
+    + `<div class="cols">${TOOLS.map(([name, l]) => `<section role="group" aria-label="${esc(name)}"><b>${esc(name)}</b>${l.map((x) => line(x)).join('')}</section>`).join('')}</div>`;
   document.body.append(m);
   m.onclick = (e) => { const b = (e.target as HTMLElement).closest<HTMLElement>('[data-t]'); if (b) m.remove(), void saveNow().then(async () => { if (!boardList?.length) await loadBoards(); tool(b.dataset.t!); }); };
 };
@@ -1089,7 +1095,7 @@ $('#p-serie').innerHTML = `<div class="tools"><button id="s-go" class="main">${i
   <span class="seg" id="s-view"><button data-w="texte">Texte</button><button data-w="deux" class="on">Les deux</button><button data-w="courbes">Courbes</button></span><button id="s-more" hidden title="Écouter une autre carte en même temps">${icon('plus', 16)}Autre carte</button><span class="fill"></span>
   <label><input type="checkbox" id="s-time"> heure</label><label><input type="checkbox" id="s-follow" checked> suivre</label><button id="s-save" title="Enregistrer le texte">${icon('export', 16)}Enregistrer</button><button id="s-clear">${icon('eraser', 16)}Effacer</button>${outButton('serie')}</div>
   <div id="s-find"><input id="s-filter" placeholder="Filtrer : temp, -debug" title="Garde les lignes qui ont un de ces mots. Un tiret devant un mot cache ses lignes." spellcheck="false" autocomplete="off"><button id="s-errs" aria-pressed="false" title="Seulement les erreurs et les avertissements">${icon('warn', 15)}Erreurs <b></b></button><span id="s-favs"></span><button id="s-fav" title="Garder une commande que tu envoies souvent">${icon('plus', 14)}Commande</button></div><div id="s-crash" hidden></div>
-  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas tabindex="0" aria-label="Courbes" title="Molette : agrandir. Glisser : mesurer. Double-clic : revenir au direct."></canvas><p id="s-tip" hidden></p><div id="s-zone" hidden></div><div id="s-range"><span id="s-zoom" class="seg" hidden><button data-z="in" title="Agrandir (+)" aria-label="Agrandir">+</button><button data-z="out" title="Réduire (-)" aria-label="Réduire">−</button><button data-z="live" id="s-live" hidden>En direct</button></span><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><button id="s-rec" title="Garde les mesures sur l’ordinateur pendant des heures ou des jours"><i class="rec"></i>Mesures gardées… <b></b></button><button id="s-comp">Comparer…</button><button id="s-bell">Alertes… <b></b></button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
+  <div id="s-all"><div id="s-body" class="deux"><pre id="s-text" role="log" aria-label="Messages de la carte" tabindex="0"></pre><div id="s-plot"><div id="s-names"></div><canvas tabindex="0" aria-label="Courbes" title="Molette : agrandir. Glisser : mesurer. Double-clic : revenir au direct."></canvas><p id="s-tip" hidden></p><div id="s-zone" hidden></div><div id="s-range"><span id="s-zoom" class="seg" hidden><button data-z="in" title="Agrandir (+)" aria-label="Agrandir">+</button><button data-z="out" title="Réduire (-)" aria-label="Réduire">−</button><button data-z="live" id="s-live" hidden>En direct</button></span><label>Largeur <input type="range" min="50" max="2000" step="50" value="300"></label><button id="s-csv">Enregistrer les mesures (.csv)</button><button id="s-rec" title="Garde les mesures sur l’ordinateur pendant des heures ou des jours"><i class="rec"></i>Mesures gardées… <b></b></button><button id="s-comp">Comparer…</button><button id="s-bell">Alertes… <b></b></button><p class="hint" id="s-none">Les nombres envoyés par la carte se dessinent ici. Exemple : Serial.print("temp:"); Serial.println(t);</p></div></div></div></div>
   <form id="s-form"><input id="s-send" placeholder="Écrire à la carte, puis Entrée" spellcheck="false" autocomplete="off"><select id="s-end" title="Ce qui est ajouté à la fin"><option value="\\n">nouvelle ligne</option><option value="">rien</option><option value="\\r">retour chariot</option><option value="\\r\\n">les deux</option></select><button>Envoyer</button></form>`;
 decimals(lang === 'en' ? '.' : ',', LOC);
 const curves = new Curves($<HTMLCanvasElement>('#s-plot canvas'));
@@ -1513,7 +1519,7 @@ const SAMPLE = 'const int LED = 9; // la rouge\n\nvoid loop() {\n  int lu = anal
 function sample(st: Style) {
   const at = $('#g-show');
   if (!at) return;
-  const state = EditorState.create({ doc: SAMPLE, extensions: [lineNumbers(), cpp(), looksOf(st, dark()), ease({ ...easy, focus: () => false }), EditorState.readOnly.of(true), EditorView.editable.of(false)] });
+  const state = EditorState.create({ doc: SAMPLE, extensions: [EditorView.contentAttributes.of({ 'aria-label': 'Exemple de programme' }), lineNumbers(), cpp(), looksOf(st, dark()), ease({ ...easy, focus: () => false }), EditorState.readOnly.of(true), EditorView.editable.of(false)] });
   if (exampleEd?.dom.parentElement === at) exampleEd.setState(state); else exampleEd?.destroy(), (exampleEd = new EditorView({ state, parent: at }));
 }
 const lookKey = () => (dark() ? 'codeDark' : 'codeLight');
@@ -1583,6 +1589,7 @@ initKeyNav({
   top: () => (document.querySelector('dialog[open]') as HTMLElement | null),
   lines: '#c-side li[data-at]',
 });
+initNames((x) => x); // in French: the page is translated after
 slides($('#c-split'), 'Hauteur de la sortie', false, (d) => $('#p-code').style.setProperty('--out', Math.max(90, Math.min(innerHeight * 0.7, $('#c-out').offsetHeight - d)) + 'px'));
 
 /* ---------- the size of everything ---------- */
@@ -1655,6 +1662,9 @@ studio.on((kind, d) => {
     // a program written by hand opens on its code
     if (seen('code')) setTimeout(() => seen('code') && void openCode(), 0);
     else if (page === 'blocs') setTimeout(() => page === 'blocs' && !frames.size && void go('code'), 1500);
+    // the editor is made while nothing happens: the first visit to the code does not wait for it
+    const mine = begun;
+    setTimeout(() => requestIdleCallback(() => { if (!ed && begun === mine && !seen('code')) void openFile(S.files.find((f) => CPP.test(f)) ?? ''); }), 2500);
   } else if (kind === 'view') {
     showView(d.view);
     const f = frames.get(d.view)!;

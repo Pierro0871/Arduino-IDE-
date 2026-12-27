@@ -114,6 +114,7 @@ import { FX_PARTS } from './fx';
 import { openFxGallery } from './fxgallery';
 import { blockKeys } from './blockkeys';
 import { goArea, initKeyNav, slides } from './keynav';
+import { initNames } from './names';
 import { espTime, slowSensor, tipOf } from './fluid';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
@@ -187,7 +188,7 @@ app.innerHTML = `
   <button id="widen" title="Agrandir ou réduire le panneau de montage">⇔ Agrandir le montage</button>
   <select id="theme" title="Thème"><option value="adobe">Gris Adobe</option><option value="auto">🎨 auto</option><option value="light">☀ clair</option><option value="dark">🌙 sombre</option></select>
   <select id="lang" title="Langue"><option value="fr">FR</option><option value="en">EN</option></select>
-  <span id="status"></span>
+  <span id="status" role="status"></span>
 </div>
 <div id="main">
   <div id="center">
@@ -438,6 +439,7 @@ const MEDIA = (() => {
 })();
 // first of all: the windows stay right even if something later goes wrong
 initWindows();
+initNames(t);
 setupMotion();
 const ws = Blockly.inject('blockly', {
   toolbox: toolbox as any,
@@ -451,7 +453,7 @@ const ws = Blockly.inject('blockly', {
   grid: { spacing: 24, length: 2, colour: dark ? '#333' : '#dde', snap: true },
   move: { scrollbars: true, drag: true, wheel: false },
 });
-(window as any).__ws = ws; // handle for the automatic tests
+(window as any).__ws = ws, ((window as any).__Blockly = Blockly); // handles for the automatic tests
 registerListCategory(ws);
 registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing), () => menuEditor());
 ws.addChangeListener(Blockly.Events.disableOrphans);
@@ -1409,7 +1411,8 @@ const acts: Act[] = [], undone: Act[] = [];
 let artNow = '';
 const ART = ['drawings', 'lcdAnims', 'web', 'menus', 'pages', 'sprites', 'photos', 'fonts', 'lcdGlyphs', 'swatches', 'layers'] as const;
 const artJson = () => JSON.stringify(ART.map((k) => state[k]));
-const artOpen = () => !!document.querySelector('#drawings, #sprite-dlg, #menu-dlg, #page-dlg, #lcd-dlg, #glyph-dlg, #font-dlg, #web-dlg, #seg-dlg');
+// asked at every event of a block: by name, the page is not searched
+const ART_WINDOWS = ['drawings', 'sprite-dlg', 'menu-dlg', 'page-dlg', 'lcd-dlg', 'glyph-dlg', 'font-dlg', 'web-dlg', 'seg-dlg'], artOpen = () => ART_WINDOWS.some((id) => document.getElementById(id));
 function note(a: Act) {
   acts.push(a);
   undone.length = 0;
@@ -7858,7 +7861,7 @@ window.addEventListener('keydown', (e) => {
   const fams = FAMILY.map(([n, l]) => [n, [...l, ...(n.includes('Divers') ? others : [])].filter((k) => names.has(k))] as [string, string[]]);
   palWrap.innerHTML = `<button class="tb-menu-btn primary" title="${esc(t('Ajouter un composant au montage'))}">➕ ${esc(t('Ajouter'))} <span class="caret">▾</span></button>
     <div class="palette"><input class="pal-search" placeholder="${esc(t('Chercher : LED, écran, capteur…'))}">
-    ${fams.map(([n, l]) => `<div class="pal-fam"><div class="tb-menu-head">${esc(t(n).replace(/^[^\p{L}]+/u, ''))}</div><div class="pal-grid">${l.map((k) => `<button data-pal="${k}" draggable="true" title="${esc(names.get(k)!)}"><span class="pal-pic"></span><span class="pal-n">${esc(names.get(k)!.replace(/ \(.*\)$/, ''))}</span></button>`).join('')}</div></div>`).join('')}</div>`;
+    ${fams.map(([n, l]) => `<div class="pal-fam"><div class="tb-menu-head">${esc(t(n).replace(/^[^\p{L}]+/u, ''))}</div><div class="pal-grid">${l.map((k) => `<button data-pal="${k}" draggable="true" title="${esc(names.get(k)!)}"><span class="pal-pic" inert></span><span class="pal-n">${esc(names.get(k)!.replace(/ \(.*\)$/, ''))}</span></button>`).join('')}</div></div>`).join('')}</div>`;
   const pal = palWrap.querySelector<HTMLElement>('.palette')!;
   pal.addEventListener('click', (e) => {
     const k = (e.target as HTMLElement).closest<HTMLElement>('[data-pal]')?.dataset.pal;

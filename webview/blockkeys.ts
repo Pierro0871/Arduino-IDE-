@@ -70,7 +70,7 @@ const fits = (to: Blockly.Connection, type: string) => {
 
 export function blockKeys(ws: Blockly.WorkspaceSvg, ed: CircuitEditor, h: KeyHost) {
   const { t } = h;
-  const pick = (b: B | undefined | null) => { if (!b) return; Blockly.common.setSelected(b), ws.markFocused(); const r = b.getBoundingRectangle(), v = ws.getMetricsManager().getViewMetrics(true); if (r.top < v.top || r.left < v.left || r.top + 30 > v.top + v.height || r.left + 60 > v.left + v.width) ws.centerOnBlock(b.id); speak(text(b)); };
+  const pick = (b: B | undefined | null) => { if (!b) return; Blockly.common.setSelected(b), ws.markFocused(); const r = b.getBoundingRectangle(), v = ws.getMetricsManager().getViewMetrics(true); if (r.top < v.top || r.left < v.left || r.top + 30 > v.top + v.height || r.left + 60 > v.left + v.width) ws.centerOnBlock(b.id); speak([text(b), b.isEnabled() ? '' : t('Désactivé'), b.getIcon(Blockly.icons.WarningIcon.TYPE)?.getText() ?? ''].filter(Boolean).join('. ')); };
   const add = (to: Blockly.Connection, title: string) => {
     const make = (words: string): Pick[] => h.shelf(words).filter((x) => fits(to, x.item.type)).map((x) => ({ label: x.label, more: x.cat, run: () => {
       Blockly.Events.setGroup(true);

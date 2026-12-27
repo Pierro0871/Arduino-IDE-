@@ -67,7 +67,8 @@ export function initKeyNav(n: Nav) {
     had = !!box;
   };
   let soon = 0;
-  new MutationObserver(() => (soon ||= window.setTimeout(() => ((soon = 0), look()), 30))).observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  // the drawings (blocks, montage) change all the time and hold no menu
+  new MutationObserver((l) => { if (!soon && l.some((m) => !(m.target instanceof SVGElement))) soon = window.setTimeout(() => ((soon = 0), look()), 30); }).observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] });
   look();
 }
 /** A bar between two areas moves with the arrows. */

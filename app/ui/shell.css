@@ -340,3 +340,14 @@ i.rec { display: inline-block; width: 9px; height: 9px; border-radius: 50%; back
 .tn-pick { display: flex; gap: 9px; padding: 6px 0; cursor: pointer; align-items: flex-start; } .tn-pick span { min-width: 0; flex: 1; } .tn-pick em { font-style: normal; color: var(--accent); margin-left: 4px; } .tn-pick small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tn-one { padding: 8px 0; border-bottom: 1px solid var(--line); } .tn-one > div { display: flex; align-items: center; gap: 6px; } .tn-name { flex: 1; min-width: 0; text-align: left; background: none !important; padding: 0; height: auto; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .tn-v { width: 84px; text-align: right; } .tn-one [type=range] { width: 100%; margin: 8px 0 0; } .got { opacity: 0; color: #2fa36b; transition: opacity .2s; display: flex; } .got.ok { opacity: 1; }
 @media (prefers-reduced-motion: reduce) { i.rec { animation: none !important; } }
+
+/* the tools by need, in two columns: everything in sight */
+#menu.needs { overflow-x: hidden; width: min(710px, calc(100vw - 100px)); box-sizing: border-box; padding: 12px; }
+#menu.needs .cols { columns: 2; column-gap: 14px; } #menu.needs section { break-inside: avoid; padding-bottom: 8px; }
+#menu.needs b { display: block; padding: 4px 10px 3px; font-size: 11.5px; font-weight: 600; color: var(--muted); }
+#menu.needs button { display: flex; align-items: center; gap: 9px; text-align: left; } #menu.needs button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#menu.needs .now { padding-bottom: 12px; margin-bottom: 10px; border-bottom: 1px solid var(--border); } #menu.needs .now > div { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 8px; }
+#menu.needs .now button { height: auto; min-height: 48px; padding: 8px 11px; background: var(--btn); } #menu.needs .now button span { white-space: normal; } #menu.needs small { display: block; padding: 1px 0 0; font-size: 11.5px; color: var(--muted); }
+@media (max-width: 640px) { #menu.needs .cols { columns: 1; } }
+/* the blocks stay laid out while another page is shown: coming back is immediate */
+#pages > #p-blocs[hidden] { display: flex !important; content-visibility: hidden; pointer-events: none; }

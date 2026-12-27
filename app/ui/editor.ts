@@ -291,7 +291,7 @@ const look = new Compartment();
 export function newState(text: string, o: { dark: boolean; style: Style; changed: (u: ViewUpdate) => void; base?: string | null }) {
   const s = EditorState.create({
     doc: text,
-    extensions: [
+    extensions: [EditorView.contentAttributes.of({ 'aria-label': 'Programme C++' }), 
       since, oldText, breaks, here, gutter({ class: 'cm-breaks', renderEmptyElements: true, markers: (v) => v.state.field(breaks), initialSpacer: () => dot, domEventHandlers: { mousedown: (v, l) => (toggleBreak(v, l.from), true) } }),
       help, EditorView.domEventHandlers({ mousedown: (e, v) => { if (!(e.ctrlKey || e.metaKey) || e.button) return false; const p = v.posAtCoords({ x: e.clientX, y: e.clientY }); return p !== null && jump(v, p) && (e.preventDefault(), true); } }),
       ghostly(() => ({ on: !!hooks.set('ghost'), more: others() })), stops, paste, highlightUses({ on: () => !!hooks.set('uses'), files: () => hooks.files(), file: (v) => hooks.fileOf(v) }), shape, hooks.tune ? tuner(hooks.tune) : [], messages(() => !!hooks.set('lineErrors')), hooks.changer ? selectionBar(hooks.changer) : [],

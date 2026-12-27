@@ -76,10 +76,12 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
     a.y = Math.max(0, Math.min(a.y, r.height - 40));
     el.style.cssText = `left:${a.x}px;top:${a.y}px;width:${a.w}px;height:${a.h}px`;
   };
+  // where each panel is scrolled, noted as it moves: reading it here would make the page lay everything out twice
+  const tops = new Map<HTMLElement, number>();
+  document.addEventListener('scroll', (e) => { for (const p of panels.values()) if (p.el === e.target) tops.set(p.el, p.el.scrollTop); }, { capture: true, passive: true });
   const render = () => {
     tidy();
     const c = cur();
-    const tops = new Map([...panels].map(([k, p]) => [k, p.el.scrollTop]));
     for (const p of panels.values()) stash.append(p.el);
     dock.replaceChildren();
     free.replaceChildren();
@@ -110,7 +112,7 @@ export function initPanels(o: { dock: HTMLElement; main: HTMLElement; t: (s: str
       el.insertAdjacentHTML('beforeend', '<span class="pk-size"></span>');
       free.append(el);
     }
-    for (const [k, p] of panels) p.el.scrollTop = tops.get(k)!;
+    for (const [p, y] of tops) if (y && p.isConnected) p.scrollTop = y;
     badges();
     save();
     o.changed();

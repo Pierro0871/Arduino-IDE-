@@ -1222,7 +1222,7 @@ svg.wires.focus .wire { opacity: .16; } svg.wires.focus .wire.lit { opacity: 1; 
 svg.wires .cut .core { stroke-dasharray: 3 9; opacity: .55; } svg.wires .cut .halo { opacity: .15; }
 .cpart.gone { opacity: .18 !important; filter: grayscale(1); } .cpart.dead { filter: grayscale(.8) brightness(.75); }
 .fl-on.sim-on svg.wires .hit { cursor: crosshair; }
-#fl-dlg { position: fixed; left: 14px; top: 160px; background: var(--panel) !important; backdrop-filter: none; width: min(360px, 92vw); height: max-content; max-height: calc(100vh - 260px); overflow: auto; z-index: 120; box-sizing: border-box; }
+#fl-dlg { position: fixed; left: 14px; top: 160px; background: var(--solid, var(--panel)) !important; backdrop-filter: none; width: min(360px, 92vw); height: max-content; max-height: calc(100vh - 260px); overflow: auto; z-index: 120; box-sizing: border-box; }
 #fl-dlg .fl-list { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; }
 .fl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; padding: 7px 0; border-bottom: 1px solid var(--border, rgba(128,128,128,.25)); } .fl-row .fl-n { flex: 1 1 120px; font-weight: 600; } .fl-row.off .fl-n { opacity: .65; } .fl-row em { font-weight: 400; font-style: normal; color: #e0a030; font-size: 12px; }
 .fl-m { display: flex; align-items: center; gap: 6px; flex-basis: 100%; font-size: 12.5px; }

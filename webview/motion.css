@@ -103,3 +103,15 @@
 /* it worked */
 :root button.m-won.m-won { background: var(--good, #2f9e68) !important; color: #06281a !important; transition: background-color .25s, color .25s; }
 .m-gone { z-index: 0; }
+
+/* very large interface (200 %) or very small window: the little windows take the whole height, nothing is cut */
+#ask-dlg .dr-panel > p:first-child { padding-top: 18px; }
+@media (max-height: 560px) {
+  :root body.glass > .win-side.win-side, :root body > .win-side.win-side { inset: 0 !important; padding: 8px 10px !important; }
+  #fl-dlg { top: 40px; z-index: 160; max-height: calc(100vh - 60px); }
+  #toolbar { padding-top: 3px; padding-bottom: 3px; row-gap: 3px; }
+  #live-scr.full .lv-side > .lv-prop { flex: 0 0 auto; overflow: visible; }
+  .pk-dock { min-height: 76px; }
+}
+@media (max-width: 760px) { .ps3-side button, .ps3-side select, .ps3-side input { max-width: 100%; box-sizing: border-box; } .ps3-side button { white-space: normal; } }
+:root body .ps3-side :is(label, .insp-row) { min-width: 0; flex-wrap: wrap; } :root body .ps3-side input:not([type=checkbox], [type=range], [type=color]) { min-width: 0; max-width: calc(100% - 44px); }

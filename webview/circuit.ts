@@ -2184,7 +2184,11 @@ export class CircuitEditor {
     this.els.get(UNO)?.wrap.setAttribute('aria-label', 'Arduino');
     // Part positions & rotation
     for (const p of this.circuit.parts) {
-      this.els.get(p.id)?.wrap.setAttribute('aria-label', partLabel(this.circuit, p));
+      {
+        const e = this.els.get(p.id), name = partLabel(this.circuit, p);
+        e?.wrap.setAttribute('aria-label', name);
+        e?.el.shadowRoot?.querySelectorAll('input, [role=slider], button').forEach((x: Element) => x.setAttribute('aria-label', name)); // the knob one can turn with the arrows
+      }
       const entry = this.els.get(p.id);
       if (!entry) continue;
       entry.wrap.style.left = p.x + 'px';

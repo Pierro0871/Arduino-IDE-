@@ -1128,4 +1128,12 @@ export const EN_LATE: Record<string, string> = {
   "Il ne réagit plus, mais le programme ne le sait pas : il continue comme avant.": "It no longer reacts, but the program does not know: it goes on as before.",
   "Si c’est important (moteur, chauffage), prévois un capteur qui vérifie.": "If it matters (motor, heating), plan a sensor that checks.",
   "Choisis un modèle de la liste": "Choose a model from the list",
+  "Vers la gauche": "To the left",
+  "Vers la droite": "To the right",
+  "Vers le haut": "Up",
+  "Vers le bas": "Down",
+  "Autres actions": "More actions",
+  "Moins": "Less",
+  "Précédent": "Previous",
+  "Désactivé": "Disabled",
 };

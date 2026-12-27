@@ -46,15 +46,27 @@ async function busy<T>(b: HTMLButtonElement, text: string, f: () => Promise<T>):
 }
 const on = (d: HTMLElement, q: string, f: (b: HTMLButtonElement) => void) => { const b = d.querySelector<HTMLButtonElement>(q); if (b) b.onclick = () => f(b); };
 
-export const TOOLS: [string, string, string, string?][] = [
-  ['options', 'gear', 'Options de la carte…'], ['ota', 'wifi', 'Envoi par Wi-Fi…'], ['many', 'board', 'Envoyer à plusieurs cartes…'], ['debug', 'pulse', 'Déboguer pas à pas'], ['tune', 'gear', 'Réglages en direct sur la carte…'], ['', '', ''],
-  ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['space', 'chart', 'Où part la place…'], ['split', 'split', 'Ranger en plusieurs fichiers…'], ['compare', 'copy', 'Comparer deux projets…'], ['draw', 'screen', 'Dessiner un écran…'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['cloud', 'export', 'Projets en ligne (Arduino Cloud)…'], ['', '', ''],
-  ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
-  ['prog', 'chip', 'Téléverser avec un programmateur…'], ['certs', 'check', 'Certificats et Wi-Fi de la carte…'],
-  ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
-  ['copies', 'clock', 'Copies de sûreté…'], ['', '', ''],
-  ['checkup', 'pulse', 'Bilan de ma carte…'], ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…'],
+type Tool = [id: string, icon: string, text: string, key?: string];
+/** The tools by need. */
+export const TOOLS: [string, Tool[]][] = [
+  ['Envoyer', [['ota', 'wifi', 'Envoi par Wi-Fi…'], ['many', 'board', 'Envoyer à plusieurs cartes…'], ['prog', 'chip', 'Téléverser avec un programmateur…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…']]],
+  ['Essayer et régler', [['tune', 'gear', 'Réglages en direct sur la carte…'], ['debug', 'pulse', 'Déboguer pas à pas'], ['draw', 'screen', 'Dessiner un écran…']]],
+  ['Mon code', [['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['split', 'split', 'Ranger en plusieurs fichiers…'], ['space', 'chart', 'Où part la place…'], ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['zip', 'library', 'Ajouter une bibliothèque .zip…']]],
+  ['Mes projets', [['copies', 'clock', 'Copies de sûreté…'], ['pack', 'export', 'Enregistrer le projet complet…'], ['compare', 'copy', 'Comparer deux projets…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['cloud', 'export', 'Projets en ligne (Arduino Cloud)…']]],
+  ['Ma carte', [['options', 'gear', 'Options de la carte…'], ['files', 'image', 'Fichiers dans l’ESP32…'], ['certs', 'check', 'Certificats et Wi-Fi de la carte…']]],
+  ['Un problème ?', [['checkup', 'pulse', 'Bilan de ma carte…'], ['rescue', 'tools', 'Ma carte ne répond plus…'], ['report', 'warn', 'Signaler un problème…']]],
 ];
+/** What serves this project now, with the reason: three at most. */
+export function forNow(code: string, files: number, board: string, plugged: number, numbers: () => number): [string, string][] {
+  const esp = board.startsWith('esp32:'), out: [string, string][] = [];
+  if (plugged > 1) out.push(['many', `${plugged} cartes branchées`]);
+  if (esp && /\b(?:LittleFS|SPIFFS|FFat)\b/.test(code)) out.push(['files', 'ton code lit des fichiers']);
+  if (esp && /\bWiFi\.|\bwifi(?:Connecter|Creer|Portail)\(/.test(code)) out.push(['ota', 'ton projet a le Wi-Fi']);
+  if (/\b(?:LiquidCrystal\w*|Adafruit_(?:SSD1306|SH110X|GFX|ST77\w+|ILI\w+)|U8G2\w*|U8X8\w*|TFT_eSPI)\b/.test(code)) out.push(['draw', 'ton projet a un écran']);
+  if (files === 1 && code.split('\n').length > 250) out.push(['split', 'ton fichier est long']);
+  if (board && out.length < 3) { const n = numbers(); if (n) out.push(['tune', n > 1 ? `${n} nombres à régler` : 'un nombre à régler']); }
+  return out.slice(0, 3);
+}
 export function tool(id: string) {
   if (/^(options|ota|many|debug|pack|save|send|files|prog|certs|checkup|tune)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
   ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), tune: () => sh.tune(), examples, search: () => sh.search(), space: () => void sh.space(), split: () => void sh.split(), compare: () => void sh.compare(), draw: () => void sh.draw(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue, checkup: () => checkup(sh.full, sh.port, (a) => (a === 'cards' ? void sh.page('cartes') : tool(a)), sh.send) } as Record<string, () => void>)[id]?.();
