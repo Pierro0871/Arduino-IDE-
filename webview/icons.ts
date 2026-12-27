@@ -26,9 +26,9 @@ const P: Record<string, string> = {
   wifi: '<path d="M2.5 8a11 11 0 0 1 15 0M5 11a7 7 0 0 1 10 0M7.5 14a3.5 3.5 0 0 1 5 0"/><circle cx="10" cy="16.5" r=".6"/>',
   home: '<path d="M3 8.5 10 3l7 5.5V17H3z"/><path d="M8 17v-5h4v5"/>',
   folder: '<path d="M2.5 5.5h5l1.5 2h8.5v8.5h-15z"/>',
-  play: '<path d="M6 4l10 6-10 6z"/>',
+  play: '<path d="M6 4L16 10L16 10L6 16Z"/>',
   pause: '<path d="M6.5 4v12M13.5 4v12"/>',
-  stop: '<rect x="5" y="5" width="10" height="10" rx="1"/>',
+  stop: '<path d="M5 5L15 5L15 15L5 15Z"/>',
   step: '<path d="M4 4l7 6-7 6zM14 4v12"/>',
   upload: '<path d="M10 14V3M5.5 7.5 10 3l4.5 4.5M3 17h14"/>',
   write: '<path d="M10 3v11M5.5 9.5 10 14l4.5-4.5M3 17h14"/>',
@@ -98,7 +98,7 @@ const P: Record<string, string> = {
 export function icon(name: string, size = 16): string {
   const d = P[name];
   if (!d) return '';
-  return `<svg class="ic" width="${size}" height="${size}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  return `<svg class="ic i-${name}" width="${size}" height="${size}" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 }
 
 /** Puts an icon (and a label, or nothing for an icon-only button) on an element; the old text becomes its tooltip if it had none. */

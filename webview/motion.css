@@ -1,31 +1,105 @@
 /* Movements, the same everywhere (blocks and app): what opens comes from where it was asked, what closes leaves quickly. */
 @media (prefers-reduced-motion: no-preference) {
-  :root { --m-out: cubic-bezier(.2, .8, .2, 1); --m-in: cubic-bezier(.4, 0, 1, 1); }
+  :root { --m-out: cubic-bezier(.2, .8, .2, 1); --m-in: cubic-bezier(.4, 0, 1, 1); --m-t: 1; --m-k: 1; }
+  :root[data-motion='1'] { --m-t: .7; --m-k: .35; } :root[data-motion='3'] { --m-t: 1.3; --m-k: 1.7; }
   @keyframes m-fade { from { opacity: 0; } }
-  @keyframes m-pop { from { opacity: 0; transform: translateY(10px) scale(.975); } }
-  @keyframes m-drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
-  @keyframes m-side { from { opacity: .3; transform: translateX(32px); } }
-  @keyframes m-rise { from { opacity: 0; transform: translateY(8px); } }
-  @keyframes m-toast { from { opacity: 0; transform: translateX(28px); } }
+  @keyframes m-pop { from { opacity: 0; transform: translateY(calc(10px * var(--m-k))) scale(calc(1 - .025 * var(--m-k))); } }
+  @keyframes m-drop { from { opacity: 0; transform: translateY(calc(-6px * var(--m-k))) scale(calc(1 - .02 * var(--m-k))); } }
+  @keyframes m-side { from { opacity: .3; transform: translateX(calc(32px * var(--m-k))); } }
+  @keyframes m-rise { from { opacity: 0; transform: translateY(calc(8px * var(--m-k))); } }
+  @keyframes m-toast { from { opacity: 0; transform: translateX(calc(28px * var(--m-k))); } }
   /* windows */
-  :root body > div:has(> .dr-panel):not([data-ghost]) { animation: m-fade .16s linear; }
-  :root body > div:has(> .dr-panel):not(.win-full, .win-side, [data-ghost]) > .dr-panel { animation: m-pop .24s var(--m-out); }
-  :root body > .win-full:not([data-ghost]) > .dr-panel { animation: m-fade .18s linear; }
-  :root body > .win-side.win-side:not([data-ghost]) > .dr-panel { animation: m-side .26s var(--m-out); }
-  dialog[open]:not([data-ghost]) { animation: m-pop .24s var(--m-out); } dialog[open]:not([data-ghost])::backdrop { animation: m-fade .18s linear; }
+  :root body > div:has(> .dr-panel):not([data-ghost]) { animation: m-fade calc(.16s * var(--m-t)) linear; }
+  :root body > div:has(> .dr-panel):not(.win-full, .win-side, [data-ghost]) > .dr-panel { animation: m-pop calc(.24s * var(--m-t)) var(--m-out); }
+  :root body > .win-full:not([data-ghost]) > .dr-panel { animation: m-fade calc(.18s * var(--m-t)) linear; }
+  :root body > .win-side.win-side:not([data-ghost]) > .dr-panel { animation: m-side calc(.26s * var(--m-t)) var(--m-out); }
+  dialog[open]:not([data-ghost]) { animation: m-pop calc(.24s * var(--m-t)) var(--m-out); } dialog[open]:not([data-ghost])::backdrop { animation: m-fade calc(.18s * var(--m-t)) linear; }
   /* menus */
-  .mb-drop, .tb-menu, #menu, .blocklyContextMenu, .blocklyDropDownDiv > .blocklyMenu { animation: m-drop .15s var(--m-out); transform-origin: 20% 0; }
+  .mb-drop, .tb-menu, #menu, .blocklyContextMenu, .blocklyDropDownDiv > .blocklyMenu { animation: m-drop calc(.15s * var(--m-t)) var(--m-out); transform-origin: 20% 0; }
   /* panels and pages */
-  .pk-b > * { animation: m-fade .18s linear; }
-  #pages > section:not([hidden]) { animation: m-fade .18s linear; } #pages > section:not([hidden]) > .page { animation: m-rise .28s var(--m-out); }
-  body[data-step=monter] #stage-wrap { animation: m-monter .2s linear; } body[data-step=simuler] #stage-wrap { animation: m-simuler .2s linear; } body[data-step=programmer] #blockly { animation: m-programmer .2s linear; } body[data-step=envoyer] #send-page > * { animation: m-rise .28s var(--m-out); }
+  .pk-b > * { animation: m-fade calc(.18s * var(--m-t)) linear; }
+  #pages > section:not([hidden]) { animation: m-fade calc(.18s * var(--m-t)) linear; } #pages > section:not([hidden]) > .page { animation: m-rise calc(.28s * var(--m-t)) var(--m-out); }
+  body[data-step=monter] #stage-wrap { animation: m-monter calc(.2s * var(--m-t)) linear; } body[data-step=simuler] #stage-wrap { animation: m-simuler calc(.2s * var(--m-t)) linear; } body[data-step=programmer] #blockly { animation: m-programmer calc(.2s * var(--m-t)) linear; } body[data-step=envoyer] #send-page > * { animation: m-rise calc(.28s * var(--m-t)) var(--m-out); }
   @keyframes m-monter { from { opacity: .25; } } @keyframes m-simuler { from { opacity: .25; } } @keyframes m-programmer { from { opacity: .25; } }
-  .toast:not([data-ghost]) { animation: m-toast .28s var(--m-out); }
-  details[open] > :not(summary) { animation: m-rise .2s var(--m-out); }
-  button:not(:disabled):active { transform: scale(.975); }
+  .toast:not([data-ghost]) { animation: m-toast calc(.28s * var(--m-t)) var(--m-out); }
+  details[open] > :not(summary) { animation: m-rise calc(.2s * var(--m-t)) var(--m-out); }
+  button:not(:disabled):active { scale: calc(1 - .035 * var(--m-k)); }
   /* what leaves: a picture of it, that nothing can touch */
   [data-ghost] { pointer-events: none !important; animation: m-leave .13s var(--m-in) forwards !important; } [data-ghost] * { animation: none !important; transition: none !important; }
   @keyframes m-leave { to { opacity: 0; } }
   [data-ghost] > .dr-panel { animation: m-shrink .13s var(--m-in) forwards !important; } [data-ghost].win-side > .dr-panel { animation: m-slide .13s var(--m-in) forwards !important; }
   @keyframes m-shrink { to { transform: scale(.985); } } @keyframes m-slide { to { transform: translateX(24px); } }
 }
+
+/* ---- none: everything is there at once (what the simulation moves still moves) ---- */
+:root[data-motion='0'] :not(#stage-wrap *, .phone *), :root[data-motion='0'] :not(#stage-wrap *, .phone *)::before, :root[data-motion='0'] :not(#stage-wrap *, .phone *)::after, :root[data-motion='0'] ::backdrop { animation-duration: 0s !important; animation-delay: 0s !important; transition: none !important; }
+
+/* ---- the layer of lively.ts ---- */
+#m-layer { position: fixed; inset: 0; width: auto; height: auto; margin: 0; padding: 0; border: 0; background: none; overflow: clip; display: block; z-index: 2147483000; pointer-events: none; color: inherit; }
+#m-layer > * { position: absolute; pointer-events: none; }
+.m-glow { left: 0; top: 0; opacity: 0; transition: opacity .18s; overflow: hidden; --tint: 255, 255, 255; background: radial-gradient(circle 90px at var(--x, 50%) var(--y, 50%), rgba(var(--tint), .15), transparent 100%); }
+.m-glow.on { opacity: 1; } .m-glow.day { --tint: 20, 95, 190; }
+.m-glow::after { content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1.2px; background: radial-gradient(circle 80px at var(--x, 50%) var(--y, 50%), rgba(var(--tint), .75), transparent 100%); mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.m-wave { overflow: hidden; } .m-wave b { position: absolute; border-radius: 50%; background: currentColor; opacity: 0; }
+.m-bubble { translate: -50% -100%; padding: 3px 9px; border-radius: 9px; background: #1f6fd0; color: #fff; font: 600 12px/1.4 'Segoe UI', system-ui, sans-serif; font-variant-numeric: tabular-nums; opacity: 0; scale: .7; transform-origin: 50% 120%; transition: opacity .15s, scale .2s cubic-bezier(.2, .8, .2, 1); }
+.m-bubble::after { content: ''; position: absolute; left: 50%; bottom: -3px; width: 8px; height: 8px; margin-left: -4px; rotate: 45deg; background: inherit; } .m-bubble.on { opacity: 1; scale: 1; }
+
+/* ---- boxes to tick: switches ---- */
+:root input[type=checkbox] { appearance: none; position: relative; flex: none; box-sizing: border-box; flex: none !important; width: 32px !important; min-width: 32px; max-width: 32px; height: 18px !important; min-height: 0; margin: 0 3px 0 0; padding: 0; border: 0; border-radius: 99px; background: color-mix(in srgb, var(--fg, #888) 30%, transparent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, .18); vertical-align: -4px; cursor: pointer; }
+:root input[type=checkbox]::before { content: ''; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 99px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .4); }
+:root input[type=checkbox]::after { content: ''; position: absolute; left: 21px; top: 4.5px; width: 3px; height: 6px; border: solid var(--primary, #1f6fd0); border-width: 0 1.7px 1.7px 0; rotate: 45deg; clip-path: inset(-2px 8px 8px -2px); }
+:root input[type=checkbox]:checked { background: var(--primary, #1f6fd0); } :root input[type=checkbox]:checked::before { left: 16px; } :root input[type=checkbox]:checked::after { clip-path: inset(-2px); }
+:root input[type=checkbox]:focus-visible { outline: 2px solid var(--accent, #4d9fff); outline-offset: 2px; } :root input[type=checkbox]:disabled { opacity: .45; cursor: default; }
+@media (forced-colors: active) { :root input[type=checkbox] { appearance: auto; } :root input[type=checkbox]::before, :root input[type=checkbox]::after { content: none; } }
+
+@media (prefers-reduced-motion: no-preference) {
+  :root input[type=checkbox] { transition: background-color .2s; } :root input[type=checkbox]::before { transition: left .24s var(--m-out), width .15s; } :root input[type=checkbox]::after { transition: clip-path .18s; }
+  :root input[type=checkbox]:checked::after { transition-delay: .13s; }
+  :root input[type=checkbox]:active:not(:disabled)::before { width: 17px; } :root input[type=checkbox]:checked:active:not(:disabled)::before { left: 13px; }
+
+  /* ---- icons that live, when the mouse comes on their button ---- */
+  @keyframes i-turn { to { rotate: 90deg; } } @keyframes i-round { to { rotate: 360deg; } } @keyframes i-back { 40% { rotate: -38deg; } } @keyframes i-forth { 40% { rotate: 38deg; } }
+  @keyframes i-up { 35% { translate: 0 calc(-3px * var(--m-k)); } 65% { translate: 0 1px; } } @keyframes i-down { 35% { translate: 0 calc(3px * var(--m-k)); } 65% { translate: 0 -1px; } } @keyframes i-right { 40% { translate: calc(3px * var(--m-k)) 0; } }
+  @keyframes i-shake { 20% { rotate: calc(-12deg * var(--m-k)); } 45% { rotate: calc(10deg * var(--m-k)); } 70% { rotate: calc(-6deg * var(--m-k)); } } @keyframes i-big { 45% { scale: calc(1 + .16 * var(--m-k)); } }
+  @keyframes i-draw { from { stroke-dasharray: 24; stroke-dashoffset: 24; } to { stroke-dasharray: 24; stroke-dashoffset: 0; } }
+  @keyframes i-glow { 45% { filter: drop-shadow(0 0 4px #ffd34d); color: #ffd34d; } }
+  :is(button, summary):not(:disabled):hover > .ic { animation: i-big calc(.4s * var(--m-t)) ease-out; }
+  button:not(:disabled):hover > :is(.i-gear) { animation: i-turn calc(.5s * var(--m-t)) var(--m-out) forwards; }
+  button:not(:disabled):hover > :is(.i-plus, .i-close) { animation: i-turn calc(.3s * var(--m-t)) var(--m-out) forwards; }
+  button:not(:disabled):hover > :is(.i-sync) { animation: i-round calc(.7s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > :is(.i-upload, .i-share, .i-home) { animation: i-up calc(.5s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > :is(.i-press, .i-export) { animation: i-down calc(.5s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > :is(.i-play, .i-step, .i-popout) { animation: i-right calc(.4s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > .i-undo { animation: i-back calc(.45s * var(--m-t)) ease-in-out; } button:not(:disabled):hover > .i-redo { animation: i-forth calc(.45s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > :is(.i-trash, .i-broom, .i-pencil, .i-tools, .i-wand, .i-usb, .i-search) { animation: i-shake calc(.5s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > .i-bulb { animation: i-glow calc(.6s * var(--m-t)) ease-in-out; }
+  button:not(:disabled):hover > .i-check path, .toast > .i-check path, .m-won .i-check path { animation: i-draw calc(.4s * var(--m-t)) ease-out; }
+  .toast:is(.warn, .error) > .ic { animation: i-shake calc(.5s * var(--m-t)) .2s ease-in-out; }
+  /* play becomes stop, and stop becomes play */
+  @keyframes i-stop { from { d: path('M6 4L16 10L16 10L6 16Z'); } } @keyframes i-play { from { d: path('M5 5L15 5L15 15L5 15Z'); } }
+  #c-sim .i-stop path, #stop .i-stop path { animation: i-stop calc(.28s * var(--m-t)) var(--m-out); } #c-sim .i-play path, #run .i-play path { animation: i-play calc(.28s * var(--m-t)) var(--m-out); }
+
+  /* ---- behind a window: out of focus ---- */
+  @keyframes m-blur { from { backdrop-filter: blur(0); background-color: transparent; } }
+  dialog::backdrop { backdrop-filter: blur(calc(4px * var(--m-k))); } dialog[open]:not([data-ghost])::backdrop { animation: m-blur calc(.28s * var(--m-t)) ease-out; }
+  :root body > div:has(> .dr-panel):not(#board-dlg, #ideas, .win-full, .win-side), :root body.glass > div:has(> .dr-panel):not(#board-dlg, #ideas, .win-full, .win-side) { backdrop-filter: blur(calc(4px * var(--m-k))); }
+  :root body > div:has(> .dr-panel):not(#board-dlg, #ideas, .win-full, .win-side, [data-ghost]) { animation: m-blur calc(.28s * var(--m-t)) ease-out; }
+  /* ---- menus: one line after the other ---- */
+  @keyframes m-line { from { opacity: 0; translate: 0 calc(-7px * var(--m-k)); } }
+  :is(#menu, .mb-drop, .blocklyContextMenu) > * { animation: m-line calc(.17s * var(--m-t)) var(--m-out) backwards; animation-delay: calc(var(--n, 13) * 13ms * var(--m-t)); }
+  :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(1) { --n: 0; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(2) { --n: 1; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(3) { --n: 2; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(4) { --n: 3; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(5) { --n: 4; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(6) { --n: 5; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(7) { --n: 6; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(8) { --n: 7; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(9) { --n: 8; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(10) { --n: 9; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(11) { --n: 10; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(12) { --n: 11; } :is(#menu, .mb-drop, .blocklyContextMenu) > :nth-child(13) { --n: 12; }
+  :is(#menu, .mb-drop).m-on::before { transition: translate .16s var(--m-out), width .16s var(--m-out), height .16s var(--m-out); } :is(#menu, .mb-drop).m-first::before { transition: none; }
+  .m-follow.m-set::before { transition: translate calc(.32s * var(--m-t)) var(--m-out), width calc(.32s * var(--m-t)) var(--m-out), height calc(.32s * var(--m-t)) var(--m-out), opacity .2s; }
+  /* ---- a page of the home: its cards take their place ---- */
+  #home [data-in]:not([hidden]) :is(.hm-start, .hm-card, .hm-row, .hm-resume) { animation: m-rise calc(.34s * var(--m-t)) var(--m-out) backwards; animation-delay: calc(var(--n, 11) * 24ms * var(--m-t)); }
+  #home :is(.hm-start, .hm-card, .hm-row):nth-child(1) { --n: 0; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(2) { --n: 1; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(3) { --n: 2; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(4) { --n: 3; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(5) { --n: 4; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(6) { --n: 5; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(7) { --n: 6; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(8) { --n: 7; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(9) { --n: 8; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(10) { --n: 9; } #home :is(.hm-start, .hm-card, .hm-row):nth-child(11) { --n: 10; }
+  #home .hm-brand svg { animation: i-turn .5s var(--m-out) reverse; }
+}
+/* the background under the mouse, the mark of what is chosen */
+:is(#menu, .mb-drop).m-on::before { content: ''; position: absolute; left: 0; top: 0; z-index: -1; translate: var(--hx) var(--hy); width: var(--hw); height: var(--hh); border-radius: 10px; background: var(--btn); pointer-events: none; }
+.mb-drop.m-on::before { background: var(--primary); } body:not(.glass) .mb-drop.m-on::before { border-radius: 0; }
+:root .m-on :is(button, .mb-item):hover { background: transparent !important; }
+.m-follow { position: relative; isolation: isolate; } .m-follow::before { content: ''; position: absolute; left: 0; top: 0; z-index: -1; translate: var(--gx, 0) var(--gy, 0); width: var(--gw, 0); height: var(--gh, 0); opacity: var(--go, 0); pointer-events: none; }
+/* it worked */
+:root button.m-won.m-won { background: var(--good, #2f9e68) !important; color: #06281a !important; transition: background-color .25s, color .25s; }
+.m-gone { z-index: 0; }

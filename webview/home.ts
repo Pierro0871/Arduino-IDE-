@@ -1,5 +1,6 @@
 /* Home page, like the Adobe apps: a column on the left (new, open, pages), then what can be started, with real pictures. */
 import { icon } from './icons';
+import { follow } from './lively';
 import { t } from './i18n';
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
@@ -59,7 +60,7 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
   const link = (p: Page, ic: string, name: string) => `<button data-page="${p}">${icon(ic)}<span>${esc(t(name))}</span></button>`;
   box.innerHTML = `
   <nav class="hm-nav">
-    <div class="hm-brand">${icon('chip', 22)}<b>Blocs Arduino</b></div>
+    <div class="hm-brand">${icon('chip', 22)}<b>${document.documentElement.dataset.studio ? 'Arduino IDE ++' : 'Blocs Arduino'}</b></div>
     <button class="hm-new primary" data-a="blank">${esc(t('Nouveau projet'))}</button>
     <button class="hm-open" data-a="projects">${esc(t('Ouvrir…'))}</button>
     <div class="hm-links">${link('home', 'home', 'Accueil')}${link('recent', 'folder', 'Mes projets')}${link('examples', 'blocks', 'Exemples')}${link('learn', 'book', 'Apprendre')}${link('tools', 'gear', 'Carte et réglages')}</div>
@@ -103,6 +104,7 @@ export function openHome(host: HomeHost, labels: Record<string, string>, first: 
   const leave = () => (close(), host.start?.back());
   const onKey = (e: KeyboardEvent) => e.key === 'Escape' && !document.querySelector('body > * > .dr-panel:not(#shortcuts > *)') && !box.classList.contains('busy') && leave();
   document.addEventListener('keydown', onKey);
+  follow(box.querySelector<HTMLElement>('.hm-links'), 'button.on');
   const main = box.querySelector<HTMLElement>('.hm-main')!;
   const show = (p: Page) => {
     box.querySelectorAll<HTMLElement>('[data-in]').forEach((s) => (s.hidden = !s.dataset.in!.split(' ').includes(p)));

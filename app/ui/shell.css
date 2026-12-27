@@ -19,7 +19,7 @@ input:not([type=checkbox], [type=range]), textarea { background: var(--field); b
 #rail { grid-area: rail; background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; padding: 8px 6px; gap: 4px; }
 #rail button { flex-direction: column; justify-content: center; gap: 3px; height: 52px; padding: 0; background: none; color: var(--muted); font-size: 11px; position: relative; }
 #rail button:hover { background: var(--btn); color: var(--fg); }
-#rail button[aria-current=true] { background: var(--btn); color: var(--fg); }
+#rail button[aria-current=true] { background: none; color: var(--fg); } #rail::before { background: var(--btn); border-radius: 6px; }
 #rail button[aria-current=true] .ic { color: var(--accent); }
 #rail #r-menu { margin-bottom: 8px; }
 #rail .live::after { content: ''; position: absolute; top: 8px; right: 14px; width: 8px; height: 8px; border-radius: 50%; background: var(--good); }
@@ -37,7 +37,7 @@ iframe { border: 0; width: 100%; height: 100%; flex: 1; }
 /* C++ */
 .tabs { display: flex; gap: 2px; background: var(--panel); padding: 0 12px; overflow-x: auto; flex: none; }
 .tabs button { background: none; border-radius: 6px 6px 0 0; color: var(--muted); height: 34px; }
-.tabs [aria-selected=true] { background: var(--bg); color: var(--fg); box-shadow: inset 0 2px var(--accent); }
+.tabs [aria-selected=true] { background: var(--bg); color: var(--fg); } .tabs.tabs::before { height: 2px; z-index: 1; border-radius: 2px; background: var(--accent); }
 .tabs .err { color: var(--bad); }
 .tabs i { font-style: normal; padding: 0 3px; border-radius: 4px; }
 .tabs i:hover { background: var(--hover); }
@@ -95,7 +95,7 @@ article em { font-style: normal; font-weight: 400; color: var(--good); display: 
 .col { display: grid; gap: 6px; } textarea { width: 100%; resize: vertical; font-family: Consolas, 'DejaVu Sans Mono', monospace; }
 /* windows */
 dialog { background: var(--panel); color: var(--fg); border: 1px solid var(--border); border-radius: 12px; padding: 20px 22px; width: min(480px, 92vw); box-shadow: 0 18px 60px #0009; }
-dialog::backdrop { background: #0008; }
+dialog::backdrop { background-color: #0008; }
 dialog h2 { margin: 0 0 10px; font-size: 16px; } dialog input:not([type=checkbox]) { width: 100%; }
 dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
 .pick { display: grid; gap: 6px; } .pick button { height: 44px; justify-content: space-between; } .pick small { color: var(--muted); }
@@ -118,11 +118,10 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
 .glass body { background: var(--light); }
 .glass #rail { margin: 10px 0 4px 10px; border: 0; border-radius: 27px; background: var(--panel); box-shadow: var(--rim), 0 10px 30px var(--drop); padding: 8px 5px; }
 .glass body { grid-template-columns: 74px minmax(0, 1fr); }
-.glass #rail button { border-radius: 20px; } .glass #rail button[aria-current=true] { box-shadow: var(--rim); }
+.glass #rail button { border-radius: 20px; } .glass #rail::before { border-radius: 20px; box-shadow: var(--rim); }
 .glass #bar { background: none; border: 0; }
 .glass :is(button, select) { border-radius: 99px; } .glass :is(#menu, .pick, #c-list) button { border-radius: 10px; }
 .glass button.main { background: linear-gradient(180deg, color-mix(in srgb, var(--primary), #fff 9%), var(--primary)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .45), 0 4px 14px color-mix(in srgb, var(--primary) 38%, transparent); }
-.glass button:active:not(:disabled) { transform: scale(.97); }
 .glass option { background: var(--solid); color: var(--fg); }
 .glass .tools { margin: 10px 10px 0; border: 0; border-radius: 24px; background: var(--panel); box-shadow: var(--rim), 0 8px 26px var(--drop); }
 .glass .tabs { background: none; margin: 4px 14px 0; } .glass .tabs button { border-radius: 12px 12px 0 0; } .glass .tabs [aria-selected=true] { background: var(--code); box-shadow: inset 0 1px 0 var(--hi); }
@@ -137,7 +136,7 @@ dialog footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 
 .glass input:not([type=checkbox], [type=range]) { border-radius: 99px; }
 .glass article { border: 0; border-radius: 18px; box-shadow: var(--rim), 0 6px 20px var(--drop); }
 .glass :is(dialog, #menu, .toast) { background: var(--float); border: 0; border-radius: 20px; box-shadow: var(--rim), 0 24px 70px var(--drop); backdrop-filter: blur(24px) saturate(1.7); }
-.glass dialog::backdrop { background: rgba(5, 9, 14, .42); } .glass #menu { left: 82px; }
+  .glass dialog::backdrop { background-color: rgba(5, 9, 14, .42); } .glass #menu { left: 82px; }
 @media (prefers-reduced-transparency: reduce) { :root.glass { --panel: var(--solid); --float: var(--solid); } }
 .glass * { scrollbar-color: color-mix(in srgb, var(--fg) 30%, transparent) transparent; }
 /* « Outils » */
@@ -277,3 +276,27 @@ body.zen #c-row { padding-top: 10px; } body.zen .cm-content { padding-bottom: 40
 #y-out dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 5px 14px; margin: 10px 0 2px; } #y-out dl + dl { border-top: 1px solid var(--line); padding-top: 8px; } #y-out h3 { grid-column: 1 / -1; margin: 0; font-size: 12px; } #y-out dt { color: var(--muted); } #y-out dd { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0; } #y-out pre { margin: 0; white-space: pre-wrap; user-select: text; max-height: 140px; overflow: auto; } #y-out dd > b { font-size: 16px; user-select: text; } #y-out p { margin: 10px 0 0; } #y-out .bad { color: var(--bad); }
 #c-try:not([hidden]) ~ :is(#c-split, #c-out:not(.bad, [data-work])) { display: none; } #c-try:last-of-type:not([hidden]) { margin-bottom: 6px; }
 :root.code-bg :is(#c-ed, #c-ed2) { background: var(--k-bg); } :root.code-bg .tabs [aria-selected=true] { background: var(--k-bg); } :root.code-bg .cm-top { background: var(--k-bg) !important; }
+
+/* ---------- movements of the window (the common ones are in webview/motion.css) ---------- */
+#boot { position: fixed; inset: 0; z-index: 25; display: grid; place-content: center; justify-items: center; gap: 16px; background: var(--light, var(--bg)); background-color: var(--bg); pointer-events: none; font-size: 15px; color: var(--muted); }
+#boot svg { width: 120px; fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; } #boot .b2 { stroke: var(--muted); stroke-width: 3; } #boot .b3 { stroke: var(--fg); stroke-width: 4; } #boot.done { opacity: 0; }
+.toast { position: relative; overflow: hidden; touch-action: none; } .t-left { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--accent); opacity: .55; transform-origin: 0 0; }
+#b-plug { flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8; stroke-linecap: round; } #b-plug .sock { stroke: var(--fg); } #b-plug .led { stroke: none; fill: var(--muted); } #b-plug.in .led { fill: var(--good); } #b-plug.off .wire { translate: -14px 0; opacity: .4; }
+#g-anim { display: flex; align-items: center; gap: 28px; flex-wrap: wrap; margin: 8px 0; } #g-anim .seg [aria-checked=true] { background: var(--btn); color: var(--fg); box-shadow: var(--rim, none); }
+#g-demo { position: relative; width: 240px; height: 84px; border-radius: 14px; background: var(--field); overflow: hidden; } .d-btn { position: absolute; left: 14px; top: 26px; width: 32px; height: 32px; border-radius: 16px; background: var(--primary); color: #fff; display: grid; place-items: center; } .d-win { position: absolute; left: 86px; top: 12px; width: 134px; height: 60px; border-radius: 10px; background: var(--solid, var(--panel)); box-shadow: 0 6px 18px #0005; padding: 9px 11px; box-sizing: border-box; } .d-win > * { display: block; height: 6px; border-radius: 3px; background: var(--muted); opacity: .5; margin-bottom: 8px; } .d-win b { width: 50%; opacity: .9; } .d-win s:last-child { width: 70%; }
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes b-draw { from { stroke-dasharray: 1; stroke-dashoffset: 1; } to { stroke-dasharray: 1; stroke-dashoffset: 0; } }
+  #boot svg > * { animation: b-draw .6s cubic-bezier(.4, 0, .2, 1) backwards; } #boot .b2 { animation-delay: .3s; } #boot .b3 { animation-delay: .5s; } #boot b { animation: m-rise .4s .5s backwards; } #boot { transition: opacity .24s; } #boot.done svg { scale: 1.12; transition: scale .24s ease-in; }
+  .t-left { animation: t-left linear forwards; } .toast.held .t-left { animation-play-state: paused; } @keyframes t-left { to { transform: scaleX(0); } }
+  /* pages: from above or below, as in the bar */
+  #pages > section:not([hidden]) { animation: s-page calc(.26s * var(--m-t)) var(--m-out); } @keyframes s-page { from { opacity: 0; translate: 0 calc(var(--way, 0) * 26px * var(--m-k)); } }
+  #pages { transition: scale calc(.3s * var(--m-t)) var(--m-out); } body:has(> dialog[open]:not([data-ghost])) #pages { scale: calc(1 - .012 * var(--m-k)); }
+  /* panels push the program */
+  #p-code { transition: right calc(.3s * var(--m-t)) var(--m-out); } #pages.beside > #p-blocs { animation: m-side calc(.32s * var(--m-t)) var(--m-out); }
+  #c-out { interpolate-size: allow-keywords; transition: height calc(.24s * var(--m-t)) var(--m-out); } #c-split:active ~ #c-out { transition: none; }
+  #c-side { overflow: hidden; transition: width calc(.24s * var(--m-t)) var(--m-out), padding calc(.24s * var(--m-t)) var(--m-out), opacity calc(.2s * var(--m-t)), display calc(.24s * var(--m-t)) allow-discrete; } #c-side > * { min-width: 300px; }
+  #c-side[hidden] { width: 0; padding-left: 0; padding-right: 0; opacity: 0; } @starting-style { #c-side { width: 0; padding-left: 0; padding-right: 0; opacity: 0; } }
+  /* the cable */
+  @keyframes p-in { from { translate: -26px 0; } 70% { translate: 2px 0; } } #b-plug.in .wire { animation: p-in .5s ease-in; } @keyframes p-lit { 0%, 45% { fill: var(--muted); } 60% { fill: #fff; } } #b-plug.in .led { animation: p-lit 1s; }
+  @keyframes p-off { from { translate: 0 0; opacity: 1; } 30% { translate: 1px 0; opacity: 1; } } #b-plug.off .wire { animation: p-off .5s ease-out; }
+}

@@ -1,5 +1,6 @@
 /* What every part of the window uses: calls to the app, messages, small windows. */
 import { icon } from '../../webview/icons';
+import { ms, move } from '../../webview/lively';
 import { outs, where } from './outs';
 
 export const studio = (window as any).studio as { call(name: string, ...a: any[]): Promise<any>; on(f: (kind: string, d: any) => void): void; pathOf(f: File): string };
@@ -18,7 +19,25 @@ export function toast(level: string, text: string, buttons: string[] = [], done?
   let over = false;
   const end = (v?: string) => { if (!over) (over = true), el.remove(), done?.(v); };
   el.onclick = (e) => { const b = (e.target as HTMLElement).closest('button'); if (b) end(b.dataset.b); };
-  if (!buttons.length) setTimeout(end, level === 'info' ? 6000 : 12000);
+  if (buttons.length) return;
+  // the time that is left, that stops while the mouse is on the message
+  const all = level === 'info' ? 6000 : 12000;
+  let left = all, since = Date.now(), timer = setTimeout(end, all);
+  const bar = el.appendChild(document.createElement('i'));
+  bar.className = 't-left', (bar.style.animationDuration = all + 'ms');
+  el.onpointerenter = () => (clearTimeout(timer), (left -= Date.now() - since), el.classList.add('held'));
+  el.onpointerleave = () => { if (!drag) (since = Date.now()), (timer = setTimeout(end, Math.max(700, left))), el.classList.remove('held'); };
+  // thrown away with the mouse
+  let drag = 0;
+  el.onpointerdown = (e) => { if (!(e.target as HTMLElement).closest('button')) (drag = e.clientX || 1), el.setPointerCapture(e.pointerId); };
+  el.onpointermove = (e) => { if (drag) { const x = Math.max(-20, e.clientX - drag); el.style.translate = x + 'px', (el.style.opacity = String(1 - Math.max(0, x) / 420)); } };
+  el.onpointerup = el.onpointercancel = (e) => {
+    if (!drag) return;
+    const x = e.clientX - drag;
+    drag = 0;
+    if (x > 90 && e.type === 'pointerup') { const a = move(el, [{ translate: x + 'px' }, { translate: '460px', opacity: 0 }], 160, { fill: 'forwards' }); el.dataset.thrown = ''; return void setTimeout(end, a ? ms(160) : 0); }
+    move(el, [{ translate: x + 'px' }, { translate: '0' }], 260), (el.style.translate = ''), (el.style.opacity = '');
+  };
 }
 export function modal(html: string, done: (v?: string) => void) {
   const at = where(), back = at.activeElement as HTMLElement | null, d = document.createElement('dialog');

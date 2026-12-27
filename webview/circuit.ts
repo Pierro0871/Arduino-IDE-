@@ -2,6 +2,7 @@
  * netlist analysis (what is connected to what, what is missing) and auto-wiring. */
 
 import './newparts';
+import { drop as putDown, vanish } from './lively';
 import { i2cOf } from './measure';
 import { Note, noteBox } from './notes';
 import type { Curve, Range } from './simtools';
@@ -1624,6 +1625,8 @@ export class CircuitEditor {
     if ((type === 'lcd' || type === 'oled' || type === 'ht16k33' || type === 'pca9685') && part.i2cAddr === undefined && this.circuit.parts.some((p) => i2cOf(p) === i2cOf(part))) part.i2cAddr = freeAddress(this.circuit, part) ?? undefined;
     this.circuit.parts.push(part);
     this.createPartElement(part);
+    const el = this.els.get(part.id)?.wrap;
+    if (el) putDown(el);
     this.onAdded(part);
     return part;
   }
@@ -1644,7 +1647,7 @@ export class CircuitEditor {
   removePart(part: CPart) {
     this.circuit.parts = this.circuit.parts.filter((p) => p !== part);
     this.circuit.wires = this.circuit.wires.filter((w) => !w.a.startsWith(part.id + ':') && !w.b.startsWith(part.id + ':'));
-    this.els.get(part.id)?.wrap.remove();
+    vanish(this.els.get(part.id)?.wrap);
     this.els.delete(part.id);
     this.select(null);
     this.changed();

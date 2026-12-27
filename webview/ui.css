@@ -249,7 +249,8 @@ body.panel-moving, body.panel-moving * { cursor: grabbing !important; user-selec
 :root body #home .hm-links { gap: 2px; margin-top: 18px; }
 :root body #home .hm-links button { display: flex; align-items: center; gap: 10px; height: 36px; padding: 0 10px !important; border-radius: 6px !important; color: var(--muted) !important; font-weight: 500; }
 :root body #home .hm-links button:hover { background: color-mix(in srgb, var(--fg) 7%, transparent) !important; color: var(--fg) !important; }
-:root body #home .hm-links button.on { background: color-mix(in srgb, var(--fg) 12%, transparent) !important; color: var(--fg) !important; font-weight: 600; }
+:root body #home .hm-links::before { background: color-mix(in srgb, var(--fg) 12%, transparent); border-radius: 6px; } :root body.glass #home .hm-links::before { border-radius: 99px; }
+:root body #home .hm-links button.on { background: transparent !important; color: var(--fg) !important; font-weight: 600; }
 :root body .hm-foot { color: var(--muted); font-size: 12px; line-height: 1.35; }
 :root body .hm-main { padding: 40px 48px 64px; }
 :root body .hm-main > section { max-width: 1120px; margin: 0 auto; } .hm-main [hidden] { display: none !important; }

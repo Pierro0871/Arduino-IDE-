@@ -1,5 +1,6 @@
 /* The window of Arduino IDE ++: pages (blocks, C++, serial, boards, libraries, settings), messages and state bar. */
-import { setupMotion } from '../../webview/motion';
+import { cheer, follow, asked, chosen, LEVELS, lively, move, setLevel } from '../../webview/lively';
+import { pushed, setupMotion } from '../../webview/motion';
 import { redrawBits, setupBits, showBits } from './bits';
 import { HEADERS, setWiring } from './smart';
 import { hideLive, showLive, type Value } from './live';
@@ -52,6 +53,9 @@ async function go(to: Page) {
     return outs.get(to)!.w.focus();
   }
   if (page === 'code' && to !== 'code') await saveNow();
+  // the new page comes from where it is in the bar
+  const at = (p: Page) => PAGES.findIndex(([id]) => id === p);
+  $('#pages').style.setProperty('--way', String(Math.sign(at(to) - at(page))));
   page = to;
   const both = beside && to === 'code';
   $('#pages').classList.toggle('beside', both);
@@ -73,6 +77,7 @@ async function detach(p: Page) {
   if (p === 'code' && beside) closeSim();
   const views = () => { for (const v of [ed, ed2]) v?.setRoot(v.dom.ownerDocument); };
   const o = takeOut(p, `${p === 'code' ? 'Code' : 'Moniteur série'} — ${S.name}`, $('#p-' + p), (d) => {
+    lively(d), pushed(d.querySelector<HTMLElement>('.toasts')!);
     d.addEventListener('keydown', keys), d.addEventListener('mousedown', noMenu), d.addEventListener('focusin', otherHalf);
     d.addEventListener('dragover', (e) => e.preventDefault()), d.addEventListener('drop', dropped);
     d.defaultView!.addEventListener('blur', () => { if (p === 'code') void saveNow(); });
@@ -438,6 +443,14 @@ function drawPorts() {
   $('#s-more').hidden = S.ports.length < 2;
   $('#c-debug').hidden = !/^esp32:/.test(board());
 }
+/** A board comes or goes: a small cable is plugged in, or out, at the bottom of the window. */
+function plug(on: boolean) {
+  const bar = $('#b-port');
+  $('#b-plug')?.remove();
+  bar.insertAdjacentHTML('beforebegin', `<svg id="b-plug" class="${on ? 'in' : 'off'}" viewBox="0 0 74 20" width="74" height="20" aria-hidden="true"><g class="wire"><path d="M-8 10C8 10 8 4 18 5S26 10 34 10"/><rect x="34" y="5" width="11" height="10" rx="2"/><path d="M45 8h5M45 12h5"/></g><path class="sock" d="M53 4h12a3 3 0 0 1 3 3v6a3 3 0 0 1-3 3H53z"/><circle class="led" cx="62" cy="10" r="2"/></svg>`);
+  setTimeout(() => $('#b-plug')?.remove(), 1700);
+  if (on) for (const q of ['#b-port', '#c-port']) move($(q), [{ boxShadow: '0 0 0 0 rgba(70, 200, 140, 0)' }, { boxShadow: '0 0 0 4px rgba(70, 200, 140, .55)', offset: 0.35 }, { boxShadow: '0 0 0 9px rgba(70, 200, 140, 0)' }], 1000, { delay: 420, easing: 'ease-out' });
+}
 $('#c-port').onchange = (e) => {
   const v = (e.target as HTMLSelectElement).value;
   special = v === 'wifi' ? v : '';
@@ -486,7 +499,19 @@ function showResult(r: any, quiet: boolean, files: Files) {
   if (!quiet) $('#c-text').textContent = (r.text ?? '').trim();
   if (!quiet && (!r.ok || rows.length)) $('#p-code').classList.remove('folded');
   $('#p-code').classList.toggle('quiet', r.ok || quiet);
+  if (!quiet) {
+    cheer($(r.sent === undefined ? '#c-verify' : '#c-send'), !!r.ok, icon('check', 16));
+    const bad = !r.ok && errs.find((d) => d.here && d.file === cur), n = bad ? placeOf(bad, fixes.find((x) => x.file === bad.file)?.fix ?? null, files[cur] ?? '') : 0;
+    if (ed && n) setTimeout(() => flash(ed!, n), 60);
+  }
   if (zen && r.ok && !quiet) setTimeout(() => toast('info', $('#c-sum').textContent || 'Aucune erreur'), 60);
+}
+/** The line at fault lights up once. */
+function flash(v: EditorView, n: number) {
+  if (n < 1 || n > v.state.doc.lines) return;
+  let el = v.domAtPos(v.state.doc.line(n).from).node as Node | null;
+  while (el && !(el instanceof v.dom.ownerDocument.defaultView!.HTMLElement && el.classList.contains('cm-line'))) el = el.parentNode;
+  move(el as HTMLElement | null, [{ backgroundColor: 'transparent' }, { backgroundColor: 'rgba(255, 95, 80, .42)', offset: 0.25 }, { backgroundColor: 'transparent' }], 900, { easing: 'ease-in-out' });
 }
 /** A header is missing: its library, one click away. */
 const libsOf = new Map<string, { name: string; by: string; text: string }[]>();
@@ -760,9 +785,11 @@ function closeSim() {
   sendTo('blocsArduino', { type: 'simText', close: true });
   $('#pages').classList.remove('beside', 'closing'), ($('#p-blocs').hidden = page !== 'blocs'), drawSim();
 }
+let simFace = '';
 function drawSim() {
   const old = simOn === 'on' && simOf && simOf.text !== oneText(filesNow(), S.name + '.ino').text;
-  $('#c-sim').innerHTML = simOn === 'on' && !old ? `${icon('stop', 16)}Arrêter` : simOn === 'build' ? '<span class="spin"></span>Simuler' : `${icon(old ? 'sync' : 'play', 16)}${old ? 'Relancer' : 'Simuler'}`;
+  const face = simOn === 'on' && !old ? `${icon('stop', 16)}Arrêter` : simOn === 'build' ? '<span class="spin"></span>Simuler' : `${icon(old ? 'sync' : 'play', 16)}${old ? 'Relancer' : 'Simuler'}`;
+  if (simFace !== face) $('#c-sim').innerHTML = simFace = face; // only when it changes: the drawing turns into the other one
   $('#c-sim').title = old ? 'Le programme a changé : rejoue la nouvelle version' : 'Joue ce programme sur ton montage, à côté';
 }
 /** What the assembly says of the program that it plays. */
@@ -1257,6 +1284,8 @@ function drawSettings() {
     ${box('codeJoined', '<b>Lier les signes</b> « != », « >= » et « -> » deviennent un seul dessin, avec JetBrains Mono, Fira Code et Cascadia Code.')}
     <h2>Écriture</h2>${box('glide', '<b>Curseur et défilement doux</b> Le curseur glisse d’une place à l’autre.')}${box('braces', '<b>Accolades et parenthèses en couleur</b> Une couleur par niveau.')}${box('guides', '<b>Repères de décalage</b> Un trait fin par niveau.')}${box('zenDim', '<b>Mode concentration : mettre en avant la fonction en cours</b> Le reste du programme s’estompe (F11).')}
     <p class="hint">Plusieurs curseurs : Alt+clic en ajoute un, Alt+glisser choisit une colonne, Ctrl+D prend le même mot plus loin, Ctrl+Maj+L les prend tous, Échap revient à un seul.</p>
+    <h2>Animations</h2><div id="g-anim"><div class="seg" role="radiogroup" aria-label="Animations">${LEVELS.map((n, i) => `<button data-anim="${i}" role="radio" aria-checked="${i === chosen()}">${n}</button>`).join('')}</div><div id="g-demo" aria-hidden="true"><i class="d-btn">${icon('gear', 15)}</i><div class="d-win"><b></b><s></s><s></s></div></div></div>
+    <p class="hint">${asked() ? 'Windows demande de réduire les animations : elles restent éteintes. Pour les revoir : Paramètres de Windows, Accessibilité, Effets visuels.' : 'Boutons, menus, fenêtres et pages, partout dans l’appli. « Aucune » convient aussi à un ordinateur lent.'}</p>
     <h2>Projets</h2><label class="line">Dossier des projets <input data-s="projects" value="${esc(s.projects)}" placeholder="Documents/Arduino IDE ++" readonly><button id="g-dir">Changer…</button></label>
     ${box('newSketchAtStart', '<b>Ouvrir ce que je choisis dans l’accueil comme nouveau projet</b> Sinon, dans le dernier projet ouvert.')}
     <h2>Cartes</h2><label class="col">Adresses des autres cartes, une par ligne<textarea data-s="urls" rows="4" spellcheck="false">${esc(s.urls.join('\n'))}</textarea></label>
@@ -1269,6 +1298,22 @@ function drawSettings() {
   $('#g-lic').onclick = () => void call('link', 'https://github.com/Pierro0871/Arduino-IDE-');
   $('#g-dir').onclick = async () => { const d = await call('pickFolder'); if (d) set('projects', d), drawSettings(); };
 }
+/** The example of the animations: a window that comes out of its button. */
+function animDemo() {
+  const w = $('#g-demo .d-win'), b = $('#g-demo .d-btn');
+  if (!w || !b) return;
+  w.getAnimations().forEach((a) => a.cancel());
+  move(b, [{ scale: '.9' }, { scale: '1.08', offset: 0.5 }, { scale: '1' }], 320);
+  move(w, [{ opacity: 0, translate: '-118px 0', scale: '.15' }, { opacity: 1, translate: '0 0', scale: '1' }], 420);
+}
+$('#p-reglages').addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('[data-anim]');
+  if (!b) return;
+  let p = {};
+  try { p = JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}'); } catch { /* unreadable: written again */ }
+  localStorage.setItem('blocs-prefs', JSON.stringify({ ...p, motion: Number(b.dataset.anim) })); // the blocks hear it
+  setLevel(), $('#g-anim').querySelectorAll('[data-anim]').forEach((x) => x.setAttribute('aria-checked', String(x === b))), animDemo();
+});
 function set(k: string, v: unknown) { S.settings[k] = v; void call('set', k, v); if (/^(code|fontSize|glide|braces|guides|zenDim)/.test(k)) dressAll(); if (k === 'urls') cards = null; }
 function dressAll() { const s = styleOf(S.settings, dark()); tint(document.documentElement, s, dark()); for (const v of [ed, ed2]) if (v) restyle(v, dark(), s); for (const o of outs.values()) tint(o.w.document.documentElement, s, dark()); }
 let exampleEd: EditorView | undefined;
@@ -1406,8 +1451,10 @@ studio.on((kind, d) => {
   } else if (kind === 'work') {
     work(d);
   } else if (kind === 'ports') {
+    const had = (S.ports ?? []).map((p) => p.address), left = had.some((a) => !d.ports.some((p: Port) => p.address === a));
     S.ports = d.ports;
     drawPorts();
+    if (d.added || left) plug(!!d.added);
     if (d.added) {
       if (d.added.address !== picked) picked = '';
       portWanted = d.added.address;
@@ -1433,7 +1480,15 @@ studio.on((kind, d) => {
     if (old?.text !== d.text || Math.round(old?.percent ?? -1) !== Math.round(d.percent ?? -1)) drawCards();
   }
 });
-setupMotion();
+setupMotion(() => { if (pageNow() === 'reglages') drawSettings(); });
+follow($('#rail'), '[data-page][aria-current=true]'), follow($('#c-head .tabs'), '[aria-selected=true]');
+// the drawing of the start goes as soon as the blocks are there: it never makes anyone wait
+const booting = setInterval(() => {
+  if (!frames.get('blocsArduino')?.contentDocument?.querySelector('#toolbar') && performance.now() < 7000) return;
+  clearInterval(booting);
+  const b = $('#boot');
+  b?.classList.add('done'), setTimeout(() => b?.remove(), 260);
+}, 60);
 addEventListener('error', (e) => void studio.call('noted', `${e.message} (${e.lineno})`).catch(() => {}));
 void go('blocs');
 void call('start').then((r) => {

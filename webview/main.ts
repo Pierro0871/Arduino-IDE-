@@ -2,6 +2,7 @@ import { SendCard, Prog, Retry, leftText } from './sendcard';
 import { boardPicture, initPinout, palName, pinFacts } from './pinout';
 import { setGlass, startGlass } from './glass';
 import { initWindows } from './windows';
+import { chosen, LEVELS, setLevel, snap } from './lively';
 import { setupMotion } from './motion';
 import { openMelodyEditor } from './melody';
 import { Dashboard, dashboardBlocks, newDashboard, openDashboard } from './dashboard';
@@ -442,6 +443,12 @@ const ws = Blockly.inject('blockly', {
 registerListCategory(ws);
 registerCircuitCategory(ws, () => openDrawings(drawingsChanged, insertDrawing), () => menuEditor());
 ws.addChangeListener(Blockly.Events.disableOrphans);
+// a block fitted with the mouse: a small spring (not when a program is opened or undone)
+let carried = 0;
+ws.addChangeListener((e: any) => {
+  if (e.type === Blockly.Events.BLOCK_DRAG) carried = e.isStart ? Infinity : performance.now() + 150;
+  else if (e.type === Blockly.Events.BLOCK_MOVE && e.newParentId && e.newParentId !== e.oldParentId && performance.now() < carried) snap((ws.getBlockById(e.blockId) as any)?.pathObject?.svgPath);
+});
 { // a block deleted while its gear is open: Blockly looks for it, fails, and loses the changes that follow (Ctrl+Z would miss them)
   const fire = ws.fireChangeListener.bind(ws);
   ws.fireChangeListener = (e: any) => { if (e.type !== 'bubble_open' || !e.blockId || ws.getBlockById(e.blockId)) fire(e); };
@@ -2972,7 +2979,7 @@ $('#history').onclick = historyDialog;
 /* ---------------- Preferences: text size, contrast ---------------- */
 const prefs = (() => {
   try {
-    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean; glass?: boolean };
+    return JSON.parse(localStorage.getItem('blocs-prefs') ?? '{}') as { size?: number; contrast?: boolean; simple?: boolean; tips?: boolean; pinout?: boolean; check?: boolean; glass?: boolean; motion?: number };
   } catch {
     return {};
   }
@@ -2992,6 +2999,8 @@ function savePrefs() {
   }
   applyPrefs();
 }
+// the setting of the animations can also come from the page « Réglages » of the app
+addEventListener('storage', (e) => { if (e.key === 'blocs-prefs') prefs.motion = chosen(); });
 function prefsDialog() {
   document.getElementById('prefs-dlg')?.remove();
   const box = document.createElement('div');
@@ -3003,6 +3012,8 @@ function prefsDialog() {
       ${[[1, t('Simple')], [0, t('Complète')]].map(([v, l]) => `<button data-a="ui" data-v="${v}" class="${!!prefs.simple === !!v ? 'primary' : ''}">${esc(String(l))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Effet verre'))}</b><div class="hint">${esc(t('Panneaux transparents et arrondis. Éteins-le si l’appli est lente. Le contraste renforcé l’éteint aussi.'))}</div></div>
       <label><input type="checkbox" data-a="glass"${prefs.glass === false ? '' : ' checked'}> ${esc(t('Activer'))}</label></div>
+    <div class="share-row"><div><b>${esc(t('Animations'))}</b><div class="hint">${esc(t('Boutons, menus, fenêtres et pages. Celles de la simulation ne changent pas.'))}</div></div><div class="insp-row">
+      ${LEVELS.map((n, i) => `<button data-a="motion" data-v="${i}" class="${chosen() === i ? 'primary' : ''}">${esc(t(n))}</button>`).join('')}</div></div>
     <div class="share-row"><div><b>${esc(t('Contraste renforcé'))}</b><div class="hint">${esc(t('Bordures et textes plus marqués, pour mieux lire.'))}</div></div>
       <label><input type="checkbox" data-a="contrast"${prefs.contrast ? ' checked' : ''}> ${esc(t('Activer'))}</label></div>
     <div class="share-row"><div><b>${esc(t('Aide au survol'))}</b><div class="hint">${esc(t('Le nom de l’outil, une phrase et une petite animation quand la souris s’arrête dessus.'))}</div></div>
@@ -3018,6 +3029,7 @@ function prefsDialog() {
     if (!el) return;
     if (el.dataset.a === 'close') return box.remove();
     if (el.dataset.a === 'ui') return setInterface(el.dataset.v === '1'), prefsDialog();
+    if (el.dataset.a === 'motion') return (prefs.motion = Number(el.dataset.v)), savePrefs(), setLevel(), prefsDialog();
     if (el.dataset.a === 'size') prefs.size = Number(el.dataset.v);
     if (el.dataset.a === 'size' || el.dataset.a === 'contrast') {
       if (el.dataset.a === 'size') prefsDialog();
