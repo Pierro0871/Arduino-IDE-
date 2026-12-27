@@ -30,6 +30,7 @@ export interface Shell {
   space(): Promise<unknown> | void;
   split(): Promise<unknown> | void;
   compare(): Promise<unknown> | void;
+  draw(): Promise<unknown> | void;
 }
 let sh: Shell;
 export const setShell = (s: Shell) => (sh = s);
@@ -45,7 +46,7 @@ const on = (d: HTMLElement, q: string, f: (b: HTMLButtonElement) => void) => { c
 
 export const TOOLS: [string, string, string, string?][] = [
   ['options', 'gear', 'Options de la carte…'], ['ota', 'wifi', 'Envoi par Wi-Fi…'], ['many', 'board', 'Envoyer à plusieurs cartes…'], ['debug', 'pulse', 'Déboguer pas à pas'], ['', '', ''],
-  ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['space', 'chart', 'Où part la place…'], ['split', 'split', 'Ranger en plusieurs fichiers…'], ['compare', 'copy', 'Comparer deux projets…'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['cloud', 'export', 'Projets en ligne (Arduino Cloud)…'], ['', '', ''],
+  ['examples', 'book', 'Exemples…', 'Ctrl+E'], ['search', 'search', 'Chercher dans tous les fichiers…', 'Ctrl+Maj+F'], ['space', 'chart', 'Où part la place…'], ['split', 'split', 'Ranger en plusieurs fichiers…'], ['compare', 'copy', 'Comparer deux projets…'], ['draw', 'screen', 'Dessiner un écran…'], ['zip', 'library', 'Ajouter une bibliothèque .zip…'], ['ide', 'folder', 'Mes projets de l’Arduino IDE…'], ['cloud', 'export', 'Projets en ligne (Arduino Cloud)…'], ['', '', ''],
   ['files', 'image', 'Fichiers dans l’ESP32…'], ['', '', ''],
   ['prog', 'chip', 'Téléverser avec un programmateur…'], ['certs', 'check', 'Certificats et Wi-Fi de la carte…'],
   ['pack', 'export', 'Enregistrer le projet complet…'], ['save', 'chip', 'Créer un fichier .bin ou .hex…'], ['send', 'upload', 'Envoyer un fichier .bin ou .hex…'], ['', '', ''],
@@ -54,7 +55,7 @@ export const TOOLS: [string, string, string, string?][] = [
 ];
 export function tool(id: string) {
   if (/^(options|ota|many|debug|pack|save|send|files|prog|certs|checkup)$/.test(id) && !sh.board()) return toast('warn', 'Choisis d’abord une carte dans la page Code.');
-  ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), space: () => void sh.space(), split: () => void sh.split(), compare: () => void sh.compare(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue, checkup: () => checkup(sh.full, sh.port, (a) => (a === 'cards' ? void sh.page('cartes') : tool(a)), sh.send) } as Record<string, () => void>)[id]?.();
+  ({ report, prog: () => void programmer(), certs: () => void certs(), cloud: () => void cloud(), copies: () => void copies(), options, ota, many, debug: () => sh.debug(), examples, search: () => sh.search(), space: () => void sh.space(), split: () => void sh.split(), compare: () => void sh.compare(), draw: () => void sh.draw(), zip: () => void zip(), ide: () => void ide(), files: () => (esp32() ? void boardFiles(sh.board, sh.port, sh.tab) : toast('warn', 'Seuls les ESP32 gardent des fichiers. Choisis ta carte ESP32 dans la page Code.')), pack: () => void pack(), save: () => void saveBin(), send: () => void sendBin(), rescue, checkup: () => checkup(sh.full, sh.port, (a) => (a === 'cards' ? void sh.page('cartes') : tool(a)), sh.send) } as Record<string, () => void>)[id]?.();
 }
 
 /* ---------- a problem to tell ---------- */

@@ -99,7 +99,7 @@ export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t:
     box.innerHTML = `<div class="dr-panel scr-panel">
     <div class="dr-head"><b>🧩 ${esc(t('Modèles d’écran'))}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
     <div class="insp-row"><label>${esc(t('Écran'))} <select data-a="screen">${o.screens.map((s) => `<option value="${esc(s.id)}"${s === cur ? ' selected' : ''}>${esc(s.label)}</option>`).join('')}</select></label>
-      <label><input type="checkbox" data-a="fresh"${fresh ? ' checked' : ''}> ${esc(t('à la place de mon programme'))}</label></div>
+      <label><input type="checkbox" data-a="fresh"${fresh ? ' checked' : ''}> ${esc(t('à la place de mon programme'))}</label>${seg ? '' : `<button data-a="blank" class="primary">${esc(t('Page vide'))}</button>`}</div>
     ${own(seg)}<div class="dr-head"><b>${esc(t('Écrans complets'))}</b></div>
     <div class="scr-cards">${SCREEN_MODELS.map((m) => card(m.id, modelPreview(m, cur.part), m.title, m.info, m.uses)).join('')}</div>
     ${seg ? '' : `<div class="dr-head"><b>${esc(t('Mises en page à compléter'))}</b></div><div class="scr-cards">${SCREEN_TEMPLATES.filter((x) => big || !x.lcdOnly).map((x) => card(x.id, `<div class="lcd-screen">${x.preview.map((l) => `<div>${esc(l || ' ').replace(/ /g, '&nbsp;')}</div>`).join('')}</div>`, x.title, x.info, x.buttons ? `${x.buttons} bouton${x.buttons > 1 ? 's' : ''}` : '')).join('')}</div>`}</div>`;
@@ -114,6 +114,7 @@ export function openScreenWizard(o: { screens: ScreenChoice[]; first: string; t:
     const el = (e.target as HTMLElement).closest<HTMLElement>('button[data-a]');
     if (!el) return;
     if (el.dataset.a === 'close') return box.remove();
+    if (el.dataset.a === 'blank') return box.remove(), o.onPick({ id: 'vide', title: 'Page vide', info: '', preview: [], buttons: 0, make: () => ({}) }, cur, fresh);
     if (el.dataset.a === 'keep') return o.keep(cur, render);
     if (el.dataset.a === 'forget') return o.forget(el.dataset.id!, render);
     const own = o.mine().find((x) => x.id === el.dataset.id);

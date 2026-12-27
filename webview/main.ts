@@ -110,6 +110,7 @@ import { canMirror, copyLook, lookOf, Mirror, mirrorCode, MIRROR_BAUD } from './
 import { type ValueChoice, closeLiveScreen, openLiveScreen, paintView, screenGrid, screenKind, screenViews } from './livescreen';
 import { FX_PARTS } from './fx';
 import { openFxGallery } from './fxgallery';
+import { tipOf } from './fluid';
 import { closeStudio, initStudio, openStudio, studioOn, studioWhere } from './studio';
 import { blockName, drawPast, sayArt, sayBlocks, sayCircuit, steps as pastSteps, type Act } from './past';
 import { initTips } from './hovertips';
@@ -131,6 +132,9 @@ Blockly.setLocale((lang === 'en' ? En : Fr) as any);
 /* ---------------- VS Code bridge (with a mock for the browser) ---------------- */
 /** In our own app (Arduino IDE ++), not in the Arduino IDE. */
 const STUDIO = document.documentElement.dataset.studio === '1';
+/** Only to draw a screen for a program written by hand (page « Code » of the app): nothing is saved from here. */
+const DRAW = STUDIO && /draw/.test(location.search);
+if (DRAW) document.body.classList.add('drawing');
 declare function acquireVsCodeApi(): { postMessage(m: any): void };
 const vscode =
   typeof acquireVsCodeApi === 'function'
@@ -511,7 +515,7 @@ function screenWizard(first?: string) {
         return ed.addFunction(p.type, undefined, undefined, ed.autoWire, rest).id;
       }, (n) => (asleep = n)) : (choice as ScreenModel | ScreenTemplate);
       const { type, ...extra } = on.part;
-      const scr = on.id.startsWith('+') ? ed.addFunction(type, undefined, undefined, ed.autoWire, extra) : ed.circuit.parts.find((p) => p.id === on.id)!;
+      const scr: CPart = on.id.startsWith('+') ? ed.addFunction(type, undefined, undefined, ed.autoWire, extra) : ed.circuit.parts.find((p) => p.id === on.id)!;
       state.circuit = ed.circuit;
       const need = (ty: PartType, n: number, names: string[]) => {
         const have = ed.circuit.parts.filter((p) => p.type === ty);
@@ -554,6 +558,7 @@ function screenWizard(first?: string) {
       }
       scheduleSave();
       if (own) refreshCode(), ws.refreshToolboxSelection();
+      if ((what.id === 'vide' || DRAW) && screenKind(scr)) return refreshCode(), writeOnScreen(scr);
       setStatus(`« ${own ? what.title : t(what.title)} » ${t('ajouté au programme : clique sur Lancer')}${asleep ? ` (${asleep} ${t('blocs ne vont pas sur cet écran : ils sont en gris')})` : ''}`, 'ok');
     },
   });
@@ -2057,7 +2062,7 @@ function confirmEsp(then: () => void) {
 $('#lock-big').onclick = () => bigScreen();
 const press = (id: string) => () => $(id).click();
 initStudio({
-  t, swap: swapDialog, changed: () => drawCrumbs(),
+  t, swap: swapDialog, changed: () => { drawCrumbs(); if (DRAW) tellApp({ shell: 'drawFace', page: studioWhere() ? 'draw' : 'wire' }); },
   // the LED strips and matrices last: only for their effects
   screens: () => [...ed.circuit.parts.filter((p) => screenKind(p) || isSeg(p)), ...ed.circuit.parts.filter((p) => p.type === 'strip')].map((part) => ({ part, label: partLabel(ed.circuit, part) })),
   tabs: [
@@ -2209,13 +2214,14 @@ function writeOnScreen(p: CPart, select?: string, time = false) {
     changed: () => (noteArt(), scheduleSave()),
     where: (w) => ((liveWhere = w), drawCrumbs()),
     tools: [], // the other editors are in the bar of the studio
-    real: {
+    real: DRAW ? undefined : {
       state: () => livePanel?.link() ?? 'off',
       open: () => {
         livePanelOpen();
         if (livePanel?.link() !== 'on') document.querySelector<HTMLElement>('#live-dlg [data-l=start]')?.click();
       },
     },
+    speed: DRAW ? undefined : () => { closeStudio(); speedDialog(); document.querySelector<HTMLElement>('#spd-dlg [data-a=go]')?.click(); },
     look: (done) => lookDialog(ws, p, t, { icons: ICONS_OR_NOT, colors: TITLE_COLORS }, (text, ok) => (setStatus(text, ok ? 'ok' : 'err'), done())),
   });
 }
@@ -3653,6 +3659,7 @@ function startChoice(kind: string, arg = '') {
 }
 /** start: the IDE has just started, a choice opens a new sketch (the extension does it, then the choice is played there). */
 function showHome(page?: HomePage, start?: { resume?: string }) {
+  if (DRAW) return;
   const send = (kind: string, arg?: string) => vscode.postMessage({ type: 'startChoice', choice: { kind, arg } });
   const h = openHome(
     {
@@ -7025,6 +7032,28 @@ window.addEventListener('message', (event) => {
     case 'askBoard':
       void boardPicture().then((pic) => tellApp({ shell: 'boardPic', of: board.id, pic }));
       break;
+    case 'askCircuit':
+      tellApp({ shell: 'circuit', circuit: ed.circuit });
+      break;
+    case 'takeCircuit': // the screen drawn for a program written by hand: here only if there are no blocks
+      if (doc.sketch && msg.circuit && ws.getAllBlocks(false).every((b) => b.type === 'arduino_programme')) ed.load(migrateCircuit(msg.circuit, ed)), resetHistory(), (boardSel.value = board.id), (state.circuit = ed.circuit), ed.onChange(), refreshCode(), scheduleSave();
+      break;
+    case 'drawStart':
+      document.getElementById('home')?.remove();
+      for (const v of msg.vars ?? []) if (/^[A-Za-z_]\w*$/.test(v.name) && !ws.getAllVariables().some((x) => x.name === v.name)) ws.createVariable(v.name, v.text ? TEXT_TYPE : '');
+      goStep(DRAW ? 'monter' : 'programmer');
+      openStudio();
+      break;
+    case 'drawPage':
+      if (msg.page === 'draw') openStudio();
+      else closeStudio(), goStep('monter');
+      break;
+    case 'drawAsk': {
+      const code = generateBlocks(), names = Object.fromEntries(arduino.stepVars.filter((v) => v.label).map((v) => [v.name, v.label]));
+      const list = ed.circuit.parts.filter((p) => screenKind(p) || isSeg(p));
+      tellApp({ shell: 'drawn', code, names, project: currentProject(), screens: list.length, pins: list.map((p) => `${partLabel(ed.circuit, p)} : ${partPins(p).flatMap((x) => { const n = netSignals(ed.circuit, `${p.id}:${x}`).sigs.find((k) => typeof k === 'number'); return n === undefined ? [] : [`${x} → ${pinName(n as number)}`]; }).join(', ')}`).join(' ; ') });
+      break;
+    }
     case 'askPins':
       tellPins(true);
       break;
@@ -9889,12 +9918,7 @@ function speedDialog() {
   let timer = 0, before: number | null = null;
   const fr = (v: number, d = 1) => v.toLocaleString('fr-FR', { maximumFractionDigits: v < 10 ? d : 0 });
   const WAIT = ['arduino_delay'];
-  const ADVICE: Record<string, string> = {
-    comp_dht: 'Ce capteur est lent : lis-le toutes les 2 secondes (bloc « toutes les … »), pas à chaque tour.',
-    comp_distance: 'Le capteur attend l’écho : jusqu’à 30 ms par mesure. Mesure moins souvent.',
-    comp_scr_qr: 'Le code QR se calcule une fois : mets-le hors de la boucle s’il ne change pas.',
-    comp_tone: 'La note bloque le programme pendant sa durée.',
-  };
+  const fixes = new Map<string, () => void>();
   const show = () => {
     const r = runner!, sp = speed!;
     speedMark(r, sp.id || sp.first);
@@ -9909,14 +9933,17 @@ function speedDialog() {
     const rows = [...sp.self].sort((a, b) => b[1] - a[1]).filter(([, c]) => c / total > 0.02).slice(0, 5);
     const slow = screens().filter((p) => !p.fast);
     const verdict = still ? t('L’image ne change pas : rien n’est renvoyé, c’est parfait.') : rate >= 20 ? t('C’est fluide.') : rate >= 8 ? t('C’est correct, un peu saccadé pour une animation.') : t('C’est lent : regarde le premier bloc de la liste.');
+    fixes.clear();
+    const said = new Set<string>(); // each advice once
     out.innerHTML = `<div class="spd-big"><b>${still ? '—' : fr(rate)}</b> ${esc(still ? '' : t(hasBus ? 'images par seconde' : 'tours de boucle par seconde'))}${before !== null && !still ? ` <span class="spd-was">(${esc(t('avant'))} : ${fr(before)})</span>` : ''}<div>${esc(verdict)}</div></div>
       <div class="spd-bar"><i class="w" style="flex:${pc(wait)}"></i><i class="b" style="flex:${pc(bus)}"></i><i class="c" style="flex:${pc(calc)}"></i></div>
       <div class="spd-key"><span class="w">${esc(t('attente'))} ${pc(wait)} %</span><span class="b">${esc(t(tft() ? 'envoi à l’écran' : 'envoi à l’écran (I2C)'))} ${pc(bus)} %</span><span class="c">${esc(t('calculs et dessin'))} ${pc(calc)} %</span></div>
       <table class="cmp-table"><tbody>${rows.map(([id, c]) => {
         const b = ws.getBlockById(id), ms = c / 16000 / turns, w = WAIT.includes(type(id)), n = w ? Number(b?.getInputTargetBlock('MS')?.getFieldValue('NUM')) : 0;
-        const tip = w ? (n > 20 ? 'Pendant cette attente, l’écran ne bouge pas.' : '') : ADVICE[type(id)] ?? '';
+        const found = !w && b ? tipOf(b) : null, more = found && !said.has(found.say) ? (said.add(found.say), found) : null, tip = w ? (n > 20 ? 'Pendant cette attente, l’écran ne bouge pas.' : '') : more?.say ?? '';
+        if (more?.fix) fixes.set(id, more.fix.run);
         const text = b?.toString() ?? '';
-        return `<tr><td><a data-b="${esc(id)}">${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</a>${tip ? `<div class="hint">${esc(t(tip))}</div>` : ''}</td><td><b>${fr(ms)} ms</b></td><td>${pc(c)} %</td><td>${w && n > 20 ? `<button data-w="${esc(id)}">${esc(t('Mettre 20 ms'))}</button>` : ''}</td></tr>`;
+        return `<tr><td><a data-b="${esc(id)}">${esc(text.length > 60 ? text.slice(0, 60) + '…' : text)}</a>${tip ? `<div class="hint">${esc(t(tip))}</div>` : ''}</td><td><b>${fr(ms)} ms</b></td><td>${pc(c)} %</td><td>${w && n > 20 ? `<button data-w="${esc(id)}">${esc(t('Mettre 20 ms'))}</button>` : more?.fix ? `<button data-f="${esc(id)}">${esc(t(more.fix.label))}</button>` : ''}</td></tr>`;
       }).join('')}</tbody></table>
       ${onEsp() ? `<p class="hint">${esc(t('La simulation joue l’ESP32 sur une puce plus lente : sur la vraie carte, les calculs et le dessin iront bien plus vite.'))}</p>` : ''}
       ${slow.length ? `<div class="insp-row"><button data-a="fast" class="primary">⚡ ${esc(t('Accélérer l’envoi'))}</button></div><p class="hint">${esc(t(tft() ? 'La carte retient ce qui est affiché et ne redessine que ce qui change. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.' : 'I2C rapide, et sur un OLED seuls les morceaux d’image qui changent sont envoyés. Si le vrai écran affiche n’importe quoi, décoche « écran rapide » dans ses propriétés.'))}</p>` : hasBus ? `<p class="hint">✔ ${esc(t('L’envoi rapide est déjà activé.'))}</p>` : ''}`;
@@ -9957,6 +9984,12 @@ function speedDialog() {
       ed.onChange();
       refreshCode();
       go();
+    } else if (el?.dataset.f) {
+      if (runner) stopSim();
+      const run = fixes.get(el.dataset.f), old = Blockly.Events.getGroup();
+      Blockly.Events.setGroup(true); // one Ctrl+Z takes it back
+      try { run?.(); } finally { Blockly.Events.setGroup(old); }
+      refreshCode(), scheduleSave(), go();
     } else if (el?.dataset.w) {
       if (runner) stopSim();
       ws.getBlockById(el.dataset.w)?.getInputTargetBlock('MS')?.setFieldValue(20, 'NUM');

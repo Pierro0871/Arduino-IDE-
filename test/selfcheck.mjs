@@ -328,4 +328,18 @@ for (const p of [{ type: 'oled' }, { type: 'oled', oledRows: 32 }, { type: 'tft'
   assert.equal(sc.ev.length, 2);
 }
 
+/* « Lisible »: cut, small, pale, hidden, and what is fine */
+{
+  const R = await load('webview/legible.ts'), page = { w: 240, h: 320, bg: '#ffffff', on: '#000000', mm: 0.13 };
+  const T = (id, s, x, y, size, c, more = {}) => ({ id, kind: 'text', when: '', moment: '', x, y, w: s.length * 6 * size, h: 8 * size, over: 0, size, draw: (p) => p.text(s, x, y, size, c), ...more });
+  const say = (l) => R.faults(l, page).filter((f) => !f.idea).map((f) => f.id + ' ' + f.what);
+  assert.deepEqual(say([T('a', 'Bien', 10, 10, 2, '#000000')]), []);
+  assert.deepEqual(say([T('a', 'Pale', 10, 10, 2, '#ffff00')]), ['a pale']);
+  assert.deepEqual(say([T('a', 'Petit', 10, 10, 1, '#000000')]), ['a small']);
+  const box = { id: 'b', kind: 'shape', when: '', moment: '', x: 0, y: 0, w: 200, h: 60, over: 0, draw: (p) => p.px(0, 0, 200, 60, '#00ff00') };
+  assert.deepEqual(say([T('a', 'Dessous', 10, 10, 2, '#000000'), box]), ['a hidden']);
+  assert.deepEqual(say([box, T('a', 'Dessus', 10, 10, 2, '#000000')]), []);
+  assert(R.contrast(R.readable(0xffff00, 0xffffff), 0xffffff) >= 4.5 && Math.round(R.contrast(0, 0xffffff)) === 21);
+}
+
 console.log('selfcheck OK');

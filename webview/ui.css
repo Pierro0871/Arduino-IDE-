@@ -474,3 +474,5 @@ body.mate #phone { max-height: 96vh; }
 
 #out-bar { position: fixed; left: 12px; top: 12px; z-index: 40; display: flex; gap: 8px; }
 #prog-empty.aside { opacity: 0; pointer-events: none; }
+/* « Dessiner un écran » from the page Code: only what draws and wires a screen */
+:root body.drawing :is(#menubar, #docs, #home-open, #home, #run, #steps, [data-l=mini], #crumbs) { display: none !important; }

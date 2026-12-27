@@ -202,7 +202,7 @@ const given = (argv: string[]) => argv.slice(1).find((a) => /\.(blocs|ino|json)$
 
 /* ---------- files of the project ---------- */
 const CODE = /\.(ino|h|hpp|c|cpp|S|txt|md|csv|yaml|json)$/i;
-const files = () => (folder ? fs.readdirSync(folder).filter((f) => CODE.test(f) && f !== 'blocs.json' && fs.statSync(path.join(folder!, f)).isFile()).sort((a, b) => Number(b === main()) - Number(a === main()) || a.localeCompare(b)) : []);
+const files = () => (folder ? fs.readdirSync(folder).filter((f) => CODE.test(f) && f !== 'blocs.json' && f !== 'ecran.json' && fs.statSync(path.join(folder!, f)).isFile()).sort((a, b) => Number(b === main()) - Number(a === main()) || a.localeCompare(b)) : []);
 const main = () => path.basename(folder!) + '.ino';
 /** Only a file directly in the project. */
 function inside(name: unknown): string {
@@ -570,6 +570,8 @@ const calls: Record<string, (...a: any[]) => unknown> = {
     if (fs.existsSync(path.join(from, 'data'))) fs.cpSync(path.join(from, 'data'), path.join(to, 'data'), { recursive: true });
     openFolder(to);
   },
+  /** The drawing of the screen, for the next time. */
+  drawing: () => (folder && fs.existsSync(path.join(folder, 'ecran.json')) ? fs.readFileSync(path.join(folder, 'ecran.json'), 'utf8') : ''),
   files, read: (n: string) => fs.readFileSync(inside(n), 'utf8'),
   write: (n: string, text: string) => {
     const p = inside(n);

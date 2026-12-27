@@ -9,7 +9,7 @@ const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 export const isClear = (b: B | null) => b?.type === 'comp_screen_clear' || b?.type === 'comp_tft_clear';
 
 /** What begins a page: « effacer », or an animated scene. */
-export const startsPage = (b: B | null, part: string) => (isClear(b) || b?.type === 'comp_scr_film') && b!.getFieldValue('PART') === part;
+export const startsPage = (b: B | null, part: string) => (isClear(b) || b?.type === 'comp_scr_film' || (b?.type === 'comp_scr_transition' && isClear(b.getInputTargetBlock('DO')))) && b!.getFieldValue('PART') === part;
 
 /* ---------- Moving blocks: all inside one step of undo ---------- */
 /** « Montrer si… » around one element only moves with it. */

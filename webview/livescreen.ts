@@ -8,6 +8,8 @@ import { filmOf, keysText, now, parseKeys, parseSpans, seenNow, spansText, symbo
 import { timeline } from './timeline';
 import { glyphBits } from './lcdpix';
 import { type Photo, photoRgba } from './photo';
+import { alone, moment, setWay, together, wayOf } from './passages';
+import { contrast, type Fault, faults, readable, type Thing } from './legible';
 import { ECR_ICONES } from './generator';
 import { c565, colourBlocks, coloursHtml, copyStretch, dropStretch, isClear, keepSeen, kindOf, layerInfo, layersHtml, moveNextTo, moveStretch, setLayer, sortable, startsPage, Stretch, stretchOf, tryHtml, TryRow, unitOf } from './screenpanels';
 
@@ -26,6 +28,7 @@ export interface LiveHost {
   blocks?: () => void; // shows the blocks beside the small window
   changed?: () => void; // something outside the blocks: the name of a layer, a colour
   colours?: [string, string][]; // the ready-made colours: [name, 0xRRRR]
+  speed?: () => void; // plays the program and measures the pictures per second
   look?: (done: () => void) => void; // the same style on every page
   time?: boolean; // open on the timeline
   where?: (l: { label: string; run: () => void }[]) => void; // the page and the element shown
@@ -189,7 +192,10 @@ const lineShape = (b: B): Omit<Item, 'b'> => {
 const xyText = (b: B, size: number): Omit<Item, 'b'> => {
   const x = at(b, 'X', 0), y = at(b, 'Y', 0), s = txt(b);
   const g = screenGrid(state.circuit.parts.find((p) => p.id === b.getFieldValue('PART'))!);
-  return { x, y, w: Math.max(1, len(s)) * 6 * size, h: 8 * size, over: Math.max(0, Math.ceil((x + len(s) * 6 * size - g.w - size) / (6 * size))), draw: (p) => p.text(s, x, y, size, hexColor(b, 'COLOR', '')) };
+  return { x, y, w: Math.max(1, len(s)) * 6 * size, h: 8 * size, over: Math.max(0, Math.ceil((x + len(s) * 6 * size - g.w - size) / (6 * size))), draw: (p) => {
+    if (b.type === 'comp_tft_text') p.px(x, y, Math.max(1, len(s)) * 6 * size, 8 * size, hexColor(b, 'BG', 'off')); // the colour screen writes each letter with its background
+    p.text(s, x, y, size, hexColor(b, 'COLOR', ''));
+  } };
 };
 const icon = (b: B, g: ReturnType<typeof screenGrid>, bits: number[]): Omit<Item, 'b'> => {
   const x = (at(b, 'COL', 1) - 1) * g.cw, y = (at(b, 'ROW', 1) - 1) * g.ch, k = g.k;
@@ -514,12 +520,12 @@ export function openLiveScreen(host: LiveHost) {
   const tabBtn = (id: string, ic: string, label: string) => `<button role="tab" data-tab="${id}">${lineIcon(ic, 15)} ${esc(t(label))}</button>`;
   el.innerHTML = `<div class="lv-head"><b>${esc(t('Écrire sur'))} ${esc(host.label)}</b><select data-l="view" title="${esc(t('Quelle page du programme'))}"></select>
       <span class="lv-only"><button data-z="-" title="${esc(t('Dézoomer'))} (Ctrl+molette)">${lineIcon('zoomout')}</button><button data-z="0" class="lv-pc" title="${esc(t('Adapter à la fenêtre'))}"></button><button data-z="+" title="${esc(t('Zoomer'))} (Ctrl+molette)">${lineIcon('zoom')}</button><button data-l="grid" title="${esc(t('Grille'))}">${lineIcon('grid')}</button></span>
-      ${host.real ? '<button data-l="real" class="lv-real"></button>' : ''}<button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
+      ${host.speed ? `<button data-l="speed" title="${esc(t('Mesurer les images par seconde et trouver ce qui ralentit'))}">${lineIcon('pulse')} ${esc(t('Fluidité'))}</button>` : ''}${host.real ? '<button data-l="real" class="lv-real"></button>' : ''}<button data-l="undo" title="${esc(t('Annuler'))} (Ctrl+Z)">${lineIcon('undo')}</button><button data-l="redo" title="${esc(t('Refaire'))} (Ctrl+Y)">${lineIcon('redo')}</button><button data-l="mini"></button><button data-l="close" class="win-x" title="${esc(t('Fermer'))}" aria-label="${esc(t('Fermer'))}">${lineIcon('close')}</button></div>
     <div class="lv-tools"><button data-l="arrow" class="lv-only" title="${esc(t('Choisir et déplacer'))}">${lineIcon('select')}<span>${esc(t('Choisir'))}</span></button><button data-add="text" title="${esc(t('Texte'))}">${lineIcon('text')}<span>${esc(t('Texte'))}</span></button><button data-add="value" title="${esc(t('Valeur'))}">${lineIcon('hash')}<span>${esc(t('Valeur'))}</span></button><button data-add="icon" title="${esc(t('Icône'))}">${lineIcon('smile')}<span>${esc(t('Icône'))}</span></button><button data-add="bar" title="${esc(t('Barre'))}">${lineIcon('bar')}<span>${esc(t('Barre'))}</span></button>${shape('rect', 'rect', 'Rectangle')}${shape('circle', 'circle', 'Cercle')}${shape('line', 'line', 'Ligne')}<button data-add="clear" title="${esc(t('Commencer une nouvelle page : efface l’écran avant d’écrire'))}">${lineIcon('page')}<span>${esc(t('Nouvelle page'))}</span></button>
       <button data-l="look" title="${esc(t('Style des pages'))}">${lineIcon('brush')}<span>${esc(t('Style des pages'))}</span></button>${host.tools.map(([l], i) => `<button data-tool="${i}">${esc(l)}</button>`).join('')}</div>
     <div class="lv-main"><div class="lv-stage" tabindex="0"><div class="lv-wrap"><canvas class="lv-cv"></canvas><div class="lv-grid" hidden></div><div class="lv-more"></div><div class="lv-sel lv-one" hidden></div><input class="lv-in" hidden spellcheck="false"></div></div><canvas class="lv-rx"></canvas><canvas class="lv-ry"></canvas></div>
     <div class="lv-foot lv-only"><div class="lv-tabs" role="tablist"><button role="tab" data-foot="pages">${lineIcon('page', 15)} ${esc(t('Pages'))}</button><button role="tab" data-foot="time">${lineIcon('anim', 15)} ${esc(t('Ligne de temps'))}</button></div><div class="lv-pages" aria-label="${esc(t('Pages'))}"></div><div class="lv-time" hidden></div></div>
-    <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('symbols', 'symbol', 'Symboles')}${tabBtn('try', 'press', 'Essai')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
+    <div class="lv-side"><div class="lv-prop"></div><div class="lv-tabs lv-only" role="tablist">${tabBtn('layers', 'layers', 'Calques')}${tabBtn('symbols', 'symbol', 'Symboles')}${tabBtn('try', 'press', 'Essai')}${tabBtn('read', 'eye', 'Lisible')}${kind === 'tft' ? tabBtn('colours', 'fill', 'Couleurs') : ''}</div><div class="lv-panel lv-only"></div></div>`;
   document.body.appendChild(el);
   const $ = <E extends HTMLElement>(s: string) => el.querySelector<E>(s)!;
   const cv = $<HTMLCanvasElement>('.lv-cv'), selBox = $('.lv-one'), field = $<HTMLInputElement>('.lv-in'), prop = $('.lv-prop');
@@ -758,7 +764,7 @@ export function openLiveScreen(host: LiveHost) {
     el.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
     if (panel.contains(document.activeElement) && document.activeElement?.matches('input')) return void (tab === 'try' && tryFits());
     const on = new Set(picked().map((i) => i.b.id)), one = item();
-    const html = tab === 'symbols' ? symbolsHtml() : tab === 'try' ? tryHtml(tryRows(), t) : tab === 'colours' && kind === 'tft' ? coloursHtml(ws, names, one ? colourOf(one.b) : null, t)
+    const html = tab === 'read' ? readHtml() : tab === 'symbols' ? symbolsHtml() : tab === 'try' ? tryHtml(tryRows(), t) : tab === 'colours' && kind === 'tft' ? coloursHtml(ws, names, one ? colourOf(one.b) : null, t)
       : layersHtml([...view().all].reverse().map((i) => ({ id: i.b.id, auto: autoName(i.b), kind: kindOf(i.b.type), off: !!i.off, on: on.has(i.b.id) })), t);
     if (html !== shown.rows) panel.innerHTML = shown.rows = html;
     if (tab === 'symbols') drawSymbols();
@@ -767,6 +773,98 @@ export function openLiveScreen(host: LiveHost) {
     const s = Array.from(panel.querySelectorAll<HTMLElement>('.tr')).find((x) => x.dataset.n === r.name)?.querySelector('small');
     if (s) (s.textContent = r.fits), s.classList.toggle('bad', r.fits.startsWith('⚠'));
   });
+  /* ---- Can it be read? ---- */
+  let wrong = new Map<View, Fault[]>(), lookTimer = 0;
+  const behind = new Map<string, { ink: number; on: number; page: number }>();
+  const things = (v: View): Thing[] => v.items.filter((i) => !i.gone).map((i) => {
+    let when = '', waits = 0;
+    for (let b: B = i.b, up = b.getSurroundParent(); up; b = up, up = b.getSurroundParent()) if (/^controls_if|^comp_scr_show$|^logic_|^evt_|^quand/.test(up.type)) when ||= up.id + ' ' + (up.inputList.find((x) => { for (let q = x.connection?.targetBlock() ?? null; q; q = q.getNextBlock()) if (q === b || q.getDescendants(false).includes(i.b)) return true; return false; })?.name ?? '');
+    for (let b: B | null = i.b; b; b = b.getPreviousBlock() ?? null) if (b.type === 'arduino_delay') waits++;
+    const letters = !!textInput(i.b) || /_(title|symbol|read)$/.test(i.b.type), own = i.b.type === 'comp_tft_text' ? constant(i.b, 'SIZE') : /^comp_oled_(print|text_xy)$/.test(i.b.type) ? Number(i.b.getFieldValue('SIZE')) : null;
+    return { id: i.b.id, x: i.x, y: i.y, w: i.w, h: i.h, over: i.over, draw: i.draw, when, moment: (i.b.getSurroundParent()?.id ?? '') + waits, kind: /_(symbol|qr|marquee|scroll)$/.test(i.b.type) ? 'shape' : letters ? 'text' : /_bar$/.test(i.b.type) ? 'bar' : 'shape', ...(own ? { size: own } : {}) };
+  });
+  const lookAt = (v: View) => {
+    const clear = v.blocks.find((b) => b.type === 'comp_tft_clear'), back = clear && hexColor(clear, 'COLOR', ''), ink = INK[kind];
+    return faults(things(v), { w: g.w, h: g.h, bg: ink.bg, on: ink.on, ...(back ? { back } : {}), mm: kind === 'lcd' || (kind === 'oled' && part.oledChip === 'st7567') ? 0 : kind === 'oled' ? 0.17 : part.tftChip === 'st7735' ? 0.219 : part.tftChip === 'st7789' ? 0.127 : 0.18, normal: kind === 'oled' }, behind);
+  };
+  const lookSoon = () => {
+    if (!full || playing || lookTimer) return;
+    lookTimer = window.setTimeout(() => {
+      lookTimer = 0;
+      if (box !== el) return;
+      wrong = new Map(views.map((v) => [v, v.items.length ? lookAt(v) : []]));
+      const n = (wrong.get(view()) ?? []).filter((f) => !f.idea).length, tabBox = $('[data-tab=read]');
+      tabBox.innerHTML = `${lineIcon('eye', 15)} ${esc(t('Lisible'))}${n ? ` <em>${n}</em>` : ''}`;
+      strip.querySelectorAll<HTMLElement>('.pg').forEach((d, k) => d.classList.toggle('wrong', !!wrong.get(views[k])?.some((f) => !f.idea)));
+      if (tab === 'read') panels();
+    }, 250);
+  };
+  const sayName = (id?: string) => { const i = view()?.all.find((x) => x.b.id === id); return i ? layerInfo(i.b.id).n ?? autoName(i.b) : ''; };
+  const num1 = (v: number) => v.toLocaleString(document.documentElement.lang === 'en' ? 'en' : 'fr', { maximumFractionDigits: 1 });
+  const sayFault = (f: Fault) => f.what === 'cut' ? t(f.n! > 1 ? '%1 lettres sortent de l’écran' : '%1 lettre sort de l’écran').replace('%1', String(f.n)) : f.what === 'out' ? t('Sort de l’écran') : f.what === 'pale' ? t('Trop pâle sur ce fond (contraste %1, il faut 4,5)').replace('%1', num1(f.n!))
+    : f.what === 'small' ? t(f.idea ? 'Lettres de %1 mm : il y a la place de l’écrire deux fois plus grand' : 'Trop petit : lettres de %1 mm').replace('%1', num1(f.n!)) : t('Caché par « %1 »').replace('%1', sayName(f.by));
+  /** What is done to repair, or nothing when only the person can choose. */
+  const repair = (f: Fault): (() => void) | null => {
+    const i = view()?.items.find((x) => x.b.id === f.id), b = i?.b;
+    if (!i || !b || locked(b)) return null;
+    const known = () => [...[...values(input(b, 'VALUE')), ...values(input(b, 'TEXT'))].map(([label, json]) => ({ label, json })), ...host.values()], tx = textInput(b);
+    if (f.what === 'pale') {
+      const c = behind.get(b.id), own = colourOf(b);
+      if (!c || own === null) return null;
+      const good = readable(c.ink, c.on), code = c565('#' + good.toString(16).padStart(6, '0')), x = b.type === 'comp_scr_title' ? null : input(b, 'COLOR');
+      if (b.type === 'comp_tft_text' && c.page >= 0 && c.page !== c.on && contrast(c.ink, c.page) >= 3) return () => plug(b, 'BG', { type: 'tft_color', fields: { COLOR: c565('#' + c.page.toString(16).padStart(6, '0')) } }); // only the background of the letters is wrong
+      if (!x) return null;
+      return () => (x.getField('COLOR') ? x.setFieldValue(code, 'COLOR') : plug(b, 'COLOR', { type: 'tft_color', fields: { COLOR: code } }));
+    }
+    if (f.what === 'small') {
+      const now = i.w > g.w / 2 && !f.idea ? null : b.getInput('SIZE') ? constant(b, 'SIZE') : Number(b.getFieldValue('SIZE'));
+      if (!now) return null;
+      return () => (b.getInput('SIZE') ? setValue(b, 'SIZE', now * 2) : (b.setFieldValue(String(now * 2), 'SIZE'), keepPlace(b, now)));
+    }
+    if (f.what === 'out') {
+      const y = Math.max(0, g.h - i.h), x = Math.max(0, Math.min(i.x, g.w - i.w));
+      if (constant(b, 'Y') !== null) return () => (setValue(b, 'Y', Math.max(0, Math.min(i.y, y))), constant(b, 'X') !== null && setValue(b, 'X', x), i.w > g.w && constant(b, 'W') !== null && setValue(b, 'W', g.w));
+      if (constant(b, 'ROW') !== null) return () => setValue(b, 'ROW', Math.max(1, Math.min(constant(b, 'ROW')!, Math.floor(g.rows / sizeOf(b)))));
+      return null;
+    }
+    if (f.what === 'cut') {
+      const cell = i.w / Math.max(1, len(markup(input(b, tx ?? 'TEXT'), true)));
+      if (sizeOf(b) === 2) return () => (b.setFieldValue('1', 'SIZE'), keepPlace(b, 2));
+      if (constant(b, 'X') !== null && i.x > 0 && i.w <= g.w) return () => setValue(b, 'X', Math.max(0, Math.floor(g.w - i.w)));
+      if (constant(b, 'COL') !== null && constant(b, 'COL')! > 1 && i.w <= g.w && cell) return () => setValue(b, 'COL', Math.max(1, constant(b, 'COL')! - i.over));
+      if (b.type === 'comp_tft_text' && (constant(b, 'SIZE') ?? 1) > (g.k === 2 ? 2 : 1)) return () => setValue(b, 'SIZE', constant(b, 'SIZE')! - 1);
+      return tx ? () => setMarkup(b, tx, shorten(markup(input(b, tx)), i.over), known()) : null;
+    }
+    const by = view().items.find((x) => x.b.id === f.by);
+    if (!by) return null;
+    if (!textInput(by.b)) return () => moveNextTo(b, by.b, true); // the text goes in front of the shape
+    // two texts at the same place: the last one goes to a free line
+    const m = locked(by.b) ? i : by, rest = [...view().items, ...(view().back?.items ?? [])].filter((x) => x !== m && textInput(x.b));
+    const free = (y: number) => y >= 0 && y + m.h <= g.h + 1 && !rest.some((x) => y < x.y + x.h && y + m.h > x.y && m.x < x.x + x.w && m.x + m.w > x.x);
+    const step1 = constant(m.b, 'Y') !== null ? 2 : m.h, tops = Array.from({ length: Math.ceil(g.h / step1) }, (_, k) => (step1 === 2 ? k * 2 : k * m.h)).filter(free).sort((p, q) => Math.abs(p - m.y) - Math.abs(q - m.y));
+    if (!tops.length) return null;
+    return constant(m.b, 'Y') !== null ? () => setValue(m.b, 'Y', tops[0]) : constant(m.b, 'ROW') !== null ? () => setValue(m.b, 'ROW', Math.round(tops[0] / m.h) + 1) : null;
+  };
+  const MARK: Record<Fault['what'], string> = { cut: 'warn', out: 'warn', small: 'zoom', pale: 'fill', hidden: 'eyeoff' };
+  const readHtml = () => {
+    const l = wrong.get(view()) ?? [], others = views.map((v, k) => [k, (wrong.get(v) ?? []).filter((f) => !f.idea).length]).filter(([k, n]) => k !== cur && n);
+    const can = l.filter((f) => !f.idea && repair(f)).length;
+    return `${can > 1 ? `<div class="lv-row"><button data-rd="all" class="primary">${lineIcon('check', 15)} ${esc(t('Tout corriger'))}</button></div>` : ''}${l.length ? `<div class="rd-list">${l.map((f, k) => `<div class="rd${f.idea ? ' idea' : ''}" data-id="${esc(f.id)}"><span>${lineIcon(MARK[f.what], 16)}</span><div><b>${esc(sayName(f.id))}</b><small>${esc(sayFault(f))}</small></div>${repair(f) ? `<button data-rd="${k}">${esc(t(f.idea ? 'Agrandir' : 'Corriger'))}</button>` : ''}</div>`).join('')}</div>` : `<p class="rd-ok">${lineIcon('check', 16)} ${esc(t(view()?.items.length ? 'Tout se lit bien sur cette page.' : 'Rien sur cette page.'))}</p>`}
+      ${others.map(([k, n]) => `<button class="rd-page" data-rp="${k}">${esc(views[k].name)} : ${n} ${esc(t('à voir'))}</button>`).join('')}<p class="hint">${esc(t('Regardé en direct : texte coupé, trop petit, trop pâle ou caché. L’onglet « Essai » vérifie avec d’autres valeurs.'))}</p>`;
+  };
+  const readClick = (d: DOMStringMap) => {
+    const l = wrong.get(view()) ?? [];
+    if (d.rd !== 'all') { const f = l[Number(d.rd)], r = f && repair(f); if (r) step(r), lookNow(), pick(f.id); return; }
+    // one repair can change the others: the page is looked at again after each one, all in one Ctrl+Z
+    const grp = Blockly.utils.idGenerator.genUid(), done = new Set<string>();
+    for (let k = 0; k < 40; k++) {
+      const f = lookAt(view()).find((x) => !x.idea && !done.has(x.id + x.what) && repair(x));
+      if (!f) break;
+      done.add(f.id + f.what), step(repair(f)!, grp);
+    }
+    lookNow(), pick(null);
+  };
+  const lookNow = () => (clearTimeout(lookTimer), (lookTimer = 0), (wrong = new Map([...wrong, [view(), lookAt(view())]])), lookSoon());
   /* ---- Symbols ---- */
   const symbols = () => views.filter((v) => v.symbol);
   const symbolsHtml = () => {
@@ -1013,20 +1111,76 @@ export function openLiveScreen(host: LiveHost) {
     if (!v) return null;
     const p = v.into?.getSourceBlock();
     if (p?.type === 'comp_scr_page') return { first: p, last: p, page: true };
-    const c = v.film ?? v.blocks.find(isClear);
-    return c ? stretchOf(c, part.id) : null;
+    const c = v.film ?? v.blocks.find(isClear), way = c?.getSurroundParent();
+    return c ? stretchOf(way?.type === 'comp_scr_transition' && way.getInputTargetBlock('DO') === c ? way : c, part.id) : null;
   };
   const chain = (b: B) => { while (b.getPreviousBlock()?.getNextBlock() === b) b = b.getPreviousBlock()!; return b; };
+  /** The passage to a page: the page before it, and what can be chosen. */
+  const passage = (i: number) => {
+    const v = views[i], s = pageOf(v);
+    if (!s || v.film || v.symbol) return null;
+    if (s.page) {
+      const all = s.first.getSurroundParent()!, mine = views.map((x, k) => [x, k] as const).filter(([x]) => { const q = pageOf(x); return q?.page && q.first.getSurroundParent() === all; }).map(([, k]) => k), at0 = mine.indexOf(i);
+      if (all.type !== 'comp_scr_pages' || mine.length < 2) return null;
+      return { from: mine[(at0 + mine.length - 1) % mine.length], list: together(kind, g.rows), now: String(all.getFieldValue('TRANS')).replace(/^0$/, ''), ms: null, set: (x: string, _ms: number) => all.setFieldValue(x || '0', 'TRANS') };
+    }
+    const top = chain(s.first), mine = views.map((x, k) => [pageOf(x), k] as const).filter(([q]) => q && !q.page && chain(q.first) === top).map(([, k]) => k), at0 = mine.indexOf(i), back = v.back ? views.indexOf(v.back) : -1;
+    // the first page of the loop comes after the last one
+    const from = at0 > 0 ? mine[at0 - 1] : mine.length > 1 && top === prog()?.getInputTargetBlock('LOOP') ? mine[mine.length - 1] : back;
+    if (from < 0) return null;
+    const w = wayOf(s);
+    return { from, list: alone(kind), now: w ? String(w.getFieldValue('FX')) : '', ms: w ? constant(w, 'MS') ?? 600 : 600, set: (x: string, ms: number) => setWay(pageOf(views[i])!, part.id, x, ms) };
+  };
+  /** Every effect plays on the two real pages, and one click takes it. */
+  const chooseWay = (i: number) => {
+    const p0 = passage(i);
+    if (!p0) return;
+    document.getElementById('way-dlg')?.remove();
+    const d = document.createElement('div'), k = kind === 'tft' ? 1 : 2, shot = (v: View) => { const c = document.createElement('canvas'); paintView(c, part, v, k); return c; }, a = shot(views[p0.from]), b = shot(views[i]);
+    let ms = p0.ms ?? 600;
+    d.id = 'way-dlg', d.className = 'modal-dlg', d.setAttribute('role', 'dialog');
+    const list = p0.list;
+    d.innerHTML = `<div class="dr-panel"><div class="dr-head"><b>${esc(t('Passage'))} : ${esc(views[p0.from].name)} → ${esc(views[i].name)}</b><button data-a="close">${esc(t('Fermer'))}</button></div>
+      <div class="way-list">${list.map((x, n) => `<button data-n="${n}" aria-pressed="${x.value === p0.now || (!p0.now && x.way === 'none')}"><canvas width="${a.width}" height="${a.height}"></canvas><span>${esc(t(x.name))}</span></button>`).join('')}</div>
+      <div class="insp-row">${p0.ms === null ? `<p class="hint">${esc(t('Le même passage sert pour toutes les pages de ce bloc.'))}</p>` : `<label>${esc(t('Durée'))} <input type="range" min="200" max="2000" step="100" value="${ms}"> <b>${ms} ms</b></label><button data-a="all">${esc(t('Mettre sur toutes les pages'))}</button>`}</div></div>`;
+    document.body.append(d);
+    const cvs = Array.from(d.querySelectorAll('canvas')).map((c) => c.getContext('2d')!), t0 = performance.now();
+    const turn = () => {
+      if (!d.isConnected) return;
+      const long = ms + 1700, x = (performance.now() - t0) % long, q = (x - 700) / ms; // the page before, the passage, then the new page
+      cvs.forEach((c, n) => moment(c, a, b, a.width, a.height, list[n].way, q, kind, INK[kind].bg));
+      requestAnimationFrame(turn);
+    };
+    turn();
+    const close = () => (d.remove(), stage.focus());
+    d.onkeydown = (e) => (e.stopPropagation(), e.key === 'Escape' && close());
+    d.oninput = (e) => { ms = Number((e.target as HTMLInputElement).value), (d.querySelector('label b')!.textContent = ms + ' ms'); };
+    d.onchange = () => { const p = passage(i); if (p?.now) step(() => p.set(p.now, ms)); };
+    d.onclick = (e) => {
+      const q = (e.target as HTMLElement).closest('button');
+      if (e.target === d || q?.dataset.a === 'close') return close();
+      if (q?.dataset.a === 'all') {
+        const now = passage(i)?.now ?? '', grp = Blockly.utils.idGenerator.genUid();
+        for (let n = 0; n < views.length; n++) { const p = passage(n); if (p?.ms != null) step(() => p.set(now, ms), grp); }
+      } else if (q?.dataset.n) {
+        const c = list[Number(q.dataset.n)], p = passage(i);
+        if (p) step(() => p.set(c.way === 'none' ? '' : c.value, ms));
+        d.querySelectorAll('[data-n]').forEach((o) => o.setAttribute('aria-pressed', String(o === q)));
+      }
+    };
+    d.querySelector<HTMLElement>('[aria-pressed=true]')?.focus();
+  };
   const pages = () => {
     if (!full) return;
     if (foot === 'time') return tl.draw();
-    const sig = views.map((v) => v.name).join('|') + g.w;
+    const sig = views.map((v) => v.name).join('|') + g.w; // the passages between them are only shown or hidden
     if (sig !== shown.pages) {
       shown.pages = sig;
       const k = kind === 'tft' ? 1 : 2;
-      strip.innerHTML = views.map((v, i) => `<div class="pg" data-id="${i}" title="${esc(v.name)}"><canvas></canvas><span>${esc(v.name)}</span><i><button data-pg="dup" title="${esc(t('Dupliquer la page'))}">${lineIcon('copy', 13)}</button><button data-pg="del" title="${esc(t('Supprimer la page'))}">${lineIcon('trash', 13)}</button></i></div>`).join('') + `<button data-add="clear" class="pg-new" title="${esc(t('Nouvelle page'))}">${lineIcon('plus')}</button>`;
+      strip.innerHTML = views.map((v, i) => `<button class="ps" data-ps="${i}" aria-label="${esc(t('Passage vers cette page'))}" hidden>${lineIcon('split', 14)}</button><div class="pg" data-id="${i}" title="${esc(v.name)}"><canvas></canvas><span>${esc(v.name)}</span><i><button data-pg="dup" title="${esc(t('Dupliquer la page'))}">${lineIcon('copy', 13)}</button><button data-pg="del" title="${esc(t('Supprimer la page'))}">${lineIcon('trash', 13)}</button></i></div>`).join('') + `<button data-add="clear" class="pg-new" title="${esc(t('Nouvelle page'))}">${lineIcon('plus')}</button>`;
       strip.dataset.k = String(k);
     }
+    strip.querySelectorAll<HTMLElement>('.ps').forEach((b, i) => { const p = passage(i), on = !!p && !!p.now; b.hidden = !p, b.classList.toggle('on', on), (b.title = p ? t('Passage vers cette page') + ' : ' + t(p.list.find((x) => x.value === p.now)?.name ?? 'Sans effet') : ''); });
     strip.querySelectorAll<HTMLElement>('.pg').forEach((d, i) => {
       paintView(d.querySelector('canvas')!, part, views[i], Number(strip.dataset.k));
       d.classList.toggle('on', i === cur);
@@ -1240,6 +1394,7 @@ export function openLiveScreen(host: LiveHost) {
     place();
     panels();
     pages();
+    lookSoon();
     if (withProps && !prop.contains(document.activeElement)) props();
     where();
   };
@@ -1570,11 +1725,15 @@ export function openLiveScreen(host: LiveHost) {
     if (d.l === 'undo' || d.l === 'redo') return void (state.undo(d.l === 'redo'), setTimeout(refresh, 0));
     if (d.l === 'del') return remove();
     if (d.l === 'real') return host.real!.open();
+    if (d.l === 'speed') return host.speed!();
     if (d.l === 'mini') return setFull(!full);
     if (d.l === 'arrow') return setTool('sel');
     if (d.l === 'grid') return (grid = !grid), remember('grid', grid ? '1' : ''), refresh(false);
     if (d.z) return zoomTo(d.z === '0' ? 0 : d.z === '+' ? 1 : -1);
     if (d.tab) return (tab = d.tab), remember('tab', tab), panels();
+    if (d.ps) return chooseWay(Number(d.ps));
+    if (d.rd) return readClick(d);
+    if (d.rp) return (cur = Number(d.rp)), pick(null);
     if (d.foot) return setFoot(d.foot as typeof foot);
     if (d.l === 'detach') return detach(item()!.b);
     if (d.l === 'edsym' || d.sy === 'edit') {
@@ -1701,6 +1860,8 @@ export function openLiveScreen(host: LiveHost) {
     refresh(false);
   });
   panel.addEventListener('click', (e) => {
+    const rd = (e.target as HTMLElement).closest<HTMLElement>('.rd');
+    if (rd && !(e.target as HTMLElement).closest('button')) return pick(rd.dataset.id!);
     const row = (e.target as HTMLElement).closest<HTMLElement>('.ly');
     if (!row || (e.target as HTMLElement).closest('button,input')) return;
     const id = row.dataset.id!, add = e.shiftKey || e.ctrlKey || e.metaKey, now = picked().map((i) => i.b.id);

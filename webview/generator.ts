@@ -2074,6 +2074,7 @@ const quietIf = (b: Blockly.Block, id: string) => b.type === 'controls_if' && b.
 const inside = (b: Blockly.Block, x: Blockly.Block) => { for (let p = x.getSurroundParent(); p; p = p.getSurroundParent()) if (p === b) return true; return false; };
 function newPage(b: Blockly.Block, g: Gen, id: string, kind: 'lcd' | 'oled' | 'tft'): boolean {
   if (kind === 'lcd' && g.lcdReserve === 8) return false; // big digits and charts change the drawings: a real clear is safer
+  if (kind === 'oled' && b.getSurroundParent()?.type === 'comp_scr_transition') return false; // the effect shows the page: ending it here would show it before
   let last: Blockly.Block | null = null;
   for (let x = b.getNextBlock(); x; x = x.getNextBlock()) {
     if (!x.isEnabled()) continue;
@@ -4370,12 +4371,13 @@ f['comp_scr_pages'] = (b, g) => {
   if (!pages.length) return '// ⚠ ajoute des « page » dans le bloc pages\n';
   const trans = Number(b.getFieldValue('TRANS')) || 0;
   const slide = e.kind === 'lcd' && e.rows === 2 && (trans === 1 || trans === 2);
-  const oledSlide = e.kind === 'oled' && (trans === 1 || trans === 2);
+  const oledSlide = e.kind === 'oled' && (trans === 1 || trans === 2 || trans === 5);
   if (oledSlide) {
     useOledTampon(g);
     ecrOf(b, g);
   }
-  const eff = slide ? trans : oledSlide ? 10 + trans : e.kind === 'tft' && (trans === 1 || trans === 2) ? 9 : trans === 4 ? 4 : trans === 0 ? 0 : 3;
+  if (trans === 5) e.kind === 'oled' ? g.definitions.set('transoled', TRANS_OLED) : g.definitions.set(e.kind === 'tft' ? 'transtft' : 'translcd', e.kind === 'tft' ? TRANS_TFT : TRANS_LCD);
+  const eff = trans === 5 ? (e.kind === 'oled' ? 15 : 16) : slide ? trans : oledSlide ? 10 + trans : e.kind === 'tft' && (trans === 1 || trans === 2) ? 9 : trans === 4 ? 4 : trans === 0 ? 0 : 3;
   const draw = pages.map((p, i) => `      case ${i}: {\n${g.prefixLines(g.statementToCode(p, 'DO'), '    ')}      } break;`).join('\n');
   const move = {
     0: 'ecrEffacer();',
@@ -4386,7 +4388,9 @@ f['comp_scr_pages'] = (b, g) => {
     9: 'tftSortie();',
     11: 'oledSortie(1);\n      oledCache = true;\n      memset(oledTampon, 0, 128 * OLED_PAGES);\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(1);',
     12: 'oledSortie(-1);\n      oledCache = true;\n      memset(oledTampon, 0, 128 * OLED_PAGES);\n      dessiner(nouv);\n      oledCache = false;\n      oledEntree(-1);',
-  }[eff as 0 | 1 | 2 | 3 | 4 | 9 | 11 | 12];
+    15: 'oledCache = true;\n      memset(oledTampon, 0, 128 * OLED_PAGES);\n      dessiner(nouv);\n      oledTransition(6, 600);',
+    16: `${e.kind === 'tft' ? 'tft' : 'lcd'}Transition(5, 500);`,
+  }[eff as 0 | 1 | 2 | 3 | 4 | 9 | 11 | 12 | 15 | 16];
   const secs = g.value(b, 'SECS', Order.NONE, '0');
   return `{
   static int page = -1;

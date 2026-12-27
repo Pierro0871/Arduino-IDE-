@@ -11,6 +11,8 @@ import { check } from './check';
 import { doOption, optionsAt, type Changer } from './say';
 import { showPast } from './past';
 import { compare } from './compare';
+import { drawScreen, KEPT } from './drawer';
+import { fromBlocksNow } from './drawn';
 import { space } from './space';
 import { tidyFiles } from './tidyfiles';
 import { dress as looksOf, FONTS, LOOKS, styleOf, tint, type Style } from './looks';
@@ -115,7 +117,7 @@ function showView(view: string) {
   $('#p-' + PLACE[view]).replaceChildren(f);
 }
 window.addEventListener('message', (e) => {
-  if (/^(board|tool|out|ota|pins|boardPic)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
+  if (/^(board|tool|out|ota|pins|boardPic|circuit)$/.test(e.data?.shell) && e.source === frames.get('blocsArduino')?.contentWindow) return void fromBlocks(e.data);
   if (e.data?.shell === 'debug' && e.source === frames.get('blocsArduino')?.contentWindow) return void blockDebug(e.data);
   if (e.data?.shell === 'sim' && e.source === frames.get('blocsArduino')?.contentWindow) return void simSaid(e.data);
   if (!e.data?.blocs) return;
@@ -185,7 +187,7 @@ async function menu(what: string) {
 /* ---------- C++ ---------- */
 $('#p-code').innerHTML = `<div class="tools"><button id="c-verify" title="Compiler sans envoyer (Ctrl+R)">${icon('check', 16)}Vérifier</button><button id="c-send" class="main" title="Compiler et envoyer (Ctrl+U)">${icon('upload', 16)}Téléverser</button><button id="c-sim" title="Joue ce programme sur ton montage, à côté">${icon('play', 16)}Simuler</button>
   <select id="c-board" title="Modèle de carte"></select><button id="c-opt" title="Options de la carte" aria-label="Options de la carte">${icon('gear', 16)}</button><select id="c-port" title="Port de la carte"></select><button id="c-debug" title="Arrête le programme sur une ligne et montre les variables (F5)">${icon('pulse', 16)}Déboguer</button><span class="fill"></span>
-  ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)">${icon('pencil', 16)}Renommer</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
+  ${outButton('code')}<button id="c-find" title="Chercher dans tous les fichiers (Ctrl+Maj+F)" aria-label="Chercher dans tous les fichiers">${icon('search', 16)}</button><button id="c-draw" title="Dessiner un écran à la souris : le C++ s’écrit dans le programme">${icon('screen', 16)}Écran</button><button id="c-ren" title="Renommer partout une variable ou une fonction (F2)" aria-label="Renommer partout">${icon('pencil', 16)}</button><button id="c-tidy" title="Remet les décalages et les espaces au bon endroit (Ctrl+T)">${icon('tidy', 16)}Ranger</button><button id="c-toblocks" title="Ce programme devient des blocs ; ce qui n’a pas de bloc reste en C++">${icon('fork', 16)}Vers les blocs</button><button id="c-blocks" title="Remplace ce programme par celui des blocs">${icon('blocks', 16)}Reprendre les blocs</button></div>
   <div id="c-head"><div class="tabs" role="tablist"></div><button id="c-since" hidden></button><button id="c-prev" disabled title="Endroit précédent (Alt+←)" aria-label="Endroit précédent">${icon('undo', 15)}</button><button id="c-next" disabled title="Endroit suivant (Alt+→)" aria-label="Endroit suivant">${icon('redo', 15)}</button><button id="c-plan" title="Tout ce que contient le programme, d’un coup d’œil (Ctrl+Maj+P)">${icon('layers', 15)}Plan</button><button id="c-fn" title="Aller à une fonction (Ctrl+Maj+O)" aria-label="Aller à une fonction">${icon('fn', 15)}</button><button id="c-why" title="Raconte en français les lignes choisies, ou la fonction où est le curseur (Ctrl+Maj+E)">${icon('bulb', 15)}Expliquer</button><button id="c-tips" title="Ce qui peut être mieux dans ce programme, avec la correction">${icon('check', 15)}Conseils<i hidden></i></button><button id="c-past" title="Toutes les versions de ce fichier (Ctrl+Maj+H)" aria-label="Historique du fichier">${icon('clock', 15)}</button><button id="c-bitb" title="Des bouts de programme prêts à remplir">${icon('box', 15)}Morceaux</button><button id="c-zen" title="Mode concentration : le code seul, en plein écran (F11)" aria-label="Mode concentration">${icon('focus', 15)}</button><button id="c-two" title="Deux fichiers côte à côte">${icon('split', 15)}Deux fichiers</button></div><div id="c-row"><div id="c-ed"></div><div id="c-ed2" hidden></div><aside id="c-bits" hidden></aside><aside id="c-side" hidden></aside><aside id="c-dbg" hidden></aside></div><section id="c-try" hidden aria-label="Essayer"></section><div id="c-split"></div>
   <div id="c-out"><header><b id="c-sum">Sortie</b><button id="c-size" hidden title="Ce qui remplit la mémoire de la carte">${icon('chart', 14)}Où part la place…</button><span class="fill"></span><button id="c-copy" title="Copier">${icon('copy', 14)}</button><button id="c-fold" title="Réduire ou agrandir">–</button></header><div id="c-bar" hidden><i></i></div><div id="c-work" hidden></div><div id="c-list"></div><pre id="c-text"></pre><form id="c-say"><input placeholder="Écrire au programme simulé, puis Entrée" spellcheck="false" autocomplete="off"></form></div>`;
 let ed: EditorView | undefined, cur = ''; // the half where the person types
@@ -392,9 +394,11 @@ $('#c-board').onchange = async () => (setFull(await call('fqbn', board())), send
 /** Boards that the blocks take for the same one. */
 const kin = (f: string) => { const [a, , c = ''] = f.split(':'); return a === 'arduino' ? c.replace(/^mega.*/, 'mega') : a === 'esp32' ? /s3|c3|c6|h2|s2/i.exec(c)?.[0].toLowerCase() ?? 'esp32' : a; };
 let blocksBoard = '', askedOf = '';
+let gotCircuit: ((c: unknown) => void) | undefined;
 async function fromBlocks(m: any) {
   if (m.shell === 'out') return void detach(m.page);
   if (m.shell === 'pins') return setWiring(m), redrawBits(), drawSide();
+  if (m.shell === 'circuit') return void (gotCircuit?.(m.circuit), (gotCircuit = undefined));
   if (m.shell === 'boardPic') return void (gotPic?.(m.pic), (gotPic = undefined));
   if (m.shell === 'ota') return void ((S.ota = { address: String(m.address), password: String(m.password) }), call('remember', 'ota:' + S.folder, S.ota), drawPorts());
   if (m.shell === 'tool') {
@@ -650,6 +654,7 @@ async function putText(f: string, text: string, what: string) {
 }
 const past = () => showPast({ files: S.files.filter((f) => CPP.test(f)), file: cur, icon, list: (f) => call('pastList', f), read: (f, at) => call('pastRead', f, at), now: (f) => textOf(f) ?? disk.get(f) ?? '', modal: (html) => modal(html, () => {}), put: putText });
 $('#c-size').onclick = () => tool('space');
+$('#c-draw').onclick = () => tool('draw');
 $('#c-past').onclick = async () => { await saveNow(), await readAll(), await past(); };
 $('#c-plan').onclick = () => showSide('plan', true);
 $('#c-why').onclick = () => showSide('why', true);
@@ -1015,6 +1020,21 @@ setShell({
     } });
   },
   compare: async () => { await saveNow(), await readAll(); await compare({ name: S.name, files: () => filesNow(), put: putText, projects: S.recents.filter((x) => x.dir !== S.folder) }); },
+  draw: async () => {
+    await saveNow(), await readAll();
+    const main = S.name + '.ino', files = filesNow();
+    if (fromBlocksNow(files[main] ?? '')) return await go('blocs'), sendTo('blocsArduino', { type: 'drawStart' });
+    await drawScreen({
+      files, main, fqbn: board(), adopt,
+      kept: () => call('drawing'),
+      circuit: () => new Promise((ok) => { gotCircuit = ok, sendTo('blocsArduino', { type: 'askCircuit' }), setTimeout(() => ok(undefined), 1500); }),
+      apply: async (now, kept, circuit) => {
+        await go('code'), await putTexts(now), await call('write', KEPT, kept);
+        sendTo('blocsArduino', { type: 'takeCircuit', circuit }); // the simulation beside has the same screen
+        await openFile(main), void verify(false);
+      },
+    });
+  },
   urls: (l) => set('urls', l), set, page: (n) => void go(n as 'code'),
   tab: (n, text) => putTexts({ [n]: text }),
 });
